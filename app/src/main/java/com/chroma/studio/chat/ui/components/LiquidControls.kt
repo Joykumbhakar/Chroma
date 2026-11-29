@@ -326,6 +326,7 @@ fun AppleDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
         Box(
             modifier = Modifier
                 .fillMaxSize()

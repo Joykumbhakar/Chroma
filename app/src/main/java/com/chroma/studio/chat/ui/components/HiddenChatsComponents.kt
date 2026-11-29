@@ -177,6 +177,7 @@ fun HiddenChatsPinDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -357,6 +358,7 @@ fun HiddenChatsVaultModal(
         windowInsets = WindowInsets(0.dp),
         modifier = Modifier.fillMaxHeight(0.92f)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight)
         Column(
             modifier = Modifier
                 .fillMaxSize()

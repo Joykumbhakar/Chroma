@@ -481,6 +481,7 @@ fun AppleDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -689,6 +690,7 @@ fun IosAlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         val scaleAnim = remember { Animatable(0.95f) }
         val alphaAnim = remember { Animatable(0f) }
 
@@ -935,6 +937,7 @@ fun IosActionSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         val slideAnim = remember { Animatable(100f) }
         val alphaAnim = remember { Animatable(0f) }
 
@@ -1078,6 +1081,7 @@ fun IosContextMenuModal(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         val scaleAnim = remember { Animatable(0.6f) }
         val alphaAnim = remember { Animatable(0f) }
         val slideAnim = remember { Animatable(24f) }
@@ -3030,6 +3034,7 @@ fun InstagramActionOverlay(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         val scaleAnim = remember { Animatable(0.8f) }
         val alphaAnim = remember { Animatable(0f) }
 

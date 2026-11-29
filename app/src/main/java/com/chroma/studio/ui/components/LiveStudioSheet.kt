@@ -145,6 +145,7 @@ fun LiveStudioSheet(
         dragHandle = null,
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Box(
             modifier = Modifier
                 .fillMaxWidth()

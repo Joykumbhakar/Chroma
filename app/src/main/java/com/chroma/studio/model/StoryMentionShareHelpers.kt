@@ -139,3 +139,68 @@ fun formatStoryRepostCredit(
     if (name.isNotBlank()) return "From $name"
     return null
 }
+
+enum class StoryInlineTokenKind { MENTION, HASHTAG, URL }
+
+data class StoryInlineTokenMatch(
+    val kind: StoryInlineTokenKind,
+    val start: Int,
+    val end: Int,
+    val raw: String,
+    val normalizedValue: String
+)
+
+private val STORY_INLINE_TOKEN_REGEX = Regex(
+    """(?<![A-Za-z0-9_.])@[A-Za-z0-9_.]{1,30}|(?<![A-Za-z0-9_])#[A-Za-z0-9_]{1,40}|https?://[^\s<>()]+"""
+)
+
+/**
+ * Parses non-overlapping clickable `@mentions`, `#hashtags`, and `https://` URLs from story body text.
+ */
+fun extractStoryInlineTokens(text: String): List<StoryInlineTokenMatch> {
+    if (text.isBlank()) return emptyList()
+    return STORY_INLINE_TOKEN_REGEX.findAll(text).mapNotNull { m ->
+        val raw = m.value
+        when {
+            raw.startsWith("@") -> {
+                val handle = raw.removePrefix("@").trimEnd('.')
+                if (handle.isBlank() || handle.all { it == '_' || it == '.' }) {
+                    null
+                } else {
+                    val trimmedEnd = m.range.first + 1 + handle.length
+                    StoryInlineTokenMatch(
+                        kind = StoryInlineTokenKind.MENTION,
+                        start = m.range.first,
+                        end = trimmedEnd,
+                        raw = "@$handle",
+                        normalizedValue = handle.lowercase()
+                    )
+                }
+            }
+            raw.startsWith("#") -> {
+                val tag = raw.removePrefix("#")
+                if (tag.isBlank() || tag.all { it == '_' }) {
+                    null
+                } else {
+                    StoryInlineTokenMatch(
+                        kind = StoryInlineTokenKind.HASHTAG,
+                        start = m.range.first,
+                        end = m.range.last + 1,
+                        raw = raw,
+                        normalizedValue = tag.lowercase()
+                    )
+                }
+            }
+            else -> {
+                val cleanUrl = raw.trimEnd('.', ',', ';', ')', '!')
+                StoryInlineTokenMatch(
+                    kind = StoryInlineTokenKind.URL,
+                    start = m.range.first,
+                    end = m.range.first + cleanUrl.length,
+                    raw = cleanUrl,
+                    normalizedValue = cleanUrl
+                )
+            }
+        }
+    }.toList()
+}

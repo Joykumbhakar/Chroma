@@ -141,8 +141,12 @@ fun GroupInfoScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
                 .haze(state = hazeState),
-            contentPadding = PaddingValues(top = 96.dp, bottom = 40.dp)
+            contentPadding = PaddingValues(
+                top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp,
+                bottom = 40.dp
+            )
         ) {
             // 1. Large Centered Group Avatar & Title Card
             item {

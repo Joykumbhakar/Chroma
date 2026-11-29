@@ -115,4 +115,22 @@ class StoryMentionShareTest {
         assertFalse(isStoryMentionNotification(commentMention))
         assertNull(extractMentionedStoryId(commentMention.targetId))
     }
+
+    @Test
+    fun extractStoryInlineTokens_findsMentionsHashtagsAndUrlsWithoutEmails() {
+        val text = "Shoutout @Maya.Art for #Oscellion2026! See https://oscellion.vercel.app or hi@oscellion.com."
+        val tokens = extractStoryInlineTokens(text)
+
+        assertEquals(3, tokens.size)
+        assertEquals(StoryInlineTokenKind.MENTION, tokens[0].kind)
+        assertEquals("@Maya.Art", tokens[0].raw)
+        assertEquals("maya.art", tokens[0].normalizedValue)
+
+        assertEquals(StoryInlineTokenKind.HASHTAG, tokens[1].kind)
+        assertEquals("#Oscellion2026", tokens[1].raw)
+        assertEquals("oscellion2026", tokens[1].normalizedValue)
+
+        assertEquals(StoryInlineTokenKind.URL, tokens[2].kind)
+        assertEquals("https://oscellion.vercel.app", tokens[2].raw)
+    }
 }

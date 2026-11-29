@@ -737,7 +737,7 @@ fun OscellionAuthScreen(
 // =============================================================================
 
 @Composable
-private fun OscellionSplashOverlay(
+internal fun OscellionSplashOverlay(
     visible: Boolean,
     runId: Int,
     onDismiss: () -> Unit

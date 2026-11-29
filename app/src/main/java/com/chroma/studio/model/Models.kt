@@ -40,6 +40,8 @@ data class UserProfile(
     val gender: String = "",
     val statusEmoji: String? = null,
     val statusText: String? = null,
+    val statusLikedBy: List<String> = emptyList(),
+    val statusUpdatedAt: Long? = null,
     val agreedToTermsAt: Long? = null,
     val email: String = "",
     val customEmail: String = "",
@@ -60,7 +62,17 @@ data class UserProfile(
     val unrecognizedLoginsEnabled: Boolean = false,
     val contentTags: List<String> = emptyList(),
     val dataVisibility: Map<String, String> = emptyMap(),
-    val onlyFriends: List<String> = emptyList()
+    val onlyFriends: List<String> = emptyList(),
+    // Pinned Profile Song (synced in users/{uid}, validated by isValidMusicAttachment)
+    val musicTrackId: String? = null,
+    val musicTitle: String? = null,
+    val musicArtist: String? = null,
+    val musicAlbum: String? = null,
+    val musicCoverUrl: String? = null,
+    val musicAudioUrl: String? = null,
+    val musicStartSec: Int = 0,
+    val musicDurationSec: Int = 15,
+    val musicShowLyrics: Boolean = true
 ) {
     @get:com.google.firebase.firestore.Exclude
     val createdAtAsLong: Long?

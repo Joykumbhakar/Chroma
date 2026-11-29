@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chroma.studio.chat.sound.SoundManager
+import com.chroma.studio.ui.theme.ChromaIcons
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.composables.icons.lucide.*
 
@@ -71,6 +72,7 @@ fun ShareStoryAudienceSheet(
         },
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Column(
             modifier = modifier
                 .fillMaxWidth()
@@ -298,7 +300,7 @@ fun ShareStoryAudienceSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Lucide.Bookmark,
+                                imageVector = if (saveAsHighlight) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(17.dp)

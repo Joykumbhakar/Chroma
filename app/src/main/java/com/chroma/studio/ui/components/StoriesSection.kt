@@ -280,6 +280,7 @@ fun StoriesSection(
                         isSeen = isSeen,
                         isOnlyFriend = hasOnlyFriendStory,
                         isVerified = isVerified,
+                        isPro = profile.isPro,
                         isOnline = isOnline,
                         showAddBadge = false,
                         gender = profile.gender,

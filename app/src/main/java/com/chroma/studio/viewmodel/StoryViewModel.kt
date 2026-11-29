@@ -505,6 +505,10 @@ class StoryViewModel : ViewModel() {
 
             // Phase 3: Publish to database (80% -> 95%)
             updateStoryProgress(tempId, 0.90f)
+            val resolvedMusic = musicTrack?.let {
+                com.chroma.studio.data.MusicRepository.getInstance()
+                    .resolvePlayableAudioSelection(context, it)
+            }
             repository.publishStory(
                 mediaUrl = url,
                 audienceType = audienceType,
@@ -514,7 +518,7 @@ class StoryViewModel : ViewModel() {
                 backgroundColor = backgroundColor,
                 isHighlight = isHighlight,
                 highlightTitle = highlightTitle,
-                musicTrack = musicTrack
+                musicTrack = resolvedMusic
             )
 
             // Phase 4: Succeeded! Smoothly reconcile optimistic story with server record
@@ -556,7 +560,8 @@ class StoryViewModel : ViewModel() {
         customAudienceIds: List<String>,
         isHighlight: Boolean = false,
         highlightTitle: String = "",
-        musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null
+        musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null,
+        context: Context? = null
     ) {
         val currentUid = auth.currentUser?.uid ?: ""
         val tempId = "temp_story_${System.currentTimeMillis()}"
@@ -595,6 +600,12 @@ class StoryViewModel : ViewModel() {
         viewModelScope.launch {
             try {
                 updateStoryProgress(tempId, 0.75f)
+                val resolvedMusic = if (musicTrack != null && context != null) {
+                    com.chroma.studio.data.MusicRepository.getInstance()
+                        .resolvePlayableAudioSelection(context, musicTrack)
+                } else {
+                    musicTrack
+                }
                 repository.publishTextStory(
                     textContent = textContent,
                     textFormat = textFormat,
@@ -603,7 +614,7 @@ class StoryViewModel : ViewModel() {
                     customAudienceIds = customAudienceIds,
                     isHighlight = isHighlight,
                     highlightTitle = highlightTitle,
-                    musicTrack = musicTrack
+                    musicTrack = resolvedMusic
                 )
                 _uploadProgress.value = 1.0f
                 _failedStoryUpload.value = null

@@ -124,6 +124,7 @@ import com.chroma.studio.ui.components.VerifiedBadge
 
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.chroma.studio.ui.theme.ChromaIcons
+import com.chroma.studio.ui.components.LucideFilled
 
 import com.composables.icons.lucide.*
 
@@ -155,23 +156,23 @@ import kotlin.math.roundToInt
 
 
 
-enum class NotificationFilter(val label: String, val icon: ImageVector) {
+enum class NotificationFilter(val label: String, val icon: ImageVector, val activeIcon: ImageVector) {
 
-    ALL("All", Lucide.LayoutGrid),
+    ALL("All", Lucide.LayoutGrid, ChromaIcons.LayoutGridFilled),
 
-    LIKES("Likes", ChromaIcons.HeartFilled),
+    LIKES("Likes", Lucide.Heart, ChromaIcons.HeartFilled),
 
-    COMMENTS("Comments", Lucide.MessageCircle),
+    COMMENTS("Comments", Lucide.MessageCircle, LucideFilled.MessageCircle),
 
-    FOLLOWS("Follows", Lucide.UserPlus),
+    FOLLOWS("Follows", Lucide.UserPlus, LucideFilled.UserPlus),
 
-    STORIES("Stories", Lucide.Sparkles),
+    STORIES("Stories", Lucide.Sparkles, LucideFilled.Sparkles),
 
-    MENTIONS("Mentions", Lucide.AtSign),
+    MENTIONS("Mentions", Lucide.AtSign, LucideFilled.AtSign),
 
-    MESSAGES("Messages", Lucide.Send),
+    MESSAGES("Messages", Lucide.Send, ChromaIcons.SendFilled),
 
-    PROJECTS("Projects", Lucide.Layers)
+    PROJECTS("Projects", Lucide.Layers, LucideFilled.Layers)
 
 }
 
@@ -2868,12 +2869,6 @@ fun NotificationsFeedScreen(
 
                     val isSelected = selectedFilter == filter
 
-                    val unreadCountForTab = notificationsList.count {
-
-                        (filter == NotificationFilter.ALL || it.effectiveCategory == filter) && it.isUnread
-
-                    }
-
 
 
                     val tabInteraction = remember { MutableInteractionSource() }
@@ -2931,7 +2926,7 @@ fun NotificationsFeedScreen(
                         ) {
 
                             Icon(
-                                imageVector = filter.icon,
+                                imageVector = if (isSelected) filter.activeIcon else filter.icon,
                                 contentDescription = null,
                                 tint = if (isSelected) Color.White else colors.textMuted,
                                 modifier = Modifier.size(14.dp)
@@ -2948,36 +2943,6 @@ fun NotificationsFeedScreen(
                                 color = if (isSelected) Color.White else colors.textMuted
 
                             )
-
-                            if (unreadCountForTab > 0) {
-
-                                Box(
-
-                                    modifier = Modifier
-
-                                        .clip(CircleShape)
-
-                                        .background(if (isSelected) Color.White.copy(alpha = 0.25f) else colors.primary.copy(alpha = 0.15f))
-
-                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-
-                                ) {
-
-                                    Text(
-
-                                        text = if (unreadCountForTab > 99) "99+" else "$unreadCountForTab",
-
-                                        fontSize = 10.sp,
-
-                                        fontWeight = FontWeight.Bold,
-
-                                        color = if (isSelected) Color.White else colors.primary
-
-                                    )
-
-                                }
-
-                            }
 
                         }
 

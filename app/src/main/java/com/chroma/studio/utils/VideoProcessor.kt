@@ -707,4 +707,454 @@ object VideoProcessor {
             try { muxer?.release() } catch (_: Throwable) {}
         }
     }
+
+    // ── Flash Original-Audio Extraction & Camera Remix Muxing ─────────────────
+
+    data class FlashRemixAudioPrepared(
+        val localAudioUri: Uri,
+        val label: String,
+        val startMs: Long,
+        val durationMs: Long,
+        val attachedMusic: com.chroma.studio.data.AttachedMusicSelection?
+    )
+
+    private fun configureExtractorDataSource(context: Context, extractor: MediaExtractor, uri: Uri) {
+        if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            extractor.setDataSource(uri.path!!)
+        } else {
+            try {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    extractor.setDataSource(pfd.fileDescriptor)
+                } ?: extractor.setDataSource(context, uri, null)
+            } catch (_: Throwable) {
+                extractor.setDataSource(context, uri, null)
+            }
+        }
+    }
+
+    private fun readVideoRotationDegrees(context: Context, uri: Uri, format: MediaFormat): Int {
+        val fromFormat = runCatching {
+            if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else -1
+        }.getOrDefault(-1)
+        if (fromFormat >= 0) return fromFormat
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        } catch (_: Throwable) {
+            0
+        } finally {
+            try { retriever.release() } catch (_: Throwable) {}
+        }
+    }
+
+    private suspend fun downloadUrlToCacheFile(url: String, destFile: File): Boolean = withContext(Dispatchers.IO) {
+        if (destFile.exists() && destFile.length() > 2048L) return@withContext true
+        try {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+            val req = okhttp3.Request.Builder().url(url).build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body
+                if (!resp.isSuccessful || body == null) return@withContext false
+                val tmp = File(destFile.parentFile, "${destFile.name}.part")
+                body.byteStream().use { input ->
+                    FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                }
+                if (tmp.exists() && tmp.length() > 0L) {
+                    if (destFile.exists()) destFile.delete()
+                    tmp.renameTo(destFile)
+                } else {
+                    tmp.delete()
+                    false
+                }
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "downloadUrlToCacheFile failed for $url", e)
+            false
+        }
+    }
+
+    /**
+     * Extracts the audio track from [videoUri] into an `.m4a` [outputFile].
+     * Uses fast native MediaExtractor + MediaMuxer for AAC audio, with FFmpeg transcode fallback.
+     * Returns [outputFile] or `null` if the video contains no audio stream.
+     */
+    suspend fun extractAudioTrack(
+        context: Context,
+        videoUri: Uri,
+        outputFile: File
+    ): File? = withContext(Dispatchers.IO) {
+        var extractor: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        try {
+            if (outputFile.exists()) outputFile.delete()
+            extractor = MediaExtractor()
+            configureExtractorDataSource(context, extractor, videoUri)
+            var audioIdx = -1
+            var audioFormat: MediaFormat? = null
+            var audioMime = ""
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    audioIdx = i
+                    audioFormat = fmt
+                    audioMime = mime
+                    break
+                }
+            }
+            if (audioIdx < 0 || audioFormat == null) return@withContext null
+
+            if (audioMime.equals("audio/mp4a-latm", ignoreCase = true)) {
+                muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                val muxAudioTrack = muxer.addTrack(audioFormat)
+                muxer.start()
+                extractor.selectTrack(audioIdx)
+                val buffer = ByteBuffer.allocate(512 * 1024)
+                val info = MediaCodec.BufferInfo()
+                var firstPts = -1L
+                var lastPts = -1L
+                var written = 0
+                while (true) {
+                    info.offset = 0
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    val sampleUs = extractor.sampleTime
+                    if (firstPts < 0L) firstPts = sampleUs
+                    var pts = (sampleUs - firstPts).coerceAtLeast(0L)
+                    if (pts <= lastPts) pts = lastPts + 1000L
+                    lastPts = pts
+                    info.size = size
+                    info.presentationTimeUs = pts
+                    info.flags = extractor.sampleFlags
+                    muxer.writeSampleData(muxAudioTrack, buffer, info)
+                    written++
+                    extractor.advance()
+                }
+                muxer.stop()
+                if (written > 0 && outputFile.exists() && outputFile.length() > 256L) {
+                    return@withContext outputFile
+                }
+            }
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "Fast MediaMuxer audio extraction failed, trying FFmpeg fallback", e)
+        } finally {
+            try { extractor?.release() } catch (_: Throwable) {}
+            try { muxer?.release() } catch (_: Throwable) {}
+        }
+
+        // FFmpeg transcode fallback for non-AAC audio streams
+        val localInPath = if (videoUri.scheme == "file") videoUri.path else null
+        if (localInPath.isNullOrBlank()) return@withContext null
+        try {
+            if (outputFile.exists()) outputFile.delete()
+            val cmd = arrayOf(
+                "ffmpeg", "-y",
+                "-i", localInPath,
+                "-vn",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-movflags", "+faststart",
+                outputFile.absolutePath
+            )
+            val rc = io.microshow.rxffmpeg.RxFFmpegInvoke.getInstance().runCommand(cmd, null)
+            if (rc == 0 && outputFile.exists() && outputFile.length() > 256L) {
+                outputFile
+            } else {
+                try { outputFile.delete() } catch (_: Throwable) {}
+                null
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "FFmpeg extractAudioTrack failed", e)
+            try { outputFile.delete() } catch (_: Throwable) {}
+            null
+        }
+    }
+
+    /**
+     * Replaces/attaches [audioUri] (starting at [audioStartMs], looping if shorter than video)
+     * onto the camera-recorded [videoFile], writing the clean output to [outputFile].
+     */
+    suspend fun muxVideoWithExternalAudio(
+        context: Context,
+        videoFile: File,
+        audioUri: Uri,
+        audioStartMs: Long = 0L,
+        outputFile: File
+    ): File? = withContext(Dispatchers.IO) {
+        if (!videoFile.exists() || videoFile.length() <= 0L) return@withContext null
+        val videoUri = Uri.fromFile(videoFile)
+
+        // Fast native MediaExtractor + MediaMuxer path when external audio is AAC-in-MP4/M4A
+        var vidExt: MediaExtractor? = null
+        var audExt: MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        try {
+            vidExt = MediaExtractor()
+            configureExtractorDataSource(context, vidExt, videoUri)
+            var vidIdx = -1
+            var vidFmt: MediaFormat? = null
+            for (i in 0 until vidExt.trackCount) {
+                val fmt = vidExt.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/")) {
+                    vidIdx = i
+                    vidFmt = fmt
+                    break
+                }
+            }
+
+            audExt = MediaExtractor()
+            configureExtractorDataSource(context, audExt, audioUri)
+            var audIdx = -1
+            var audFmt: MediaFormat? = null
+            var audMime = ""
+            for (i in 0 until audExt.trackCount) {
+                val fmt = audExt.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    audIdx = i
+                    audFmt = fmt
+                    audMime = mime
+                    break
+                }
+            }
+
+            if (vidIdx >= 0 && vidFmt != null && audIdx >= 0 && audFmt != null &&
+                audMime.equals("audio/mp4a-latm", ignoreCase = true)
+            ) {
+                if (outputFile.exists()) outputFile.delete()
+                muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                val rotation = readVideoRotationDegrees(context, videoUri, vidFmt)
+                if (rotation != 0) muxer.setOrientationHint(rotation)
+
+                val muxVidTrack = muxer.addTrack(vidFmt)
+                val muxAudTrack = muxer.addTrack(audFmt)
+                muxer.start()
+
+                val buffer = ByteBuffer.allocate(1024 * 1024)
+                val info = MediaCodec.BufferInfo()
+
+                // 1. Copy all video frames verbatim and record total video span
+                vidExt.selectTrack(vidIdx)
+                var firstVidUs = -1L
+                var lastVidPts = -1L
+                var seenSync = false
+                while (true) {
+                    info.offset = 0
+                    val size = vidExt.readSampleData(buffer, 0)
+                    if (size < 0) break
+                    val flags = vidExt.sampleFlags
+                    if (!seenSync) {
+                        if ((flags and MediaExtractor.SAMPLE_FLAG_SYNC) == 0) {
+                            vidExt.advance()
+                            continue
+                        }
+                        seenSync = true
+                        firstVidUs = vidExt.sampleTime
+                    }
+                    var pts = (vidExt.sampleTime - firstVidUs).coerceAtLeast(0L)
+                    if (pts <= lastVidPts) pts = lastVidPts + 1000L
+                    lastVidPts = pts
+                    info.size = size
+                    info.presentationTimeUs = pts
+                    info.flags = flags
+                    muxer.writeSampleData(muxVidTrack, buffer, info)
+                    vidExt.advance()
+                }
+                val totalVideoUs = (lastVidPts + 33_333L).coerceAtLeast(100_000L)
+
+                // 2. Copy external audio frames starting at audioStartMs, looping cleanly to fill totalVideoUs
+                val startUs = (audioStartMs * 1000L).coerceAtLeast(0L)
+                audExt.selectTrack(audIdx)
+                var lastAudPts = -1L
+                var loopBasePts = 0L
+                var safetyLoops = 0
+                while (loopBasePts < totalVideoUs && safetyLoops < 20) {
+                    audExt.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    var loopFirstUs = -1L
+                    var loopLastRelativeUs = 0L
+                    var samplesThisPass = 0
+                    while (true) {
+                        info.offset = 0
+                        val size = audExt.readSampleData(buffer, 0)
+                        if (size < 0) break
+                        val sTime = audExt.sampleTime
+                        if (loopFirstUs < 0L) loopFirstUs = sTime
+                        val relUs = (sTime - loopFirstUs).coerceAtLeast(0L)
+                        var pts = loopBasePts + relUs
+                        if (pts >= totalVideoUs) break
+                        if (pts <= lastAudPts) pts = lastAudPts + 1000L
+                        lastAudPts = pts
+                        info.size = size
+                        info.presentationTimeUs = pts
+                        info.flags = audExt.sampleFlags
+                        muxer.writeSampleData(muxAudTrack, buffer, info)
+                        loopLastRelativeUs = relUs
+                        samplesThisPass++
+                        audExt.advance()
+                    }
+                    if (samplesThisPass == 0) break
+                    loopBasePts += (loopLastRelativeUs + 23_000L).coerceAtLeast(23_000L)
+                    safetyLoops++
+                }
+
+                muxer.stop()
+                if (outputFile.exists() && outputFile.length() > 1024L) {
+                    return@withContext outputFile
+                }
+            }
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "Fast MediaMuxer audio mux failed, falling back to FFmpeg", e)
+        } finally {
+            try { vidExt?.release() } catch (_: Throwable) {}
+            try { audExt?.release() } catch (_: Throwable) {}
+            try { muxer?.release() } catch (_: Throwable) {}
+        }
+
+        // FFmpeg fallback (handles .mp3/.ogg/.wav music files seamlessly)
+        val audioPath = audioUri.path
+        if (audioPath.isNullOrBlank()) return@withContext null
+        try {
+            if (outputFile.exists()) outputFile.delete()
+            val startSecStr = String.format(java.util.Locale.US, "%.2f", (audioStartMs / 1000f).coerceAtLeast(0f))
+            val cmd = arrayOf(
+                "ffmpeg", "-y",
+                "-i", videoFile.absolutePath,
+                "-ss", startSecStr,
+                "-stream_loop", "-1",
+                "-i", audioPath,
+                "-map", "0:v:0",
+                "-map", "1:a:0",
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-shortest",
+                "-movflags", "+faststart",
+                outputFile.absolutePath
+            )
+            val rc = io.microshow.rxffmpeg.RxFFmpegInvoke.getInstance().runCommand(cmd, null)
+            if (rc == 0 && outputFile.exists() && outputFile.length() > 1024L) {
+                outputFile
+            } else {
+                try { outputFile.delete() } catch (_: Throwable) {}
+                null
+            }
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "FFmpeg muxVideoWithExternalAudio failed", e)
+            try { outputFile.delete() } catch (_: Throwable) {}
+            null
+        }
+    }
+
+    /**
+     * Downloads and prepares the audio of a source [FlashVideo] for in-app Camera Remix:
+     * - If the Flash uses a separate unmixed music track, caches that audio file directly.
+     * - Otherwise downloads the source Flash video and extracts its exact Original Audio track.
+     */
+    suspend fun prepareFlashRemixAudio(
+        context: Context,
+        video: com.chroma.studio.model.FlashVideo
+    ): FlashRemixAudioPrepared? = withContext(Dispatchers.IO) {
+        val creatorHandle = video.authorUsername.ifBlank { video.authorDisplayName.ifBlank { "creator" } }
+        val normalizedMusic = com.chroma.studio.data.normalizeMusicStreamUrl(video.musicAudioUrl)
+
+        if (!video.musicMixedInVideo && normalizedMusic.isNotBlank()) {
+            val ext = when {
+                normalizedMusic.contains(".mp3", ignoreCase = true) -> "mp3"
+                normalizedMusic.contains(".wav", ignoreCase = true) -> "wav"
+                else -> "m4a"
+            }
+            val cachedAudio = File(context.cacheDir, "remix_music_${video.id}.$ext")
+            val ok = downloadUrlToCacheFile(normalizedMusic, cachedAudio)
+            if (!ok) return@withContext null
+
+            val durMs = getVideoDurationMs(context, Uri.fromFile(cachedAudio))
+            val startMs = (video.musicStartSec * 1000L).coerceAtLeast(0L)
+            val label = if (!video.musicTitle.isNullOrBlank()) {
+                val artist = video.musicArtist?.takeIf { it.isNotBlank() } ?: "Chroma Music"
+                "${video.musicTitle} · $artist"
+            } else {
+                "Original audio · @$creatorHandle"
+            }
+            val attached = if (!video.musicTrackId.isNullOrBlank() || !video.musicTitle.isNullOrBlank()) {
+                com.chroma.studio.data.AttachedMusicSelection(
+                    trackId = video.musicTrackId.orEmpty(),
+                    title = video.musicTitle.orEmpty().ifBlank { "Original audio" },
+                    artist = video.musicArtist.orEmpty().ifBlank { "@$creatorHandle" },
+                    album = video.musicAlbum.orEmpty(),
+                    coverUrl = video.musicCoverUrl.orEmpty(),
+                    audioUrl = normalizedMusic,
+                    startSec = video.musicStartSec,
+                    durationSec = video.musicDurationSec.coerceAtLeast(5),
+                    totalTrackSec = (durMs / 1000L).toInt().coerceAtLeast(video.musicDurationSec),
+                    showLyricsSticker = video.musicShowLyrics,
+                    mixedInVideo = true
+                )
+            } else null
+
+            return@withContext FlashRemixAudioPrepared(
+                localAudioUri = Uri.fromFile(cachedAudio),
+                label = label,
+                startMs = startMs,
+                durationMs = durMs,
+                attachedMusic = attached
+            )
+        }
+
+        val videoUrl = com.chroma.studio.data.normalizeMusicStreamUrl(video.videoUrl)
+        if (videoUrl.isBlank()) return@withContext null
+        val cachedVideo = File(context.cacheDir, "remix_src_${video.id}.mp4")
+        if (!downloadUrlToCacheFile(videoUrl, cachedVideo)) return@withContext null
+
+        val extractedAudio = File(context.cacheDir, "remix_orig_${video.id}.m4a")
+        val audioFile = if (extractedAudio.exists() && extractedAudio.length() > 512L) {
+            extractedAudio
+        } else {
+            extractAudioTrack(context, Uri.fromFile(cachedVideo), extractedAudio)
+        } ?: return@withContext null
+
+        val durMs = getVideoDurationMs(context, Uri.fromFile(audioFile))
+        val attributionUser = video.remixedFromAuthorUsername?.takeIf { it.isNotBlank() } ?: creatorHandle
+        val label = if (!video.musicTitle.isNullOrBlank()) {
+            val artist = video.musicArtist?.takeIf { it.isNotBlank() } ?: attributionUser
+            "${video.musicTitle} · $artist"
+        } else {
+            "Original audio · @$attributionUser"
+        }
+        val attached = if (!video.musicTrackId.isNullOrBlank() && normalizedMusic.isNotBlank()) {
+            com.chroma.studio.data.AttachedMusicSelection(
+                trackId = video.musicTrackId,
+                title = video.musicTitle.orEmpty(),
+                artist = video.musicArtist.orEmpty(),
+                album = video.musicAlbum.orEmpty(),
+                coverUrl = video.musicCoverUrl.orEmpty(),
+                audioUrl = normalizedMusic,
+                startSec = video.musicStartSec,
+                durationSec = video.musicDurationSec.coerceAtLeast(5),
+                totalTrackSec = (durMs / 1000L).toInt().coerceAtLeast(video.musicDurationSec),
+                showLyricsSticker = video.musicShowLyrics,
+                mixedInVideo = true
+            )
+        } else null
+
+        FlashRemixAudioPrepared(
+            localAudioUri = Uri.fromFile(audioFile),
+            label = label,
+            startMs = 0L,
+            durationMs = durMs,
+            attachedMusic = attached
+        )
+    }
 }

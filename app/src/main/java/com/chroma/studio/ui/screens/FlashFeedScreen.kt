@@ -10,6 +10,8 @@ import com.chroma.studio.ui.components.rememberDoubleTapLikeState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -86,6 +88,7 @@ fun FlashFeedScreen(
 
     var selectedTab by remember { mutableStateOf("For You") }
     var shareVideoTarget by remember { mutableStateOf<FlashVideo?>(null) }
+    var pendingScrollVideoId by remember { mutableStateOf<String?>(null) }
     val hiddenVideoIds = remember { mutableStateListOf<String>() }
 
     fun requireSignedIn(): Boolean {
@@ -137,6 +140,17 @@ fun FlashFeedScreen(
             if (idx >= 0 && pagerState.currentPage != idx) {
                 pagerState.scrollToPage(idx)
             }
+        }
+    }
+
+    LaunchedEffect(pendingScrollVideoId, displayedFeed) {
+        val targetId = pendingScrollVideoId ?: return@LaunchedEffect
+        val idx = displayedFeed.indexOfFirst { it.id == targetId }
+        if (idx >= 0) {
+            if (pagerState.currentPage != idx) {
+                pagerState.scrollToPage(idx)
+            }
+            pendingScrollVideoId = null
         }
     }
 
@@ -286,6 +300,13 @@ fun FlashFeedScreen(
                         onRemixRequested = onRemixRequested,
                         onNavigateToFlashPicker = {
                             if (requireSignedIn()) onNavigateToFlashPicker()
+                        },
+                        onJumpToFlashVideo = { clickedFlash ->
+                            flashVm.addOptimisticFlash(clickedFlash)
+                            if (selectedTab != "For You") {
+                                selectedTab = "For You"
+                            }
+                            pendingScrollVideoId = clickedFlash.id
                         },
                         onNavigateToPost = onNavigateToPost,
                         onRemixVideo = onRemixVideo
@@ -443,6 +464,7 @@ fun FlashFeedScreen(
             dragHandle = { BottomSheetDefaults.DragHandle(color = colors.cardBorder) },
             windowInsets = WindowInsets(0.dp)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
             Column(modifier = Modifier.padding(16.dp).fillMaxWidth().navigationBarsPadding()) {
                 Text(
                     "Drafts",
@@ -504,7 +526,7 @@ fun FlashFeedScreen(
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FlashVideoItem(
     player: androidx.media3.exoplayer.ExoPlayer,
@@ -521,6 +543,7 @@ private fun FlashVideoItem(
     commentVm: com.chroma.studio.viewmodel.FlashCommentViewModel,
     onRemixRequested: (Uri, String, String) -> Unit,
     onNavigateToFlashPicker: () -> Unit = {},
+    onJumpToFlashVideo: (FlashVideo) -> Unit = {},
     onNavigateToPost: ((String) -> Unit)? = null,
     onRemixVideo: ((FlashVideo) -> Unit)? = null,
     onRequireLogin: () -> Unit = {}
@@ -534,7 +557,11 @@ private fun FlashVideoItem(
     val isFollowing = followingUserIds.contains(video.creatorId) || com.chroma.studio.data.mutation.FollowingLocalStorageManager.isFollowing(video.creatorId)
     val isSaved = auth.currentUser?.uid?.let { video.savedBy.contains(it) } ?: false
     var showComments by remember { mutableStateOf(false) }
-    var isCaptionExpanded by remember { mutableStateOf(false) }
+    var isBottomExpanded by remember(video.id) { mutableStateOf(false) }
+
+    BackHandler(enabled = isBottomExpanded && isActive) {
+        isBottomExpanded = false
+    }
 
     val currentUserAvatar = remember(context, auth.currentUser?.uid) {
         val uid = auth.currentUser?.uid
@@ -915,23 +942,30 @@ private fun FlashVideoItem(
             }
         }
 
-        // Bottom dark gradient overlay for crystal-clear readability
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.50f)
-                .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.28f),
-                            Color.Black.copy(alpha = 0.72f),
-                            Color.Black.copy(alpha = 0.92f)
+        // Bottom dark gradient overlay — strictly hidden in collapsed state, fades in smoothly when expanded
+        val bottomScrimAlpha by animateFloatAsState(
+            targetValue = if (isBottomExpanded) 1f else 0f,
+            animationSpec = tween(220),
+            label = "bottomScrimAlpha"
+        )
+        if (bottomScrimAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.50f)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.28f * bottomScrimAlpha),
+                                Color.Black.copy(alpha = 0.72f * bottomScrimAlpha),
+                                Color.Black.copy(alpha = 0.92f * bottomScrimAlpha)
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
 
         // Buffering spinner (only when stalled >350ms)
         if (showBufferingSpinner) {
@@ -1089,12 +1123,28 @@ private fun FlashVideoItem(
             animationSpec = tween(180),
             label = "hudDimAlpha"
         )
+        val rightColumnBottomDp by animateDpAsState(
+            targetValue = if (isBottomExpanded) 74.dp + navBarBottomDp else 28.dp + navBarBottomDp,
+            animationSpec = tween(220),
+            label = "rightColumnBottomDp"
+        )
+        val leftPanelBottomDp by animateDpAsState(
+            targetValue = if (isBottomExpanded) 70.dp + navBarBottomDp else 24.dp + navBarBottomDp,
+            animationSpec = tween(220),
+            label = "leftPanelBottomDp"
+        )
+        val textShadow = remember {
+            androidx.compose.ui.graphics.Shadow(
+                color = Color.Black.copy(alpha = 0.78f),
+                blurRadius = 6f
+            )
+        }
 
         // ── Right-Side Vertical Action Column ─────────────────────────────────
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 74.dp + navBarBottomDp)
+                .padding(end = 12.dp, bottom = rightColumnBottomDp)
                 .graphicsLayer { alpha = overlayAlpha },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -1156,7 +1206,7 @@ private fun FlashVideoItem(
             )
 
             ReelsActionButton(
-                icon = Lucide.Bookmark,
+                icon = if (isSaved) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
                 tint = if (isSaved) Color(0xFFFBBF24) else Color.White,
                 label = formatCount(video.saveCount),
                 onClick = {
@@ -1180,7 +1230,8 @@ private fun FlashVideoItem(
             }
 
             // Audio Disc Squircle (Borderless, clean contrast — tappable when curated track is attached)
-            val hasAttachedTrack = !video.musicTrackId.isNullOrBlank() || !video.musicTitle.isNullOrBlank()
+            val hasAttachedTrack = !video.musicTrackId.isNullOrBlank() ||
+                (!video.musicTitle.isNullOrBlank() && !video.musicAudioUrl.isNullOrBlank())
             val discImageUrl = video.musicCoverUrl?.takeIf { it.isNotBlank() } ?: resolvedCreatorAvatar
             Box(
                 modifier = Modifier
@@ -1209,11 +1260,11 @@ private fun FlashVideoItem(
             }
         }
 
-        // ── Bottom-Left Creator & Caption Info ────────────────────────────────
+        // ── Bottom-Left Creator & Collapsible Caption Info ────────────────────
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, end = 76.dp, bottom = 70.dp + navBarBottomDp)
+                .padding(start = 16.dp, end = 76.dp, bottom = leftPanelBottomDp)
                 .graphicsLayer { alpha = overlayAlpha }
         ) {
             Row(
@@ -1273,12 +1324,7 @@ private fun FlashVideoItem(
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = androidx.compose.ui.text.TextStyle(
-                                    shadow = androidx.compose.ui.graphics.Shadow(
-                                        color = Color.Black.copy(alpha = 0.75f),
-                                        blurRadius = 4f
-                                    )
-                                )
+                                style = androidx.compose.ui.text.TextStyle(shadow = textShadow)
                             )
                             if (resolvedCreatorVerified) {
                                 VerifiedBadge(
@@ -1289,11 +1335,12 @@ private fun FlashVideoItem(
                         }
                         Text(
                             text = "@${resolvedCreatorUsername.ifBlank { "creator" }}",
-                            color = Color.White.copy(alpha = 0.82f),
+                            color = Color.White.copy(alpha = 0.86f),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = androidx.compose.ui.text.TextStyle(shadow = textShadow)
                         )
                     }
                 }
@@ -1324,14 +1371,35 @@ private fun FlashVideoItem(
                         )
                     }
                 }
+
+                if (isBottomExpanded) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .clickable { isBottomExpanded = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Lucide.ChevronDown,
+                            contentDescription = "Collapse details",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
             }
 
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(7.dp))
 
-            val hasCuratedTrack = !video.musicTrackId.isNullOrBlank() || !video.musicTitle.isNullOrBlank()
+            val hasCuratedTrack = !video.musicTrackId.isNullOrBlank() ||
+                (!video.musicTitle.isNullOrBlank() && !video.musicAudioUrl.isNullOrBlank())
             val audioLabelText = if (!video.musicTitle.isNullOrBlank()) {
                 val artistLabel = video.musicArtist?.takeIf { it.isNotBlank() } ?: "Chroma Music"
                 "${video.musicTitle} · $artistLabel"
+            } else if (!video.remixedFromAuthorUsername.isNullOrBlank()) {
+                "Original audio · @${video.remixedFromAuthorUsername}"
             } else {
                 "${video.authorDisplayName.ifBlank { video.authorUsername.ifBlank { "Creator" } }} · Original audio"
             }
@@ -1346,49 +1414,153 @@ private fun FlashVideoItem(
                 Icon(
                     imageVector = Lucide.Music,
                     contentDescription = "Audio",
-                    tint = Color.White.copy(alpha = 0.9f),
+                    tint = Color.White.copy(alpha = 0.94f),
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
                     text = audioLabelText,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = Color.White.copy(alpha = 0.94f),
                     fontSize = 12.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    style = androidx.compose.ui.text.TextStyle(shadow = textShadow)
                 )
                 if (hasCuratedTrack) {
                     Icon(
                         imageVector = Lucide.ChevronRight,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.72f),
+                        tint = Color.White.copy(alpha = 0.78f),
                         modifier = Modifier.size(12.dp)
                     )
                 }
             }
 
-            if (video.caption.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = video.caption,
-                    color = Color.White,
-                    fontSize = 13.5.sp,
-                    lineHeight = 18.5.sp,
-                    maxLines = if (isCaptionExpanded) 6 else 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { isCaptionExpanded = !isCaptionExpanded }
-                )
+            Spacer(Modifier.height(5.dp))
+
+            val compactTitleText = video.caption
+                .lineSequence()
+                .firstOrNull { it.isNotBlank() }
+                ?.trim()
+                ?: video.caption.trim()
+
+            // Collapsed 1-line title / trigger vs Expanded full title, description, tags & details
+            if (!isBottomExpanded) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { isBottomExpanded = true }
+                        .padding(vertical = 2.dp)
+                ) {
+                    Text(
+                        text = compactTitleText.ifBlank { "Tap for details & comments" },
+                        color = Color.White.copy(alpha = if (compactTitleText.isBlank()) 0.80f else 0.98f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = androidx.compose.ui.text.TextStyle(shadow = textShadow),
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Lucide.ChevronUp,
+                        contentDescription = "Expand details",
+                        tint = Color.White.copy(alpha = 0.82f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
 
-            if (video.hashtags.isNotEmpty()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = video.hashtags.take(5).joinToString(" ") { "#$it" },
-                    color = Color(0xFF38BDF8),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            AnimatedVisibility(
+                visible = isBottomExpanded,
+                enter = fadeIn(tween(200)) + expandVertically(tween(240), expandFrom = Alignment.Bottom),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(200), shrinkTowards = Alignment.Bottom)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) { isBottomExpanded = false }
+                ) {
+                    if (!video.remixedFromAuthorUsername.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .padding(bottom = 6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Lucide.HeartHandshake,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "Remixed from @${video.remixedFromAuthorUsername}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    if (video.caption.isNotBlank()) {
+                        val lines = video.caption.lines()
+                        val hasMultilineBody = lines.size > 1
+                        if (hasMultilineBody) {
+                            Text(
+                                text = lines.first(),
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 19.sp
+                            )
+                            val body = lines.drop(1).joinToString("\n").trim()
+                            if (body.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = body,
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = video.caption,
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.5.sp
+                            )
+                        }
+                    }
+
+                    if (video.hashtags.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            video.hashtags.forEach { tag ->
+                                Text(
+                                    text = "#$tag",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1429,57 +1601,63 @@ private fun FlashVideoItem(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            AnimatedVisibility(
+                visible = isBottomExpanded,
+                enter = fadeIn(tween(180)) + expandVertically(tween(220), expandFrom = Alignment.Bottom),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom)
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (video.turnOffComments) Color.White.copy(alpha = 0.08f)
-                            else Color.Black.copy(alpha = 0.44f)
-                        )
-                        .clickable(enabled = !video.turnOffComments) {
-                            if (requireSignedIn()) {
-                                showComments = true
-                            }
-                        }
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    if (!video.turnOffComments) {
-                        IosAvatarView(
-                            name = currentUserName,
-                            avatarUrl = currentUserAvatar,
-                            size = 24.dp,
-                            modifier = Modifier.clip(CircleShape)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (video.turnOffComments) Color.White.copy(alpha = 0.08f)
+                                else Color.Black.copy(alpha = 0.44f)
+                            )
+                            .clickable(enabled = !video.turnOffComments) {
+                                if (requireSignedIn()) {
+                                    showComments = true
+                                }
+                            }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!video.turnOffComments) {
+                            IosAvatarView(
+                                name = currentUserName,
+                                avatarUrl = currentUserAvatar,
+                                size = 24.dp,
+                                modifier = Modifier.clip(CircleShape)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Lucide.Lock,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.45f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        Text(
+                            text = if (video.turnOffComments) "Comments are turned off" else "Add a comment…",
+                            color = Color.White.copy(alpha = if (video.turnOffComments) 0.45f else 0.72f),
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f)
                         )
-                    } else {
-                        Icon(
-                            imageVector = Lucide.Lock,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.45f),
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    Text(
-                        text = if (video.turnOffComments) "Comments are turned off" else "Add a comment…",
-                        color = Color.White.copy(alpha = if (video.turnOffComments) 0.45f else 0.72f),
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (!video.turnOffComments) {
-                        Icon(
-                            imageVector = Lucide.MessageCircle,
-                            contentDescription = "Comments",
-                            tint = Color.White.copy(alpha = 0.72f),
-                            modifier = Modifier.size(18.dp)
-                        )
+                        if (!video.turnOffComments) {
+                            Icon(
+                                imageVector = Lucide.MessageCircle,
+                                contentDescription = "Comments",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1714,13 +1892,16 @@ private fun FlashVideoItem(
             )
         }
 
-        if (showAudioDetailModal && !video.musicTrackId.isNullOrBlank()) {
+        val hasModalAudio = !video.musicTrackId.isNullOrBlank() ||
+            (!video.musicTitle.isNullOrBlank() && !video.musicAudioUrl.isNullOrBlank())
+        if (showAudioDetailModal && hasModalAudio) {
             com.chroma.studio.ui.components.AudioDetailModal(
                 trackId = video.musicTrackId,
                 fallbackTitle = video.musicTitle,
                 fallbackArtist = video.musicArtist,
                 fallbackCoverUrl = video.musicCoverUrl,
                 fallbackAudioUrl = video.musicAudioUrl,
+                prioritizeFlashes = true,
                 onDismiss = { showAudioDetailModal = false },
                 onUseAudio = { track ->
                     showAudioDetailModal = false
@@ -1744,7 +1925,7 @@ private fun FlashVideoItem(
                 },
                 onFlashClick = { clickedFlash ->
                     showAudioDetailModal = false
-                    flashVm.ensureFlashInFeed(clickedFlash.id, null)
+                    onJumpToFlashVideo(clickedFlash)
                 },
                 onPostClick = { clickedPost ->
                     showAudioDetailModal = false
@@ -1778,144 +1959,533 @@ private fun FlashMoreOptionsSheet(
 ) {
     val context = LocalContext.current
     val colors = LocalOscellionColors.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val sheetBg = if (colors.isDark) Color(0xFF13131A) else Color.White
-    val iconChipBg = if (colors.isDark) Color(0xFF1E1E28) else Color(0xFFEEEEF3)
-    val dangerBg = Color(0xFFF43F5E).copy(alpha = 0.12f)
-    val dangerColor = Color(0xFFF43F5E)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = sheetBg,
-        dragHandle = null,
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-        windowInsets = WindowInsets(0.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+    com.chroma.studio.ui.onboarding.OscellionHigTheme(darkTheme = colors.isDark) {
+        val hig = com.chroma.studio.ui.onboarding.OscellionHigTheme.colors
+        val sheetBg = if (hig.isDark) Color(0xFF161618) else Color(0xFFF2F2F7)
+        val cardBg = if (hig.isDark) Color(0xFF232326) else Color.White
+        val cancelBg = if (hig.isDark) Color(0xFF2C2C2E) else Color.White
+        val indigoTint = if (hig.isDark) Color(0xFF5E5CE6) else Color(0xFF5856D6)
+
+        val formattedDuration = remember(video.duration) {
+            if (video.duration <= 0L) null else {
+                val secs = (video.duration / 1000L).coerceAtLeast(1L)
+                String.format("%d:%02d", secs / 60L, secs % 60L)
+            }
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            containerColor = sheetBg,
+            dragHandle = null,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            windowInsets = WindowInsets(0.dp)
         ) {
-            Box(
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = hig.isDark)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                contentAlignment = Alignment.Center
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 10.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(colors.textMuted.copy(alpha = 0.45f))
-                )
-            }
+                // Apple Grabber Capsule + Header Row
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(hig.fillPrimary)
+                    )
 
-            Text(
-                text = "Flash options",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textMuted,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Flash Options",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                            color = hig.labelPrimary,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                        val closeInteraction = remember { MutableInteractionSource() }
+                        val closePressed by closeInteraction.collectIsPressedAsState()
+                        val closeScale by animateFloatAsState(
+                            targetValue = if (closePressed) 0.90f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            label = "flashOptCloseScale"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(28.dp)
+                                .scale(closeScale)
+                                .clip(CircleShape)
+                                .background(hig.fillTertiary)
+                                .clickable(
+                                    interactionSource = closeInteraction,
+                                    indication = null,
+                                    onClick = {
+                                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                        onDismiss()
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Lucide.X,
+                                contentDescription = "Close",
+                                tint = hig.labelSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
 
-            @Composable
-            fun OptionRow(
-                icon: androidx.compose.ui.graphics.vector.ImageVector,
-                label: String,
-                danger: Boolean = false,
-                onClick: () -> Unit
-            ) {
+                // Compact Video Context Card
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onClick)
-                        .padding(horizontal = 8.dp, vertical = 9.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cardBg)
+                        .border(0.5.dp, hig.borderSubtle, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF141418)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = if (danger) dangerColor else colors.textMain,
-                            modifier = Modifier.size(19.dp)
+                        if (video.thumbnailUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = video.thumbnailUrl,
+                                contentDescription = "Flash thumbnail",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Lucide.Film,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = video.caption.ifBlank { "Flash Video" },
+                            color = hig.labelPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val creatorHandle = video.authorUsername.ifBlank { video.authorDisplayName.ifBlank { "creator" } }
+                        val metaLine = buildString {
+                            append("@$creatorHandle")
+                            if (formattedDuration != null) {
+                                append(" · ")
+                                append(formattedDuration)
+                            }
+                        }
+                        Text(
+                            text = metaLine,
+                            color = hig.labelSecondary,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(hig.accentTint)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Flash",
+                            color = hig.accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // 3-Up Apple Quick Action Tiles (Share / Copy Link / Save)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FlashHigQuickActionTile(
+                        icon = Lucide.Share2,
+                        label = "Share",
+                        tint = hig.accent,
+                        badgeBg = hig.accentTint,
+                        cardBg = cardBg,
+                        borderColor = hig.borderSubtle,
+                        labelColor = hig.labelPrimary,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onShareClick()
+                        }
+                    )
+                    FlashHigQuickActionTile(
+                        icon = Lucide.Link,
+                        label = "Copy Link",
+                        tint = indigoTint,
+                        badgeBg = indigoTint.copy(alpha = if (hig.isDark) 0.22f else 0.13f),
+                        cardBg = cardBg,
+                        borderColor = hig.borderSubtle,
+                        labelColor = hig.labelPrimary,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            val clip = android.content.ClipData.newPlainText("Flash Video", "https://oscellion.app/flash/${video.id}")
+                            clipboard.setPrimaryClip(clip)
+                            ToastManager.showToast("Link copied to clipboard")
+                            onDismiss()
+                        }
+                    )
+                    FlashHigQuickActionTile(
+                        icon = Lucide.Download,
+                        label = "Save",
+                        tint = hig.green,
+                        badgeBg = hig.greenTint,
+                        cardBg = cardBg,
+                        borderColor = hig.borderSubtle,
+                        labelColor = hig.labelPrimary,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            onDownloadClick()
+                        }
+                    )
+                }
+
+                // Apple Inset Grouped Management / Preference Section
+                if (isOwner) {
+                    FlashHigGroupCard(cardBg = cardBg, borderColor = hig.borderSubtle) {
+                        FlashHigSheetRow(
+                            icon = Lucide.Users,
+                            title = "Manage Collaborators",
+                            subtitle = "Invite or edit video collaborators",
+                            iconTint = hig.accent,
+                            iconBg = hig.accentTint,
+                            titleColor = hig.labelPrimary,
+                            subtitleColor = hig.labelSecondary,
+                            pressOverlay = hig.fillQuaternary,
+                            showChevron = true,
+                            chevronColor = hig.labelTertiary,
+                            onClick = {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                onManageCollaboratorsClick()
+                            }
+                        )
+                    }
+
+                    // Separate Destructive Group (Apple HIG)
+                    FlashHigGroupCard(cardBg = cardBg, borderColor = hig.borderSubtle) {
+                        FlashHigSheetRow(
+                            icon = Lucide.Trash2,
+                            title = "Delete Flash Video",
+                            subtitle = "Permanently remove this video",
+                            iconTint = hig.red,
+                            iconBg = hig.redTint,
+                            titleColor = hig.red,
+                            subtitleColor = hig.labelSecondary,
+                            pressOverlay = hig.fillQuaternary,
+                            onClick = {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                onDeleteClick()
+                            }
+                        )
+                    }
+                } else {
+                    FlashHigGroupCard(cardBg = cardBg, borderColor = hig.borderSubtle) {
+                        FlashHigSheetRow(
+                            icon = Lucide.EyeOff,
+                            title = "Not Interested",
+                            subtitle = "Show fewer videos like this",
+                            iconTint = hig.orange,
+                            iconBg = hig.orangeTint,
+                            titleColor = hig.labelPrimary,
+                            subtitleColor = hig.labelSecondary,
+                            pressOverlay = hig.fillQuaternary,
+                            onClick = {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                onNotInterestedClick()
+                            }
+                        )
+                    }
+
+                    FlashHigGroupCard(cardBg = cardBg, borderColor = hig.borderSubtle) {
+                        if (isAcceptedCollaborator) {
+                            FlashHigSheetRow(
+                                icon = Lucide.UserMinus,
+                                title = "Stop Sharing",
+                                subtitle = "Remove yourself as collaborator",
+                                iconTint = hig.red,
+                                iconBg = hig.redTint,
+                                titleColor = hig.red,
+                                subtitleColor = hig.labelSecondary,
+                                pressOverlay = hig.fillQuaternary,
+                                onClick = {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    onStopSharingClick()
+                                }
+                            )
+                            HorizontalDivider(
+                                color = hig.separator,
+                                thickness = 0.5.dp,
+                                modifier = Modifier.padding(start = 58.dp)
+                            )
+                        }
+                        FlashHigSheetRow(
+                            icon = Lucide.Flag,
+                            title = "Report Video",
+                            subtitle = "Flag inappropriate or harmful content",
+                            iconTint = hig.red,
+                            iconBg = hig.redTint,
+                            titleColor = hig.red,
+                            subtitleColor = hig.labelSecondary,
+                            pressOverlay = hig.fillQuaternary,
+                            onClick = {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                val reporterUid = FirebaseAuth.getInstance().currentUser?.uid
+                                if (!reporterUid.isNullOrBlank()) {
+                                    val reportData = mapOf(
+                                        "reporterId" to reporterUid,
+                                        "targetId" to video.id,
+                                        "targetType" to "flash_video",
+                                        "targetAuthorId" to video.creatorId,
+                                        "reason" to "Inappropriate content",
+                                        "timestamp" to System.currentTimeMillis()
+                                    )
+                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                        .collection("reports")
+                                        .add(reportData)
+                                }
+                                ToastManager.showToast("Report submitted. Thank you.")
+                                onDismiss()
+                            }
+                        )
+                    }
+                }
+
+                // Detached Apple Pill Cancel Button
+                val cancelInteraction = remember { MutableInteractionSource() }
+                val cancelPressed by cancelInteraction.collectIsPressedAsState()
+                val cancelScale by animateFloatAsState(
+                    targetValue = if (cancelPressed) 0.98f else 1f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "flashCancelScale"
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .scale(cancelScale)
+                        .clip(CircleShape)
+                        .background(cancelBg)
+                        .border(0.5.dp, hig.borderSubtle, CircleShape)
+                        .clickable(
+                            interactionSource = cancelInteraction,
+                            indication = null,
+                            onClick = {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                onDismiss()
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = label,
-                        color = if (danger) dangerColor else colors.textMain,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp
+                        text = "Cancel",
+                        color = hig.accent,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp
                     )
                 }
             }
+        }
+    }
+}
 
-            OptionRow(Lucide.Share2, "Share Flash", onClick = onShareClick)
+@Composable
+private fun FlashHigQuickActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    badgeBg: Color,
+    cardBg: Color,
+    borderColor: Color,
+    labelColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.955f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "flashTileScale"
+    )
 
-            OptionRow(Lucide.Link, "Copy link") {
-                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                val clip = android.content.ClipData.newPlainText("Flash Video", "https://oscellion.app/flash/${video.id}")
-                clipboard.setPrimaryClip(clip)
-                ToastManager.showToast("Link copied to clipboard")
-                onDismiss()
-            }
+    Column(
+        modifier = modifier
+            .height(78.dp)
+            .scale(scale)
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardBg)
+            .border(0.5.dp, borderColor, RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.1).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
-            OptionRow(Lucide.Download, "Save to device", onClick = onDownloadClick)
+@Composable
+private fun FlashHigGroupCard(
+    cardBg: Color,
+    borderColor: Color,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardBg)
+            .border(0.5.dp, borderColor, RoundedCornerShape(16.dp)),
+        content = content
+    )
+}
 
-            if (isOwner) {
-                OptionRow(Lucide.Users, "Manage Collaborators", onClick = onManageCollaboratorsClick)
-                OptionRow(Lucide.Trash2, "Delete Flash video", danger = true, onClick = onDeleteClick)
-            } else {
-                if (isAcceptedCollaborator) {
-                    OptionRow(Lucide.UserMinus, "Stop sharing", danger = true, onClick = onStopSharingClick)
-                }
-                OptionRow(Lucide.EyeOff, "Not interested", onClick = onNotInterestedClick)
-                OptionRow(Lucide.Flag, "Report video", danger = true) {
-                    val reporterUid = FirebaseAuth.getInstance().currentUser?.uid
-                    if (!reporterUid.isNullOrBlank()) {
-                        val reportData = mapOf(
-                            "reporterId" to reporterUid,
-                            "targetId" to video.id,
-                            "targetType" to "flash_video",
-                            "targetAuthorId" to video.creatorId,
-                            "reason" to "Inappropriate content",
-                            "timestamp" to System.currentTimeMillis()
-                        )
-                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                            .collection("reports")
-                            .add(reportData)
-                    }
-                    ToastManager.showToast("Report submitted. Thank you.")
-                    onDismiss()
-                }
-            }
+@Composable
+private fun FlashHigSheetRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String? = null,
+    iconTint: Color,
+    iconBg: Color,
+    titleColor: Color,
+    subtitleColor: Color,
+    pressOverlay: Color,
+    showChevron: Boolean = false,
+    chevronColor: Color = Color.Unspecified,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
 
-            Spacer(Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(iconChipBg)
-                    .clickable(onClick = onDismiss)
-                    .padding(vertical = 13.dp),
-                contentAlignment = Alignment.Center
-            ) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (pressed) pressOverlay else Color.Transparent)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = title,
+                color = titleColor,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.2).sp
+            )
+            if (!subtitle.isNullOrBlank()) {
                 Text(
-                    text = "Cancel",
-                    color = colors.textMain,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = subtitle,
+                    color = subtitleColor,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.height(8.dp))
+        }
+
+        if (showChevron) {
+            Icon(
+                imageVector = Lucide.ChevronRight,
+                contentDescription = null,
+                tint = chevronColor,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

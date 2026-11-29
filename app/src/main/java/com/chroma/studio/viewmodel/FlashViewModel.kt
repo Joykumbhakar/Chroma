@@ -460,9 +460,13 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     } else ""
                 }
 
-                // Step 5: Write Firestore document
+                // Step 5: Resolve local device audio to cloud URL & write Firestore document
                 _uploadProgress.value = 0.95f
                 com.chroma.studio.data.FlashUploadManager.updateProgress(0.95f, "Publishing to Community…")
+                val resolvedMusic = musicTrack?.let {
+                    com.chroma.studio.data.MusicRepository.getInstance()
+                        .resolvePlayableAudioSelection(context, it)
+                }
                 val duration = if (trimEndMs > trimStartMs) trimEndMs - trimStartMs else VideoProcessor.getVideoDurationMs(context, Uri.fromFile(processedFile))
                 repository.publishFlash(
                     videoUrl = videoUrl,
@@ -477,7 +481,7 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     turnOffComments = turnOffComments,
                     turnOffRemix = turnOffRemix,
                     collaborators = collaborators,
-                    musicTrack = musicTrack
+                    musicTrack = resolvedMusic
                 )
 
                 // Cleanup temporary working files only; never delete user's rendered editor output

@@ -1,6 +1,7 @@
 package com.chroma.studio.ui.components
 
 import androidx.compose.foundation.layout.WindowInsets
+import com.chroma.studio.ui.theme.ChromaIcons
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.Check
@@ -1133,6 +1134,7 @@ fun PhotoPostCommentBottomSheet(
         windowInsets = WindowInsets(0.dp),
         modifier = modifier
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDarkTheme)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2345,8 +2347,10 @@ private fun CommentMenuOptionsSheet(
         onDismissRequest = onDismiss,
         containerColor = palette.cardBg,
         dragHandle = null,
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = palette.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2383,6 +2387,7 @@ private fun CommentMenuOptionsSheet(
                     label = if (hasCreatorHeart) "Remove Creator Heart" else "Give Creator Heart",
                     palette = palette,
                     activeAccent = Rose500,
+                    isActive = hasCreatorHeart,
                     onClick = { onAction(IconoraMenuIconType.CREATOR_HEART) }
                 )
             }
@@ -2393,6 +2398,7 @@ private fun CommentMenuOptionsSheet(
                         label = if (isPinned) "Unpin comment" else "Pin to top",
                         palette = palette,
                         activeAccent = Blue600,
+                        isActive = isPinned,
                         onClick = { onAction(IconoraMenuIconType.PIN) }
                     )
                 }
@@ -2401,6 +2407,7 @@ private fun CommentMenuOptionsSheet(
                     label = if (isBookmarked) "Remove from saved" else "Save comment",
                     palette = palette,
                     activeAccent = if (isBookmarked) Blue600 else null,
+                    isActive = isBookmarked,
                     onClick = { onAction(IconoraMenuIconType.BOOKMARK) }
                 )
                 if (hasTranslation) {
@@ -2480,6 +2487,7 @@ private fun MenuOptionRow(
     palette: CommentSheetPalette,
     danger: Boolean = false,
     activeAccent: Color? = null,
+    isActive: Boolean = false,
     onClick: () -> Unit
 ) {
     val tintColor = when {
@@ -2507,9 +2515,23 @@ private fun MenuOptionRow(
             contentAlignment = Alignment.Center
         ) {
             when (type) {
-                IconoraMenuIconType.PIN -> PinMiniIcon(color = tintColor, modifier = Modifier.size(18.dp))
-                IconoraMenuIconType.CREATOR_HEART -> Icon(Lucide.Heart, contentDescription = label, tint = tintColor, modifier = Modifier.size(18.dp))
-                IconoraMenuIconType.BOOKMARK -> Icon(Lucide.Bookmark, contentDescription = label, tint = tintColor, modifier = Modifier.size(18.dp))
+                IconoraMenuIconType.PIN -> if (isActive) {
+                    Icon(ChromaIcons.PinFilled, contentDescription = label, tint = tintColor, modifier = Modifier.size(18.dp))
+                } else {
+                    PinMiniIcon(color = tintColor, modifier = Modifier.size(18.dp))
+                }
+                IconoraMenuIconType.CREATOR_HEART -> Icon(
+                    imageVector = if (isActive) ChromaIcons.HeartFilled else Lucide.Heart,
+                    contentDescription = label,
+                    tint = tintColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                IconoraMenuIconType.BOOKMARK -> Icon(
+                    imageVector = if (isActive) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
+                    contentDescription = label,
+                    tint = tintColor,
+                    modifier = Modifier.size(18.dp)
+                )
                 IconoraMenuIconType.TRANSLATE -> Icon(Lucide.Globe, contentDescription = label, tint = tintColor, modifier = Modifier.size(18.dp))
                 IconoraMenuIconType.COPY_TEXT -> Icon(Lucide.Copy, contentDescription = label, tint = tintColor, modifier = Modifier.size(18.dp))
                 IconoraMenuIconType.SHARE_LINK -> Icon(Lucide.Share2, contentDescription = label, tint = tintColor, modifier = Modifier.size(18.dp))
@@ -5070,19 +5092,29 @@ private fun CommentBubbleIcon(color: Color, modifier: Modifier = Modifier) {
 
 @Composable
 private fun BookmarkOutlineOrFilledIcon(filled: Boolean, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val sx = size.width / 24f
-        val sy = size.height / 24f
-        val p = Path().apply {
-            moveTo(6f * sx, 4f * sy)
-            lineTo(18f * sx, 4f * sy)
-            lineTo(18f * sx, 20.5f * sy)
-            lineTo(12f * sx, 16.2f * sy)
-            lineTo(6f * sx, 20.5f * sy)
-            close()
+    if (filled) {
+        Icon(
+            imageVector = ChromaIcons.BookmarkFilled,
+            contentDescription = null,
+            tint = color,
+            modifier = modifier
+        )
+    } else {
+        Canvas(modifier = modifier) {
+            val sx = size.width / 24f
+            val sy = size.height / 24f
+            val p = Path().apply {
+                moveTo(5f * sx, 5.5f * sy)
+                cubicTo(5f * sx, 4.1f * sy, 6.1f * sx, 3f * sy, 7.5f * sx, 3f * sy)
+                lineTo(16.5f * sx, 3f * sy)
+                cubicTo(17.9f * sx, 3f * sy, 19f * sx, 4.1f * sy, 19f * sx, 5.5f * sy)
+                lineTo(19f * sx, 20.5f * sy)
+                lineTo(12f * sx, 16.5f * sy)
+                lineTo(5f * sx, 20.5f * sy)
+                close()
+            }
+            drawPath(p, color = color, style = Stroke(width = 2.0f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
-        if (filled) drawPath(p, color = color)
-        else drawPath(p, color = color, style = Stroke(width = 2.1f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

@@ -158,8 +158,12 @@ fun PinSetupDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureDialogEdgeToEdge(isDark = true)
         Box(
             modifier = Modifier
                 .fillMaxSize()

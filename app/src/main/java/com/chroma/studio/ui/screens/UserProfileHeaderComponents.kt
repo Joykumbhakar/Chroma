@@ -1,6 +1,5 @@
 package com.chroma.studio.ui.screens
 
-import com.chroma.studio.ui.components.UserProfileStatusSection
 import com.chroma.studio.ui.components.UserProfileHighlightsSection
 import com.chroma.studio.ui.components.ProfileSeamlessTabBar
 import android.content.ClipData
@@ -8,9 +7,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,15 +51,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Female
 import androidx.compose.material.icons.rounded.Male
 import androidx.compose.material.icons.rounded.Transgender
 import com.composables.icons.lucide.ShieldAlert
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -66,10 +82,12 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -84,6 +102,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import dev.chrisbanes.haze.hazeChild
 import com.chroma.studio.ui.components.*
+import com.chroma.studio.ui.theme.InterFontFamily
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.chroma.studio.viewmodel.StoryViewModel
 import com.composables.icons.lucide.*
@@ -131,6 +150,7 @@ fun UserProfileHeroSection(
     userId: String,
     onAvatarClick: () -> Unit,
     onAvatarLongClick: (() -> Unit)? = null,
+    onAvatarBoundsChanged: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
     onNavigateToUserList: ((String, String) -> Unit)?,
     onPostsClick: (() -> Unit)? = null,
     isUploading: Boolean = false,
@@ -142,21 +162,119 @@ fun UserProfileHeroSection(
     showBackButton: Boolean = true,
     onBack: () -> Unit = {},
     onQrClick: (() -> Unit)? = null,
+    onScanQrClick: (() -> Unit)? = null,
     onEditBannerClick: (() -> Unit)? = null,
     onSettingsClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
-    onBannerTap: (() -> Unit)? = null
+    onBannerTap: (() -> Unit)? = null,
+    currentUserId: String? = null,
+    onNavigateToProfile: ((String) -> Unit)? = null,
+    onRequireLogin: (() -> Unit)? = null
 ) {
     val colors = LocalOscellionColors.current
     val isDark = colors.isDark
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember(context) { context.getSharedPreferences("user_profile_prefs", Context.MODE_PRIVATE) }
     val presetBannerRes = remember(profile?.bannerUrl) { getBannerPresetDrawableRes(profile?.bannerUrl) }
     val sheetBg = OscellionProfilePalette.sheetBg(isDark)
     val inkPrimary = OscellionProfilePalette.inkPrimary(isDark)
     val inkMuted = OscellionProfilePalette.inkMuted(isDark)
     val hairline = OscellionProfilePalette.hairline(isDark)
     val statsDivider = OscellionProfilePalette.statsDivider(isDark)
+
+    // Thought Note state synced with legacy SharedPreferences + live Firestore profile
+    var statusEmojiState by remember(userId, profile?.statusEmoji, profile?.statusText) {
+        val remoteEmoji = profile?.statusEmoji
+        val remoteText = profile?.statusText
+        val resolved = if (profile != null && (remoteEmoji != null || remoteText != null)) {
+            remoteEmoji.orEmpty()
+        } else if (isCurrentUser) {
+            prefs.getString("status_emoji_$userId", "").orEmpty()
+        } else {
+            ""
+        }
+        mutableStateOf(resolved)
+    }
+    var statusTextState by remember(userId, profile?.statusEmoji, profile?.statusText) {
+        val remoteEmoji = profile?.statusEmoji
+        val remoteText = profile?.statusText
+        val resolved = if (profile != null && (remoteEmoji != null || remoteText != null)) {
+            remoteText.orEmpty()
+        } else if (isCurrentUser) {
+            prefs.getString("status_text_$userId", "").orEmpty()
+        } else {
+            ""
+        }
+        mutableStateOf(resolved)
+    }
+    var statusLikedByState by remember(userId, profile?.statusLikedBy) {
+        mutableStateOf(profile?.statusLikedBy.orEmpty())
+    }
+    var statusUpdatedAtState by remember(userId, profile?.statusUpdatedAt) {
+        mutableStateOf(profile?.statusUpdatedAt)
+    }
+    var showNoteAnalyticsSheet by remember { mutableStateOf(false) }
+    var showNoteEditorDialog by remember { mutableStateOf(false) }
+    var isNoteBubbleHidden by remember(userId) {
+        mutableStateOf(prefs.getBoolean("status_note_hidden_$userId", false))
+    }
+
+    val parsedThoughtNote = remember(statusEmojiState, statusTextState) {
+        parseProfileThoughtNoteContent(statusEmojiState, statusTextState)
+    }
+    val viewerUid = currentUserId?.takeIf { it.isNotBlank() }
+    val isNoteLikedByViewer = viewerUid != null && statusLikedByState.contains(viewerUid)
+
+    val persistNoteLike: (Boolean) -> Unit = { targetLike ->
+        if (viewerUid == null) {
+            onRequireLogin?.invoke()
+        } else {
+            val updated = toggleProfileNoteLikeList(statusLikedByState, viewerUid, targetLike)
+            if (updated != statusLikedByState) {
+                val previous = statusLikedByState
+                statusLikedByState = updated
+                scope.launch {
+                    val ok = com.chroma.studio.data.DiscoverRepository.getInstance()
+                        .toggleProfileStatusLike(userId, viewerUid, targetLike)
+                    if (!ok) {
+                        statusLikedByState = previous
+                        ToastManager.showToast("Could not update note reaction")
+                    }
+                }
+            }
+        }
+    }
+
+    val persistNoteContent: (String, String) -> Unit = { newEmoji, newText ->
+        val cleanEmoji = newEmoji.trim().take(32)
+        val cleanText = newText.trim().take(200)
+        val willBeEmpty = cleanEmoji.isEmpty() && cleanText.isEmpty()
+        val contentChanged = cleanEmoji != statusEmojiState.trim() || cleanText != statusTextState.trim()
+        statusEmojiState = cleanEmoji
+        statusTextState = cleanText
+        statusUpdatedAtState = System.currentTimeMillis()
+        isNoteBubbleHidden = willBeEmpty
+        if (contentChanged) {
+            statusLikedByState = emptyList()
+        }
+        prefs.edit()
+            .putString("status_emoji_$userId", cleanEmoji)
+            .putString("status_text_$userId", cleanText)
+            .putBoolean("status_note_hidden_$userId", willBeEmpty)
+            .apply()
+        if (contentChanged || !willBeEmpty) {
+            scope.launch {
+                com.chroma.studio.data.DiscoverRepository.getInstance().updateProfileStatus(
+                    userId = userId,
+                    statusEmoji = cleanEmoji,
+                    statusText = cleanText,
+                    resetLikes = contentChanged
+                )
+            }
+        }
+    }
 
     // Real-time online presence matching the chat / message screen
     val presence = com.chroma.studio.data.OnlineStatusManager.rememberUserPresence(userId)
@@ -274,72 +392,137 @@ fun UserProfileHeroSection(
                     Spacer(modifier = Modifier.size(36.dp))
                 }
 
+                var showOwnerHeaderMenu by remember { mutableStateOf(false) }
+
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (onQrClick != null) {
-                        BannerGlassCircleButton(
-                            isDark = isDark,
-                            onClick = {
-                                com.chroma.studio.chat.sound.SoundManager.playReaction()
-                                onQrClick()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Lucide.QrCode,
-                                contentDescription = "Share Card",
-                                tint = inkPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
                     if (isCurrentUser && onEditBannerClick != null) {
-                        BannerGlassCircleButton(
-                            isDark = isDark,
-                            onClick = {
-                                com.chroma.studio.chat.sound.SoundManager.playReaction()
-                                onEditBannerClick()
-                            }
+                        val editInteraction = remember { MutableInteractionSource() }
+                        val editPressed by editInteraction.collectIsPressedAsState()
+                        val editScale by animateFloatAsState(
+                            targetValue = if (editPressed) 0.9f else 1f,
+                            animationSpec = tween(110),
+                            label = "editBannerBtnScale"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .scale(editScale)
+                                .clickable(
+                                    interactionSource = editInteraction,
+                                    indication = null
+                                ) {
+                                    com.chroma.studio.chat.sound.SoundManager.playReaction()
+                                    onEditBannerClick()
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Lucide.Pencil,
+                                contentDescription = null,
+                                tint = Color.Black.copy(alpha = 0.42f),
+                                modifier = Modifier
+                                    .offset(y = 1.dp)
+                                    .size(18.dp)
+                                    .blur(3.dp)
+                            )
+                            Icon(
+                                imageVector = Lucide.Pencil,
+                                contentDescription = null,
+                                tint = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .offset(x = 0.5.dp, y = 1.dp)
+                                    .size(16.5.dp)
+                            )
+                            Icon(
+                                imageVector = Lucide.Pencil,
                                 contentDescription = "Edit Cover",
-                                tint = inkPrimary,
-                                modifier = Modifier.size(15.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
 
-                    if (isCurrentUser && onSettingsClick != null) {
-                        BannerGlassCircleButton(
-                            isDark = isDark,
-                            onClick = {
-                                com.chroma.studio.chat.sound.SoundManager.playReaction()
-                                onSettingsClick()
+                    val hasOwnerMenuOptions = isCurrentUser &&
+                        (onScanQrClick != null || onQrClick != null || onSettingsClick != null)
+                    if (hasOwnerMenuOptions) {
+                        val moreInteraction = remember { MutableInteractionSource() }
+                        val morePressed by moreInteraction.collectIsPressedAsState()
+                        val moreScale by animateFloatAsState(
+                            targetValue = if (morePressed) 0.9f else 1f,
+                            animationSpec = tween(110),
+                            label = "moreMenuBtnScale"
+                        )
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .scale(moreScale)
+                                    .clickable(
+                                        interactionSource = moreInteraction,
+                                        indication = null
+                                    ) {
+                                        com.chroma.studio.chat.sound.SoundManager.playReaction()
+                                        showOwnerHeaderMenu = true
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.EllipsisVertical,
+                                    contentDescription = "More Options",
+                                    tint = inkPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = Lucide.Settings,
-                                contentDescription = "Settings",
-                                tint = inkPrimary,
-                                modifier = Modifier.size(16.dp)
+                            ProfileOwnerOverflowDropdownMenu(
+                                expanded = showOwnerHeaderMenu,
+                                onDismissRequest = { showOwnerHeaderMenu = false },
+                                onScanQrClick = onScanQrClick,
+                                onQrClick = onQrClick,
+                                onSettingsClick = onSettingsClick,
+                                hasStatusNote = !parsedThoughtNote.isEmpty,
+                                isStatusNoteHidden = isNoteBubbleHidden,
+                                onStatusNoteClick = { showNoteEditorDialog = true },
+                                onRemoveStatusNoteClick = {
+                                    persistNoteContent("", "")
+                                    ToastManager.showToast(
+                                        if (parsedThoughtNote.isEmpty) "Status note bubble hidden" else "Status note removed"
+                                    )
+                                }
                             )
                         }
-                    } else if (!isCurrentUser && onMoreClick != null) {
-                        BannerGlassCircleButton(
-                            isDark = isDark,
-                            onClick = {
-                                com.chroma.studio.chat.sound.SoundManager.playReaction()
-                                onMoreClick()
-                            }
+                    } else if (!isCurrentUser && (onMoreClick != null || onQrClick != null || onScanQrClick != null)) {
+                        val moreInteraction = remember { MutableInteractionSource() }
+                        val morePressed by moreInteraction.collectIsPressedAsState()
+                        val moreScale by animateFloatAsState(
+                            targetValue = if (morePressed) 0.9f else 1f,
+                            animationSpec = tween(110),
+                            label = "otherUserMoreBtnScale"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .scale(moreScale)
+                                .clickable(
+                                    interactionSource = moreInteraction,
+                                    indication = null
+                                ) {
+                                    com.chroma.studio.chat.sound.SoundManager.playReaction()
+                                    when {
+                                        onMoreClick != null -> onMoreClick()
+                                        onQrClick != null -> onQrClick()
+                                        else -> onScanQrClick?.invoke()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Lucide.EllipsisVertical,
                                 contentDescription = "More Options",
                                 tint = inkPrimary,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -383,42 +566,110 @@ fun UserProfileHeroSection(
                 val statsInitialLeft = (innerWidthPx - statsWidthPx).coerceAtLeast(0f)
                 val statsTargetLeft = ((innerWidthPx - statsWidthPx) / 2f).coerceAtLeast(0f)
                 val statsDx = (statsTargetLeft - statsInitialLeft) * ease
-                val statsDy = with(density) { 86.dp.toPx() } * ease
+                val statsDy = with(density) { 104.dp.toPx() } * ease
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Top Row: Avatar + Right-Aligned Tabular Stats
+                    // Top Row: Avatar + Floating Thought Note Bubble + Right-Aligned Tabular Stats
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(62.dp)
                     ) {
-                        OscellionProfileAvatar(
-                            profile = profile,
-                            avatarUrl = profile?.avatarUrl.orEmpty(),
-                            isDark = isDark,
-                            isOnline = isUserOnline,
-                            hasActiveStories = hasActiveStories,
-                            isStorySeen = isStorySeen,
-                            isOnlyFriendStory = isOnlyFriendStory,
-                            isVerified = profile?.verified == true,
-                            isUploading = isUploading,
-                            isUploadFailed = isUploadFailed,
-                            size = avatarSizeDp,
-                            onTap = { onAvatarClick() },
-                            onLongTap = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                SoundManager.playReaction()
-                                onAvatarLongClick?.invoke()
-                            },
+                        var noteBubbleWidthPx by remember { mutableIntStateOf(0) }
+                        var noteBubbleHeightPx by remember { mutableIntStateOf(0) }
+
+                        Box(
                             modifier = Modifier
+                                .wrapContentSize(align = Alignment.TopStart, unbounded = true)
                                 .offset(y = avatarYOffset)
+                                .onGloballyPositioned { coords ->
+                                    onAvatarBoundsChanged?.invoke(coords.boundsInWindow())
+                                }
                                 .graphicsLayer {
                                     translationX = avatarDx
                                     val zoom = 1f + 0.09f * ease
                                     scaleX = zoom
                                     scaleY = zoom
                                 }
-                        )
+                        ) {
+                            OscellionProfileAvatar(
+                                profile = profile,
+                                avatarUrl = profile?.avatarUrl.orEmpty(),
+                                isDark = isDark,
+                                isOnline = isUserOnline,
+                                hasActiveStories = hasActiveStories,
+                                isStorySeen = isStorySeen,
+                                isOnlyFriendStory = isOnlyFriendStory,
+                                isVerified = profile?.verified == true,
+                                isPro = profile?.isPro == true,
+                                isUploading = isUploading,
+                                isUploadFailed = isUploadFailed,
+                                size = avatarSizeDp,
+                                onTap = { onAvatarClick() },
+                                onLongTap = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    SoundManager.playReaction()
+                                    onAvatarLongClick?.invoke()
+                                }
+                            )
+                        }
+
+                        if (!parsedThoughtNote.isEmpty || (isCurrentUser && !isNoteBubbleHidden)) {
+                            Box(
+                                modifier = Modifier
+                                    .zIndex(4f)
+                                    .wrapContentSize(align = Alignment.TopStart, unbounded = true)
+                                    .offset {
+                                        val (xBasePx, yBasePx) = computeThoughtBubbleOffsetPx(
+                                            innerWidthPx = innerWidthPx,
+                                            avatarDxPx = avatarDx,
+                                            avatarSizePx = avatarSizePx,
+                                            avatarYOffsetPx = avatarYOffset.toPx(),
+                                            avatarZoom = 1f + 0.09f * ease,
+                                            bubbleWidthPx = noteBubbleWidthPx,
+                                            bubbleHeightPx = noteBubbleHeightPx,
+                                            showBackButton = showBackButton,
+                                            bannerEase = ease,
+                                            overlapIntoAvatarPx = 5.dp.roundToPx(),
+                                            minCollapsedWithBackPx = 34.dp.roundToPx(),
+                                            minScreenEdgeOverflowPx = 10.dp.roundToPx()
+                                        )
+                                        IntOffset(x = xBasePx, y = yBasePx)
+                                    }
+                                    .onSizeChanged {
+                                        noteBubbleWidthPx = it.width
+                                        noteBubbleHeightPx = it.height
+                                    }
+                                    .graphicsLayer {
+                                        alpha = if (noteBubbleWidthPx > 0 && noteBubbleHeightPx > 0) 1f else 0f
+                                    }
+                            ) {
+                                ProfileThoughtNoteBubble(
+                                    note = parsedThoughtNote,
+                                    isCurrentUser = isCurrentUser,
+                                    isLiked = isNoteLikedByViewer,
+                                    likesCount = statusLikedByState.size,
+                                    isDark = isDark,
+                                    surfaceBg = sheetBg,
+                                    onSingleTapNote = {
+                                        if (parsedThoughtNote.isEmpty && isCurrentUser) {
+                                            showNoteEditorDialog = true
+                                        } else {
+                                            showNoteAnalyticsSheet = true
+                                        }
+                                    },
+                                    onDoubleTapReact = {
+                                        persistNoteLike(true)
+                                    },
+                                    onUnlikeBadgeClick = {
+                                        persistNoteLike(false)
+                                    },
+                                    onLongPressNote = if (isCurrentUser) {
+                                        { showNoteEditorDialog = true }
+                                    } else null
+                                )
+                            }
+                        }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -553,10 +804,279 @@ fun UserProfileHeroSection(
                     }
 
                     // Smoothly opening slot for centered stats when banner expands
-                    Spacer(Modifier.height(56.dp * ease))
+                    Spacer(Modifier.height(52.dp * ease))
                 }
             }
         }
+    }
+
+    if (showNoteAnalyticsSheet) {
+        ProfileNoteAnalyticsSheet(
+            note = parsedThoughtNote,
+            statusLikedBy = statusLikedByState,
+            statusUpdatedAt = statusUpdatedAtState,
+            isCurrentUser = isCurrentUser,
+            isLikedByViewer = isNoteLikedByViewer,
+            ownerDisplayName = profile?.displayName?.ifBlank { profile.username } ?: "User",
+            onDismiss = { showNoteAnalyticsSheet = false },
+            onToggleLike = {
+                persistNoteLike(!isNoteLikedByViewer)
+            },
+            onEditNoteClick = {
+                showNoteAnalyticsSheet = false
+                showNoteEditorDialog = true
+            },
+            onClearNoteClick = {
+                persistNoteContent("", "")
+                showNoteAnalyticsSheet = false
+                ToastManager.showToast("Note cleared")
+            },
+            onLikerProfileClick = { targetUid ->
+                showNoteAnalyticsSheet = false
+                onNavigateToProfile?.invoke(targetUid)
+            }
+        )
+    }
+
+    if (showNoteEditorDialog) {
+        ProfileNoteEditorScreen(
+            initialEmoji = statusEmojiState,
+            initialText = statusTextState,
+            avatarUrl = profile?.avatarUrl.orEmpty(),
+            displayName = profile?.displayName?.ifBlank { profile.username } ?: "",
+            onDismiss = { showNoteEditorDialog = false },
+            onSave = { newEmoji, newText ->
+                persistNoteContent(newEmoji, newText)
+                showNoteEditorDialog = false
+            },
+            canRemove = !parsedThoughtNote.isEmpty || !isNoteBubbleHidden,
+            onRemove = {
+                persistNoteContent("", "")
+                showNoteEditorDialog = false
+                ToastManager.showToast(
+                    if (parsedThoughtNote.isEmpty) "Status note bubble hidden" else "Status note removed"
+                )
+            }
+        )
+    }
+}
+
+@Composable
+internal fun ProfileOwnerOverflowDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    onScanQrClick: (() -> Unit)?,
+    onQrClick: (() -> Unit)?,
+    onSettingsClick: (() -> Unit)?,
+    hasStatusNote: Boolean = false,
+    isStatusNoteHidden: Boolean = false,
+    onStatusNoteClick: (() -> Unit)? = null,
+    onRemoveStatusNoteClick: (() -> Unit)? = null
+) {
+    val colors = LocalOscellionColors.current
+    val isDark = colors.isDark
+    val density = LocalDensity.current
+    val visibleState = remember { MutableTransitionState(false) }
+    LaunchedEffect(expanded) {
+        visibleState.targetState = expanded
+    }
+
+    if (visibleState.currentState || visibleState.targetState) {
+        val menuShape = RoundedCornerShape(14.dp)
+        val menuBg = if (isDark) Color(0xF0252528) else Color(0xF7FFFFFF)
+        val rimBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+        val itemDivider = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+        val sectionGapBg = if (isDark) Color.Black.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.055f)
+        val textColor = if (isDark) Color(0xFFF5F5F7) else Color(0xFF111113)
+        val destructiveRed = if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
+        val offsetYPx = with(density) { 42.dp.roundToPx() }
+
+        Popup(
+            alignment = Alignment.TopEnd,
+            offset = IntOffset(0, offsetYPx),
+            onDismissRequest = onDismissRequest,
+            properties = PopupProperties(focusable = true)
+        ) {
+            AnimatedVisibility(
+                visibleState = visibleState,
+                enter = scaleIn(
+                    initialScale = 0.78f,
+                    transformOrigin = TransformOrigin(0.92f, 0f),
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = 540f
+                    )
+                ) + fadeIn(tween(130)),
+                exit = scaleOut(
+                    targetScale = 0.86f,
+                    transformOrigin = TransformOrigin(0.92f, 0f),
+                    animationSpec = tween(120)
+                ) + fadeOut(tween(110))
+            ) {
+                Surface(
+                    shape = menuShape,
+                    color = menuBg,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    border = BorderStroke(0.5.dp, rimBorder),
+                    modifier = Modifier
+                        .padding(top = 2.dp, end = 2.dp)
+                        .width(234.dp)
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = menuShape,
+                            ambientColor = Color.Black.copy(alpha = if (isDark) 0.55f else 0.18f),
+                            spotColor = Color.Black.copy(alpha = if (isDark) 0.50f else 0.14f)
+                        )
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val primaryEntries = buildList<Triple<String, ImageVector, () -> Unit>> {
+                            if (onScanQrClick != null) {
+                                add(Triple("Scanner", Lucide.ScanLine, onScanQrClick))
+                            }
+                            if (onQrClick != null) {
+                                add(Triple("Profile Pass Card QR", Lucide.QrCode, onQrClick))
+                            }
+                            if (onStatusNoteClick != null) {
+                                add(
+                                    Triple(
+                                        if (hasStatusNote) "Edit Status Note" else "Add Status Note",
+                                        MessageSquarePenIcon,
+                                        onStatusNoteClick
+                                    )
+                                )
+                            }
+                            if (onSettingsClick != null) {
+                                add(Triple("Settings", Lucide.Settings, onSettingsClick))
+                            }
+                        }
+
+                        primaryEntries.forEachIndexed { index, (label, icon, action) ->
+                            AppleMenuRowItem(
+                                label = label,
+                                icon = icon,
+                                textColor = textColor,
+                                iconTint = textColor,
+                                isDark = isDark,
+                                onClick = {
+                                    SoundManager.playReaction()
+                                    onDismissRequest()
+                                    action()
+                                }
+                            )
+                            if (index < primaryEntries.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp, color = itemDivider)
+                            }
+                        }
+
+                        if (onRemoveStatusNoteClick != null && (hasStatusNote || !isStatusNoteHidden)) {
+                            if (primaryEntries.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .background(sectionGapBg)
+                                )
+                            }
+                            AppleMenuRowItem(
+                                label = if (hasStatusNote) "Remove Status Note" else "Hide Note Bubble",
+                                icon = Lucide.Trash2,
+                                textColor = destructiveRed,
+                                iconTint = destructiveRed,
+                                isDark = isDark,
+                                onClick = {
+                                    SoundManager.playReaction()
+                                    onDismissRequest()
+                                    onRemoveStatusNoteClick()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val MessageSquarePenIcon: ImageVector by lazy {
+    val stroke = SolidColor(Color.Black)
+    ImageVector.Builder(
+        name = "MessageSquarePen",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M22 11v6a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h8"
+            ).toNodes(),
+            stroke = stroke,
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+        addPath(
+            pathData = PathParser().parsePathString(
+                "M18.375 2.625a1 1 0 0 1 3 3l-7.8 7.8a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"
+            ).toNodes(),
+            stroke = stroke,
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+    }.build()
+}
+
+@Composable
+private fun AppleMenuRowItem(
+    label: String,
+    icon: ImageVector,
+    textColor: Color,
+    iconTint: Color,
+    isDark: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val rowBg = if (isPressed) {
+        if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    } else {
+        Color.Transparent
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = (-0.2).sp,
+            fontFamily = InterFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = ProfileTightTextStyle,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        )
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint.copy(alpha = 0.90f),
+            modifier = Modifier.size(17.dp)
+        )
     }
 }
 
@@ -678,119 +1198,143 @@ fun UserProfileBioDetailsSection(
             .background(OscellionProfilePalette.sheetBg(isDark))
             .padding(horizontal = 20.dp)
     ) {
-        // 1. Clean Editorial Biography with interactive @mentions and Read more / Show less
+        // 1. Clean Editorial Biography (Max 3 lines before "… Read more") with interactive @mentions
         val bioText = profile?.bio?.trim() ?: ""
         if (bioText.isNotBlank()) {
-            val isBioLong = remember(bioText) {
-                bioText.length > 90 || bioText.contains("\n")
-            }
-
-            val displayedBio = remember(bioText, isBioExpanded, isBioLong, blueAccent, mutedText) {
-                buildAnnotatedString {
-                    val source = if (!isBioLong || isBioExpanded) {
-                        bioText
-                    } else {
-                        val firstNewline = bioText.indexOf('\n')
-                        val cutIndex = when {
-                            firstNewline in 1..90 -> firstNewline
-                            bioText.length > 90 -> {
-                                val spaceIdx = bioText.lastIndexOf(' ', 90)
-                                if (spaceIdx > 48) spaceIdx else 90
-                            }
-                            else -> bioText.length
-                        }
-                        bioText.take(cutIndex).trimEnd()
-                    }
-
-                    val words = source.split(Regex("(?<=\\s)|(?=\\s)|\\n"))
-                    for (word in words) {
-                        if (word.startsWith("@") && word.length > 1) {
-                            val cleanHandle = word.trimEnd('.', ',', '!', '?', ':', ';', ')')
-                            val trailing = word.removePrefix(cleanHandle)
-                            pushStringAnnotation(tag = "MENTION", annotation = cleanHandle.removePrefix("@"))
-                            withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.SemiBold)) {
-                                append(cleanHandle)
-                            }
-                            pop()
-                            if (trailing.isNotEmpty()) append(trailing)
-                        } else if (word.startsWith("#") && word.length > 1) {
-                            withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.Medium)) {
-                                append(word)
-                            }
-                        } else {
-                            append(word)
-                        }
-                    }
-
-                    if (isBioLong && !isBioExpanded) {
-                        withStyle(SpanStyle(color = mutedText)) {
-                            append("… ")
-                        }
-                        pushStringAnnotation(tag = "TOGGLE_BIO", annotation = "expand")
-                        withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.SemiBold)) {
-                            append("Read more")
-                        }
-                        pop()
-                    } else if (isBioLong && isBioExpanded) {
-                        pushStringAnnotation(tag = "TOGGLE_BIO", annotation = "collapse")
-                        withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.SemiBold)) {
-                            append("  Show less")
-                        }
-                        pop()
-                    }
-                }
-            }
-
-            var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-
-            Text(
-                text = displayedBio,
-                color = bioInk,
-                fontSize = 13.5.sp,
-                lineHeight = 21.5.sp,
-                style = TextStyle(
+            val textMeasurer = rememberTextMeasurer()
+            val bioTextStyle = remember(bioInk) {
+                TextStyle(
+                    color = bioInk,
+                    fontSize = 13.5.sp,
+                    lineHeight = 21.5.sp,
                     platformStyle = ProfileTightPlatformStyle,
                     lineHeightStyle = LineHeightStyle(
                         alignment = LineHeightStyle.Alignment.Center,
                         trim = LineHeightStyle.Trim.None
                     )
-                ),
-                maxLines = if (isBioExpanded) Int.MAX_VALUE else 3,
-                overflow = TextOverflow.Clip,
-                onTextLayout = { textLayoutResult = it },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing))
-                    .pointerInput(displayedBio, isBioLong) {
-                        detectTapGestures { offset ->
-                            val layout = textLayoutResult ?: return@detectTapGestures
-                            val charOffset = layout.getOffsetForPosition(offset)
-                            val mentionAnn = displayedBio.getStringAnnotations("MENTION", charOffset, charOffset).firstOrNull()
-                            if (mentionAnn != null) {
-                                val handle = mentionAnn.item
-                                scope.launch {
-                                    try {
-                                        val mentionedProfile = com.chroma.studio.data.DiscoverRepository.getInstance()
-                                            .getUserByUsername(handle)
-                                        if (mentionedProfile != null && onNavigateToProfile != null) {
-                                            onNavigateToProfile(mentionedProfile.uid)
-                                        } else {
-                                            ToastManager.showToast("@$handle")
-                                        }
-                                    } catch (_: Exception) {
-                                        ToastManager.showToast("@$handle")
-                                    }
-                                }
-                                return@detectTapGestures
+                )
+            }
+
+            fun androidx.compose.ui.text.AnnotatedString.Builder.appendStyledBioText(source: String) {
+                val tokens = source.split(Regex("(?<=\\s)|(?=\\s)"))
+                for (token in tokens) {
+                    if (token.startsWith("@") && token.length > 1) {
+                        val cleanHandle = token.trimEnd('.', ',', '!', '?', ':', ';', ')')
+                        val trailing = token.removePrefix(cleanHandle)
+                        pushStringAnnotation(tag = "MENTION", annotation = cleanHandle.removePrefix("@"))
+                        withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.SemiBold)) {
+                            append(cleanHandle)
+                        }
+                        pop()
+                        if (trailing.isNotEmpty()) append(trailing)
+                    } else if (token.startsWith("#") && token.length > 1) {
+                        withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.Medium)) {
+                            append(token)
+                        }
+                    } else {
+                        append(token)
+                    }
+                }
+            }
+
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val maxWidthPx = constraints.maxWidth
+                val (isBioLong, displayedBio) = remember(bioText, isBioExpanded, maxWidthPx, blueAccent, mutedText, bioTextStyle) {
+                    val fullStyled = buildAnnotatedString { appendStyledBioText(bioText) }
+                    val fullLayout = if (maxWidthPx > 0) {
+                        textMeasurer.measure(
+                            text = fullStyled,
+                            style = bioTextStyle,
+                            constraints = Constraints(maxWidth = maxWidthPx)
+                        )
+                    } else null
+
+                    val exceedsThreeLines = (fullLayout?.lineCount ?: 1) > 3
+                    val annotated = if (!exceedsThreeLines) {
+                        fullStyled
+                    } else if (isBioExpanded) {
+                        buildAnnotatedString {
+                            appendStyledBioText(bioText)
+                            pushStringAnnotation(tag = "TOGGLE_BIO", annotation = "collapse")
+                            withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.SemiBold)) {
+                                append("  Show less")
                             }
-                            val toggleAnn = displayedBio.getStringAnnotations("TOGGLE_BIO", charOffset, charOffset).firstOrNull()
-                            if (toggleAnn != null || isBioLong) {
-                                isBioExpanded = !isBioExpanded
+                            pop()
+                        }
+                    } else {
+                        val line3End = fullLayout!!.getLineEnd(2, visibleEnd = true).coerceIn(1, bioText.length)
+                        var cut = line3End
+                        var bestStyled = buildAnnotatedString {
+                            appendStyledBioText(bioText.take(cut).trimEnd())
+                            withStyle(SpanStyle(color = mutedText)) { append("… ") }
+                            pushStringAnnotation(tag = "TOGGLE_BIO", annotation = "expand")
+                            withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.SemiBold)) { append("Read more") }
+                            pop()
+                        }
+                        while (cut > 12) {
+                            val measured = textMeasurer.measure(
+                                text = bestStyled,
+                                style = bioTextStyle,
+                                constraints = Constraints(maxWidth = maxWidthPx)
+                            )
+                            if (measured.lineCount <= 3) break
+                            val prevSpace = bioText.lastIndexOf(' ', cut - 2)
+                            cut = if (prevSpace > 12 && (cut - prevSpace) <= 18) prevSpace else (cut - 6).coerceAtLeast(12)
+                            bestStyled = buildAnnotatedString {
+                                appendStyledBioText(bioText.take(cut).trimEnd())
+                                withStyle(SpanStyle(color = mutedText)) { append("… ") }
+                                pushStringAnnotation(tag = "TOGGLE_BIO", annotation = "expand")
+                                withStyle(SpanStyle(color = blueAccent, fontWeight = FontWeight.SemiBold)) { append("Read more") }
+                                pop()
                             }
                         }
+                        bestStyled
                     }
-            )
+                    exceedsThreeLines to annotated
+                }
+
+                var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+                Text(
+                    text = displayedBio,
+                    style = bioTextStyle,
+                    maxLines = if (isBioExpanded) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Clip,
+                    onTextLayout = { textLayoutResult = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing))
+                        .pointerInput(displayedBio, isBioLong) {
+                            detectTapGestures { offset ->
+                                val layout = textLayoutResult ?: return@detectTapGestures
+                                val charOffset = layout.getOffsetForPosition(offset)
+                                val mentionAnn = displayedBio.getStringAnnotations("MENTION", charOffset, charOffset).firstOrNull()
+                                if (mentionAnn != null) {
+                                    val handle = mentionAnn.item
+                                    scope.launch {
+                                        try {
+                                            val mentionedProfile = com.chroma.studio.data.DiscoverRepository.getInstance()
+                                                .getUserByUsername(handle)
+                                            if (mentionedProfile != null && onNavigateToProfile != null) {
+                                                onNavigateToProfile(mentionedProfile.uid)
+                                            } else {
+                                                ToastManager.showToast("@$handle")
+                                            }
+                                        } catch (_: Exception) {
+                                            ToastManager.showToast("@$handle")
+                                        }
+                                    }
+                                    return@detectTapGestures
+                                }
+                                val toggleAnn = displayedBio.getStringAnnotations("TOGGLE_BIO", charOffset, charOffset).firstOrNull()
+                                if (toggleAnn != null || isBioLong) {
+                                    isBioExpanded = !isBioExpanded
+                                }
+                            }
+                        }
+                )
+            }
         }
 
         // 2. Borderless Compact Metadata Row: Location · [Calendar] 20XX · [Gender Symbol Icon ONLY]
@@ -969,6 +1513,7 @@ fun UserProfileBioDetailsSection(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 windowInsets = WindowInsets(0.dp)
             ) {
+                ConfigureDialogEdgeToEdge(isDark = isDark)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1203,15 +1748,6 @@ fun UserProfileActionsStoriesSection(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
         ) {
-            Spacer(Modifier.height(8.dp))
-
-            // Compact Apple Activity / Music Status Indicator
-            UserProfileStatusSection(
-                profile = profile,
-                isCurrentUser = isCurrentUser,
-                userId = userId
-            )
-
             Spacer(Modifier.height(14.dp))
 
             // Symmetric Oscellion Action Pill Buttons Row (43dp CircleShape pills)
@@ -1524,6 +2060,7 @@ fun ProfileAvatarActionBottomSheet(
         },
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

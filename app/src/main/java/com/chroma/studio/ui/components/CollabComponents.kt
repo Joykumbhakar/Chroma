@@ -351,8 +351,10 @@ fun CollabPickerModalSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.bg,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -584,8 +586,10 @@ fun CollaboratorsDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.bg,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

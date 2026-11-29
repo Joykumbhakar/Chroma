@@ -30,11 +30,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.model.UserProfile
+import com.chroma.studio.ui.components.AppleIconBadge
+import com.chroma.studio.ui.components.AppleSettingDivider
+import com.chroma.studio.ui.components.AppleSettingsGroup
 import com.chroma.studio.ui.components.AppleSwitch
 import com.chroma.studio.ui.components.ToastManager
-import com.chroma.studio.ui.components.SettingsShineBorderBrush
 import com.chroma.studio.ui.components.LucideFilled
 import com.chroma.studio.ui.theme.LocalOscellionColors
+import com.composables.icons.lucide.AtSign
+import com.composables.icons.lucide.HeartHandshake
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.*
 
@@ -178,20 +182,21 @@ fun NotificationsSettingsScreen(
     ) { collapseProgress ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
             // ── Section 1: Push Delivery Master ──
             item {
-                NotificationSectionGroup(
-                    header = "DELIVERY & SYSTEM",
+                AppleSettingsGroup(
+                    header = "Delivery & System",
                     footer = "When disabled, you will not receive real-time push alerts or timeline render notifications on this device."
                 ) {
                     NotificationSettingRow(
                         title = "Allow Push Notifications",
                         subtitle = "Deliver real-time banners, sounds, and active badges",
                         icon = LucideFilled.Bell,
-                        iconColor = Color(0xFF0381FE),
+                        iconColor = Color(0xFF0055FF),
+                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
                         checked = pushEnabled,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -199,13 +204,14 @@ fun NotificationsSettingsScreen(
                         }
                     )
 
-                    NotificationDivider()
+                    AppleSettingDivider()
 
                     NotificationSettingRow(
                         title = "Quiet Hours Mode",
                         subtitle = "Silence banners and alerts between 10:00 PM and 8:00 AM",
                         icon = LucideFilled.Moon,
-                        iconColor = Color(0xFF6366F1),
+                        iconColor = Color(0xFF5856D6),
+                        iconGradient = listOf(Color(0xFF6366F1), Color(0xFF4338CA)),
                         checked = quietMode,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -222,15 +228,16 @@ fun NotificationsSettingsScreen(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    NotificationSectionGroup(
-                        header = "PROJECTS & STUDIO NOTIFICATIONS",
+                    AppleSettingsGroup(
+                        header = "Projects & Studio Notifications",
                         footer = "Configure notifications for background video rendering, ProRes exports, and multi-creator collaboration."
                     ) {
                         NotificationSettingRow(
                             title = "Video Render & Export Alerts",
                             subtitle = "Alerts when 4K ProRes exports or background timeline renders complete",
                             icon = LucideFilled.Video,
-                            iconColor = Color(0xFF10B981),
+                            iconColor = Color(0xFF34C759),
+                            iconGradient = listOf(Color(0xFF34D465), Color(0xFF1E8738)),
                             checked = notifProjectExports,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -238,13 +245,14 @@ fun NotificationsSettingsScreen(
                             }
                         )
 
-                        NotificationDivider()
+                        AppleSettingDivider()
 
                         NotificationSettingRow(
                             title = "Project Collaboration & Invites",
                             subtitle = "Notify when invited to collaborate on or edit shared video timelines",
                             icon = LucideFilled.Users,
-                            iconColor = Color(0xFF0381FE),
+                            iconColor = Color(0xFF0055FF),
+                            iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
                             checked = notifProjectCollab,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -252,13 +260,14 @@ fun NotificationsSettingsScreen(
                             }
                         )
 
-                        NotificationDivider()
+                        AppleSettingDivider()
 
                         NotificationSettingRow(
                             title = "Timeline Background Processing",
                             subtitle = "Progress notifications for proxy generation and optical flow stabilization",
                             icon = LucideFilled.Layers,
-                            iconColor = Color(0xFFF59E0B),
+                            iconColor = Color(0xFFFF9500),
+                            iconGradient = listOf(Color(0xFFFF9F0A), Color(0xFFC93E00)),
                             checked = notifTimelineRender,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -266,13 +275,14 @@ fun NotificationsSettingsScreen(
                             }
                         )
 
-                        NotificationDivider()
+                        AppleSettingDivider()
 
                         NotificationSettingRow(
                             title = "Remixes & Asset Re-use",
                             subtitle = "Alerts when creators remix your audio tracks or video transitions",
-                            icon = LucideFilled.Sparkles,
-                            iconColor = Color(0xFF0381FE),
+                            icon = Lucide.HeartHandshake,
+                            iconColor = Color(0xFF0EA5E9),
+                            iconGradient = listOf(Color(0xFF0EA5E9), Color(0xFF0284C7)),
                             checked = notifRemixes,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -290,15 +300,16 @@ fun NotificationsSettingsScreen(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    NotificationSectionGroup(
-                        header = "ACTIVITY & SOCIAL INTERACTIONS",
+                    AppleSettingsGroup(
+                        header = "Activity & Social Interactions",
                         footer = "Customize which viewer and community interactions trigger alerts."
                     ) {
                         NotificationSettingRow(
                             title = "Likes & Reactions",
                             subtitle = "When creators like your video or timeline exports",
                             icon = LucideFilled.Heart,
-                            iconColor = Color(0xFFF43F5E),
+                            iconColor = Color(0xFFFF3B30),
+                            iconGradient = listOf(Color(0xFFFF453A), Color(0xFFBA1A1A)),
                             checked = notifLikes,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -306,13 +317,14 @@ fun NotificationsSettingsScreen(
                             }
                         )
 
-                        NotificationDivider()
+                        AppleSettingDivider()
 
                         NotificationSettingRow(
                             title = "Comments & Discussions",
                             subtitle = "Replies and feedback on your published projects",
                             icon = LucideFilled.MessageCircle,
-                            iconColor = Color(0xFF10B981),
+                            iconColor = Color(0xFF34C759),
+                            iconGradient = listOf(Color(0xFF34D465), Color(0xFF1E8738)),
                             checked = notifComments,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -320,13 +332,14 @@ fun NotificationsSettingsScreen(
                             }
                         )
 
-                        NotificationDivider()
+                        AppleSettingDivider()
 
                         NotificationSettingRow(
                             title = "New Followers",
                             subtitle = "When a creator follows your creative profile",
                             icon = LucideFilled.UserPlus,
-                            iconColor = Color(0xFF0381FE),
+                            iconColor = Color(0xFF0055FF),
+                            iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
                             checked = notifFollows,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -334,13 +347,14 @@ fun NotificationsSettingsScreen(
                             }
                         )
 
-                        NotificationDivider()
+                        AppleSettingDivider()
 
                         NotificationSettingRow(
                             title = "Mentions & Sequence Tags",
                             subtitle = "When another creator tags you in a sequence or caption",
-                            icon = LucideFilled.AtSign,
+                            icon = Lucide.AtSign,
                             iconColor = Color(0xFF06B6D4),
+                            iconGradient = listOf(Color(0xFF06B6D4), Color(0xFF0284C7)),
                             checked = notifMentions,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -353,15 +367,16 @@ fun NotificationsSettingsScreen(
 
             // ── Section 4: Studio Drops & Highlights ──
             item {
-                NotificationSectionGroup(
-                    header = "STUDIO DROPS & HIGHLIGHTS",
+                AppleSettingsGroup(
+                    header = "Studio Drops & Highlights",
                     footer = "Stay informed about official LUT presets, cinematic packs, and system updates."
                 ) {
                     NotificationSettingRow(
                         title = "LUT & Preset Releases",
                         subtitle = "Alerts for new cinematic grading packs and video tools",
-                        icon = LucideFilled.Sparkles,
-                        iconColor = Color(0xFFF59E0B),
+                        icon = LucideFilled.Palette,
+                        iconColor = Color(0xFFFF9500),
+                        iconGradient = listOf(Color(0xFFFF9F0A), Color(0xFFC93E00)),
                         checked = notifDrops,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -369,13 +384,14 @@ fun NotificationsSettingsScreen(
                         }
                     )
 
-                    NotificationDivider()
+                    AppleSettingDivider()
 
                     NotificationSettingRow(
                         title = "Weekly Creator Digest",
                         subtitle = "Email roundup of trending projects and community masterclasses",
                         icon = LucideFilled.Mail,
-                        iconColor = Color(0xFF0381FE),
+                        iconColor = Color(0xFF0055FF),
+                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
                         checked = emailEnabled,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -387,15 +403,16 @@ fun NotificationsSettingsScreen(
 
             // ── Section 5: Feedback & Signals ──
             item {
-                NotificationSectionGroup(
-                    header = "ALERT FEEDBACK & SIGNALS",
+                AppleSettingsGroup(
+                    header = "Alert Feedback & Signals",
                     footer = "Adjust audio and tactile haptics for in-app alert notifications."
                 ) {
                     NotificationSettingRow(
                         title = "In-App Sound Effects",
                         subtitle = "Play subtle audio cues on incoming notifications",
                         icon = LucideFilled.Volume2,
-                        iconColor = Color(0xFF10B981),
+                        iconColor = Color(0xFF34C759),
+                        iconGradient = listOf(Color(0xFF34D465), Color(0xFF1E8738)),
                         checked = notifSounds,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -403,13 +420,14 @@ fun NotificationsSettingsScreen(
                         }
                     )
 
-                    NotificationDivider()
+                    AppleSettingDivider()
 
                     NotificationSettingRow(
                         title = "Haptic Vibration",
                         subtitle = "Tactile tap sensation on activity alerts",
                         icon = LucideFilled.Smartphone,
-                        iconColor = Color(0xFF6366F1),
+                        iconColor = Color(0xFF5856D6),
+                        iconGradient = listOf(Color(0xFF6366F1), Color(0xFF4338CA)),
                         checked = notifHaptics,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -427,54 +445,8 @@ fun NotificationsSettingsScreen(
 }
 
 // ============================================================================
-// SUPPORTING SETTINGS GROUP & ROW COMPONENTS
+// SUPPORTING SETTINGS ROW COMPONENT
 // ============================================================================
-
-@Composable
-private fun NotificationSectionGroup(
-    header: String? = null,
-    footer: String? = null,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val colors = LocalOscellionColors.current
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (!header.isNullOrBlank()) {
-            Text(
-                text = header,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.textMuted,
-                letterSpacing = 0.8.sp,
-                modifier = Modifier.padding(start = 6.dp)
-            )
-        }
-
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = colors.glassBg,
-            border = BorderStroke(1.dp, colors.glassBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                content()
-            }
-        }
-
-        if (!footer.isNullOrBlank()) {
-            Text(
-                text = footer,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                color = colors.textMuted,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-            )
-        }
-    }
-}
 
 @Composable
 private fun NotificationSettingRow(
@@ -482,6 +454,7 @@ private fun NotificationSettingRow(
     subtitle: String? = null,
     icon: ImageVector,
     iconColor: Color,
+    iconGradient: List<Color>? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -491,7 +464,7 @@ private fun NotificationSettingRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -502,34 +475,26 @@ private fun NotificationSettingRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            val shape = RoundedCornerShape(10.dp)
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(shape)
-                    .background(iconColor.copy(alpha = if (colors.isDark) 0.22f else 0.13f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = iconColor,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            AppleIconBadge(
+                icon = icon,
+                iconColor = iconColor,
+                iconGradient = iconGradient
+            )
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
                     color = colors.textMain
                 )
                 if (!subtitle.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = subtitle,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         lineHeight = 16.sp,
                         color = colors.textMuted
                     )
@@ -540,19 +505,7 @@ private fun NotificationSettingRow(
         AppleSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            activeTrackColor = Color(0xFF0381FE)
+            activeTrackColor = Color(0xFF0055FF)
         )
     }
-}
-
-@Composable
-private fun NotificationDivider() {
-    val colors = LocalOscellionColors.current
-    HorizontalDivider(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 65.dp),
-        thickness = 0.5.dp,
-        color = colors.glassBorder
-    )
 }

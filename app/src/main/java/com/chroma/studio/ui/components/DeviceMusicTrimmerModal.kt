@@ -752,6 +752,7 @@ fun DeviceMusicTrimmerModal(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

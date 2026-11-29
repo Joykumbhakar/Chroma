@@ -90,6 +90,7 @@ fun CreateHighlightFromArchiveSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

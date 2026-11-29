@@ -88,6 +88,11 @@ fun normalizeMusicStreamUrl(rawUrl: String?): String {
     return clean
 }
 
+fun isLocalAudioUri(rawUrl: String?): Boolean {
+    val clean = rawUrl?.trim()?.lowercase().orEmpty()
+    return clean.startsWith("content://") || clean.startsWith("file://")
+}
+
 fun CatalogMusicTrack.toAttachedSelection(): AttachedMusicSelection {
     val safeStart = bestPartStartSec.coerceIn(0, maxOf(0, durationSec - 1))
     val clipLen = (bestPartEndSec - safeStart).coerceIn(5, maxOf(5, durationSec))
@@ -216,6 +221,72 @@ class MusicRepository {
         }
     }
 
+    /**
+     * Ensures [AttachedMusicSelection.audioUrl] points to a cloud-streamable HTTPS URL before
+     * attaching to Posts, Stories, Flashes, or User Profiles. Local `content://` or `file://`
+     * device tracks are uploaded to Cloudinary once and rewritten cleanly.
+     */
+    suspend fun resolvePlayableAudioSelection(
+        context: Context,
+        selection: AttachedMusicSelection
+    ): AttachedMusicSelection = withContext(Dispatchers.IO) {
+        val normalized = normalizeMusicStreamUrl(selection.audioUrl)
+        if (!isLocalAudioUri(normalized)) {
+            return@withContext if (normalized != selection.audioUrl) {
+                selection.copy(audioUrl = normalized)
+            } else {
+                selection
+            }
+        }
+        val uri = android.net.Uri.parse(normalized)
+        val mime = try {
+            context.contentResolver.getType(uri).orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        val ext = when {
+            mime.contains("mpeg", ignoreCase = true) || normalized.endsWith(".mp3", ignoreCase = true) -> "mp3"
+            mime.contains("wav", ignoreCase = true) || normalized.endsWith(".wav", ignoreCase = true) -> "wav"
+            mime.contains("ogg", ignoreCase = true) || normalized.endsWith(".ogg", ignoreCase = true) -> "ogg"
+            mime.contains("aac", ignoreCase = true) || normalized.endsWith(".aac", ignoreCase = true) -> "aac"
+            else -> "m4a"
+        }
+        val maxBytes = 25 * 1024 * 1024
+        val bytes = try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IllegalStateException("Audio file exceeds the 25 MB upload limit. Please trim or pick a smaller track.")
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException("Unable to read selected device audio file: ${e.localizedMessage ?: "Permission denied"}")
+        } ?: throw IllegalStateException("Unable to open selected device audio file.")
+
+        if (bytes.isEmpty()) {
+            throw IllegalStateException("Selected device audio file is empty.")
+        }
+
+        val uploadedUrl = CloudinaryClient.uploadAudio(
+            audioBytes = bytes,
+            extension = ext,
+            folder = "music_uploads"
+        ) ?: throw IllegalStateException("Could not upload device music to cloud storage. Check your internet connection.")
+
+        selection.copy(audioUrl = normalizeMusicStreamUrl(uploadedUrl))
+    }
+
     suspend fun incrementTrackUsage(trackId: String?) {
         val cleanId = trackId?.trim().orEmpty()
         if (cleanId.isBlank() || cleanId.startsWith("sample_") || cleanId.matches(Regex("^t\\d+$"))) {
@@ -232,16 +303,47 @@ class MusicRepository {
         }
     }
 
-    suspend fun fetchMediaUsingTrack(trackId: String): Pair<List<FlashVideo>, List<DiscoverPost>> =
+    suspend fun fetchMediaUsingTrack(
+        trackId: String,
+        fallbackAudioUrl: String? = null
+    ): Pair<List<FlashVideo>, List<DiscoverPost>> =
         withContext(Dispatchers.IO) {
-            if (trackId.isBlank()) return@withContext emptyList<FlashVideo>() to emptyList()
+            val cleanId = trackId.trim()
+            val normalizedFallbackAudio = normalizeMusicStreamUrl(fallbackAudioUrl)
+            if (cleanId.isBlank() && normalizedFallbackAudio.isBlank()) {
+                return@withContext emptyList<FlashVideo>() to emptyList()
+            }
             val flashes = try {
-                db.collection("flash_videos")
-                    .whereEqualTo("musicTrackId", trackId)
-                    .limit(60)
-                    .get()
-                    .await()
-                    .toObjects(FlashVideo::class.java)
+                val byTrack = if (cleanId.isNotBlank()) {
+                    db.collection("flash_videos")
+                        .whereEqualTo("musicTrackId", cleanId)
+                        .limit(60)
+                        .get()
+                        .await()
+                        .documents
+                        .mapNotNull { doc ->
+                            doc.toObject(FlashVideo::class.java)?.let { fv ->
+                                if (fv.id.isBlank()) fv.copy(id = doc.id) else fv
+                            }
+                        }
+                } else emptyList()
+
+                val resolved = if (byTrack.isNotEmpty() || normalizedFallbackAudio.isBlank()) {
+                    byTrack
+                } else {
+                    db.collection("flash_videos")
+                        .whereEqualTo("musicAudioUrl", normalizedFallbackAudio)
+                        .limit(60)
+                        .get()
+                        .await()
+                        .documents
+                        .mapNotNull { doc ->
+                            doc.toObject(FlashVideo::class.java)?.let { fv ->
+                                if (fv.id.isBlank()) fv.copy(id = doc.id) else fv
+                            }
+                        }
+                }
+                resolved
                     .filter { !it.isArchived && !it.isTakedown }
                     .sortedByDescending { it.timestamp }
             } catch (e: Exception) {
@@ -249,19 +351,26 @@ class MusicRepository {
                 emptyList()
             }
 
-            val posts = try {
-                db.collection("community_works")
-                    .whereEqualTo("musicTrackId", trackId)
-                    .limit(60)
-                    .get()
-                    .await()
-                    .toObjects(DiscoverPost::class.java)
-                    .filter { !it.isArchived && !it.isTakedown }
-                    .sortedByDescending { it.timestamp }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                emptyList()
-            }
+            val posts = if (cleanId.isNotBlank()) {
+                try {
+                    db.collection("community_works")
+                        .whereEqualTo("musicTrackId", cleanId)
+                        .limit(60)
+                        .get()
+                        .await()
+                        .documents
+                        .mapNotNull { doc ->
+                            doc.toObject(DiscoverPost::class.java)?.let { p ->
+                                if (p.id.isBlank()) p.copy(id = doc.id) else p
+                            }
+                        }
+                        .filter { !it.isArchived && !it.isTakedown }
+                        .sortedByDescending { it.timestamp }
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    emptyList()
+                }
+            } else emptyList()
 
             flashes to posts
         }

@@ -514,6 +514,7 @@ fun OscellionGalleryLayout(
                     .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                     .background(colors.bg)
                     .border(0.5.dp, colors.glassBorder, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .navigationBarsPadding()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -1181,7 +1182,12 @@ private fun GalleryAlbumsGrid(
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = 10.dp,
+            bottom = 16.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        ),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize()
@@ -1431,7 +1437,8 @@ private fun GalleryMainBody(
                             start = 4.dp,
                             end = 4.dp,
                             top = 4.dp,
-                            bottom = if (selectedUris.isNotEmpty()) 130.dp else 24.dp
+                            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                                if (selectedUris.isNotEmpty()) 130.dp else 24.dp
                         ),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -1693,7 +1700,9 @@ private fun GalleryMainBody(
             visible = selectedUris.isNotEmpty(),
             enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
             exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
         ) {
             GalleryFloatingSelectionDock(
                 selectedUris = selectedUris,
@@ -2860,8 +2869,12 @@ private fun GalleryLightboxDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureDialogEdgeToEdge(isDark = true)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2907,7 +2920,7 @@ private fun GalleryLightboxDialog(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                ChromaIcons.HeartFilled,
+                                if (isFavorite) ChromaIcons.HeartFilled else Lucide.Heart,
                                 contentDescription = "Favorite",
                                 tint = if (isFavorite) Color(0xFFFF2D55) else Color.White,
                                 modifier = Modifier.size(19.dp)
@@ -3673,6 +3686,7 @@ fun OscellionGalleryModal(
             decorFitsSystemWindows = false
         )
     ) {
+        ConfigureDialogEdgeToEdge(isDark = LocalOscellionColors.current.isDark)
         BackHandler { onDismiss() }
         Box(
             modifier = Modifier

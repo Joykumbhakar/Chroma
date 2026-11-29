@@ -183,6 +183,29 @@ class FlashRepository {
             }
         }
 
+        if (!remixedFromPostId.isNullOrBlank()) {
+            try {
+                collection.document(remixedFromPostId)
+                    .update(
+                        "remixCount", FieldValue.increment(1L),
+                        "remixedBy", FieldValue.arrayUnion(user.uid)
+                    )
+                    .await()
+            } catch (re: Exception) {
+                if (re is kotlinx.coroutines.CancellationException) throw re
+            }
+            try {
+                db.collection("community_works").document(remixedFromPostId)
+                    .update(
+                        "remixCount", FieldValue.increment(1L),
+                        "remixedBy", FieldValue.arrayUnion(user.uid)
+                    )
+                    .await()
+            } catch (re: Exception) {
+                if (re is kotlinx.coroutines.CancellationException) throw re
+            }
+        }
+
         try {
             if (pendingCollabIds.isNotEmpty()) {
                 NotificationDispatcher.dispatchCollabInviteNotifications(

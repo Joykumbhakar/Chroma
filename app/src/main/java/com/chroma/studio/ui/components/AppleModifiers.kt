@@ -372,8 +372,10 @@ fun getAppleStatusRingBrush(
     isSeen: Boolean,
     isDark: Boolean,
     isOnlyFriend: Boolean = false,
-    isVerified: Boolean = false
+    isVerified: Boolean = false,
+    isPro: Boolean = false
 ): Brush {
+    val isGoldenCreator = isVerified || isPro
     return when {
         !hasStatus -> Brush.linearGradient(
             if (isDark) listOf(Color(0xFF2C2C2E), Color(0xFF1C1C1E))
@@ -383,10 +385,10 @@ fun getAppleStatusRingBrush(
             if (isDark) AppleStatusSeenGrayDark
             else AppleStatusSeenGrayLight
         )
-        // 1. Close / Only Friend stories: Green ring
+        // 1. Pro / Verified creator stories: Luminous Golden ring
+        isGoldenCreator -> Brush.sweepGradient(AppleStatusGoldGradient)
+        // 2. Close / Only Friend stories: Green ring
         isOnlyFriend -> SolidColor(AppleStatusCloseFriendGreen)
-        // 2. Verified user stories: Golden ring
-        isVerified -> Brush.sweepGradient(AppleStatusGoldGradient)
         // 3. Default normal user stories: Plain solid Blue color ring
         else -> SolidColor(AppleStatusSolidBlue)
     }
@@ -394,7 +396,7 @@ fun getAppleStatusRingBrush(
 
 /**
  * Standard reusable Apple Status / Story Avatar with Segmented Arcs,
- * Plain Solid Blue (Normal), Golden Ring (Verified), Green Ring (Only Friend), Gray (Seen),
+ * Plain Solid Blue (Normal), Golden Ring (Verified / Pro), Green Ring (Only Friend), Gray (Seen),
  * real-time upload ring animations, upload skeleton/progress states, and error retry states.
  */
 @Composable
@@ -409,6 +411,7 @@ fun AppleStatusAvatar(
     isSeen: Boolean = false,
     isOnlyFriend: Boolean = false,
     isVerified: Boolean = false,
+    isPro: Boolean = false,
     isOnline: Boolean = false,
     isUploading: Boolean = false,
     isUploadFailed: Boolean = false,
@@ -438,7 +441,8 @@ fun AppleStatusAvatar(
                 isSeen = isSeen,
                 isDark = isDark,
                 isOnlyFriend = isOnlyFriend,
-                isVerified = isVerified
+                isVerified = isVerified,
+                isPro = isPro
             )
             else -> null
         }

@@ -151,6 +151,7 @@ fun ProfileMediaEditorModal(
             decorFitsSystemWindows = false
         )
     ) {
+        ConfigureDialogEdgeToEdge(isDark = true)
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = Color(0xFF0C0C0E)

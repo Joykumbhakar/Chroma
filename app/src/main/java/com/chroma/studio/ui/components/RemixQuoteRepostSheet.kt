@@ -79,6 +79,7 @@ fun RemixQuoteRepostSheet(
         },
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

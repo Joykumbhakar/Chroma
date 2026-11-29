@@ -30,7 +30,9 @@ import java.util.Locale
 object OnlineStatusManager {
     private const val TAG = "OnlineStatusManager"
     private const val RTDB_URL = "https://chromamelt-default-rtdb.asia-southeast1.firebasedatabase.app"
+    private val presenceLock = Any()
     private var connectedListener: ValueEventListener? = null
+    private var activeConnectionRef: com.google.firebase.database.DatabaseReference? = null
 
     // Universal presence cache across the entire application (Chat, Profile, User List, Feed)
     private val _presenceCache = MutableStateFlow<Map<String, UserPresence>>(emptyMap())
@@ -39,6 +41,10 @@ object OnlineStatusManager {
     private val hiddenStatusUids = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     @Volatile
     private var selfShowOnlineStatus: Boolean = true
+    @Volatile
+    private var hasForegroundSession: Boolean = false
+    @Volatile
+    private var armedPresenceUid: String? = null
     private var heartbeatJob: kotlinx.coroutines.Job? = null
 
     fun parseLastSeenNumber(value: Any?): Long? {
@@ -89,22 +95,26 @@ object OnlineStatusManager {
         if (!showOnlineStatus) {
             hiddenStatusUids[uid] = true
             _presenceCache.value = _presenceCache.value + (uid to UserPresence(online = false, lastOnline = null))
+            heartbeatJob?.cancel()
+            heartbeatJob = null
             presenceScope.launch {
                 try {
-                    val userRef = getDatabase().getReference("users/$uid")
-                    userRef.child("online").setValue(false)
+                    disarmPresenceHandlers(uid)
+                    getDatabase().getReference("users/$uid/online").setValue(false)
                 } catch (_: Exception) {}
             }
         } else {
             hiddenStatusUids.remove(uid)
-            val foreground = try { ChatStateManager.isAppInForeground.value } catch (_: Exception) { true }
-            presenceScope.launch {
-                try {
-                    val userRef = getDatabase().getReference("users/$uid")
-                    if (foreground) {
-                        userRef.child("online").setValue(true)
-                    }
-                } catch (_: Exception) {}
+            val foreground = try { ChatStateManager.isAppInForeground.value } catch (_: Exception) { false }
+            if (foreground) {
+                hasForegroundSession = true
+                setupPresence(uid)
+                presenceScope.launch {
+                    try {
+                        getDatabase().getReference("users/$uid/online").setValue(true)
+                        startForegroundHeartbeat(uid)
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
@@ -131,65 +141,151 @@ object OnlineStatusManager {
     
     fun initialize() {
         val auth = FirebaseAuth.getInstance()
-        
-        // Listen to Auth state changes to manage presence
+
+        // Listen to Auth state changes to manage presence ONLY while the app is open in foreground.
+        // Background cold-starts (e.g., FCM push, inline notification reply, widgets) must never
+        // register connection/onDisconnect handlers that would overwrite "lastOnline" / "lastSeen".
+        //
+        // IMPORTANT: hasForegroundSession is NEVER set true here.  Only setAppForegrounded(true)
+        // — called by AppLifecycleObserver.onStart() when an *Activity* actually starts — is
+        // allowed to set that flag.  This prevents foreground notification wakeups (FCM service
+        // cold-starting the process) from poisoning the flag and causing a stale lastSeen write
+        // when the process later dies.
         auth.addAuthStateListener { firebaseAuth ->
             val user = firebaseAuth.currentUser
-            if (user != null) {
+            if (user != null && hasForegroundSession && ChatStateManager.isAppInForeground.value) {
+                // Already in a confirmed foreground session — (re)arm presence for the new/refreshed user.
                 setupPresence(user.uid)
-            } else {
+            } else if (user == null) {
+                // User signed out — tear down everything unconditionally.
+                hasForegroundSession = false
+                heartbeatJob?.cancel()
+                heartbeatJob = null
                 cleanupPresence()
             }
+            // If user != null but hasForegroundSession is false (e.g. FCM cold-start),
+            // we intentionally do nothing: setAppForegrounded(true) will arm presence
+            // once an Activity actually reaches onStart().
         }
+    }
+
+    /**
+     * Pure helper extracted for unit testing: presence writers and onDisconnect lastOnline hooks
+     * are only permitted when the app actually has an active foreground UI session.
+     */
+    internal fun shouldArmForegroundPresence(
+        uid: String?,
+        isAppInForeground: Boolean,
+        hasForegroundSession: Boolean,
+        showOnlineStatus: Boolean
+    ): Boolean {
+        return !uid.isNullOrBlank() && isAppInForeground && hasForegroundSession && showOnlineStatus
     }
 
     private fun setupPresence(uid: String) {
-        val db = getDatabase()
-        val myConnectionsRef = db.getReference("users/$uid/connections")
-        val lastOnlineRef = db.getReference("users/$uid/lastOnline")
-        val onlineRef = db.getReference("users/$uid/online")
-        val connectedRef = db.getReference(".info/connected")
+        synchronized(presenceLock) {
+            if (!shouldArmForegroundPresence(
+                    uid = uid,
+                    isAppInForeground = ChatStateManager.isAppInForeground.value,
+                    hasForegroundSession = hasForegroundSession,
+                    showOnlineStatus = selfShowOnlineStatus
+                )
+            ) {
+                return
+            }
+            if (connectedListener != null && armedPresenceUid == uid) {
+                return
+            }
 
-        // Clean up previous listener if exists
-        cleanupPresence()
+            val db = getDatabase()
+            val myConnectionsRef = db.getReference("users/$uid/connections")
+            val lastOnlineRef = db.getReference("users/$uid/lastOnline")
+            val onlineRef = db.getReference("users/$uid/online")
+            val connectedRef = db.getReference(".info/connected")
 
-        connectedListener = object : ValueEventListener {
-            override fun onDataChange(snapshot: DataSnapshot) {
-                val connected = snapshot.getValue(Boolean::class.java) ?: false
-                if (connected) {
-                    Log.d(TAG, "Connected to Firebase RTDB")
-                    // Only mark online if the user has the app open AND online visibility is enabled
-                    if (ChatStateManager.isAppInForeground.value && selfShowOnlineStatus) {
+            // Clean up previous listener if switching user or re-arming
+            cleanupPresence()
+            armedPresenceUid = uid
+
+            val listener = object : ValueEventListener {
+                override fun onDataChange(snapshot: DataSnapshot) {
+                    val connected = snapshot.getValue(Boolean::class.java) ?: false
+                    if (!connected) return
+
+                    synchronized(presenceLock) {
+                        // Never arm connections or lastOnline.onDisconnect if the app is no longer in foreground
+                        if (!shouldArmForegroundPresence(
+                                uid = uid,
+                                isAppInForeground = ChatStateManager.isAppInForeground.value,
+                                hasForegroundSession = hasForegroundSession,
+                                showOnlineStatus = selfShowOnlineStatus
+                            )
+                        ) {
+                            return
+                        }
+
+                        Log.d(TAG, "Connected to Firebase RTDB in active foreground session")
                         onlineRef.setValue(true)
                         startForegroundHeartbeat(uid)
-                    } else if (!selfShowOnlineStatus) {
-                        onlineRef.setValue(false)
-                    }
 
-                    // Add this device to connections list
-                    val con = myConnectionsRef.push()
-                    if (selfShowOnlineStatus) {
+                        // Replace any previous connection reference cleanly before registering onDisconnect
+                        activeConnectionRef?.let { prev ->
+                            try {
+                                prev.onDisconnect().cancel()
+                                prev.removeValue()
+                            } catch (_: Exception) {}
+                        }
+                        val con = myConnectionsRef.push()
+                        activeConnectionRef = con
                         con.setValue(true)
-                    }
-                    con.onDisconnect().removeValue()
+                        con.onDisconnect().removeValue()
 
-                    // When disconnected, set online to false and update lastOnline
-                    onlineRef.onDisconnect().setValue(false)
-                    lastOnlineRef.onDisconnect().setValue(com.google.firebase.database.ServerValue.TIMESTAMP)
+                        // Safety fallback if the foreground process is killed abruptly before onStop completes
+                        onlineRef.onDisconnect().setValue(false)
+                        lastOnlineRef.onDisconnect().setValue(com.google.firebase.database.ServerValue.TIMESTAMP)
+                    }
+                }
+
+                override fun onCancelled(error: DatabaseError) {
+                    Log.w(TAG, "Listener was cancelled at .info/connected")
                 }
             }
-
-            override fun onCancelled(error: DatabaseError) {
-                Log.w(TAG, "Listener was cancelled at .info/connected")
-            }
+            connectedListener = listener
+            connectedRef.addValueEventListener(listener)
         }
-        connectedRef.addValueEventListener(connectedListener!!)
+    }
+
+    private fun disarmPresenceHandlers(uid: String) {
+        synchronized(presenceLock) {
+            val db = getDatabase()
+            activeConnectionRef?.let { con ->
+                try {
+                    con.onDisconnect().cancel()
+                    con.removeValue()
+                } catch (_: Exception) {}
+                activeConnectionRef = null
+            }
+            try {
+                db.getReference("users/$uid/online").onDisconnect().cancel()
+                db.getReference("users/$uid/lastOnline").onDisconnect().cancel()
+            } catch (_: Exception) {}
+        }
     }
 
     private fun cleanupPresence() {
-        connectedListener?.let {
-            getDatabase().getReference(".info/connected").removeEventListener(it)
-            connectedListener = null
+        synchronized(presenceLock) {
+            connectedListener?.let {
+                try {
+                    getDatabase().getReference(".info/connected").removeEventListener(it)
+                } catch (_: Exception) {}
+                connectedListener = null
+            }
+            armedPresenceUid?.let { uid ->
+                if (FirebaseAuth.getInstance().currentUser?.uid == uid) {
+                    disarmPresenceHandlers(uid)
+                }
+            }
+            armedPresenceUid = null
         }
     }
 
@@ -345,12 +441,28 @@ object OnlineStatusManager {
     private var backgroundGraceJob: Job? = null
     private val presenceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
+    /**
+     * Pure helper extracted for unit testing: lastSeen / lastOnline may only be written when ending
+     * an active foreground UI session (with online status visibility enabled) and the app is still
+     * backgrounded after the transient grace period.
+     */
+    internal fun shouldWriteLastSeenOnBackground(
+        uid: String?,
+        hadForegroundSession: Boolean,
+        isAppStillForeground: Boolean,
+        showOnlineStatus: Boolean
+    ): Boolean {
+        return !uid.isNullOrBlank() && hadForegroundSession && !isAppStillForeground && showOnlineStatus
+    }
+
     private fun startForegroundHeartbeat(uid: String) {
         heartbeatJob?.cancel()
         heartbeatJob = presenceScope.launch {
             while (true) {
                 delay(90_000L)
-                if (!selfShowOnlineStatus || !ChatStateManager.isAppInForeground.value) break
+                if (!selfShowOnlineStatus || !ChatStateManager.isAppInForeground.value || !hasForegroundSession) {
+                    break
+                }
                 try {
                     getDatabase().getReference("users/$uid/lastOnline")
                         .setValue(com.google.firebase.database.ServerValue.TIMESTAMP)
@@ -368,13 +480,16 @@ object OnlineStatusManager {
         if (isForeground) {
             backgroundGraceJob?.cancel()
             backgroundGraceJob = null
+            hasForegroundSession = true
             if (!selfShowOnlineStatus) {
+                cleanupPresence()
                 try {
                     onlineRef.setValue(false)
                 } catch (_: Exception) {}
                 return
             }
             try {
+                setupPresence(uid)
                 onlineRef.setValue(true)
                 startForegroundHeartbeat(uid)
             } catch (e: Exception) {
@@ -383,29 +498,43 @@ object OnlineStatusManager {
         } else {
             heartbeatJob?.cancel()
             heartbeatJob = null
+            val wasForegroundSession = hasForegroundSession
             // WhatsApp-grade 4,000ms grace period for transient network switches/app switches
             backgroundGraceJob?.cancel()
             backgroundGraceJob = presenceScope.launch {
                 delay(4000L)
                 val now = System.currentTimeMillis()
+                val isStillForeground = try { ChatStateManager.isAppInForeground.value } catch (_: Exception) { false }
+                if (isStillForeground) return@launch
+
+                hasForegroundSession = false
+                // Always detach RTDB listener, active connection node, and server onDisconnect() hooks
+                // so subsequent background process freezes, kills, or FCM wakeups cannot overwrite lastOnline.
+                cleanupPresence()
+
+                if (!shouldWriteLastSeenOnBackground(uid, wasForegroundSession, isStillForeground, selfShowOnlineStatus)) {
+                    try {
+                        onlineRef.setValue(false)
+                    } catch (_: Exception) {}
+                    return@launch
+                }
+
                 try {
                     onlineRef.setValue(false)
                     lastOnlineRef.setValue(com.google.firebase.database.ServerValue.TIMESTAMP)
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to update background presence: ${e.message}")
                 }
-                if (selfShowOnlineStatus) {
-                    try {
-                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                            .collection("users").document(uid)
-                            .update(
-                                mapOf(
-                                    "online" to false,
-                                    "lastSeen" to now
-                                )
+                try {
+                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                        .collection("users").document(uid)
+                        .update(
+                            mapOf(
+                                "online" to false,
+                                "lastSeen" to now
                             )
-                    } catch (_: Exception) {}
-                }
+                        )
+                } catch (_: Exception) {}
             }
         }
     }

@@ -75,4 +75,45 @@ class StoryInteractiveWidgetsTest {
         assertNull(decodePublishedStoryWidgetsEnvelope(""))
         assertNull(decodePublishedStoryWidgetsEnvelope("""{"fontFamily":"Modern","isBold":true}"""))
     }
+
+    @Test
+    fun roundTrip_preservesMentionHashtagStyleAndTextOverlayMentions() {
+        val slide = StorySlide(
+            items = listOf(
+                TextStoryItem(text = "Hanging out with @Alex_Dev!"),
+                WidgetStoryItem(
+                    id = "w_mention",
+                    widgetType = WidgetType.MENTION,
+                    handle = "@maya.art",
+                    mentionUserId = "uid_maya",
+                    mentionDisplayName = "Maya Art",
+                    mentionAvatarUrl = "https://cdn.example.com/maya.jpg",
+                    stickerStyle = 1
+                ),
+                WidgetStoryItem(
+                    id = "w_tag",
+                    widgetType = WidgetType.HASHTAG,
+                    hashtag = "#DIGITALART",
+                    stickerStyle = 2
+                )
+            )
+        )
+
+        val encoded = slide.toPublishedWidgetsJson(stageWdp = 360f, stageHdp = 640f)
+        val decoded = decodePublishedStoryWidgetsEnvelope(encoded)
+        assertNotNull(decoded)
+        assertEquals(2, decoded!!.studioWidgets.size)
+        assertEquals(listOf("alex_dev"), decoded.textMentions)
+
+        val mention = decoded.studioWidgets[0]
+        assertEquals("MENTION", mention.widgetType)
+        assertEquals("@maya.art", mention.handle)
+        assertEquals("uid_maya", mention.mentionUserId)
+        assertEquals(1, mention.stickerStyle)
+
+        val tag = decoded.studioWidgets[1]
+        assertEquals("HASHTAG", tag.widgetType)
+        assertEquals("#DIGITALART", tag.hashtag)
+        assertEquals(2, tag.stickerStyle)
+    }
 }

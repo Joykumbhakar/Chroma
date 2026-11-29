@@ -1120,8 +1120,12 @@ fun CustomSharedGalleryModal(
         previewMediaItem?.let { item ->
             Dialog(
                 onDismissRequest = { previewMediaItem = null },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
             ) {
+                com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

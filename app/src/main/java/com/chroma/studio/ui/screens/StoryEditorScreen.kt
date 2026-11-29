@@ -588,7 +588,7 @@ fun StoryEditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = if (saveAsProfileHighlight) Lucide.BookmarkCheck else Lucide.Bookmark,
+                        imageVector = if (saveAsProfileHighlight) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
                         contentDescription = "Save to Highlights",
                         tint = if (saveAsProfileHighlight) Color.White else Color(0xFF10B981),
                         modifier = Modifier.size(13.dp)
@@ -977,9 +977,9 @@ fun StoryEditorScreen(
                         val isSelected = activeToolbarTab == tab
                         val (icon, label) = when (tab) {
                             StoryEditorToolbarTab.TYPOGRAPHY -> Lucide.Type to "Format"
-                            StoryEditorToolbarTab.COLORS -> Lucide.Palette to "Themes"
+                            StoryEditorToolbarTab.COLORS -> (if (isSelected) com.chroma.studio.ui.components.LucideFilled.Palette else Lucide.Palette) to "Themes"
                             StoryEditorToolbarTab.STRUCTURE -> Lucide.LayoutTemplate to "Style"
-                            StoryEditorToolbarTab.AUDIENCE -> Lucide.Globe to "Audience"
+                            StoryEditorToolbarTab.AUDIENCE -> (if (isSelected) ChromaIcons.GlobeFilled else Lucide.Globe) to "Audience"
                         }
                         Box(
                             modifier = Modifier
@@ -1242,6 +1242,7 @@ fun StoryEditorScreen(
             onDismissRequest = { showLivePreview = false },
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
             val user = FirebaseAuth.getInstance().currentUser
             Box(
                 modifier = Modifier
@@ -1469,6 +1470,7 @@ fun StoryEditorScreen(
             dragHandle = { BottomSheetDefaults.DragHandle(color = themeColors.glassBorder) },
             windowInsets = WindowInsets(0.dp)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = themeColors.isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

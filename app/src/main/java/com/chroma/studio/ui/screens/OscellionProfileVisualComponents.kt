@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -35,8 +36,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +59,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -95,6 +95,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -104,6 +105,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
@@ -135,6 +137,8 @@ import com.composables.icons.lucide.Briefcase
 import com.composables.icons.lucide.LayoutTemplate
 import com.composables.icons.lucide.Monitor
 import com.composables.icons.lucide.Palette
+import com.composables.icons.lucide.Pencil
+import com.composables.icons.lucide.RotateCcw
 import com.composables.icons.lucide.Smartphone
 import com.composables.icons.lucide.Terminal
 import com.composables.icons.lucide.Video
@@ -447,8 +451,35 @@ internal fun MacOsDefaultAvatarCanvas(modifier: Modifier = Modifier) {
     }
 }
 
+internal enum class ProfileAvatarRingTier {
+    UPLOAD_FAILED,
+    UPLOADING,
+    GOLD_ACTIVE,
+    GOLD_STATIC,
+    ONLY_FRIEND_GREEN,
+    ACTIVE_BLUE,
+    INACTIVE_GRAY
+}
+
+internal fun resolveProfileAvatarRingTier(
+    isUploadFailed: Boolean,
+    isUploading: Boolean,
+    isVerified: Boolean,
+    isPro: Boolean,
+    hasActiveStories: Boolean,
+    isStorySeen: Boolean,
+    isOnlyFriendStory: Boolean
+): ProfileAvatarRingTier = when {
+    isUploadFailed -> ProfileAvatarRingTier.UPLOAD_FAILED
+    isUploading -> ProfileAvatarRingTier.UPLOADING
+    hasActiveStories && !isStorySeen && (isVerified || isPro) -> ProfileAvatarRingTier.GOLD_ACTIVE
+    hasActiveStories && !isStorySeen && isOnlyFriendStory -> ProfileAvatarRingTier.ONLY_FRIEND_GREEN
+    hasActiveStories && !isStorySeen -> ProfileAvatarRingTier.ACTIVE_BLUE
+    else -> ProfileAvatarRingTier.INACTIVE_GRAY
+}
+
 /**
- * Profile avatar with multi-tier Story Ring (Golden circle for Verified creators, Green for Only Friends,
+ * Profile avatar with multi-tier Story Ring (Golden circle for Pro/Verified creators, Green for Only Friends,
  * Electric Blue for active unseen stories, Gray for seen/inactive, plus upload progress/error states),
  * and a single animated Online green pulse dot.
  */
@@ -462,6 +493,7 @@ internal fun OscellionProfileAvatar(
     isStorySeen: Boolean,
     isOnlyFriendStory: Boolean,
     isVerified: Boolean,
+    isPro: Boolean = false,
     isUploading: Boolean,
     isUploadFailed: Boolean,
     size: Dp = 96.dp,
@@ -470,6 +502,7 @@ internal fun OscellionProfileAvatar(
     modifier: Modifier = Modifier
 ) {
     val sheetColor = OscellionProfilePalette.sheetBg(isDark)
+    val isGoldenCreator = isVerified || isPro
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
@@ -509,58 +542,62 @@ internal fun OscellionProfileAvatar(
         label = "onlinePulseAlpha"
     )
 
-    val ringBrush = remember(isUploading, isUploadFailed, hasActiveStories, isStorySeen, isOnlyFriendStory, isVerified, isDark) {
-        when {
-            isUploadFailed -> Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))
-            isUploading -> Brush.sweepGradient(
+    val ringTier = remember(isUploading, isUploadFailed, hasActiveStories, isStorySeen, isOnlyFriendStory, isVerified, isPro) {
+        resolveProfileAvatarRingTier(
+            isUploadFailed = isUploadFailed,
+            isUploading = isUploading,
+            isVerified = isVerified,
+            isPro = isPro,
+            hasActiveStories = hasActiveStories,
+            isStorySeen = isStorySeen,
+            isOnlyFriendStory = isOnlyFriendStory
+        )
+    }
+
+    val ringBrush = remember(ringTier, isDark) {
+        when (ringTier) {
+            ProfileAvatarRingTier.UPLOAD_FAILED -> Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFFB91C1C)))
+            ProfileAvatarRingTier.UPLOADING -> Brush.sweepGradient(
                 listOf(OscellionProfilePalette.BlueBright, Color(0xFF60A5FA), Color(0xFFEFF6FF), OscellionProfilePalette.BlueBright)
             )
-            hasActiveStories && !isStorySeen && isOnlyFriendStory -> Brush.sweepGradient(
-                listOf(Color(0xFF10B981), Color(0xFF34D399), Color(0xFF059669), Color(0xFF10B981))
-            )
-            isVerified && (hasActiveStories || !isStorySeen) -> Brush.sweepGradient(
+            ProfileAvatarRingTier.GOLD_ACTIVE,
+            ProfileAvatarRingTier.GOLD_STATIC -> Brush.sweepGradient(
                 listOf(
                     OscellionProfilePalette.GoldTop,
-                    OscellionProfilePalette.GoldMid,
                     OscellionProfilePalette.GoldShimmer,
+                    OscellionProfilePalette.GoldMid,
                     OscellionProfilePalette.GoldDeep,
                     OscellionProfilePalette.GoldTop
                 )
             )
-            isVerified -> Brush.linearGradient(
-                listOf(
-                    OscellionProfilePalette.GoldMid.copy(alpha = 0.85f),
-                    OscellionProfilePalette.GoldTop.copy(alpha = 0.90f),
-                    OscellionProfilePalette.GoldDeep.copy(alpha = 0.85f)
-                )
+            ProfileAvatarRingTier.ONLY_FRIEND_GREEN -> Brush.sweepGradient(
+                listOf(Color(0xFF10B981), Color(0xFF34D399), Color(0xFF059669), Color(0xFF10B981))
             )
-            hasActiveStories && !isStorySeen -> getAppleStatusRingBrush(
+            ProfileAvatarRingTier.ACTIVE_BLUE -> getAppleStatusRingBrush(
                 hasStatus = true,
                 isSeen = false,
                 isDark = isDark,
                 isOnlyFriend = false,
-                isVerified = false
+                isVerified = false,
+                isPro = false
             )
-            hasActiveStories && isStorySeen -> Brush.linearGradient(
-                listOf(OscellionProfilePalette.ringInactive(isDark), OscellionProfilePalette.ringInactive(isDark))
-            )
-            else -> Brush.linearGradient(
+            ProfileAvatarRingTier.INACTIVE_GRAY -> Brush.linearGradient(
                 listOf(OscellionProfilePalette.ringInactive(isDark), OscellionProfilePalette.ringInactive(isDark))
             )
         }
     }
 
-    val shouldAnimateRotation = isUploading || (hasActiveStories && !isStorySeen) || isVerified
+    val shouldAnimateRotation = isUploading || (hasActiveStories && !isStorySeen)
     val ringStrokeWidth = when {
         isUploadFailed || isUploading -> 3.5.dp
+        hasActiveStories && !isStorySeen && isGoldenCreator -> 3.3.dp
         hasActiveStories && !isStorySeen -> 3.2.dp
-        isVerified -> 3.dp
         else -> 2.8.dp
     }
 
     Box(
         modifier = modifier
-            .size(size)
+            .requiredSize(size)
             .scale(pressScale)
             .combinedClickable(
                 interactionSource = interactionSource,
@@ -570,10 +607,15 @@ internal fun OscellionProfileAvatar(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.requiredSize(size)) {
             val strokePx = ringStrokeWidth.toPx()
-            val inset = strokePx / 2f
-            val arcSize = Size(this.size.width - strokePx, this.size.height - strokePx)
+            val side = minOf(this.size.width, this.size.height)
+            val diameter = (side - strokePx).coerceAtLeast(1f)
+            val topLeftOffset = Offset(
+                x = (this.size.width - diameter) / 2f,
+                y = (this.size.height - diameter) / 2f
+            )
+            val arcSize = Size(diameter, diameter)
             if (shouldAnimateRotation) {
                 rotate(degrees = ringRotation) {
                     drawArc(
@@ -581,7 +623,7 @@ internal fun OscellionProfileAvatar(
                         startAngle = 0f,
                         sweepAngle = 360f,
                         useCenter = false,
-                        topLeft = Offset(inset, inset),
+                        topLeft = topLeftOffset,
                         size = arcSize,
                         style = Stroke(width = strokePx, cap = StrokeCap.Round)
                     )
@@ -592,7 +634,7 @@ internal fun OscellionProfileAvatar(
                     startAngle = 0f,
                     sweepAngle = 360f,
                     useCenter = false,
-                    topLeft = Offset(inset, inset),
+                    topLeft = topLeftOffset,
                     size = arcSize,
                     style = Stroke(width = strokePx, cap = StrokeCap.Round)
                 )
@@ -600,9 +642,10 @@ internal fun OscellionProfileAvatar(
         }
 
         val innerSize = size - 6.dp
+        val avatarContext = androidx.compose.ui.platform.LocalContext.current
         Box(
             modifier = Modifier
-                .size(innerSize)
+                .requiredSize(innerSize)
                 .clip(CircleShape)
                 .background(sheetColor)
                 .padding(3.5.dp)
@@ -624,7 +667,10 @@ internal fun OscellionProfileAvatar(
                 }
                 isCustomPhoto -> {
                     AsyncImage(
-                        model = cleanUrl,
+                        model = coil.request.ImageRequest.Builder(avatarContext)
+                            .data(cleanUrl)
+                            .crossfade(true)
+                            .build(),
                         contentDescription = profile?.displayName ?: "Avatar",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize().clip(CircleShape)
@@ -1352,86 +1398,48 @@ internal fun OscellionProfileTabsBar(
     modifier: Modifier = Modifier
 ) {
     if (tabs.isEmpty()) return
-    val safeIndex = selectedIndex.coerceIn(0, tabs.lastIndex)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(OscellionProfilePalette.sheetBg(isDark))
-    ) {
-        val tabWidth = maxWidth / tabs.size
-        val indicatorOffset by animateDpAsState(
-            targetValue = tabWidth * safeIndex + (tabWidth - 40.dp) / 2f,
-            animationSpec = spring(
-                dampingRatio = 0.85f,
-                stiffness = Spring.StiffnessMedium
-            ),
-            label = "tabIndicatorSlide"
-        )
-
-        Column {
-            HorizontalDivider(thickness = 1.dp, color = OscellionProfilePalette.hairline(isDark))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-            ) {
-                tabs.forEachIndexed { idx, label ->
-                    val isSelected = idx == safeIndex
-                    val tint = if (isSelected) OscellionProfilePalette.BlueAccent else OscellionProfilePalette.inkMuted(isDark)
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onSelectTab(idx) }
-                            .padding(vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        when (label) {
-                            "All" -> GridTabVectorIcon(tint = tint, modifier = Modifier.size(18.dp))
-                            "Posts" -> ImageTabVectorIcon(tint = tint, modifier = Modifier.size(18.dp))
-                            "Flash" -> FlashBoltTabVectorIcon(tint = tint, modifier = Modifier.size(18.dp))
-                            "Remixes" -> RemixHeartHandshakeVectorIcon(tint = tint, modifier = Modifier.size(18.dp))
-                            else -> BookmarkTabVectorIcon(tint = tint, modifier = Modifier.size(18.dp))
-                        }
-                        Text(
-                            text = label,
-                            fontSize = 10.5.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = tint,
-                            maxLines = 1,
-                            style = OscellionTightTextStyle
-                        )
-                    }
-                }
+    val mappedTabs = remember(tabs) {
+        tabs.mapNotNull { label ->
+            when {
+                label.equals("All", ignoreCase = true) || label.equals("All Posts", ignoreCase = true) ->
+                    com.chroma.studio.ui.components.ProfileTab.ALL_POSTS
+                label.equals("Posts", ignoreCase = true) ->
+                    com.chroma.studio.ui.components.ProfileTab.POSTS
+                label.equals("Flash", ignoreCase = true) ->
+                    com.chroma.studio.ui.components.ProfileTab.FLASH
+                label.equals("Remixes", ignoreCase = true) ->
+                    com.chroma.studio.ui.components.ProfileTab.REMIXES
+                label.equals("Saved", ignoreCase = true) ->
+                    com.chroma.studio.ui.components.ProfileTab.SAVED
+                else -> null
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(OscellionProfilePalette.hairline(isDark))
-                )
-                Box(
-                    modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(40.dp)
-                        .height(2.5.dp)
-                        .clip(CircleShape)
-                        .background(OscellionProfilePalette.BlueAccent)
+        }.ifEmpty {
+            if (tabs.size >= 5) {
+                com.chroma.studio.ui.components.ProfileTab.entries
+            } else {
+                listOf(
+                    com.chroma.studio.ui.components.ProfileTab.ALL_POSTS,
+                    com.chroma.studio.ui.components.ProfileTab.POSTS,
+                    com.chroma.studio.ui.components.ProfileTab.FLASH,
+                    com.chroma.studio.ui.components.ProfileTab.REMIXES
                 )
             }
         }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(OscellionProfilePalette.sheetBg(isDark)),
+        contentAlignment = Alignment.Center
+    ) {
+        com.chroma.studio.ui.components.ProfileTabBar(
+            selectedIndex = selectedIndex.coerceIn(0, mappedTabs.lastIndex),
+            onTabSelected = onSelectTab,
+            isDarkTheme = isDark,
+            tabs = mappedTabs,
+            enableHaptics = false
+        )
     }
 }
 
@@ -1673,8 +1681,13 @@ internal fun FloatingDraggableProfileMusicPlayer(
     flashes: List<FlashVideo>,
     context: Context,
     isDark: Boolean,
+    isOwnProfile: Boolean = false,
+    onProfileMusicUpdated: ((com.chroma.studio.data.AttachedMusicSelection?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    var showProfileSongPicker by remember { mutableStateOf(false) }
+    var isSavingProfileSong by remember { mutableStateOf(false) }
     var catalogTracks by remember { mutableStateOf<List<ProfilePlayableTrack>>(emptyList()) }
 
     LaunchedEffect(Unit) {
@@ -1697,8 +1710,31 @@ internal fun FloatingDraggableProfileMusicPlayer(
         }
     }
 
-    val tracks = remember(profile?.uid, works, flashes, catalogTracks) {
+    val tracks = remember(
+        profile?.uid,
+        profile?.musicTrackId,
+        profile?.musicAudioUrl,
+        profile?.musicTitle,
+        works,
+        flashes,
+        catalogTracks
+    ) {
         val merged = LinkedHashMap<String, ProfilePlayableTrack>()
+        // 1. User's explicitly pinned Profile Song appears first
+        val pinnedUrl = normalizeMusicStreamUrl(profile?.musicAudioUrl)
+        val pinnedTitle = profile?.musicTitle.orEmpty().trim()
+        if (pinnedUrl.isNotBlank() && pinnedTitle.isNotBlank()) {
+            val pinnedId = profile?.musicTrackId?.takeIf { it.isNotBlank() } ?: "profile_${profile?.uid.orEmpty()}"
+            merged[pinnedId] = ProfilePlayableTrack(
+                id = pinnedId,
+                title = pinnedTitle,
+                artist = profile?.musicArtist?.takeIf { it.isNotBlank() } ?: (profile?.displayName ?: "Profile Song"),
+                audioUrl = pinnedUrl,
+                coverUrl = profile?.musicCoverUrl.orEmpty(),
+                fallbackDurationSec = profile?.musicDurationSec?.takeIf { it > 0 } ?: 30
+            )
+        }
+        // 2. Fallback/Queue from Posts and Flashes with music
         works.forEach { w ->
             val url = normalizeMusicStreamUrl(w.musicAudioUrl)
             val title = w.musicTitle.orEmpty().trim()
@@ -1890,77 +1926,146 @@ internal fun FloatingDraggableProfileMusicPlayer(
                 label = "musicDragY"
             )
             val isOnRightHalf = animX > containerSize.width / 2f
+            val panelExpandProgress by animateFloatAsState(
+                targetValue = if (panelExpanded) 1f else 0f,
+                animationSpec = if (panelExpanded) {
+                    spring(dampingRatio = 0.84f, stiffness = 340f)
+                } else {
+                    tween(durationMillis = 260, easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f))
+                },
+                label = "profileMusicDockSqueeze"
+            )
+            val dockButtonScale by animateFloatAsState(
+                targetValue = if (panelExpanded) 0.90f else 1f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                label = "profileMusicDiscBounce"
+            )
+            var measuredPanelSize by remember { mutableStateOf(IntSize.Zero) }
 
-            AnimatedVisibility(
-                visible = panelExpanded,
-                enter = fadeIn(tween(180)) + slideInVertically { 18 },
-                exit = fadeOut(tween(150)),
-                modifier = Modifier
-                    .offset {
-                        val panelW = with(density) { 268.dp.toPx() }
-                        val panelH = with(density) { 156.dp.toPx() }
-                        val px = if (isOnRightHalf) {
-                            (animX + discPx - panelW).coerceAtLeast(sidePadPx)
-                        } else {
-                            animX.coerceAtMost(containerSize.width - panelW - sidePadPx)
+            if (panelExpanded || panelExpandProgress > 0.004f) {
+                val defaultPanelW = with(density) { 268.dp.toPx() }
+                val defaultPanelH = with(density) { 148.dp.toPx() }
+                val panelW = if (measuredPanelSize.width > 0) measuredPanelSize.width.toFloat() else defaultPanelW
+                val panelH = if (measuredPanelSize.height > 0) measuredPanelSize.height.toFloat() else defaultPanelH
+                val px = if (isOnRightHalf) {
+                    (animX + discPx - defaultPanelW).coerceAtLeast(sidePadPx)
+                } else {
+                    animX.coerceAtMost(containerSize.width - defaultPanelW - sidePadPx)
+                }
+                val panelAbove = animY - panelH - with(density) { 12.dp.toPx() } > topLimitPx
+                val py = if (panelAbove) {
+                    animY - panelH - with(density) { 12.dp.toPx() }
+                } else {
+                    animY + discPx + with(density) { 12.dp.toPx() }
+                }
+
+                val discCenterX = animX + discPx / 2f
+                val discCenterY = animY + discPx / 2f
+                val pivotX = ((discCenterX - px) / panelW).coerceIn(0.08f, 0.92f)
+                val pivotY = if (panelAbove) 1f else 0f
+
+                val p = panelExpandProgress.coerceIn(0f, 1f)
+                // Apple Dock Genie squeeze curve: horizontal pinches narrower while vertical stretches smoothly
+                val smoothP = p * p * (3f - 2f * p)
+                val squeezeScaleX = 0.14f + 0.86f * smoothP
+                val squeezeScaleY = 0.14f + 0.86f * kotlin.math.sqrt(p)
+                val dockShiftX = (discCenterX - (px + panelW * pivotX)) * (1f - p)
+                val dockShiftY = (discCenterY - (py + panelH * pivotY)) * (1f - p)
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(px.roundToInt(), py.roundToInt()) }
+                        .onSizeChanged { measuredPanelSize = it }
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(pivotX, pivotY)
+                            scaleX = squeezeScaleX
+                            scaleY = squeezeScaleY
+                            translationX = dockShiftX
+                            translationY = dockShiftY
+                            alpha = (p / 0.22f).coerceIn(0f, 1f)
                         }
-                        val py = if (animY - panelH - 12 > topLimitPx) {
-                            animY - panelH - 12
-                        } else {
-                            animY + discPx + 12
-                        }
-                        IntOffset(px.roundToInt(), py.roundToInt())
-                    }
-            ) {
-                ProfileMusicControlPanel(
-                    tracks = tracks,
-                    trackIndex = trackIndex,
-                    track = safeTrack,
-                    isPlaying = isPlaying,
-                    isMuted = isMuted,
-                    isShuffle = isShuffle,
-                    showQueue = showQueue,
-                    currentMs = currentPosMs,
-                    totalMs = totalDurMs,
-                    isDark = isDark,
-                    onTogglePlay = { isPlaying = !isPlaying },
-                    onPrev = {
-                        isPrepared = false
-                        currentPosMs = 0
-                        trackIndex = pickNextIndex(-1)
-                    },
-                    onNext = {
-                        isPrepared = false
-                        currentPosMs = 0
-                        trackIndex = pickNextIndex(1)
-                    },
-                    onSelectTrack = { idx ->
-                        if (idx != trackIndex) {
+                ) {
+                    ProfileMusicControlPanel(
+                        tracks = tracks,
+                        trackIndex = trackIndex,
+                        track = safeTrack,
+                        isPlaying = isPlaying,
+                        isMuted = isMuted,
+                        isShuffle = isShuffle,
+                        showQueue = showQueue,
+                        currentMs = currentPosMs,
+                        totalMs = totalDurMs,
+                        isDark = isDark,
+                        onTogglePlay = { isPlaying = !isPlaying },
+                        onPrev = {
                             isPrepared = false
                             currentPosMs = 0
-                            trackIndex = idx
+                            trackIndex = pickNextIndex(-1)
+                        },
+                        onNext = {
+                            isPrepared = false
+                            currentPosMs = 0
+                            trackIndex = pickNextIndex(1)
+                        },
+                        onSelectTrack = { idx ->
+                            if (idx != trackIndex) {
+                                isPrepared = false
+                                currentPosMs = 0
+                                trackIndex = idx
+                            }
+                            isPlaying = true
+                            showQueue = false
+                        },
+                        onSeek = { ratio ->
+                            val targetMs = (ratio * totalDurMs).roundToInt().coerceIn(0, totalDurMs)
+                            currentPosMs = targetMs
+                            try {
+                                if (isPrepared) mediaPlayer.seekTo(targetMs)
+                            } catch (_: Exception) {}
+                        },
+                        onToggleMute = { isMuted = !isMuted },
+                        onToggleShuffle = { isShuffle = !isShuffle },
+                        onToggleQueue = { showQueue = !showQueue },
+                        onClose = { panelExpanded = false; showQueue = false },
+                        isOwnProfile = isOwnProfile,
+                        hasPinnedProfileSong = !profile?.musicAudioUrl.isNullOrBlank(),
+                        isSavingSong = isSavingProfileSong,
+                        onChangeSongClick = {
+                            panelExpanded = false
+                            showQueue = false
+                            showProfileSongPicker = true
+                        },
+                        onClearPinnedSong = {
+                            val uid = profile?.uid ?: return@ProfileMusicControlPanel
+                            if (isSavingProfileSong) return@ProfileMusicControlPanel
+                            isSavingProfileSong = true
+                            scope.launch {
+                                val ok = com.chroma.studio.data.DiscoverRepository().updateProfileMusic(uid, null)
+                                isSavingProfileSong = false
+                                if (ok) {
+                                    onProfileMusicUpdated?.invoke(null)
+                                    isPrepared = false
+                                    isPlaying = false
+                                    currentPosMs = 0
+                                    trackIndex = 0
+                                    com.chroma.studio.ui.components.ToastManager.showToast("Pinned profile song cleared")
+                                } else {
+                                    com.chroma.studio.ui.components.ToastManager.showToast("Could not update profile song")
+                                }
+                            }
                         }
-                        isPlaying = true
-                        showQueue = false
-                    },
-                    onSeek = { ratio ->
-                        val targetMs = (ratio * totalDurMs).roundToInt().coerceIn(0, totalDurMs)
-                        currentPosMs = targetMs
-                        try {
-                            if (isPrepared) mediaPlayer.seekTo(targetMs)
-                        } catch (_: Exception) {}
-                    },
-                    onToggleMute = { isMuted = !isMuted },
-                    onToggleShuffle = { isShuffle = !isShuffle },
-                    onToggleQueue = { showQueue = !showQueue },
-                    onClose = { panelExpanded = false; showQueue = false }
-                )
+                    )
+                }
             }
 
             Box(
                 modifier = Modifier
                     .offset { IntOffset(animX.roundToInt(), animY.roundToInt()) }
                     .size(50.dp)
+                    .graphicsLayer {
+                        scaleX = dockButtonScale
+                        scaleY = dockButtonScale
+                    }
             ) {
                 Box(
                     modifier = Modifier
@@ -2042,6 +2147,40 @@ internal fun FloatingDraggableProfileMusicPlayer(
             }
         }
     }
+
+    if (showProfileSongPicker) {
+        com.chroma.studio.ui.components.StoryMusicPickerModal(
+            isOpen = true,
+            initialTrackId = profile?.musicTrackId?.takeIf { it.isNotBlank() },
+            headerTitle = "Profile Song",
+            onDismiss = { showProfileSongPicker = false },
+            onClipConfirmed = { selection ->
+                val uid = profile?.uid ?: return@StoryMusicPickerModal
+                isSavingProfileSong = true
+                scope.launch {
+                    try {
+                        val resolved = MusicRepository.getInstance().resolvePlayableAudioSelection(context, selection)
+                        val ok = com.chroma.studio.data.DiscoverRepository().updateProfileMusic(uid, resolved)
+                        isSavingProfileSong = false
+                        if (ok) {
+                            onProfileMusicUpdated?.invoke(resolved)
+                            trackIndex = 0
+                            isPrepared = false
+                            currentPosMs = 0
+                            isPlaying = true
+                            com.chroma.studio.ui.components.ToastManager.showToast("Profile song set to ${resolved.title}")
+                        } else {
+                            com.chroma.studio.ui.components.ToastManager.showToast("Could not save profile song")
+                        }
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        isSavingProfileSong = false
+                        com.chroma.studio.ui.components.ToastManager.showToast(e.localizedMessage ?: "Failed to upload audio")
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -2064,7 +2203,12 @@ private fun ProfileMusicControlPanel(
     onToggleMute: () -> Unit,
     onToggleShuffle: () -> Unit,
     onToggleQueue: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    isOwnProfile: Boolean = false,
+    hasPinnedProfileSong: Boolean = false,
+    isSavingSong: Boolean = false,
+    onChangeSongClick: () -> Unit = {},
+    onClearPinnedSong: () -> Unit = {}
 ) {
     val safeTotal = totalMs.coerceAtLeast(1000)
     val progress = (currentMs.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
@@ -2073,14 +2217,83 @@ private fun ProfileMusicControlPanel(
         return "%d:%02d".format(s / 60, s % 60)
     }
 
+    val shape = RoundedCornerShape(18.dp)
+    val solidCardBg = if (isDark) Color.Black else Color.White
+    val subtleSheenBrush = Brush.linearGradient(
+        colorStops = if (isDark) {
+            arrayOf(
+                0.00f to Color.White.copy(alpha = 0.05f),
+                0.30f to Color.Transparent,
+                0.75f to Color.Transparent,
+                1.00f to Color.White.copy(alpha = 0.03f)
+            )
+        } else {
+            arrayOf(
+                0.00f to Color.White,
+                0.55f to Color.White,
+                1.00f to Color(0xFFF8FAFC)
+            )
+        }
+    )
+    // Outer 3D bevel rim: bright top-left light catch -> subtle mid -> bottom-right edge
+    val outerBevelBrush = Brush.linearGradient(
+        colorStops = if (isDark) {
+            arrayOf(
+                0.00f to Color.White.copy(alpha = 0.52f),
+                0.20f to Color.White.copy(alpha = 0.18f),
+                0.36f to Color.White.copy(alpha = 0.04f),
+                0.66f to Color.White.copy(alpha = 0.04f),
+                0.84f to Color.White.copy(alpha = 0.14f),
+                1.00f to Color.White.copy(alpha = 0.36f)
+            )
+        } else {
+            arrayOf(
+                0.00f to Color(0xFF94A3B8).copy(alpha = 0.58f),
+                0.20f to Color(0xFFCBD5E1).copy(alpha = 0.28f),
+                0.36f to Color(0xFF0F172A).copy(alpha = 0.06f),
+                0.66f to Color(0xFF0F172A).copy(alpha = 0.06f),
+                0.84f to Color(0xFF94A3B8).copy(alpha = 0.26f),
+                1.00f to Color(0xFF64748B).copy(alpha = 0.46f)
+            )
+        }
+    )
+    // Inner 3D bevel: crisp white highlight at top-left, soft depth shadow at bottom-right
+    val innerBevelBrush = Brush.linearGradient(
+        colorStops = if (isDark) {
+            arrayOf(
+                0.00f to Color.White.copy(alpha = 0.24f),
+                0.26f to Color.White.copy(alpha = 0.06f),
+                0.50f to Color.Transparent,
+                0.76f to Color.Black.copy(alpha = 0.35f),
+                1.00f to Color.Black.copy(alpha = 0.65f)
+            )
+        } else {
+            arrayOf(
+                0.00f to Color.White.copy(alpha = 0.95f),
+                0.26f to Color.White.copy(alpha = 0.45f),
+                0.50f to Color.Transparent,
+                0.76f to Color(0xFF0F172A).copy(alpha = 0.06f),
+                1.00f to Color(0xFF0F172A).copy(alpha = 0.14f)
+            )
+        }
+    )
+
     Column(
         modifier = Modifier
             .width(268.dp)
-            .shadow(18.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x33070B18), spotColor = Color(0x33070B18))
-            .clip(RoundedCornerShape(18.dp))
-            .background(OscellionProfilePalette.elevatedCard(isDark))
-            .border(1.dp, OscellionProfilePalette.borderLight(isDark), RoundedCornerShape(18.dp))
-            .padding(12.dp),
+            .shadow(
+                elevation = 16.dp,
+                shape = shape,
+                ambientColor = if (isDark) Color(0x66000000) else Color(0x1F0F172A),
+                spotColor = if (isDark) Color(0x88000000) else Color(0x1F0F172A)
+            )
+            .clip(shape)
+            .background(solidCardBg, shape)
+            .background(subtleSheenBrush, shape)
+            .border(0.75.dp, outerBevelBrush, shape)
+            .padding(1.dp)
+            .border(1.25.dp, innerBevelBrush, RoundedCornerShape(17.dp))
+            .padding(11.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -2202,37 +2415,27 @@ private fun ProfileMusicControlPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleShuffle),
-                contentAlignment = Alignment.Center
-            ) {
-                val shuffleTint = if (isShuffle) OscellionProfilePalette.BlueAccent else Color(0xFF777777)
-                Canvas(modifier = Modifier.size(17.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val s = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    if (isShuffle) {
-                        drawLine(shuffleTint, Offset(w * 0.16f, h * 0.80f), Offset(w * 0.84f, h * 0.20f), strokeWidth = 1.7.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(shuffleTint, Offset(w * 0.16f, h * 0.20f), Offset(w * 0.40f, h * 0.42f), strokeWidth = 1.7.dp.toPx(), cap = StrokeCap.Round)
-                        drawLine(shuffleTint, Offset(w * 0.60f, h * 0.58f), Offset(w * 0.84f, h * 0.80f), strokeWidth = 1.7.dp.toPx(), cap = StrokeCap.Round)
-                    } else {
-                        val top = Path().apply {
-                            moveTo(w * 0.14f, h * 0.46f)
-                            lineTo(w * 0.14f, h * 0.28f)
-                            lineTo(w * 0.86f, h * 0.28f)
-                        }
-                        val bot = Path().apply {
-                            moveTo(w * 0.86f, h * 0.54f)
-                            lineTo(w * 0.86f, h * 0.72f)
-                            lineTo(w * 0.14f, h * 0.72f)
-                        }
-                        drawPath(top, shuffleTint, style = s)
-                        drawPath(bot, shuffleTint, style = s)
-                    }
+            if (isOwnProfile) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clickable(
+                            enabled = !isSavingSong,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onChangeSongClick
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.Pencil,
+                        contentDescription = "Change Profile Song",
+                        tint = if (isSavingSong) OscellionProfilePalette.BlueAccent else OscellionProfilePalette.inkSecondary(isDark),
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
+            } else {
+                Spacer(modifier = Modifier.size(32.dp))
             }
 
             Row(
@@ -2302,71 +2505,27 @@ private fun ProfileMusicControlPanel(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleQueue),
-                contentAlignment = Alignment.Center
-            ) {
-                val queueTint = if (showQueue) OscellionProfilePalette.BlueAccent else Color(0xFF777777)
-                Canvas(modifier = Modifier.size(17.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val sw = 1.7.dp.toPx()
-                    listOf(0.26f, 0.50f, 0.74f).forEach { y ->
-                        drawCircle(queueTint, radius = 1.2.dp.toPx(), center = Offset(w * 0.16f, h * y))
-                        drawLine(queueTint, Offset(w * 0.34f, h * y), Offset(w * 0.88f, h * y), strokeWidth = sw, cap = StrokeCap.Round)
-                    }
+            if (isOwnProfile && hasPinnedProfileSong) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clickable(
+                            enabled = !isSavingSong,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClearPinnedSong
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.RotateCcw,
+                        contentDescription = "Reset Profile Song",
+                        tint = OscellionProfilePalette.inkMuted(isDark),
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
-            }
-        }
-
-        if (showQueue && tracks.size > 1) {
-            HorizontalDivider(color = OscellionProfilePalette.hairline(isDark))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 128.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                tracks.forEachIndexed { idx, item ->
-                    val active = idx == trackIndex
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (active) OscellionProfilePalette.pillSurface(isDark) else Color.Transparent)
-                            .clickable { onSelectTrack(idx) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) OscellionProfilePalette.BlueAccent else OscellionProfilePalette.inkPrimary(isDark),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = OscellionTightTextStyle
-                            )
-                            Text(
-                                text = item.artist,
-                                fontSize = 10.sp,
-                                color = OscellionProfilePalette.inkMuted(isDark),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = OscellionTightTextStyle
-                            )
-                        }
-                        if (active) {
-                            MusicEqBars(isPlaying = isPlaying)
-                        }
-                    }
-                }
+            } else {
+                Spacer(modifier = Modifier.size(32.dp))
             }
         }
     }

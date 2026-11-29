@@ -35,16 +35,33 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.ui.text.font.FontFamily
 import com.chroma.studio.ui.theme.StoryFonts
 import androidx.compose.ui.text.font.FontStyle
@@ -66,10 +83,15 @@ import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.NotificationDispatcher
 import com.chroma.studio.model.NotificationActionType
 import com.chroma.studio.model.Story
+import com.chroma.studio.model.StoryInlineTokenKind
 import com.chroma.studio.model.UserProfile
 import com.chroma.studio.model.UserStoryGroup
+import com.chroma.studio.model.extractStoryInlineTokens
 import com.chroma.studio.model.formatStoryRepostCredit
 import com.chroma.studio.model.isViewerMentionedInStory
+import com.chroma.studio.ui.storystudio.StoryHashtagExploreModal
+import com.chroma.studio.ui.storystudio.StoryLinkPreviewModal
+import com.chroma.studio.ui.storystudio.StoryMentionPreviewModal
 import com.chroma.studio.chat.ui.components.StoryAnalyticsModal
 import com.chroma.studio.ui.components.IosAvatarView
 import com.chroma.studio.ui.components.MarkdownText
@@ -98,12 +120,22 @@ data class FlatStoryItem(
 @Composable
 internal fun StorySlideContent(
     story: Story,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onMediaReadyChanged: (Boolean) -> Unit = {},
+    onInlineMentionClick: (handle: String) -> Unit = {},
+    onInlineHashtagClick: (tag: String) -> Unit = {},
+    onInlineLinkClick: (url: String) -> Unit = {}
 ) {
     val media = story.mediaUrl
     val hasImage = media.isNotBlank() && !media.startsWith("text:") && !media.startsWith("markdown://")
     val isExplicitText = media.startsWith("text:") || media.startsWith("markdown://")
     val hasText = story.textContent.isNotBlank() || isExplicitText
+
+    if (!hasImage) {
+        LaunchedEffect(story.id) {
+            onMediaReadyChanged(true)
+        }
+    }
 
     val textBody = when {
         story.textContent.isNotBlank() -> story.textContent
@@ -199,6 +231,9 @@ internal fun StorySlideContent(
                     .crossfade(true)
                     .build(),
                 contentDescription = "Story Media",
+                onLoading = { onMediaReadyChanged(false) },
+                onSuccess = { onMediaReadyChanged(true) },
+                onError = { onMediaReadyChanged(true) },
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
@@ -334,7 +369,71 @@ internal fun StorySlideContent(
                     Spacer(Modifier.height(10.dp))
                 }
 
-                // Body Content / Quote (Clean Borderless Editorial Accent Bar)
+                // Body Content / Quote with clickable @mentions, #hashtags & URLs
+                val inlineTokens = remember(bodyOnly) { extractStoryInlineTokens(bodyOnly) }
+                val annotatedBody = remember(bodyOnly, inlineTokens, textColor) {
+                    buildAnnotatedString {
+                        if (inlineTokens.isEmpty()) {
+                            append(bodyOnly)
+                        } else {
+                            var cursor = 0
+                            inlineTokens.forEach { tok ->
+                                if (tok.start > cursor) {
+                                    append(bodyOnly.substring(cursor, tok.start))
+                                }
+                                val accentColor = when (tok.kind) {
+                                    StoryInlineTokenKind.MENTION -> Color(0xFF5AC8FA)
+                                    StoryInlineTokenKind.HASHTAG -> Color(0xFFFF6B8A)
+                                    StoryInlineTokenKind.URL -> Color(0xFF64D2FF)
+                                }
+                                pushStringAnnotation(tag = tok.kind.name, annotation = tok.raw)
+                                withStyle(
+                                    SpanStyle(
+                                        color = accentColor,
+                                        fontWeight = FontWeight.Bold,
+                                        textDecoration = if (tok.kind == StoryInlineTokenKind.URL) TextDecoration.Underline else TextDecoration.None
+                                    )
+                                ) {
+                                    append(bodyOnly.substring(tok.start, tok.end))
+                                }
+                                pop()
+                                cursor = tok.end
+                            }
+                            if (cursor < bodyOnly.length) {
+                                append(bodyOnly.substring(cursor))
+                            }
+                        }
+                    }
+                }
+                var bodyLayoutResult by remember(bodyOnly) { mutableStateOf<TextLayoutResult?>(null) }
+                val inlineTapModifier = if (inlineTokens.isEmpty()) {
+                    Modifier
+                } else {
+                    Modifier.pointerInput(annotatedBody) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val layout = bodyLayoutResult ?: return@awaitEachGesture
+                            val offset = layout.getOffsetForPosition(down.position)
+                            val hit = annotatedBody.getStringAnnotations(start = offset, end = offset).firstOrNull()
+                            if (hit != null) {
+                                down.consume()
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull() ?: break
+                                    ch.consume()
+                                    if (!ch.pressed) {
+                                        when (hit.tag) {
+                                            StoryInlineTokenKind.MENTION.name -> onInlineMentionClick(hit.item)
+                                            StoryInlineTokenKind.HASHTAG.name -> onInlineHashtagClick(hit.item)
+                                            StoryInlineTokenKind.URL.name -> onInlineLinkClick(hit.item)
+                                        }
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (formatState.isQuote) {
                     Row(
                         modifier = Modifier
@@ -352,17 +451,62 @@ internal fun StorySlideContent(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = bodyOnly,
+                            text = annotatedBody,
                             style = bodyTextStyle.copy(fontStyle = FontStyle.Italic),
-                            modifier = Modifier.weight(1f)
+                            onTextLayout = { bodyLayoutResult = it },
+                            modifier = Modifier.weight(1f).then(inlineTapModifier)
                         )
                     }
                 } else if (bodyOnly.isNotBlank()) {
                     Text(
-                        text = bodyOnly,
+                        text = annotatedBody,
                         style = bodyTextStyle,
-                        modifier = Modifier.fillMaxWidth()
+                        onTextLayout = { bodyLayoutResult = it },
+                        modifier = Modifier.fillMaxWidth().then(inlineTapModifier)
                     )
+                }
+
+                if (inlineTokens.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        inlineTokens.distinctBy { "${it.kind}_${it.normalizedValue}" }.take(6).forEach { tok ->
+                            val chipColor = when (tok.kind) {
+                                StoryInlineTokenKind.MENTION -> Color(0xFF0A84FF)
+                                StoryInlineTokenKind.HASHTAG -> Color(0xFFFF2D55)
+                                StoryInlineTokenKind.URL -> Color(0xFF5AC8FA)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.42f))
+                                    .border(0.75.dp, chipColor.copy(alpha = 0.65f), CircleShape)
+                                    .clickable {
+                                        when (tok.kind) {
+                                            StoryInlineTokenKind.MENTION -> onInlineMentionClick(tok.raw)
+                                            StoryInlineTokenKind.HASHTAG -> onInlineHashtagClick(tok.raw)
+                                            StoryInlineTokenKind.URL -> onInlineLinkClick(tok.normalizedValue)
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = tok.raw,
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Mood Badge
@@ -398,6 +542,30 @@ internal fun StorySlideContent(
     }
 }
 
+private class StoryMorphClipShape(
+    private val frame: StoryMorphFrame
+) : Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val cw = frame.clipWidthPx.coerceIn(1f, size.width.coerceAtLeast(1f))
+        val ch = frame.clipHeightPx.coerceIn(1f, size.height.coerceAtLeast(1f))
+        val left = (size.width - cw) / 2f
+        val top = (size.height - ch) / 2f
+        return Outline.Rounded(
+            RoundRect(
+                left = left,
+                top = top,
+                right = left + cw,
+                bottom = top + ch,
+                cornerRadius = CornerRadius(frame.cornerRadiusPx, frame.cornerRadiusPx)
+            )
+        )
+    }
+}
+
 @OptIn(
     androidx.compose.foundation.ExperimentalFoundationApi::class,
     androidx.compose.foundation.layout.ExperimentalLayoutApi::class
@@ -416,7 +584,8 @@ fun StoryViewerScreen(
     onReplySend: ((authorId: String, text: String, storyId: String?, storyThumbnailUrl: String?) -> Unit)? = null,
     initialStoryId: String? = null,
     isHighlightViewer: Boolean = false,
-    activeHighlightTitle: String? = null
+    activeHighlightTitle: String? = null,
+    originBoundsInWindow: Rect? = null
 ) {
     val context = LocalContext.current
     val liveStoryGroups by storyViewModel.storyGroups.collectAsState()
@@ -490,14 +659,14 @@ fun StoryViewerScreen(
         return
     }
 
-    val initialPageIndex = remember(allFlatStories, initialStoryId, initialGroupIndex) {
-        if (!initialStoryId.isNullOrBlank()) {
-            val exactIdx = allFlatStories.indexOfFirst { it.story.id == initialStoryId }
-            if (exactIdx >= 0) return@remember exactIdx
-        }
-        val targetGroup = if (initialGroupIndex < 0) 0 else initialGroupIndex.coerceIn(0, maxOf(0, allGroups.size - 1))
-        val idx = allFlatStories.indexOfFirst { it.groupIndex == targetGroup }
-        if (idx >= 0) idx else 0
+    val initialPageIndex = remember(allFlatStories, initialStoryId, initialGroupIndex, currentUserId, isHighlightViewer) {
+        findStartingStoryPageIndex(
+            allFlatStories = allFlatStories,
+            targetGroupIndex = if (initialGroupIndex < 0) 0 else initialGroupIndex.coerceIn(0, maxOf(0, allGroups.size - 1)),
+            initialStoryId = initialStoryId,
+            currentUserId = currentUserId,
+            isHighlightViewer = isHighlightViewer
+        )
     }
 
     val pagerState = rememberPagerState(
@@ -515,6 +684,13 @@ fun StoryViewerScreen(
     }
 
     var isPaused by remember { mutableStateOf(false) }
+    var isAutoSkipEnabled by remember { mutableStateOf(true) }
+    var isMusicMuted by remember { mutableStateOf(false) }
+    var hasWidgetBlockingOverlay by remember { mutableStateOf(false) }
+    var inlineMentionHandle by remember { mutableStateOf<String?>(null) }
+    var inlineHashtag by remember { mutableStateOf<String?>(null) }
+    var inlineLinkUrl by remember { mutableStateOf<String?>(null) }
+    val mediaReadyByStoryId = remember { mutableStateMapOf<String, Boolean>() }
     var showViewers by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showHighlightSaveDialog by remember { mutableStateOf(false) }
@@ -540,6 +716,39 @@ fun StoryViewerScreen(
 
     val scope = rememberCoroutineScope()
     val isLifecycleResumed = rememberStoryLifecycleResumed()
+
+    val morphProgress = remember { Animatable(0f) }
+    val dragOffsetY = remember { Animatable(0f) }
+    var isDismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        morphProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.86f,
+                stiffness = 340f
+            )
+        )
+    }
+
+    val dismissWithMorph: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch {
+                val targetEnd = 0f
+                launch { dragOffsetY.animateTo(0f, tween(220, easing = FastOutSlowInEasing)) }
+                morphProgress.animateTo(
+                    targetValue = targetEnd,
+                    animationSpec = tween(durationMillis = 270, easing = FastOutSlowInEasing)
+                )
+                onClose()
+            }
+        }
+    }
+
+    BackHandler(enabled = !isReplying && !isDismissing) {
+        dismissWithMorph()
+    }
 
     val currentStoryItem = allFlatStories.getOrNull(pagerState.currentPage)
     val currentGroup = currentStoryItem?.group
@@ -588,11 +797,31 @@ fun StoryViewerScreen(
     val doubleTapHeartAlpha = remember { Animatable(0f) }
 
     val isScrollInProgress = pagerState.isScrollInProgress
-    val effectivePaused = isPaused || isScrollInProgress || showViewers || showDeleteConfirm ||
+    val isCurrentMediaLoading = remember(currentStory?.id, currentStory?.mediaUrl, mediaReadyByStoryId[currentStory?.id]) {
+        val story = currentStory
+        if (story == null) false
+        else {
+            val media = story.mediaUrl
+            val hasImg = media.isNotBlank() && !media.startsWith("text:") && !media.startsWith("markdown://")
+            hasImg && (mediaReadyByStoryId[story.id] == false)
+        }
+    }
+    val hasBlockingOverlay = showViewers || showDeleteConfirm ||
         showHighlightSaveDialog || showOnlyFriendsSheet || showOnlyFriendsInfoDialog ||
-        audioDetailStoryTarget != null ||
-        isReplying || isCurrentStoryUploading || isCurrentStoryFailed ||
-        (repostingStoryId != null) || !isLifecycleResumed
+        audioDetailStoryTarget != null || (repostingStoryId != null) ||
+        hasWidgetBlockingOverlay || inlineMentionHandle != null ||
+        inlineHashtag != null || inlineLinkUrl != null ||
+        isDismissing || morphProgress.value < 0.98f || dragOffsetY.value > 2f
+    val effectivePaused = shouldPauseStoryAutoAdvance(
+        isAutoSkipEnabled = isAutoSkipEnabled,
+        isManualPaused = isPaused,
+        isMediaLoading = isCurrentMediaLoading,
+        isScrollInProgress = isScrollInProgress,
+        hasBlockingOverlay = hasBlockingOverlay,
+        isReplying = isReplying,
+        isUploadingOrFailed = isCurrentStoryUploading || isCurrentStoryFailed,
+        isLifecycleResumed = isLifecycleResumed
+    )
 
     val viewerContext = LocalContext.current
     val storyMusicPlayer = remember {
@@ -600,6 +829,9 @@ fun StoryViewerScreen(
             repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
             volume = 1f
         }
+    }
+    LaunchedEffect(isMusicMuted) {
+        storyMusicPlayer.volume = if (isMusicMuted) 0f else 1f
     }
     DisposableEffect(Unit) {
         onDispose { storyMusicPlayer.release() }
@@ -646,6 +878,7 @@ fun StoryViewerScreen(
     }
 
     val progress = remember(pagerState.currentPage, currentStory?.id) { Animatable(0f) }
+    var autoAdvanceRequest by remember { mutableStateOf<Pair<Int, Long>?>(null) }
 
     LaunchedEffect(pagerState.currentPage, currentStory?.id) {
         progress.snapTo(0f)
@@ -665,18 +898,24 @@ fun StoryViewerScreen(
                 result.endReason == AnimationEndReason.Finished && isStoryProgressComplete(progress.value)
             }
             if (completed) {
-                // Auto advance with smooth 3D animation
-                if (pagerState.currentPage < allFlatStories.size - 1) {
-                    pagerState.animateScrollToPage(
-                        page = pagerState.currentPage + 1,
-                        animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
-                    )
-                } else {
-                    onClose()
-                }
+                autoAdvanceRequest = pagerState.currentPage to System.nanoTime()
             }
         } else {
             progress.stop()
+        }
+    }
+
+    // Separate transition launcher so crossing 50% scroll mid-animation never cancels the currentPage-keyed timer
+    LaunchedEffect(autoAdvanceRequest) {
+        val req = autoAdvanceRequest ?: return@LaunchedEffect
+        val targetFromPage = req.first
+        if (targetFromPage < allFlatStories.size - 1) {
+            pagerState.animateScrollToPage(
+                page = targetFromPage + 1,
+                animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
+            )
+        } else {
+            dismissWithMorph()
         }
     }
 
@@ -695,16 +934,19 @@ fun StoryViewerScreen(
     }
 
     Dialog(
-        onDismissRequest = onClose,
+        onDismissRequest = dismissWithMorph,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
         )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
         val view = androidx.compose.ui.platform.LocalView.current
         LaunchedEffect(view) {
             val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             window?.let {
+                it.setDimAmount(0f)
+                it.setBackgroundDrawableResource(android.R.color.transparent)
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false)
                 androidx.core.view.WindowInsetsControllerCompat(it, view).apply {
                     hide(androidx.core.view.WindowInsetsCompat.Type.navigationBars())
@@ -713,11 +955,73 @@ fun StoryViewerScreen(
             }
         }
 
+        var viewerSize by remember { mutableStateOf(IntSize.Zero) }
+        val morphFrame = remember(morphProgress.value, dragOffsetY.value, viewerSize, originBoundsInWindow) {
+            computeStoryMorphFrame(
+                morphFraction = morphProgress.value,
+                containerWidth = viewerSize.width.toFloat().coerceAtLeast(1f),
+                containerHeight = viewerSize.height.toFloat().coerceAtLeast(1f),
+                originBounds = originBoundsInWindow,
+                dragOffsetY = dragOffsetY.value
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .onSizeChanged { viewerSize = it }
+                .background(Color.Black.copy(alpha = morphFrame.backdropAlpha))
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = morphFrame.scale
+                        scaleY = morphFrame.scale
+                        translationX = morphFrame.translationX
+                        translationY = morphFrame.translationY
+                        alpha = morphFrame.contentAlpha
+                        transformOrigin = TransformOrigin.Center
+                        clip = true
+                        shape = StoryMorphClipShape(morphFrame)
+                    }
+                    .pointerInput(isReplying, showViewers, showDeleteConfirm, isDismissing) {
+                        val dismissThresholdPx = 140.dp.toPx()
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                if (!isReplying && !showViewers && !showDeleteConfirm && !isDismissing) {
+                                    val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                    if (next > 0f) {
+                                        change.consume()
+                                        scope.launch { dragOffsetY.snapTo(next) }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (!isDismissing && dragOffsetY.value >= dismissThresholdPx) {
+                                    dismissWithMorph()
+                                } else if (dragOffsetY.value > 0f) {
+                                    scope.launch {
+                                        dragOffsetY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f)
+                                        )
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                if (dragOffsetY.value > 0f) {
+                                    scope.launch {
+                                        dragOffsetY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f)
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                    }
+            ) {
             // ── 3D Smooth Story Pager ──────────────────────────────────────────────────
             HorizontalPager(
                 state = pagerState,
@@ -823,7 +1127,7 @@ fun StoryViewerScreen(
                                                     animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing)
                                                 )
                                             } else {
-                                                onClose()
+                                                dismissWithMorph()
                                             }
                                         }
                                     }
@@ -831,7 +1135,21 @@ fun StoryViewerScreen(
                             )
                         }
                 ) {
-                    StorySlideContent(story = storyItem.story)
+                    StorySlideContent(
+                        story = storyItem.story,
+                        onMediaReadyChanged = { ready ->
+                            mediaReadyByStoryId[storyItem.story.id] = ready
+                        },
+                        onInlineMentionClick = { handle ->
+                            inlineMentionHandle = handle
+                        },
+                        onInlineHashtagClick = { tag ->
+                            inlineHashtag = tag
+                        },
+                        onInlineLinkClick = { url ->
+                            inlineLinkUrl = url
+                        }
+                    )
 
                     com.chroma.studio.ui.storystudio.StoryInteractiveWidgetsOverlay(
                         storyId = storyItem.story.id,
@@ -839,6 +1157,17 @@ fun StoryViewerScreen(
                         currentUserId = currentUserId,
                         decompressedTextFormat = storyItem.story.decompressedTextFormat,
                         onPauseChanged = { paused -> isPaused = paused },
+                        onBlockingOverlayChange = { blocked -> hasWidgetBlockingOverlay = blocked },
+                        hasStoryMusicTrack = !storyItem.story.musicTrackId.isNullOrBlank() || !storyItem.story.musicTitle.isNullOrBlank(),
+                        onMusicStickerClick = {
+                            audioDetailStoryTarget = storyItem.story
+                        },
+                        onNavigateToProfileUid = { uid ->
+                            if (uid.isNotBlank()) {
+                                onClose()
+                                onAuthorClick(uid)
+                            }
+                        },
                         onWidgetReply = { summary ->
                             val authorId = storyItem.story.userId.ifBlank { storyItem.group.userId }
                             val storyId = storyItem.story.id
@@ -859,25 +1188,7 @@ fun StoryViewerScreen(
                             }
                         },
                         onMentionClick = { handle ->
-                            val clean = handle.trim().trimStart('@')
-                            scope.launch {
-                                try {
-                                    val matches = withContext(Dispatchers.IO) {
-                                        DiscoverRepository().searchUsers(clean)
-                                    }
-                                    val exact = matches.firstOrNull {
-                                        it.username.equals(clean, ignoreCase = true)
-                                    }
-                                    if (exact != null) {
-                                        onClose()
-                                        onAuthorClick(exact.uid)
-                                    } else {
-                                        ToastManager.showToast(handle)
-                                    }
-                                } catch (_: Exception) {
-                                    ToastManager.showToast(handle)
-                                }
-                            }
+                            inlineMentionHandle = handle
                         }
                     )
 
@@ -1306,6 +1617,89 @@ fun StoryViewerScreen(
                             }
                         }
 
+                        // Music Mute/Unmute Toggle
+                        if (!currentStory?.musicAudioUrl.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(topBarTextColor.copy(alpha = 0.14f))
+                                    .clickable { isMusicMuted = !isMusicMuted }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isMusicMuted) Lucide.VolumeX else Lucide.Volume2,
+                                    contentDescription = if (isMusicMuted) "Unmute story audio" else "Mute story audio",
+                                    tint = topBarTextColor,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                        }
+
+                        // Auto-Skip Pause / Resume Pill
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (isAutoSkipEnabled) topBarTextColor.copy(alpha = 0.14f)
+                                    else Color(0xFFFF9F0A).copy(alpha = 0.28f)
+                                )
+                                .clickable {
+                                    isAutoSkipEnabled = !isAutoSkipEnabled
+                                    ToastManager.showToast(
+                                        if (isAutoSkipEnabled) "Auto-skip on" else "Auto-skip paused"
+                                    )
+                                }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isAutoSkipEnabled) Lucide.Pause else Lucide.Play,
+                                contentDescription = if (isAutoSkipEnabled) "Pause auto-skip" else "Resume auto-skip",
+                                tint = topBarTextColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (isAutoSkipEnabled) "Auto" else "Paused",
+                                color = topBarTextColor,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+
+                        // Skip directly to Next Creator group
+                        val nextCreatorPage = remember(allFlatStories, currentStoryItem?.groupIndex) {
+                            currentStoryItem?.groupIndex?.let { findNextStoryGroupStartPage(allFlatStories, it) }
+                        }
+                        if (nextCreatorPage != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(topBarTextColor.copy(alpha = 0.14f))
+                                    .clickable {
+                                        scope.launch {
+                                            pagerState.animateScrollToPage(
+                                                page = nextCreatorPage,
+                                                animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.SkipForward,
+                                    contentDescription = "Skip to next creator",
+                                    tint = topBarTextColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
+
                         // Owner Delete Action
                         if (isOwner) {
                             Icon(
@@ -1326,7 +1720,7 @@ fun StoryViewerScreen(
                             tint = topBarTextColor,
                             modifier = Modifier
                                 .size(24.dp)
-                                .clickable { onClose() }
+                                .clickable { dismissWithMorph() }
                         )
                     }
                 }
@@ -1460,7 +1854,7 @@ fun StoryViewerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (isCurrentStoryHighlighted) Lucide.BookmarkCheck else Lucide.Bookmark,
+                                        imageVector = if (isCurrentStoryHighlighted) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
                                         contentDescription = "Save to Highlights",
                                         tint = if (isCurrentStoryHighlighted) Color(0xFF30D158) else Color.White,
                                         modifier = Modifier.size(14.dp)
@@ -1722,7 +2116,7 @@ fun StoryViewerScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = ChromaIcons.HeartFilled,
+                                        imageVector = if (isLiked) ChromaIcons.HeartFilled else Lucide.Heart,
                                         contentDescription = if (isLiked) "Unlike" else "Like",
                                         tint = if (isLiked) Color(0xFFFF2D55) else Color.White,
                                         modifier = Modifier.size(22.dp)
@@ -1732,6 +2126,89 @@ fun StoryViewerScreen(
                         }
                     }
                 }
+            }
+
+            // ── "Up Next Creator" Auto-Skip Cue near end of last slide in current group ──
+            val nextCreatorGroup = remember(allGroups, currentStoryItem?.groupIndex) {
+                val gIdx = currentStoryItem?.groupIndex ?: -1
+                allGroups.getOrNull(gIdx + 1)
+            }
+            val isOnLastSlideOfGroup = currentStoryItem != null &&
+                currentStoryItem.indexInGroup >= currentStoryItem.totalInGroup - 1
+            val remainingMs = remember(progress.value, storyDurationMs) {
+                computeRemainingStoryDurationMs(progress.value, storyDurationMs)
+            }
+            if (isAutoSkipEnabled && !effectivePaused && isOnLastSlideOfGroup && nextCreatorGroup != null && remainingMs in 1..1600) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 16.dp, bottom = 78.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.62f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .clickable {
+                            findNextStoryGroupStartPage(allFlatStories, currentStoryItem!!.groupIndex)?.let { nextPage ->
+                                scope.launch {
+                                    pagerState.animateScrollToPage(
+                                        page = nextPage,
+                                        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "Next: ${nextCreatorGroup.userProfile.displayName.ifBlank { "Creator" }}",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(Lucide.SkipForward, contentDescription = null, tint = Color(0xFF5AC8FA), modifier = Modifier.size(12.dp))
+                }
+            }
+
+            // ── Inline Text-Story Token Modals (@mentions, #hashtags, links) ────────────
+            inlineMentionHandle?.let { handle ->
+                StoryMentionPreviewModal(
+                    handle = handle,
+                    onDismiss = { inlineMentionHandle = null },
+                    onViewProfile = { uid, _ ->
+                        inlineMentionHandle = null
+                        if (!uid.isNullOrBlank()) {
+                            onClose()
+                            onAuthorClick(uid)
+                        } else {
+                            ToastManager.showToast("Profile unavailable for $handle")
+                        }
+                    }
+                )
+            }
+
+            inlineHashtag?.let { tag ->
+                StoryHashtagExploreModal(
+                    rawTag = tag,
+                    onDismiss = { inlineHashtag = null },
+                    onOpenAuthor = { uid ->
+                        inlineHashtag = null
+                        if (uid.isNotBlank()) {
+                            onClose()
+                            onAuthorClick(uid)
+                        }
+                    }
+                )
+            }
+
+            inlineLinkUrl?.let { url ->
+                StoryLinkPreviewModal(
+                    rawUrlOrLabel = url,
+                    onDismiss = { inlineLinkUrl = null }
+                )
             }
 
             // ── Admin Story Insights & Analytics Modal (Apple HIG Style) ───────────────
@@ -1842,6 +2319,28 @@ fun StoryViewerScreen(
                         }
                     }
                 )
+            }
+
+            // Circular Profile Avatar Crossfade Layer during early zoom-in & late zoom-out morph
+            if (morphFrame.avatarOverlayAlpha > 0.01f && currentGroup != null && viewerSize.width > 0) {
+                val squareDp = with(LocalDensity.current) { viewerSize.width.toDp() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(squareDp)
+                        .alpha(morphFrame.avatarOverlayAlpha)
+                        .clip(CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    IosAvatarView(
+                        name = currentGroup.userProfile.displayName,
+                        avatarUrl = currentGroup.userProfile.avatarUrl,
+                        size = squareDp,
+                        gender = currentGroup.userProfile.gender,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
             }
         }
     }

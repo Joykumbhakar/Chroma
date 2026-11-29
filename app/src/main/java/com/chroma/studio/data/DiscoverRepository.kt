@@ -22,7 +22,7 @@ import com.chroma.studio.data.CloudinaryClient
 
 /** Returns true for admin/staff account roles that client profile edits must never alter. */
 fun isPrivilegedAccountRole(role: String?): Boolean {
-    return role?.trim() in setOf("Admin", "Moderator", "SuperAdmin")
+    return role?.trim() in setOf("Admin", "Moderator", "SuperAdmin", "VIP")
 }
 
 /** Resolves the safe persisted role during client profile identity updates. */
@@ -2885,6 +2885,110 @@ class DiscoverRepository {
             true
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
+            false
+        }
+    }
+
+    // ── Profile Thought Note / Status & Likes ───────────────────────────────────
+    suspend fun updateProfileStatus(
+        userId: String,
+        statusEmoji: String,
+        statusText: String,
+        resetLikes: Boolean
+    ): Boolean {
+        return try {
+            val payload = mutableMapOf<String, Any?>(
+                "statusEmoji" to statusEmoji.trim().take(32),
+                "statusText" to statusText.trim().take(200),
+                "statusUpdatedAt" to System.currentTimeMillis()
+            )
+            if (resetLikes) {
+                payload["statusLikedBy"] = emptyList<String>()
+            }
+            usersCollection.document(userId).set(payload, SetOptions.merge()).await()
+            invalidateProfile(userId)
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("DiscoverRepository", "Failed to update profile status", e)
+            false
+        }
+    }
+
+    suspend fun updateProfileMusic(
+        userId: String,
+        selection: AttachedMusicSelection?
+    ): Boolean {
+        if (userId.isBlank()) return false
+        return try {
+            val payload = if (selection == null) {
+                mapOf<String, Any?>(
+                    "musicTrackId" to null,
+                    "musicTitle" to null,
+                    "musicArtist" to null,
+                    "musicAlbum" to null,
+                    "musicCoverUrl" to null,
+                    "musicAudioUrl" to null,
+                    "musicStartSec" to 0,
+                    "musicDurationSec" to 0,
+                    "musicShowLyrics" to true
+                )
+            } else {
+                mapOf<String, Any?>(
+                    "musicTrackId" to selection.trackId.trim().take(128),
+                    "musicTitle" to selection.title.trim().take(200),
+                    "musicArtist" to selection.artist.trim().take(200),
+                    "musicAlbum" to selection.album.trim().take(200),
+                    "musicCoverUrl" to selection.coverUrl.trim().take(2048),
+                    "musicAudioUrl" to normalizeMusicStreamUrl(selection.audioUrl).take(2048),
+                    "musicStartSec" to selection.startSec.coerceIn(0, 36000),
+                    "musicDurationSec" to selection.durationSec.coerceIn(0, 36000),
+                    "musicShowLyrics" to selection.showLyricsSticker
+                )
+            }
+            usersCollection.document(userId).set(payload, SetOptions.merge()).await()
+            invalidateProfile(userId)
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("DiscoverRepository", "Failed to update profile music", e)
+            false
+        }
+    }
+
+    suspend fun toggleProfileStatusLike(
+        targetUserId: String,
+        likerUid: String,
+        shouldLike: Boolean
+    ): Boolean {
+        if (targetUserId.isBlank() || likerUid.isBlank()) return false
+        return try {
+            val op = if (shouldLike) {
+                FieldValue.arrayUnion(likerUid)
+            } else {
+                FieldValue.arrayRemove(likerUid)
+            }
+            usersCollection.document(targetUserId)
+                .update("statusLikedBy", op)
+                .await()
+            invalidateProfile(targetUserId)
+
+            if (shouldLike && targetUserId != likerUid) {
+                try {
+                    NotificationDispatcher.sendNotification(
+                        targetUserId = targetUserId,
+                        type = NotificationActionType.LIKE,
+                        actionText = "liked your profile note",
+                        targetId = targetUserId
+                    )
+                } catch (e: Exception) {
+                    Log.w("DiscoverRepository", "Failed to send profile note like notification", e)
+                }
+            }
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("DiscoverRepository", "Failed to toggle profile status like", e)
             false
         }
     }

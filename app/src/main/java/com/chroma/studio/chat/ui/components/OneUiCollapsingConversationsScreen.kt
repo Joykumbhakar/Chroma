@@ -1335,6 +1335,7 @@ fun OneUiCollapsingConversationsScreen(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 windowInsets = WindowInsets(0.dp)
             ) {
+                com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -145,6 +145,7 @@ fun ChatWallpaperGalleryModal(
                     color = if (colors.isLight) Color(0xFFE5E7EB) else Color.White.copy(alpha = 0.12f),
                     shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
                 )
+                .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
             // Drag Indicator Handle

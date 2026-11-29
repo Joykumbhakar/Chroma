@@ -3449,6 +3449,7 @@ fun IosModalBottomSheet(
         dragHandle = dragHandle,
         windowInsets = WindowInsets(0.dp),
         content = {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !LocalChatColors.current.isLight)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -1,5 +1,7 @@
 package com.chroma.studio.ui.storystudio
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -16,29 +18,35 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -65,16 +74,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.chroma.studio.data.DiscoverRepository
+import com.chroma.studio.data.extractMentionedUsernames
+import com.chroma.studio.data.normalizeMentionHandle
+import com.chroma.studio.model.DiscoverPost
+import com.chroma.studio.model.UserProfile
+import com.chroma.studio.ui.components.IosAvatarView
 import com.chroma.studio.ui.components.ToastManager
+import com.chroma.studio.ui.components.VerifiedBadge
+import com.composables.icons.lucide.AtSign
 import com.composables.icons.lucide.Bell
 import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.ExternalLink
+import com.composables.icons.lucide.Hash
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.MapPin
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Send
+import com.composables.icons.lucide.User
+import com.composables.icons.lucide.X
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -121,19 +144,28 @@ data class PublishedStoryWidget(
     val timeText: String = "",
     val musicTitle: String = "",
     val musicArtist: String = "",
-    val musicFreq: Double = 261.63
+    val musicFreq: Double = 261.63,
+    val mentionUserId: String = "",
+    val mentionDisplayName: String = "",
+    val mentionAvatarUrl: String = "",
+    val hashtag: String = "",
+    val stickerStyle: Int = 0
 )
 
 @Serializable
 data class PublishedStoryWidgetsEnvelope(
     val stageWdp: Float = 360f,
     val stageHdp: Float = 640f,
-    val studioWidgets: List<PublishedStoryWidget> = emptyList()
+    val studioWidgets: List<PublishedStoryWidget> = emptyList(),
+    val textMentions: List<String> = emptyList()
 )
 
 fun StorySlide.toPublishedWidgetsJson(stageWdp: Float, stageHdp: Float): String {
     val widgets = items.filterIsInstance<WidgetStoryItem>()
-    if (widgets.isEmpty()) return ""
+    val textOverlayMentions = extractMentionedUsernames(
+        *items.filterIsInstance<TextStoryItem>().map { it.text }.toTypedArray()
+    )
+    if (widgets.isEmpty() && textOverlayMentions.isEmpty()) return ""
     val safeW = stageWdp.coerceAtLeast(180f)
     val safeH = stageHdp.coerceAtLeast(320f)
     val payload = PublishedStoryWidgetsEnvelope(
@@ -165,20 +197,28 @@ fun StorySlide.toPublishedWidgetsJson(stageWdp: Float, stageHdp: Float): String 
                 timeText = w.timeText,
                 musicTitle = w.musicTitle,
                 musicArtist = w.musicArtist,
-                musicFreq = w.musicFreq
+                musicFreq = w.musicFreq,
+                mentionUserId = w.mentionUserId,
+                mentionDisplayName = w.mentionDisplayName,
+                mentionAvatarUrl = w.mentionAvatarUrl,
+                hashtag = w.hashtag,
+                stickerStyle = w.stickerStyle
             )
-        }
+        },
+        textMentions = textOverlayMentions
     )
     return InteractiveStoryJson.encodeToString(payload)
 }
 
 fun decodePublishedStoryWidgetsEnvelope(rawDecompressedFormat: String): PublishedStoryWidgetsEnvelope? {
-    if (rawDecompressedFormat.isBlank() || !rawDecompressedFormat.contains("studioWidgets")) {
+    if (rawDecompressedFormat.isBlank() ||
+        (!rawDecompressedFormat.contains("studioWidgets") && !rawDecompressedFormat.contains("textMentions"))
+    ) {
         return null
     }
     return try {
         val env = InteractiveStoryJson.decodeFromString<PublishedStoryWidgetsEnvelope>(rawDecompressedFormat)
-        if (env.studioWidgets.isEmpty()) null else env
+        if (env.studioWidgets.isEmpty() && env.textMentions.isEmpty()) null else env
     } catch (_: Exception) {
         null
     }
@@ -223,6 +263,7 @@ internal object StoryWidgetResponseStore {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StoryInteractiveWidgetsOverlay(
     storyId: String,
@@ -232,7 +273,11 @@ fun StoryInteractiveWidgetsOverlay(
     onPauseChanged: (Boolean) -> Unit,
     onWidgetReply: (interactionSummary: String) -> Unit,
     onMentionClick: (handle: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasStoryMusicTrack: Boolean = false,
+    onMusicStickerClick: (() -> Unit)? = null,
+    onNavigateToProfileUid: ((uid: String) -> Unit)? = null,
+    onBlockingOverlayChange: ((Boolean) -> Unit)? = null
 ) {
     val envelope = remember(decompressedTextFormat) {
         decodePublishedStoryWidgetsEnvelope(decompressedTextFormat)
@@ -245,6 +290,35 @@ fun StoryInteractiveWidgetsOverlay(
 
     var activeQuestionWidget by remember(storyId) { mutableStateOf<PublishedStoryWidget?>(null) }
     var questionDraft by remember(storyId) { mutableStateOf("") }
+    var activeMentionPreview by remember(storyId) { mutableStateOf<PublishedStoryWidget?>(null) }
+    var activeLinkPreview by remember(storyId) { mutableStateOf<PublishedStoryWidget?>(null) }
+    var activeLocationPreview by remember(storyId) { mutableStateOf<PublishedStoryWidget?>(null) }
+    var activeHashtagPreview by remember(storyId) { mutableStateOf<PublishedStoryWidget?>(null) }
+
+    val hasAnyPopupOpen = activeQuestionWidget != null ||
+        activeMentionPreview != null ||
+        activeLinkPreview != null ||
+        activeLocationPreview != null ||
+        activeHashtagPreview != null
+
+    LaunchedEffect(storyId, hasAnyPopupOpen) {
+        onBlockingOverlayChange?.invoke(hasAnyPopupOpen)
+        onPauseChanged(hasAnyPopupOpen)
+    }
+
+    val widgetMentionHandles = remember(envelope.studioWidgets) {
+        envelope.studioWidgets
+            .filter { it.widgetType == "MENTION" }
+            .map { normalizeMentionHandle(it.handle) }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+    val extraTextMentions = remember(envelope.textMentions, widgetMentionHandles) {
+        envelope.textMentions
+            .map { normalizeMentionHandle(it) }
+            .filter { it.isNotBlank() && it !in widgetMentionHandles }
+            .distinct()
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val viewerWdp = maxWidth.value.coerceAtLeast(180f)
@@ -273,16 +347,12 @@ fun StoryInteractiveWidgetsOverlay(
                             scaleY = finalScale
                             rotationZ = w.rotation
                         }
-                        // Absorb taps on interactive widgets so StoryViewer doesn't advance slides
-                        .pointerInput(w.id) {
-                            detectTapGestures(
-                                onPress = {
-                                    onPauseChanged(true)
-                                    tryAwaitRelease()
-                                    onPauseChanged(false)
-                                }
-                            )
-                        }
+                        // Prevent unhandled presses on cards from advancing the underlying slide
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
                 ) {
                     InteractivePublishedWidgetCard(
                         widget = w,
@@ -294,16 +364,77 @@ fun StoryInteractiveWidgetsOverlay(
                         onOpenQuestionDialog = { target ->
                             questionDraft = ""
                             activeQuestionWidget = target
-                            onPauseChanged(true)
                         },
                         onPlayMusic = { freq ->
-                            scope.launch(Dispatchers.IO) {
-                                playStoryWidgetChord(freq)
+                            if (hasStoryMusicTrack && onMusicStickerClick != null) {
+                                onMusicStickerClick.invoke()
+                            } else {
+                                scope.launch(Dispatchers.IO) {
+                                    playStoryWidgetChord(freq)
+                                }
+                                ToastManager.showToast("Playing ${w.musicTitle} · ${w.musicArtist}")
                             }
                         },
-                        onMentionClick = onMentionClick,
+                        onMentionStickerTap = { tappedWidget ->
+                            activeMentionPreview = tappedWidget
+                        },
+                        onLinkStickerTap = { tappedWidget ->
+                            activeLinkPreview = tappedWidget
+                        },
+                        onLocationStickerTap = { tappedWidget ->
+                            activeLocationPreview = tappedWidget
+                        },
+                        onHashtagStickerTap = { tappedWidget ->
+                            activeHashtagPreview = tappedWidget
+                        },
                         onWidgetReply = onWidgetReply
                     )
+                }
+            }
+        }
+
+        // Clickable pills for @mentions written via freeform Story Studio text layers
+        if (extraTextMentions.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 116.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                extraTextMentions.forEach { handle ->
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                activeMentionPreview = PublishedStoryWidget(
+                                    id = "txt_mention_$handle",
+                                    widgetType = "MENTION",
+                                    handle = "@$handle"
+                                )
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Lucide.AtSign,
+                            contentDescription = null,
+                            tint = Color(0xFF5AC8FA),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = handle,
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -326,7 +457,6 @@ fun StoryInteractiveWidgetsOverlay(
                             indication = null
                         ) {
                             activeQuestionWidget = null
-                            onPauseChanged(false)
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -381,7 +511,6 @@ fun StoryInteractiveWidgetsOverlay(
                                     .clip(CircleShape)
                                     .clickable {
                                         activeQuestionWidget = null
-                                        onPauseChanged(false)
                                     }
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                             )
@@ -402,7 +531,6 @@ fun StoryInteractiveWidgetsOverlay(
                                         }
                                         ToastManager.showToast("Response sent!")
                                         activeQuestionWidget = null
-                                        onPauseChanged(false)
                                     }
                                     .padding(horizontal = 16.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -415,6 +543,52 @@ fun StoryInteractiveWidgetsOverlay(
                     }
                 }
             }
+        }
+
+        // Rich Popovers for Mention, Link, Location, and Hashtag Stickers
+        activeMentionPreview?.let { mw ->
+            StoryMentionPreviewModal(
+                handle = mw.handle,
+                preResolvedUid = mw.mentionUserId,
+                preResolvedDisplayName = mw.mentionDisplayName,
+                preResolvedAvatarUrl = mw.mentionAvatarUrl,
+                onDismiss = { activeMentionPreview = null },
+                onViewProfile = { uid, fallbackHandle ->
+                    activeMentionPreview = null
+                    if (!uid.isNullOrBlank() && onNavigateToProfileUid != null) {
+                        onNavigateToProfileUid.invoke(uid)
+                    } else {
+                        onMentionClick(fallbackHandle)
+                    }
+                }
+            )
+        }
+
+        activeLinkPreview?.let { lw ->
+            StoryLinkPreviewModal(
+                rawUrlOrLabel = lw.linkLabel,
+                onDismiss = { activeLinkPreview = null }
+            )
+        }
+
+        activeLocationPreview?.let { pw ->
+            StoryLocationPreviewModal(
+                placeName = pw.place,
+                onDismiss = { activeLocationPreview = null }
+            )
+        }
+
+        activeHashtagPreview?.let { hw ->
+            StoryHashtagExploreModal(
+                rawTag = hw.hashtag.ifBlank { hw.title },
+                onDismiss = { activeHashtagPreview = null },
+                onOpenAuthor = { uid ->
+                    activeHashtagPreview = null
+                    if (uid.isNotBlank() && onNavigateToProfileUid != null) {
+                        onNavigateToProfileUid.invoke(uid)
+                    }
+                }
+            )
         }
     }
 }
@@ -429,7 +603,10 @@ private fun InteractivePublishedWidgetCard(
     onHaptic: () -> Unit,
     onOpenQuestionDialog: (PublishedStoryWidget) -> Unit,
     onPlayMusic: (Double) -> Unit,
-    onMentionClick: (String) -> Unit,
+    onMentionStickerTap: (PublishedStoryWidget) -> Unit,
+    onLinkStickerTap: (PublishedStoryWidget) -> Unit,
+    onLocationStickerTap: (PublishedStoryWidget) -> Unit,
+    onHashtagStickerTap: (PublishedStoryWidget) -> Unit,
     onWidgetReply: (String) -> Unit
 ) {
     when (widget.widgetType) {
@@ -772,64 +949,134 @@ private fun InteractivePublishedWidgetCard(
         }
 
         "MENTION" -> {
+            val cleanHandle = widget.handle.trim().let { if (it.startsWith("@")) it else "@$it" }
+            val style = widget.stickerStyle.coerceIn(0, 2)
+            val pillBrush = when (style) {
+                1 -> Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFFAF52DE)))
+                2 -> Brush.horizontalGradient(listOf(Color(0xD91C1C1E), Color(0xD92C2C2E)))
+                else -> Brush.horizontalGradient(listOf(Color(0xF5FFFFFF), Color(0xF5F4F8FF)))
+            }
+            val fgColor = if (style == 0) Color(0xFF0064FA) else Color.White
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xF0FFFFFF))
+                    .shadow(8.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(pillBrush)
+                    .then(
+                        if (style == 2) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        else Modifier
+                    )
                     .clickable {
                         onHaptic()
-                        onMentionClick(widget.handle)
+                        onMentionStickerTap(widget)
                     }
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(widget.handle, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007AFF))
+                if (widget.mentionAvatarUrl.isNotBlank()) {
+                    IosAvatarView(
+                        name = widget.mentionDisplayName.ifBlank { cleanHandle.removePrefix("@") },
+                        avatarUrl = widget.mentionAvatarUrl,
+                        size = 20.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Lucide.AtSign,
+                        contentDescription = null,
+                        tint = fgColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Text(
+                    text = cleanHandle,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = fgColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        "HASHTAG" -> {
+            val rawTag = widget.hashtag.ifBlank { widget.title }.trim().let {
+                if (it.startsWith("#")) it else "#$it"
+            }.uppercase()
+            val style = widget.stickerStyle.coerceIn(0, 2)
+            val pillBrush = when (style) {
+                1 -> Brush.horizontalGradient(listOf(Color(0xFFFF2D55), Color(0xFFFF9500)))
+                2 -> Brush.horizontalGradient(listOf(Color(0xD91C1C1E), Color(0xD92C2C2E)))
+                else -> Brush.horizontalGradient(listOf(Color(0xF5FFFFFF), Color(0xF5FFF5F8)))
+            }
+            val fgColor = if (style == 0) Color(0xFFFF2D55) else Color.White
+            Row(
+                modifier = Modifier
+                    .shadow(8.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(pillBrush)
+                    .then(
+                        if (style == 2) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        else Modifier
+                    )
+                    .clickable {
+                        onHaptic()
+                        onHashtagStickerTap(widget)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Lucide.Hash, contentDescription = null, tint = fgColor, modifier = Modifier.size(14.dp))
+                Text(rawTag.removePrefix("#"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fgColor, letterSpacing = 0.4.sp)
             }
         }
 
         "LINK" -> {
+            val style = widget.stickerStyle.coerceIn(0, 2)
+            val bgColor = if (style == 2) Color(0xE01C1C1E) else Color(0xF5FFFFFF)
+            val fgColor = if (style == 2) Color.White else Color(0xFF0064FA)
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xF0FFFFFF))
+                    .shadow(8.dp, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(bgColor)
+                    .then(
+                        if (style == 2) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                        else Modifier
+                    )
                     .clickable {
                         onHaptic()
-                        val raw = widget.linkLabel.trim()
-                        val url = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                        } catch (_: Exception) {
-                            ToastManager.showToast("Link: $url")
-                        }
+                        onLinkStickerTap(widget)
                     }
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(Lucide.ExternalLink, contentDescription = null, tint = Color(0xFF007AFF), modifier = Modifier.size(13.dp))
-                Text(widget.linkLabel, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF007AFF))
+                Icon(Lucide.ExternalLink, contentDescription = null, tint = fgColor, modifier = Modifier.size(13.dp))
+                Text(
+                    text = widget.linkLabel,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = fgColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
         "LOCATION" -> {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .shadow(8.dp, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xE01C1C1E))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
                     .clickable {
                         onHaptic()
-                        try {
-                            val geoUri = Uri.parse("geo:0,0?q=${Uri.encode(widget.place)}")
-                            context.startActivity(Intent(Intent.ACTION_VIEW, geoUri).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            })
-                        } catch (_: Exception) {
-                            ToastManager.showToast("Location: ${widget.place}")
-                        }
+                        onLocationStickerTap(widget)
                     }
-                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -852,12 +1099,13 @@ private fun InteractivePublishedWidgetCard(
         "MUSIC" -> {
             Row(
                 modifier = Modifier
+                    .shadow(8.dp, RoundedCornerShape(10.dp))
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xE01C1C1E))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
                     .clickable {
                         onHaptic()
                         onPlayMusic(widget.musicFreq)
-                        ToastManager.showToast("Playing ${widget.musicTitle} · ${widget.musicArtist}")
                     }
                     .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -875,6 +1123,547 @@ private fun InteractivePublishedWidgetCard(
                 Column {
                     Text(widget.musicTitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     Text(widget.musicArtist, fontSize = 10.sp, color = Color.White.copy(alpha = 0.68f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoryMentionPreviewModal(
+    handle: String,
+    preResolvedUid: String = "",
+    preResolvedDisplayName: String = "",
+    preResolvedAvatarUrl: String = "",
+    onDismiss: () -> Unit,
+    onViewProfile: (resolvedUid: String?, rawHandle: String) -> Unit
+) {
+    val cleanHandle = remember(handle) { normalizeMentionHandle(handle) }
+    val displayHandle = remember(handle) { handle.trim().let { if (it.startsWith("@")) it else "@$it" } }
+    var isLoading by remember(handle, preResolvedUid) { mutableStateOf(true) }
+    var resolvedProfile by remember(handle, preResolvedUid) { mutableStateOf<UserProfile?>(null) }
+
+    LaunchedEffect(handle, preResolvedUid) {
+        isLoading = true
+        val repo = DiscoverRepository()
+        val found = withContext(Dispatchers.IO) {
+            try {
+                if (preResolvedUid.isNotBlank()) {
+                    repo.getUserProfile(preResolvedUid)
+                } else {
+                    null
+                } ?: if (cleanHandle.isNotBlank()) {
+                    repo.getUserByUsername(cleanHandle)
+                        ?: repo.searchUsersByUsername(cleanHandle).firstOrNull {
+                            it.username.equals(cleanHandle, ignoreCase = true)
+                        }
+                        ?: repo.searchUsers(cleanHandle).firstOrNull {
+                            it.username.equals(cleanHandle, ignoreCase = true)
+                        }
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+        resolvedProfile = found
+        isLoading = false
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF1C1C1E))
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val p = resolvedProfile
+                val name = p?.displayName?.ifBlank { null }
+                    ?: preResolvedDisplayName.ifBlank { null }
+                    ?: displayHandle.removePrefix("@")
+                val avatar = p?.avatarUrl?.ifBlank { null } ?: preResolvedAvatarUrl
+
+                IosAvatarView(
+                    name = name,
+                    avatarUrl = avatar,
+                    size = 48.dp,
+                    gender = p?.gender ?: ""
+                )
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = name,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (p?.verified == true) {
+                            Spacer(Modifier.width(4.dp))
+                            VerifiedBadge(size = 13.dp, tone = p.verifiedTone)
+                        }
+                    }
+                    Text(
+                        text = if (!p?.username.isNullOrBlank()) "@${p?.username}" else displayHandle,
+                        color = Color(0xFF5AC8FA),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!p?.role.isNullOrBlank()) {
+                        Text(
+                            text = p?.role.orEmpty(),
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.1f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Lucide.X, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(15.dp))
+                }
+            }
+
+            if (isLoading) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, color = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Looking up creator...", color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+                }
+            } else {
+                val bio = resolvedProfile?.bio.orEmpty().trim()
+                if (bio.isNotBlank()) {
+                    Text(
+                        text = bio,
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 12.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (resolvedProfile == null && preResolvedUid.isBlank()) {
+                    Text(
+                        text = "No matching Oscellion profile found for $displayHandle.",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Close", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                }
+
+                val targetUid = resolvedProfile?.uid?.ifBlank { null } ?: preResolvedUid.ifBlank { null }
+                val canOpen = targetUid != null || !isLoading
+                Row(
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .background(if (targetUid != null) Color(0xFF0064FA) else Color.White.copy(alpha = 0.22f))
+                        .clickable(enabled = canOpen) {
+                            onViewProfile(targetUid, displayHandle)
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Lucide.User, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("View Profile", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoryLinkPreviewModal(
+    rawUrlOrLabel: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val normalizedUrl = remember(rawUrlOrLabel) {
+        val raw = rawUrlOrLabel.trim()
+        if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF1C1C1E))
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Lucide.ExternalLink, contentDescription = null, tint = Color(0xFF5AC8FA), modifier = Modifier.size(18.dp))
+                Text("Visit Link", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = normalizedUrl,
+                color = Color(0xFF5AC8FA),
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Story Link", normalizedUrl))
+                            ToastManager.showToast("Link copied")
+                            onDismiss()
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Lucide.Copy, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Copy", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0064FA))
+                        .clickable {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalizedUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                            } catch (_: Exception) {
+                                ToastManager.showToast("Couldn't open link")
+                            }
+                            onDismiss()
+                        },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Open Link", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(5.dp))
+                    Icon(Lucide.ExternalLink, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoryLocationPreviewModal(
+    placeName: String,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF1C1C1E))
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Lucide.MapPin, contentDescription = null, tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp))
+                Text(placeName, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("Story Location", placeName))
+                            ToastManager.showToast("Location copied")
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Copy", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0064FA))
+                        .clickable {
+                            try {
+                                val geoUri = Uri.parse("geo:0,0?q=${Uri.encode(placeName)}")
+                                context.startActivity(Intent(Intent.ACTION_VIEW, geoUri).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                            } catch (_: Exception) {
+                                ToastManager.showToast("Location: $placeName")
+                            }
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Open in Maps", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StoryHashtagExploreModal(
+    rawTag: String,
+    onDismiss: () -> Unit,
+    onOpenAuthor: (uid: String) -> Unit
+) {
+    val context = LocalContext.current
+    val cleanTag = remember(rawTag) { rawTag.trim().removePrefix("#").lowercase() }
+    var isLoading by remember(cleanTag) { mutableStateOf(true) }
+    var matchingPosts by remember(cleanTag) { mutableStateOf<List<DiscoverPost>>(emptyList()) }
+
+    LaunchedEffect(cleanTag) {
+        isLoading = true
+        matchingPosts = withContext(Dispatchers.IO) {
+            try {
+                DiscoverRepository().getRecentWorks(limit = 40).filter { post ->
+                    cleanTag.isNotBlank() && (
+                        post.tags.any { it.trim().removePrefix("#").equals(cleanTag, ignoreCase = true) } ||
+                            post.title.contains(cleanTag, ignoreCase = true) ||
+                            post.description.contains("#$cleanTag", ignoreCase = true)
+                        )
+                }.take(8)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+        isLoading = false
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xFF1C1C1E))
+                .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Lucide.Hash, contentDescription = null, tint = Color(0xFFFF2D55), modifier = Modifier.size(18.dp))
+                    Text(cleanTag.ifBlank { "tag" }, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Story Hashtag", "#$cleanTag"))
+                                ToastManager.showToast("Copied #$cleanTag")
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Lucide.Copy, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Text("Copy", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.1f))
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Lucide.X, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+
+            if (isLoading) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(90.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, color = Color(0xFFFF2D55), modifier = Modifier.size(22.dp))
+                }
+            } else if (matchingPosts.isEmpty()) {
+                Text(
+                    text = "No recent posts tagged #$cleanTag yet.",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(matchingPosts, key = { it.id }) { post ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .clickable(enabled = post.creatorId.isNotBlank()) {
+                                    onOpenAuthor(post.creatorId)
+                                }
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val thumb = post.imageUrl ?: post.imageUrls.firstOrNull() ?: post.thumbnailUrl
+                            if (!thumb.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = thumb,
+                                    contentDescription = post.title,
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = post.title.ifBlank { "Untitled Work" },
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val creator = post.authorUsername.ifBlank { post.authorDisplayName }
+                                if (creator.isNotBlank()) {
+                                    Text(
+                                        text = "@${creator.removePrefix("@")}",
+                                        color = Color(0xFF5AC8FA),
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

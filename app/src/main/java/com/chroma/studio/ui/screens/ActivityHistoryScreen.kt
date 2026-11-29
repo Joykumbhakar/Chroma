@@ -221,9 +221,9 @@ fun ActivityHistoryScreen(
                 ActivityTab.values().forEach { tab ->
                     val isSelected = selectedTab == tab
                     val tabIcon = when (tab) {
-                        ActivityTab.LIKED -> ChromaIcons.HeartFilled
-                        ActivityTab.SAVED -> Lucide.Bookmark
-                        ActivityTab.SHARED -> Lucide.Share2
+                        ActivityTab.LIKED -> if (isSelected) ChromaIcons.HeartFilled else Lucide.Heart
+                        ActivityTab.SAVED -> if (isSelected) ChromaIcons.BookmarkFilled else Lucide.Bookmark
+                        ActivityTab.SHARED -> if (isSelected) ChromaIcons.ShareFilled else Lucide.Share2
                     }
                     val count = when (tab) {
                         ActivityTab.LIKED -> likedWorks.size

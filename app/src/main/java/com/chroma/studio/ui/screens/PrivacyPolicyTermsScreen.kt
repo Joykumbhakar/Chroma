@@ -461,6 +461,7 @@ fun PrivacyPolicyTermsScreen(
             },
             windowInsets = WindowInsets(0.dp)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -536,6 +537,7 @@ fun PrivacyPolicyTermsScreen(
             },
             windowInsets = WindowInsets(0.dp)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -70,9 +70,10 @@ rules_version = '2';
 //   - status: 'submitted' on create; 'payment_sent' -> 'payment_submitted' on client update
 //   - Admin-only fields disallowed on create and immutable on client update
 //
-// Collection: app_config/{configId}, reports/{reportId}, calls/{callId}, usernames/{username}
+// Collection: app_config/{configId}, reports/{reportId}, comment_reports/{reportId}, calls/{callId}, usernames/{username}
 //   - app_config/trending: readable by authenticated users (server-managed; other app_config docs denied)
-//   - reports: write-only by authenticated reporters (reporterId == request.auth.uid)
+//   - app_config/app_release: get-only for APK release checks; list/write denied
+//   - reports & comment_reports: write-only (create) by authenticated reporters (reporterId == request.auth.uid)
 //   - calls: caller/callee scoped WebRTC signaling + callerCandidates/calleeCandidates
 //
 // ===============================================================
@@ -109,85 +110,103 @@ service cloud.firestore {
     }
 
     function isValidOptionalString(data, field, maxLen) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is string && data[field].size() <= maxLen);
+      let v = data.get(field, null);
+      return v == null || (v is string && v.size() <= maxLen);
     }
 
     function isValidOptionalBool(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             data[field] is bool;
+      let v = data.get(field, null);
+      return v == null || v is bool;
     }
 
     function isValidOptionalNumberRange(data, field, minVal, maxVal) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= minVal && v <= maxVal);
     }
 
     function isValidOptionalList(data, field, maxLen) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is list && data[field].size() <= maxLen);
+      let v = data.get(field, null);
+      return v == null || (v is list && v.size() <= maxLen);
     }
 
     function isValidOptionalMap(data, field, maxLen) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is map && data[field].size() <= maxLen);
+      let v = data.get(field, null);
+      return v == null || (v is map && v.size() <= maxLen);
     }
 
     function isValidOptionalTimestampOrNumber(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is number && data[field] >= 0) ||
-             data[field] is timestamp;
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= 0) || v is timestamp;
+    }
+
+    function isValidOptionalEpochOrTimestamp(data, field) {
+      let v = data.get(field, null);
+      return v == null || v is number || v is timestamp;
     }
 
     function isZeroOrAbsentInt(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is int && data[field] == 0);
+      let v = data.get(field, null);
+      return v == null || (v is int && v == 0);
     }
 
     function isEmptyOrAbsentList(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             (data[field] is list && data[field].size() == 0);
+      let v = data.get(field, null);
+      return v == null || (v is list && v.size() == 0);
     }
 
     function isFalseOrAbsentBool(data, field) {
-      return !(field in data) ||
-             data[field] == null ||
-             data[field] == false;
+      let v = data.get(field, null);
+      return v == null || v == false;
     }
 
-    // Shared Music Attachment validator across community_works, flash_videos, stories, and chat messages
+    // Shared Music Attachment validator across users, community_works, flash_videos, stories, and chat messages
     function isValidMusicAttachment(data) {
       return isValidOptionalString(data, 'musicTrackId', 128) &&
              isValidOptionalString(data, 'musicTitle', 200) &&
              isValidOptionalString(data, 'musicArtist', 200) &&
-             isValidOptionalString(data, 'musicAlbum', 200) &&
              isValidOptionalString(data, 'musicCoverUrl', 2048) &&
              isValidOptionalString(data, 'musicAudioUrl', 2048) &&
-             isValidOptionalNumberRange(data, 'musicStartSec', 0, 36000) &&
-             isValidOptionalNumberRange(data, 'musicDurationSec', 0, 36000) &&
-             isValidOptionalBool(data, 'musicShowLyrics');
+             isValidOptionalNumberRange(data, 'musicDurationSec', 0, 36000);
+    }
+
+    function isValidSessionDescriptionMap(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is map &&
+              data[field].size() <= 10 &&
+              (!('type' in data[field]) || (data[field].type is string && data[field].type.size() <= 32)) &&
+              (!('sdp' in data[field]) || (data[field].sdp is string && data[field].sdp.size() <= 32768)));
     }
 
     function isValidCallDoc(data) {
       return (!('type' in data) || data.type in ['audio', 'video']) &&
              (!('status' in data) || data.status in ['calling', 'ringing', 'accepted', 'rejected', 'ended', 'busy', 'missed', 'error']) &&
+             'calleeId' in data && data.calleeId is string && data.calleeId.size() > 0 && data.calleeId.size() <= 128 &&
              isValidOptionalString(data, 'id', 128) &&
              isValidOptionalString(data, 'roomId', 256) &&
              isValidOptionalString(data, 'callerId', 128) &&
-             isValidOptionalString(data, 'calleeId', 128) &&
              isValidOptionalString(data, 'callerName', 120) &&
              isValidOptionalString(data, 'calleeName', 120) &&
              isValidOptionalString(data, 'callerAvatar', 2048) &&
              isValidOptionalString(data, 'calleeAvatar', 2048) &&
+             isValidSessionDescriptionMap(data, 'offer') &&
+             isValidSessionDescriptionMap(data, 'answer') &&
              isValidOptionalTimestampOrNumber(data, 'timestamp');
+    }
+
+    function isValidIceCandidate(data) {
+      return data.keys().hasOnly(['sdpMid', 'sdpMLineIndex', 'sdpCandidate', 'serverUrl']) &&
+             isValidOptionalString(data, 'sdpMid', 128) &&
+             isValidOptionalNumberRange(data, 'sdpMLineIndex', 0, 100) &&
+             isValidOptionalString(data, 'sdpCandidate', 4096) &&
+             isValidOptionalString(data, 'serverUrl', 512);
+    }
+
+    function isCallParticipant(callId) {
+      return exists(/databases/$(database)/documents/calls/$(callId)) && (
+        request.auth.uid == get(/databases/$(database)/documents/calls/$(callId)).data.callerId ||
+        request.auth.uid == get(/databases/$(database)/documents/calls/$(callId)).data.calleeId
+      );
     }
 
     function isChatParticipant(data) {
@@ -217,7 +236,8 @@ service cloud.firestore {
               request.resource.data.deletedFor.size() <= 200 &&
               request.auth.uid in request.resource.data.deletedFor &&
               request.resource.data.deletedFor.hasAll(oldList) &&
-              request.resource.data.deletedFor.hasOnly(oldList + [request.auth.uid]));
+              request.resource.data.deletedFor.size() == oldList.size() + 1 &&
+              request.resource.data.deletedFor.removeAll(oldList).hasAll([request.auth.uid]));
     }
 
     // ===============================================================
@@ -255,7 +275,7 @@ service cloud.firestore {
                (
                  !(request.auth.uid in oldAccepted) &&
                  request.auth.uid in newAccepted &&
-                 newAccepted.hasOnly(oldAccepted + [request.auth.uid]) &&
+                 newAccepted.hasAll(oldAccepted) &&
                  newAccepted.size() == oldAccepted.size() + 1
                )
              );
@@ -293,48 +313,114 @@ service cloud.firestore {
     }
 
     function isValidUserProfileWrite(data) {
-      return isValidOptionalString(data, 'uid', 128) &&
+      return data.keys().size() <= 80 &&
+             isValidOptionalString(data, 'uid', 128) &&
              isValidOptionalString(data, 'username', 64) &&
              isValidOptionalString(data, 'displayName', 120) &&
              isValidOptionalString(data, 'bio', 2000) &&
              isValidOptionalString(data, 'avatarUrl', 2048) &&
              isValidOptionalString(data, 'bannerUrl', 2048) &&
-             isValidOptionalString(data, 'bannerWorkId', 128) &&
              isValidOptionalString(data, 'publicKey', 4096) &&
              isValidOptionalString(data, 'fcmToken', 1024) &&
              isValidOptionalString(data, 'email', 254) &&
-             isValidOptionalString(data, 'customEmail', 254) &&
-             isValidOptionalString(data, 'googleId', 128) &&
-             isValidOptionalString(data, 'gender', 40) &&
              isValidOptionalString(data, 'statusEmoji', 32) &&
              isValidOptionalString(data, 'statusText', 200) &&
              isValidOptionalString(data, 'location', 200) &&
-             isValidOptionalString(data, 'officeLocation', 200) &&
-             isValidOptionalString(data, 'homeLocation', 200) &&
-             isValidOptionalString(data, 'countryLocation', 120) &&
              isValidOptionalList(data, 'interests', 50) &&
-             isValidOptionalList(data, 'contentTags', 50) &&
              isValidOptionalList(data, 'onlyFriends', 500) &&
              isValidOptionalList(data, 'blockedUsers', 500) &&
              isValidOptionalList(data, 'blockedUserIds', 500) &&
+             isValidOptionalList(data, 'statusLikedBy', 5000) &&
              isValidOptionalMap(data, 'socialLinks', 20) &&
              isValidOptionalMap(data, 'dataVisibility', 30) &&
-             isValidOptionalBool(data, 'online') &&
-             isValidOptionalBool(data, 'showLocation') &&
-             isValidOptionalBool(data, 'isOnboarded') &&
-             isValidOptionalBool(data, 'privateAccount') &&
-             isValidOptionalBool(data, 'isPrivateAccount') &&
-             isValidOptionalBool(data, 'allowTagging') &&
-             isValidOptionalBool(data, 'showOnlineStatus') &&
-             isValidOptionalBool(data, 'pushNotificationsEnabled') &&
-             isValidOptionalBool(data, 'emailNotificationsEnabled') &&
-             isValidOptionalBool(data, 'quietModeEnabled') &&
-             isValidOptionalBool(data, 'unrecognizedLoginsEnabled') &&
-             isValidOptionalTimestampOrNumber(data, 'lastSeen') &&
+             isValidOptionalTimestampOrNumber(data, 'statusUpdatedAt') &&
+             isValidOptionalEpochOrTimestamp(data, 'dob') &&
+             isValidMusicAttachment(data);
+    }
+
+    function isValidUserOwnerUpdate(userId) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      return request.auth.uid == userId &&
+             !affected.hasAny(['isBanned', 'banReason', 'bannedAt', 'suspendedUntil', 'verified', 'isPro', 'verifiedTone', 'proActivatedAt', 'proPlanTier']) &&
+             (!('role' in affected) ||
+              ('role' in data &&
+               isAllowedCreatorRole(data.role) &&
+               (!('role' in resource.data) || resource.data.role == null || isAllowedCreatorRole(resource.data.role)))) &&
+             (!('uid' in data) || data.uid == userId) &&
+             isValidUserProfileWrite(data);
+    }
+
+    function isValidFollowCounterUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      return affected.hasOnly(['followersCount', 'followingCount']) &&
+             (!('followersCount' in affected) ||
+               (data.followersCount is int &&
+                ((!('followersCount' in resource.data) || !(resource.data.followersCount is int))
+                  ? data.followersCount in [0, 1]
+                  : math.abs(data.followersCount - resource.data.followersCount) <= 1))) &&
+             (!('followingCount' in affected) ||
+               (data.followingCount is int &&
+                ((!('followingCount' in resource.data) || !(resource.data.followingCount is int))
+                  ? data.followingCount in [0, 1]
+                  : math.abs(data.followingCount - resource.data.followingCount) <= 1)));
+    }
+
+    function isValidUserStatusLikeUpdate() {
+      let oldLikedBy = ('statusLikedBy' in resource.data && resource.data.statusLikedBy is list) ? resource.data.statusLikedBy : [];
+      return isAuthenticated() &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['statusLikedBy']) &&
+             'statusLikedBy' in request.resource.data &&
+             request.resource.data.statusLikedBy is list &&
+             request.resource.data.statusLikedBy.size() <= 5000 &&
+             (
+               (request.resource.data.statusLikedBy.size() == oldLikedBy.size() + 1 &&
+                request.auth.uid in request.resource.data.statusLikedBy &&
+                request.resource.data.statusLikedBy.removeAll([request.auth.uid]).hasAll(oldLikedBy) &&
+                oldLikedBy.hasAll(request.resource.data.statusLikedBy.removeAll([request.auth.uid]))) ||
+               (oldLikedBy.size() == request.resource.data.statusLikedBy.size() + 1 &&
+                request.auth.uid in oldLikedBy &&
+                oldLikedBy.removeAll([request.auth.uid]).hasAll(request.resource.data.statusLikedBy) &&
+                request.resource.data.statusLikedBy.hasAll(oldLikedBy.removeAll([request.auth.uid])))
+             );
+    }
+
+    function isValidUsernameDoc(data) {
+      return data.keys().hasOnly(['uid', 'username', 'email', 'customEmail', 'createdAt', 'updatedAt']) &&
+             'uid' in data && data.uid == request.auth.uid &&
+             isValidOptionalString(data, 'username', 64) &&
+             isValidOptionalString(data, 'email', 254) &&
+             isValidOptionalString(data, 'customEmail', 254) &&
              isValidOptionalTimestampOrNumber(data, 'createdAt') &&
-             isValidOptionalTimestampOrNumber(data, 'updatedAt') &&
-             isValidOptionalTimestampOrNumber(data, 'lastTokenUpdate') &&
-             isValidOptionalTimestampOrNumber(data, 'agreedToTermsAt');
+             isValidOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidFollowEdge(data) {
+      return data.keys().hasOnly(['uid', 'timestamp']) &&
+             isValidOptionalString(data, 'uid', 128) &&
+             isValidOptionalTimestampOrNumber(data, 'timestamp');
+    }
+
+    function isValidFollowRequest(data) {
+      return data.keys().hasOnly(['uid', 'requesterUid', 'username', 'displayName', 'avatarUrl', 'timestamp']) &&
+             (!('uid' in data) || data.uid == request.auth.uid) &&
+             (!('requesterUid' in data) || data.requesterUid == request.auth.uid) &&
+             isValidOptionalString(data, 'username', 64) &&
+             isValidOptionalString(data, 'displayName', 120) &&
+             isValidOptionalString(data, 'avatarUrl', 2048) &&
+             isValidOptionalTimestampOrNumber(data, 'timestamp');
+    }
+
+    function isValidUserPostMarker(data) {
+      return data.keys().hasOnly(['postId', 'workId', 'isFlash', 'timestamp', 'likedAt', 'savedAt', 'sharedAt']) &&
+             isValidOptionalString(data, 'postId', 128) &&
+             isValidOptionalString(data, 'workId', 128) &&
+             isValidOptionalBool(data, 'isFlash') &&
+             isValidOptionalTimestampOrNumber(data, 'timestamp') &&
+             isValidOptionalTimestampOrNumber(data, 'likedAt') &&
+             isValidOptionalTimestampOrNumber(data, 'savedAt') &&
+             isValidOptionalTimestampOrNumber(data, 'sharedAt');
     }
 
     function isValidNotification(data) {
@@ -371,79 +457,98 @@ service cloud.firestore {
     }
 
     function isValidPostOrFlash(data) {
-      return 'creatorId' in data && data.creatorId is string && data.creatorId.size() > 0 && data.creatorId.size() <= 128 &&
-             isValidOptionalString(data, 'id', 128) &&
-             isValidOptionalString(data, 'authorUsername', 64) &&
-             isValidOptionalString(data, 'authorDisplayName', 120) &&
-             isValidOptionalString(data, 'authorAvatarUrl', 2048) &&
+      return data.keys().size() <= 85 &&
+             'creatorId' in data && data.creatorId is string && data.creatorId.size() > 0 && data.creatorId.size() <= 128 &&
              isValidOptionalBool(data, 'authorVerified') &&
-             isValidOptionalString(data, 'authorVerifiedTone', 40) &&
              isValidOptionalString(data, 'title', 300) &&
              isValidOptionalString(data, 'description', 5000) &&
              isValidOptionalString(data, 'caption', 5000) &&
-             isValidOptionalString(data, 'aspectRatio', 32) &&
-             isValidOptionalString(data, 'postType', 32) &&
              isValidOptionalString(data, 'jsonUrl', 524288) &&
              isValidOptionalString(data, 'imageUrl', 2048) &&
              isValidOptionalString(data, 'videoUrl', 2048) &&
              isValidOptionalString(data, 'thumbnailUrl', 2048) &&
-             isValidOptionalString(data, 'location', 200) &&
-             isValidOptionalString(data, 'trendingTag', 80) &&
-             isValidOptionalString(data, 'remixedFromPostId', 128) &&
-             isValidOptionalString(data, 'remixedFromAuthorId', 128) &&
-             isValidOptionalString(data, 'remixedFromAuthorUsername', 64) &&
-             isValidOptionalString(data, 'remixedFromAuthorDisplayName', 120) &&
-             isValidOptionalString(data, 'remixedFromAuthorAvatar', 2048) &&
-             isValidOptionalBool(data, 'remixedFromAuthorVerified') &&
              isValidOptionalList(data, 'imageUrls', 20) &&
              isValidOptionalList(data, 'workUrls', 20) &&
              isValidOptionalList(data, 'tags', 30) &&
-             isValidOptionalList(data, 'hashtags', 30) &&
              isValidOptionalList(data, 'mentions', 50) &&
              isValidOptionalList(data, 'collaborators', 10) &&
-             isValidOptionalList(data, 'pendingCollaboratorIds', 10) &&
              isValidOptionalList(data, 'collaboratorIds', 10) &&
-             isValidOptionalNumberRange(data, 'grain', 0, 1000) &&
-             isValidOptionalNumberRange(data, 'duration', 0, 600000) &&
-             isValidOptionalBool(data, 'hideLikesCount') &&
-             isValidOptionalBool(data, 'hideSharesCount') &&
-             isValidOptionalBool(data, 'hideRemixesCount') &&
-             isValidOptionalBool(data, 'hideDownloadsCount') &&
-             isValidOptionalBool(data, 'hideSavesCount') &&
-             isValidOptionalBool(data, 'turnOffComments') &&
-             isValidOptionalBool(data, 'turnOffRemix') &&
-             isValidOptionalBool(data, 'archived') &&
-             isValidOptionalBool(data, 'isArchived') &&
              isValidOptionalTimestampOrNumber(data, 'timestamp') &&
              isValidMusicAttachment(data);
     }
 
     function isValidPostOrFlashOnCreate(data) {
       return isValidPostOrFlash(data) &&
-             isFalseOrAbsentBool(data, 'isTrending') &&
-             isFalseOrAbsentBool(data, 'trendingExcluded') &&
-             (!('trendingOrder' in data) || data.trendingOrder == null) &&
-             isFalseOrAbsentBool(data, 'isFeatured') &&
-             isFalseOrAbsentBool(data, 'isTakedown') &&
-             isEmptyOrAbsentList(data, 'collaboratorIds') &&
-             isEmptyOrAbsentList(data, 'likedBy') &&
-             isEmptyOrAbsentList(data, 'dislikedBy') &&
-             isEmptyOrAbsentList(data, 'remixedBy') &&
-             isEmptyOrAbsentList(data, 'downloadedBy') &&
-             isEmptyOrAbsentList(data, 'sharedBy') &&
-             isEmptyOrAbsentList(data, 'savedBy') &&
-             isEmptyOrAbsentList(data, 'viewedBy') &&
-             isZeroOrAbsentInt(data, 'likesCount') &&
-             isZeroOrAbsentInt(data, 'likes') &&
-             isZeroOrAbsentInt(data, 'remixCount') &&
-             isZeroOrAbsentInt(data, 'remixes') &&
-             isZeroOrAbsentInt(data, 'downloadCount') &&
-             isZeroOrAbsentInt(data, 'downloads') &&
-             isZeroOrAbsentInt(data, 'shareCount') &&
-             isZeroOrAbsentInt(data, 'shares') &&
-             isZeroOrAbsentInt(data, 'saveCount') &&
-             isZeroOrAbsentInt(data, 'commentsCount') &&
-             isZeroOrAbsentInt(data, 'commentCount');
+             data.get('isTrending', false) in [false, null] &&
+             data.get('trendingExcluded', false) in [false, null] &&
+             data.get('trendingOrder', null) == null &&
+             data.get('isFeatured', false) in [false, null] &&
+             data.get('isTakedown', false) in [false, null] &&
+             data.get('collaboratorIds', []) in [[], null] &&
+             data.get('likedBy', []) in [[], null] &&
+             data.get('savedBy', []) in [[], null] &&
+             data.get('sharedBy', []) in [[], null] &&
+             data.get('remixedBy', []) in [[], null] &&
+             data.get('likesCount', 0) in [0, null] &&
+             data.get('viewsCount', 0) in [0, null] &&
+             data.get('commentsCount', 0) in [0, null] &&
+             data.get('commentCount', 0) in [0, null] &&
+             data.get('saveCount', 0) in [0, null] &&
+             data.get('shareCount', 0) in [0, null] &&
+             data.get('downloadCount', 0) in [0, null] &&
+             data.get('remixCount', 0) in [0, null];
+    }
+
+    function isValidPostOrFlashEngagementUpdate(data) {
+      let affected = data.diff(resource.data).affectedKeys();
+      return affected.hasOnly([
+               'likes', 'likesCount', 'likedBy', 'dislikedBy',
+               'views', 'viewsCount', 'viewedBy',
+               'shares', 'shareCount', 'sharesCount', 'sharedBy',
+               'remixes', 'remixCount', 'remixesCount', 'remixedBy',
+               'downloads', 'downloadCount', 'downloadsCount', 'downloadedBy',
+               'saveCount', 'savedBy', 'commentCount', 'commentsCount'
+             ]) &&
+             (!('likes' in affected) || (data.likes is int && data.likes >= 0)) &&
+             (!('likesCount' in affected) || (data.likesCount is int && data.likesCount >= 0)) &&
+             (!('views' in affected) || (data.views is int && data.views >= 0)) &&
+             (!('viewsCount' in affected) || (data.viewsCount is int && data.viewsCount >= 0)) &&
+             (!('shares' in affected) || (data.shares is int && data.shares >= 0)) &&
+             (!('shareCount' in affected) || (data.shareCount is int && data.shareCount >= 0)) &&
+             (!('sharesCount' in affected) || (data.sharesCount is int && data.sharesCount >= 0)) &&
+             (!('remixes' in affected) || (data.remixes is int && data.remixes >= 0)) &&
+             (!('remixCount' in affected) || (data.remixCount is int && data.remixCount >= 0)) &&
+             (!('remixesCount' in affected) || (data.remixesCount is int && data.remixesCount >= 0)) &&
+             (!('downloads' in affected) || (data.downloads is int && data.downloads >= 0)) &&
+             (!('downloadCount' in affected) || (data.downloadCount is int && data.downloadCount >= 0)) &&
+             (!('downloadsCount' in affected) || (data.downloadsCount is int && data.downloadsCount >= 0)) &&
+             (!('saveCount' in affected) || (data.saveCount is int && data.saveCount >= 0)) &&
+             (!('commentCount' in affected) || (data.commentCount is int && data.commentCount >= -10)) &&
+             (!('commentsCount' in affected) || (data.commentsCount is int && data.commentsCount >= -10)) &&
+             (!('likedBy' in affected) || (data.likedBy is list && data.likedBy.size() <= 10000)) &&
+             (!('dislikedBy' in affected) || (data.dislikedBy is list && data.dislikedBy.size() <= 10000)) &&
+             (!('viewedBy' in affected) || (data.viewedBy is list && data.viewedBy.size() <= 10000)) &&
+             (!('sharedBy' in affected) || (data.sharedBy is list && data.sharedBy.size() <= 10000)) &&
+             (!('remixedBy' in affected) || (data.remixedBy is list && data.remixedBy.size() <= 10000)) &&
+             (!('downloadedBy' in affected) || (data.downloadedBy is list && data.downloadedBy.size() <= 10000)) &&
+             (!('savedBy' in affected) || (data.savedBy is list && data.savedBy.size() <= 10000));
+    }
+
+    function isAuthenticAuthorVerifiedOnCreate(data) {
+      return !('authorVerified' in data) ||
+             data.authorVerified == null ||
+             data.authorVerified == false ||
+             (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('verified', false) == true);
+    }
+
+    function isAuthenticAuthorVerifiedOnUpdate(data) {
+      return !('authorVerified' in data) ||
+             data.authorVerified == null ||
+             data.authorVerified == false ||
+             ('authorVerified' in resource.data && data.authorVerified == resource.data.authorVerified) ||
+             (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('verified', false) == true);
     }
 
     function isValidComment(data) {
@@ -461,13 +566,68 @@ service cloud.firestore {
              isValidOptionalString(data, 'replyToUsername', 64) &&
              isValidOptionalString(data, 'replyFlashVideoUrl', 2048) &&
              isValidOptionalString(data, 'mediaUrl', 2048) &&
+             isValidOptionalBool(data, 'verified') &&
+             isValidOptionalBool(data, 'edited') &&
+             isValidOptionalBool(data, 'isPinned') &&
+             isValidOptionalBool(data, 'pinned') &&
+             isValidOptionalBool(data, 'isCreatorHearted') &&
+             isValidOptionalBool(data, 'creatorHearted') &&
+             isValidOptionalMap(data, 'reactions', 100) &&
+             isValidOptionalMap(data, 'reactionCounts', 100) &&
+             isValidOptionalMap(data, 'voiceNote', 20) &&
+             isValidOptionalMap(data, 'poll', 20) &&
              isValidOptionalList(data, 'likedBy', 10000) &&
              isValidOptionalList(data, 'dislikedBy', 10000) &&
              isValidOptionalTimestampOrNumber(data, 'timestamp');
     }
 
+    function isValidCommentOnCreate(data) {
+      return isValidComment(data) &&
+             isZeroOrAbsentInt(data, 'likesCount') &&
+             isZeroOrAbsentInt(data, 'replyCount') &&
+             isEmptyOrAbsentList(data, 'likedBy') &&
+             isEmptyOrAbsentList(data, 'dislikedBy') &&
+             isFalseOrAbsentBool(data, 'isPinned') &&
+             isFalseOrAbsentBool(data, 'pinned') &&
+             isFalseOrAbsentBool(data, 'isCreatorHearted') &&
+             isFalseOrAbsentBool(data, 'creatorHearted');
+    }
+
+    function isValidCommentEngagementUpdate(data) {
+      let affected = data.diff(resource.data).affectedKeys();
+      return affected.hasOnly([
+               'likedBy', 'likesCount', 'dislikedBy', 'isPinned', 'pinned',
+               'isCreatorHearted', 'creatorHearted', 'replyCount', 'reactions',
+               'reactionCounts', 'poll'
+             ]) &&
+             (!('likedBy' in affected) || (data.likedBy is list && data.likedBy.size() <= 10000)) &&
+             (!('dislikedBy' in affected) || (data.dislikedBy is list && data.dislikedBy.size() <= 10000)) &&
+             (!('likesCount' in affected) || (data.likesCount is int && data.likesCount >= -1)) &&
+             (!('replyCount' in affected) || (data.replyCount is int && data.replyCount >= -1)) &&
+             (!('isPinned' in affected) || data.isPinned is bool) &&
+             (!('pinned' in affected) || data.pinned is bool) &&
+             (!('isCreatorHearted' in affected) || data.isCreatorHearted is bool) &&
+             (!('creatorHearted' in affected) || data.creatorHearted is bool) &&
+             (!('reactions' in affected) || (data.reactions is map && data.reactions.size() <= 100)) &&
+             (!('reactionCounts' in affected) || (data.reactionCounts is map && data.reactionCounts.size() <= 100)) &&
+             (!('poll' in affected) || (data.poll is map && data.poll.size() <= 20));
+    }
+
+    function isParentWorkOrFlashCreator(targetId) {
+      return targetId is string &&
+             targetId.size() > 0 &&
+             targetId.size() <= 128 &&
+             !targetId.matches('.*/.*') && (
+        (exists(/databases/$(database)/documents/flash_videos/$(targetId)) &&
+         get(/databases/$(database)/documents/flash_videos/$(targetId)).data.creatorId == request.auth.uid) ||
+        (exists(/databases/$(database)/documents/community_works/$(targetId)) &&
+         get(/databases/$(database)/documents/community_works/$(targetId)).data.creatorId == request.auth.uid)
+      );
+    }
+
     function isValidStory(data) {
-      return 'userId' in data && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+      return data.keys().size() <= 60 &&
+             'userId' in data && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
              isValidOptionalString(data, 'id', 128) &&
              isValidOptionalString(data, 'mediaUrl', 2048) &&
              isValidOptionalString(data, 'textContent', 4000) &&
@@ -506,6 +666,12 @@ service cloud.firestore {
 
     function isValidStoryNonOwnerCounterUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let oldViewedBy = ('viewedBy' in resource.data && resource.data.viewedBy is list) ? resource.data.viewedBy : [];
+      let oldLikedBy = ('likedBy' in resource.data && resource.data.likedBy is list) ? resource.data.likedBy : [];
+      let oldViews = ('views' in resource.data && resource.data.views is int) ? resource.data.views : 0;
+      let oldViewsCount = ('viewsCount' in resource.data && resource.data.viewsCount is int) ? resource.data.viewsCount : 0;
+      let oldLikes = ('likes' in resource.data && resource.data.likes is int) ? resource.data.likes : 0;
+      let oldLikesCount = ('likesCount' in resource.data && resource.data.likesCount is int) ? resource.data.likesCount : 0;
       return affected.hasOnly(['viewedBy', 'likedBy', 'views', 'likes', 'shares', 'viewsCount', 'likesCount']) &&
              (!('shares' in affected) || (
                'shares' in request.resource.data &&
@@ -517,21 +683,64 @@ service cloud.firestore {
                   request.resource.data.shares == resource.data.shares + 1)
                )
              )) &&
-             (!('views' in affected) || ('views' in request.resource.data && request.resource.data.views is int)) &&
-             (!('viewsCount' in affected) || ('viewsCount' in request.resource.data && request.resource.data.viewsCount is int)) &&
-             (!('likes' in affected) || ('likes' in request.resource.data && request.resource.data.likes is int)) &&
-             (!('likesCount' in affected) || ('likesCount' in request.resource.data && request.resource.data.likesCount is int)) &&
-             (!('viewedBy' in affected) || ('viewedBy' in request.resource.data && request.resource.data.viewedBy is list && request.resource.data.viewedBy.size() <= 10000)) &&
-             (!('likedBy' in affected) || ('likedBy' in request.resource.data && request.resource.data.likedBy is list && request.resource.data.likedBy.size() <= 10000));
+             (!('views' in affected) || (
+               'views' in request.resource.data &&
+               request.resource.data.views is int &&
+               request.resource.data.views >= oldViews &&
+               request.resource.data.views <= (oldViews > oldViewedBy.size() ? oldViews : oldViewedBy.size()) + 1
+             )) &&
+             (!('viewsCount' in affected) || (
+               'viewsCount' in request.resource.data &&
+               request.resource.data.viewsCount is int &&
+               request.resource.data.viewsCount >= oldViewsCount &&
+               request.resource.data.viewsCount <= (oldViewsCount > oldViewedBy.size() ? oldViewsCount : oldViewedBy.size()) + 1
+             )) &&
+             (!('likes' in affected) || (
+               'likes' in request.resource.data &&
+               request.resource.data.likes is int &&
+               request.resource.data.likes >= oldLikes - 1 &&
+               request.resource.data.likes <= (oldLikes > oldLikedBy.size() ? oldLikes : oldLikedBy.size()) + 1
+             )) &&
+             (!('likesCount' in affected) || (
+               'likesCount' in request.resource.data &&
+               request.resource.data.likesCount is int &&
+               request.resource.data.likesCount >= oldLikesCount - 1 &&
+               request.resource.data.likesCount <= (oldLikesCount > oldLikedBy.size() ? oldLikesCount : oldLikedBy.size()) + 1
+             )) &&
+             (!('viewedBy' in affected) || (
+               'viewedBy' in request.resource.data &&
+               request.resource.data.viewedBy is list &&
+               request.resource.data.viewedBy.size() <= 10000 &&
+               request.resource.data.viewedBy.hasAll(oldViewedBy) &&
+               request.resource.data.viewedBy.size() == oldViewedBy.size() + 1 &&
+               request.auth.uid in request.resource.data.viewedBy &&
+               request.resource.data.viewedBy.removeAll([request.auth.uid]).hasAll(oldViewedBy)
+             )) &&
+             (!('likedBy' in affected) || (
+               'likedBy' in request.resource.data &&
+               request.resource.data.likedBy is list &&
+               request.resource.data.likedBy.size() <= 10000 &&
+               (
+                 (request.resource.data.likedBy.size() == oldLikedBy.size() + 1 &&
+                  request.auth.uid in request.resource.data.likedBy &&
+                  request.resource.data.likedBy.removeAll([request.auth.uid]).hasAll(oldLikedBy) &&
+                  oldLikedBy.hasAll(request.resource.data.likedBy.removeAll([request.auth.uid]))) ||
+                 (oldLikedBy.size() == request.resource.data.likedBy.size() + 1 &&
+                  request.auth.uid in oldLikedBy &&
+                  oldLikedBy.removeAll([request.auth.uid]).hasAll(request.resource.data.likedBy) &&
+                  request.resource.data.likedBy.hasAll(oldLikedBy.removeAll([request.auth.uid])))
+               )
+             ));
     }
 
     function isValidChatRoom(data) {
-      return isValidOptionalString(data, 'id', 256) &&
+      return data.keys().size() <= 50 &&
+             isValidOptionalString(data, 'id', 256) &&
              isValidOptionalString(data, 'name', 120) &&
              isValidOptionalString(data, 'groupDescription', 1000) &&
              isValidOptionalString(data, 'avatarUrl', 2048) &&
              isValidOptionalString(data, 'createdBy', 128) &&
-             isValidOptionalString(data, 'lastMessage', 1000) &&
+             isValidOptionalString(data, 'lastMessage', 32768) &&
              isValidOptionalString(data, 'lastSender', 128) &&
              isValidOptionalString(data, 'lastMessageId', 128) &&
              isValidOptionalString(data, 'pinnedMessageId', 128) &&
@@ -545,6 +754,11 @@ service cloud.firestore {
              isValidOptionalList(data, 'archivedBy', 500) &&
              isValidOptionalList(data, 'deletedBy', 500) &&
              isValidOptionalList(data, 'mutedBy', 500) &&
+             (!('pinnedBy' in data) || data.pinnedBy == null ||
+              (data.pinnedBy is list && data.pinnedBy.size() <= 500) ||
+              (data.pinnedBy is string && data.pinnedBy.size() <= 128)) &&
+             isValidOptionalMap(data, 'unreadCount', 500) &&
+             isValidOptionalMap(data, 'deletedAt', 500) &&
              isValidOptionalBool(data, 'isGroup') &&
              isValidOptionalBool(data, 'lastMessageIsRead') &&
              isValidOptionalBool(data, 'lastMessageIsDelivered') &&
@@ -557,7 +771,8 @@ service cloud.firestore {
     }
 
     function isValidChatMessage(data) {
-      return 'senderId' in data && data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
+      return data.keys().size() <= 65 &&
+             'senderId' in data && data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
              isValidOptionalString(data, 'id', 128) &&
              isValidOptionalString(data, 'text', 32768) &&
              isValidOptionalString(data, 'iv', 256) &&
@@ -586,30 +801,43 @@ service cloud.firestore {
              isValidOptionalString(data, 'fileExtension', 32) &&
              isValidOptionalString(data, 'fileSize', 64) &&
              isValidOptionalNumberRange(data, 'durationSeconds', 0, 36000) &&
-             isValidOptionalBool(data, 'isRead') &&
-             isValidOptionalBool(data, 'read') &&
-             isValidOptionalBool(data, 'isDelivered') &&
-             isValidOptionalBool(data, 'delivered') &&
-             isValidOptionalBool(data, 'isEdited') &&
-             isValidOptionalBool(data, 'isPollClosed') &&
-             isValidOptionalBool(data, 'isForwarded') &&
              isValidOptionalList(data, 'deletedFor', 200) &&
              isValidOptionalMap(data, 'encryptedAesKeys', 505) &&
              isValidOptionalMap(data, 'reactions', 500) &&
+             isValidOptionalMap(data, 'reactionCounts', 100) &&
              isValidOptionalMap(data, 'pollVotes', 500) &&
+             isValidOptionalMap(data, 'pollData', 30) &&
              isValidOptionalMap(data, 'deliveredTo', 500) &&
              isValidOptionalMap(data, 'readBy', 500) &&
+             isValidOptionalString(data, 'status', 32) &&
+             isValidOptionalTimestampOrNumber(data, 'readAt') &&
+             isValidOptionalTimestampOrNumber(data, 'deliveredAt') &&
              isValidOptionalTimestampOrNumber(data, 'timestamp') &&
              isValidMusicAttachment(data);
     }
 
     function isValidMessageParticipantUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
       return affected.hasOnly([
                'delivered', 'isDelivered', 'read', 'isRead', 'readAt', 'deliveredAt',
                'status', 'reactions', 'reactionCounts', 'pollVotes', 'pollData',
                'isPollClosed', 'readBy', 'deliveredTo', 'deletedFor'
              ]) &&
+             isValidOptionalBool(data, 'delivered') &&
+             isValidOptionalBool(data, 'isDelivered') &&
+             isValidOptionalBool(data, 'read') &&
+             isValidOptionalBool(data, 'isRead') &&
+             isValidOptionalBool(data, 'isPollClosed') &&
+             isValidOptionalTimestampOrNumber(data, 'readAt') &&
+             isValidOptionalTimestampOrNumber(data, 'deliveredAt') &&
+             isValidOptionalString(data, 'status', 32) &&
+             isValidOptionalMap(data, 'pollData', 30) &&
+             isValidOptionalMap(data, 'reactionCounts', 100) &&
+             isValidOptionalMap(data, 'readBy', 500) &&
+             isValidOptionalMap(data, 'deliveredTo', 500) &&
+             isValidOptionalMap(data, 'pollVotes', 500) &&
+             isValidOptionalMap(data, 'reactions', 500) &&
              isOwnMapKeyUpdate('readBy') &&
              isOwnMapKeyUpdate('deliveredTo') &&
              isOwnMapKeyUpdate('pollVotes') &&
@@ -655,6 +883,19 @@ service cloud.firestore {
              isValidOptionalTimestampOrNumber(data, 'timestamp');
     }
 
+    function isValidCommentReport(data) {
+      return data.keys().hasOnly([
+               'commentId', 'videoId', 'postId', 'reporterId', 'reason', 'status', 'timestamp'
+             ]) &&
+             'reporterId' in data && data.reporterId == request.auth.uid &&
+             'commentId' in data && data.commentId is string && data.commentId.size() > 0 && data.commentId.size() <= 128 &&
+             (!('status' in data) || data.status == 'pending') &&
+             isValidOptionalString(data, 'videoId', 128) &&
+             isValidOptionalString(data, 'postId', 128) &&
+             isValidOptionalString(data, 'reason', 2000) &&
+             isValidOptionalTimestampOrNumber(data, 'timestamp');
+    }
+
     function isValidProRequest(data) {
       return data.keys().hasOnly([
                'id', 'uid', 'username', 'displayName', 'avatarUrl', 'contactEmail',
@@ -676,7 +917,7 @@ service cloud.firestore {
              (!('priceInr' in data) || data.priceInr == null || (data.priceInr is number && data.priceInr > 0 && data.priceInr <= 10000000)) &&
              isValidOptionalString(data, 'id', 128) &&
              isValidOptionalString(data, 'username', 64) &&
-             isValidOptionalString(data, 'displayName', 100) &&
+             isValidOptionalString(data, 'displayName', 120) &&
              isValidOptionalString(data, 'avatarUrl', 2048) &&
              isValidOptionalString(data, 'fullName', 120) &&
              isValidOptionalString(data, 'category', 80) &&
@@ -714,7 +955,6 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if isAuthenticated();
       allow create: if isOwner(userId) &&
-        isValidUserProfileWrite(request.resource.data) && (
         (!('uid' in request.resource.data) || request.resource.data.uid == userId) &&
         (!('role' in request.resource.data) || isAllowedCreatorRole(request.resource.data.role)) &&
         (!('verified' in request.resource.data) || request.resource.data.verified == false) &&
@@ -725,48 +965,33 @@ service cloud.firestore {
         (!('isBanned' in request.resource.data) || request.resource.data.isBanned == false) &&
         !('bannedAt' in request.resource.data) &&
         !('banReason' in request.resource.data) &&
-        !('suspendedUntil' in request.resource.data)
-      );
+        !('suspendedUntil' in request.resource.data) &&
+        isZeroOrAbsentInt(request.resource.data, 'followersCount') &&
+        isZeroOrAbsentInt(request.resource.data, 'followingCount') &&
+        isEmptyOrAbsentList(request.resource.data, 'statusLikedBy') &&
+        isValidUserProfileWrite(request.resource.data);
       allow delete: if isOwner(userId);
       allow update: if isAuthenticated() && (
-        (
-          isOwner(userId) &&
-          isValidUserProfileWrite(request.resource.data) &&
-          areImmutableFieldsUnchanged(['isBanned', 'banReason', 'bannedAt', 'suspendedUntil', 'verified', 'isPro', 'verifiedTone', 'proActivatedAt', 'proPlanTier']) &&
-          (
-            areImmutableFieldsUnchanged(['role']) ||
-            ('role' in request.resource.data &&
-             isAllowedCreatorRole(request.resource.data.role) &&
-             (!('role' in resource.data) || isAllowedCreatorRole(resource.data.role)))
-          ) &&
-          (!('uid' in request.resource.data) || request.resource.data.uid == userId)
-        ) ||
-        (
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['followersCount', 'followingCount']) &&
-          (!('followersCount' in request.resource.data.diff(resource.data).affectedKeys()) ||
-            (request.resource.data.followersCount is int &&
-             (!('followersCount' in resource.data) || !(resource.data.followersCount is int) ||
-              math.abs(request.resource.data.followersCount - resource.data.followersCount) <= 1))) &&
-          (!('followingCount' in request.resource.data.diff(resource.data).affectedKeys()) ||
-            (request.resource.data.followingCount is int &&
-             (!('followingCount' in resource.data) || !(resource.data.followingCount is int) ||
-              math.abs(request.resource.data.followingCount - resource.data.followingCount) <= 1)))
-        )
+        isValidUserOwnerUpdate(userId) ||
+        isValidFollowCounterUpdate() ||
+        isValidUserStatusLikeUpdate()
       );
 
       match /followers/{followerId} {
         allow read: if isAuthenticated();
-        allow write: if isAuthenticated() && (request.auth.uid == followerId || isOwner(userId));
+        allow create, update: if isAuthenticated() && (request.auth.uid == followerId || isOwner(userId)) && isValidFollowEdge(request.resource.data);
+        allow delete: if isAuthenticated() && (request.auth.uid == followerId || isOwner(userId));
       }
 
       match /following/{followingId} {
         allow read: if isAuthenticated();
-        allow write: if isAuthenticated() && (isOwner(userId) || request.auth.uid == followingId);
+        allow create, update: if isAuthenticated() && (isOwner(userId) || request.auth.uid == followingId) && isValidFollowEdge(request.resource.data);
+        allow delete: if isAuthenticated() && (isOwner(userId) || request.auth.uid == followingId);
       }
 
       match /follow_requests/{requesterId} {
         allow read: if isAuthenticated() && (isOwner(userId) || request.auth.uid == requesterId);
-        allow create, update: if isAuthenticated() && request.auth.uid == requesterId;
+        allow create, update: if isAuthenticated() && request.auth.uid == requesterId && isValidFollowRequest(request.resource.data);
         allow delete: if isAuthenticated() && (isOwner(userId) || request.auth.uid == requesterId);
       }
 
@@ -777,15 +1002,18 @@ service cloud.firestore {
       }
 
       match /liked_posts/{workId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
       }
 
       match /saved_posts/{workId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
       }
 
       match /shared_posts/{workId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
       }
 
       match /notifications/{notifId} {
@@ -806,17 +1034,18 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.auth.uid == request.resource.data.creatorId &&
-        isValidPostOrFlashOnCreate(request.resource.data);
-      allow update: if isAuthenticated() && (
+        isValidPostOrFlashOnCreate(request.resource.data) &&
+        isAuthenticAuthorVerifiedOnCreate(request.resource.data);
+      allow update: if isAuthenticated() && resource != null && (
         (
           request.auth.uid == resource.data.creatorId &&
           areImmutableFieldsUnchanged(['creatorId', 'isTrending', 'trendingExcluded', 'trendingOrder', 'isFeatured', 'isTakedown']) &&
-          isValidPostOrFlash(request.resource.data)
+          isValidPostOrFlash(request.resource.data) &&
+          isAuthenticAuthorVerifiedOnUpdate(request.resource.data)
         ) ||
         isValidCollabInviteResponse() ||
         isValidCollabOptOut() ||
-        request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['likes', 'likesCount', 'likedBy', 'dislikedBy', 'views', 'viewsCount', 'viewedBy', 'shares', 'shareCount', 'sharesCount', 'sharedBy', 'remixes', 'remixCount', 'remixesCount', 'remixedBy', 'downloads', 'downloadCount', 'downloadsCount', 'downloadedBy', 'saveCount', 'savedBy', 'commentCount', 'commentsCount'])
+        isValidPostOrFlashEngagementUpdate(request.resource.data)
       );
       allow delete: if isAuthenticated() && (
         resource == null ||
@@ -826,25 +1055,29 @@ service cloud.firestore {
 
       match /likes/{userId} {
         allow read: if isAuthenticated();
-        allow write: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
+        allow delete: if isOwner(userId);
       }
 
       match /comments/{commentId} {
         allow read: if isAuthenticated();
         allow create: if isAuthenticated() &&
           request.auth.uid == request.resource.data.userId &&
-          isValidComment(request.resource.data);
+          isValidCommentOnCreate(request.resource.data);
         allow update: if isAuthenticated() && (
           (request.auth.uid == resource.data.userId &&
-           areImmutableFieldsUnchanged(['userId']) &&
+           areImmutableFieldsUnchanged(['userId', 'isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted', 'likesCount', 'replyCount', 'likedBy', 'dislikedBy']) &&
            isValidComment(request.resource.data)) ||
-          request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['likedBy', 'likesCount', 'dislikedBy', 'isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted', 'replyCount', 'reactions', 'reactionCounts', 'poll'])
+          (isValidCommentEngagementUpdate(request.resource.data) &&
+           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted']) ||
+            (exists(/databases/$(database)/documents/community_works/$(workId)) &&
+             request.auth.uid == get(/databases/$(database)/documents/community_works/$(workId)).data.creatorId)))
         );
         allow delete: if isAuthenticated() && (
           resource == null ||
           request.auth.uid == resource.data.userId ||
-          request.auth.uid == get(/databases/$(database)/documents/community_works/$(workId)).data.creatorId
+          (exists(/databases/$(database)/documents/community_works/$(workId)) &&
+           request.auth.uid == get(/databases/$(database)/documents/community_works/$(workId)).data.creatorId)
         );
       }
     }
@@ -853,23 +1086,24 @@ service cloud.firestore {
     match /usernames/{username} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
-        request.resource.data.uid == request.auth.uid &&
+        isValidUsernameDoc(request.resource.data) &&
         username.size() <= 64;
       allow update: if isAuthenticated() &&
         resource.data.uid == request.auth.uid &&
-        request.resource.data.uid == request.auth.uid;
+        isValidUsernameDoc(request.resource.data);
       allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 
     // 4. Chats Collection
     match /chats/{chatId} {
       allow get: if isAuthenticated() && (resource == null || isChatParticipant(resource.data));
-      allow list: if isAuthenticated() && isChatParticipant(resource.data);
+      allow list: if isAuthenticated() && ('participants' in resource.data && request.auth.uid in resource.data.participants);
       allow create: if isAuthenticated() &&
         isChatParticipant(request.resource.data) &&
         isValidChatRoom(request.resource.data);
       allow update: if isAuthenticated() &&
         isChatParticipant(resource.data) &&
+        areImmutableFieldsUnchanged(['createdBy']) &&
         isValidChatRoom(request.resource.data);
       allow delete: if isAuthenticated() && isChatParticipant(resource.data);
 
@@ -901,17 +1135,18 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.auth.uid == request.resource.data.creatorId &&
-        isValidPostOrFlashOnCreate(request.resource.data);
-      allow update: if isAuthenticated() && (
+        isValidPostOrFlashOnCreate(request.resource.data) &&
+        isAuthenticAuthorVerifiedOnCreate(request.resource.data);
+      allow update: if isAuthenticated() && resource != null && (
         (
           request.auth.uid == resource.data.creatorId &&
           areImmutableFieldsUnchanged(['creatorId', 'isTrending', 'trendingExcluded', 'trendingOrder', 'isFeatured', 'isTakedown']) &&
-          isValidPostOrFlash(request.resource.data)
+          isValidPostOrFlash(request.resource.data) &&
+          isAuthenticAuthorVerifiedOnUpdate(request.resource.data)
         ) ||
         isValidCollabInviteResponse() ||
         isValidCollabOptOut() ||
-        request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['likes', 'likesCount', 'likedBy', 'dislikedBy', 'views', 'viewsCount', 'viewedBy', 'shares', 'shareCount', 'sharesCount', 'sharedBy', 'remixes', 'remixCount', 'remixesCount', 'remixedBy', 'downloads', 'downloadCount', 'downloadsCount', 'downloadedBy', 'saveCount', 'savedBy', 'commentCount', 'commentsCount'])
+        isValidPostOrFlashEngagementUpdate(request.resource.data)
       );
       allow delete: if isAuthenticated() && (
         resource == null ||
@@ -921,25 +1156,29 @@ service cloud.firestore {
 
       match /likes/{userId} {
         allow read: if isAuthenticated();
-        allow write: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
+        allow delete: if isOwner(userId);
       }
 
       match /comments/{commentId} {
         allow read: if isAuthenticated();
         allow create: if isAuthenticated() &&
           request.auth.uid == request.resource.data.userId &&
-          isValidComment(request.resource.data);
+          isValidCommentOnCreate(request.resource.data);
         allow update: if isAuthenticated() && (
           (request.auth.uid == resource.data.userId &&
-           areImmutableFieldsUnchanged(['userId']) &&
+           areImmutableFieldsUnchanged(['userId', 'isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted', 'likesCount', 'replyCount', 'likedBy', 'dislikedBy']) &&
            isValidComment(request.resource.data)) ||
-          request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['likedBy', 'likesCount', 'dislikedBy', 'isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted', 'replyCount', 'reactions', 'reactionCounts', 'poll'])
+          (isValidCommentEngagementUpdate(request.resource.data) &&
+           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted']) ||
+            (exists(/databases/$(database)/documents/flash_videos/$(flashId)) &&
+             request.auth.uid == get(/databases/$(database)/documents/flash_videos/$(flashId)).data.creatorId)))
         );
         allow delete: if isAuthenticated() && (
           resource == null ||
           request.auth.uid == resource.data.userId ||
-          request.auth.uid == get(/databases/$(database)/documents/flash_videos/$(flashId)).data.creatorId
+          (exists(/databases/$(database)/documents/flash_videos/$(flashId)) &&
+           request.auth.uid == get(/databases/$(database)/documents/flash_videos/$(flashId)).data.creatorId)
         );
       }
     }
@@ -949,25 +1188,21 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.auth.uid == request.resource.data.userId &&
-        isValidComment(request.resource.data);
+        isValidCommentOnCreate(request.resource.data);
       allow update: if isAuthenticated() && (
         (request.auth.uid == resource.data.userId &&
-         areImmutableFieldsUnchanged(['userId']) &&
+         areImmutableFieldsUnchanged(['userId', 'isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted', 'likesCount', 'replyCount', 'likedBy', 'dislikedBy']) &&
          isValidComment(request.resource.data)) ||
-        request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['likedBy', 'likesCount', 'dislikedBy', 'isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted', 'replyCount', 'reactions', 'reactionCounts', 'poll'])
+        (isValidCommentEngagementUpdate(request.resource.data) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['isPinned', 'pinned', 'isCreatorHearted', 'creatorHearted']) ||
+          ('videoId' in resource.data && isParentWorkOrFlashCreator(resource.data.videoId)) ||
+          ('postId' in resource.data && isParentWorkOrFlashCreator(resource.data.postId))))
       );
       allow delete: if isAuthenticated() && (
         resource == null ||
         request.auth.uid == resource.data.userId ||
-        (
-          'videoId' in resource.data && resource.data.videoId != null && (
-            (exists(/databases/$(database)/documents/flash_videos/$(resource.data.videoId)) &&
-             request.auth.uid == get(/databases/$(database)/documents/flash_videos/$(resource.data.videoId)).data.creatorId) ||
-            (exists(/databases/$(database)/documents/community_works/$(resource.data.videoId)) &&
-             request.auth.uid == get(/databases/$(database)/documents/community_works/$(resource.data.videoId)).data.creatorId)
-          )
-        )
+        ('videoId' in resource.data && isParentWorkOrFlashCreator(resource.data.videoId)) ||
+        ('postId' in resource.data && isParentWorkOrFlashCreator(resource.data.postId))
       );
     }
 
@@ -980,7 +1215,7 @@ service cloud.firestore {
       allow update: if isAuthenticated() && (
         (
           request.auth.uid == resource.data.userId &&
-          areImmutableFieldsUnchanged(['userId']) &&
+          areImmutableFieldsUnchanged(['userId', 'views', 'likes', 'shares', 'viewsCount', 'likesCount', 'viewedBy', 'likedBy']) &&
           isValidStory(request.resource.data)
         ) ||
         isValidStoryNonOwnerCounterUpdate()
@@ -1012,6 +1247,7 @@ service cloud.firestore {
         );
       allow update: if isAuthenticated() &&
         resource.data.userId == request.auth.uid &&
+        areImmutableFieldsUnchanged(['userId', 'roomId']) &&
         isValidUserChatPrefs(request.resource.data);
       allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
     }
@@ -1020,6 +1256,13 @@ service cloud.firestore {
     match /reports/{reportId} {
       allow read: if false;
       allow create: if isAuthenticated() && isValidReport(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 9b. Comment Reports Collection
+    match /comment_reports/{reportId} {
+      allow read: if false;
+      allow create: if isAuthenticated() && isValidCommentReport(request.resource.data);
       allow update, delete: if false;
     }
 
@@ -1055,17 +1298,13 @@ service cloud.firestore {
       );
 
       match /callerCandidates/{candId} {
-        allow read, write: if isAuthenticated() && (
-          request.auth.uid == get(/databases/$(database)/documents/calls/$(callId)).data.callerId ||
-          request.auth.uid == get(/databases/$(database)/documents/calls/$(callId)).data.calleeId
-        );
+        allow read, delete: if isAuthenticated() && isCallParticipant(callId);
+        allow create, update: if isAuthenticated() && isCallParticipant(callId) && isValidIceCandidate(request.resource.data);
       }
 
       match /calleeCandidates/{candId} {
-        allow read, write: if isAuthenticated() && (
-          request.auth.uid == get(/databases/$(database)/documents/calls/$(callId)).data.callerId ||
-          request.auth.uid == get(/databases/$(database)/documents/calls/$(callId)).data.calleeId
-        );
+        allow read, delete: if isAuthenticated() && isCallParticipant(callId);
+        allow create, update: if isAuthenticated() && isCallParticipant(callId) && isValidIceCandidate(request.resource.data);
       }
     }
 
@@ -1087,6 +1326,9 @@ service cloud.firestore {
         !('paymentQrImageUrl' in request.resource.data) &&
         !('paymentAmountLabel' in request.resource.data) &&
         !('paymentInstructions' in request.resource.data) &&
+        !('paymentProofRef' in request.resource.data) &&
+        !('paymentSubmittedAt' in request.resource.data) &&
+        !('expectedActivationBy' in request.resource.data) &&
         !('adminNote' in request.resource.data) &&
         !('emailDeliveryStatus' in request.resource.data) &&
         !('emailSentTo' in request.resource.data);

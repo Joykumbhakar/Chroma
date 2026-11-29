@@ -68,6 +68,8 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.*
+import com.chroma.studio.ui.theme.ChromaIcons
+import com.chroma.studio.ui.components.LucideFilled
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.drawWithContent
@@ -153,6 +155,16 @@ private fun AuthenticatedRoute(
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
         }
         enableEdgeToEdge(
             statusBarStyle = androidx.activity.SystemBarStyle.auto(
@@ -289,7 +301,7 @@ private fun AuthenticatedRoute(
                     "notifications", "notifications_settings", "notifications_feed", "archives",
                     "activity_history", "trash", "appearance_settings", "switch_lab", "upgrade_to_pro",
                     "backgrounds",
-                    "flash_feed", "flash_picker", "flash_video_editor", "flash_photo_editor", "flash_post",
+                    "flash_feed", "flash_picker", "flash_remix_camera", "flash_video_editor", "flash_photo_editor", "flash_post",
                     "create_post", "publish_work", "post_detail", "post_details", "creator_studio",
                     "drafts_list", "image_editor",
                     "terms_agreement", "privacy_terms", "login", "post_onboarding", "tutorial_onboarding"
@@ -437,6 +449,11 @@ private fun AuthenticatedRoute(
                 var flashDurationPerSlide by remember { androidx.compose.runtime.mutableLongStateOf(3000L) }
                 var flashRemixPostId by remember { mutableStateOf<String?>(null) }
                 var flashRemixAuthorUsername by remember { mutableStateOf<String?>(null) }
+                var flashInitialCaption by remember { mutableStateOf("") }
+                var pendingFlashRemixSource by remember { mutableStateOf<com.chroma.studio.model.FlashVideo?>(null) }
+                var preparedFlashRemixAudio by remember { mutableStateOf<com.chroma.studio.utils.VideoProcessor.FlashRemixAudioPrepared?>(null) }
+                var isPreparingRemixAudio by remember { mutableStateOf(false) }
+                var remixPrepJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
                 var remixTargetPost by remember { mutableStateOf<DiscoverPost?>(null) }
                 var incomingSharedData by remember { mutableStateOf<com.chroma.studio.model.SharedIncomingData?>(null) }
                 var showDeviceMusicTrimmer by remember { mutableStateOf(false) }
@@ -1192,11 +1209,11 @@ private fun AuthenticatedRoute(
                                     val primaryTint = if (vm.isDarkMode) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black
 
                                     val items = listOf(
-                                        Lucide.House to "Home",
-                                        Lucide.Search to "Explore",
-                                        Lucide.Globe to "Community",
-                                        Lucide.MessageCircle to "Messages",
-                                        Lucide.User to "Profile"
+                                        Triple(Lucide.House, ChromaIcons.HouseFilled, "Home"),
+                                        Triple(Lucide.Search, ChromaIcons.SearchFilled, "Explore"),
+                                        Triple(Lucide.Globe, ChromaIcons.GlobeFilled, "Community"),
+                                        Triple(Lucide.MessageCircle, LucideFilled.MessageCircle, "Messages"),
+                                        Triple(Lucide.User, LucideFilled.User, "Profile")
                                     )
 
                                     val tabPositions = remember { Array(5) { androidx.compose.runtime.mutableStateOf(0f to 0f) } } // Array of (xOffset, width) states
@@ -1318,7 +1335,7 @@ private fun AuthenticatedRoute(
                                             // MIDDLE tabs: always weighted (absorb the expansion)
                                             val cornerFixedWidth = 52.dp
 
-                                            items.forEachIndexed { index, (icon, label) ->
+                                            items.forEachIndexed { index, (inactiveIcon, activeIcon, label) ->
                                                 val isSelected = pagerState.currentPage == index
                                                 val isCorner = index == 0 || index == 4
 
@@ -1375,7 +1392,7 @@ private fun AuthenticatedRoute(
                                                         horizontalArrangement = Arrangement.Center
                                                     ) {
                                                         Icon(
-                                                            icon,
+                                                            if (isSelected) activeIcon else inactiveIcon,
                                                             contentDescription = label,
                                                             tint = if (isSelected) primaryTint else mutedTint,
                                                             modifier = Modifier.size(22.dp)
@@ -1787,6 +1804,7 @@ private fun AuthenticatedRoute(
                                 navController.navigate("userProfile/$creatorId?postId=$postId")
                             },
                             onRemixWork = onRemixCommunityPost,
+                            onOpenQrScanner = { navController.navigate("qr_scanner") },
                             onRequireLogin = { navController.navigate("login") },
                             onBack = {
                                 navigateToTab(0)
@@ -1816,6 +1834,7 @@ private fun AuthenticatedRoute(
                             discoverViewModel = discoverVm,
                             chatViewModel = chatVm,
                             storyViewModel = storyVm,
+                            isScreenVisible = isMain && pagerState.currentPage == 2 && !isDiscoverStoryViewerActive,
                             onRefresh = { discoverVm.loadWorks(isRefresh = true) },
                             onLoadMore = { discoverVm.loadMoreWorks() },
                             onRequireLogin = { navController.navigate("login") },
@@ -1956,6 +1975,10 @@ private fun AuthenticatedRoute(
                                                 }
                                             },
                                             onStoryViewerChange = { isProfileStoryViewerActive = it },
+                                            onOpenQrScanner = { navController.navigate("qr_scanner") },
+                                            onOpenFlashVideo = { videoId ->
+                                                navController.navigate("flash_feed?videoId=${android.net.Uri.encode(videoId)}")
+                                            },
                                             onBack = { navController.popBackStack() }
                                         )
                                     }
@@ -1991,6 +2014,7 @@ private fun AuthenticatedRoute(
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
                                     navController.popBackStack()
+                                    discoverVm.loadWorks(isRefresh = true)
                                     navigateToTab(2)
                                 },
                                 onClose = {
@@ -2022,17 +2046,27 @@ private fun AuthenticatedRoute(
                                 initialPostType = postType,
                                 initialMediaUri = importedUri,
                                 initialMediaUris = importedUris,
+                                remixedFromPostId = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixPostId else null,
+                                remixedFromAuthorUsername = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixAuthorUsername else null,
+                                initialCaption = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashInitialCaption else "",
                                 onFinish = {
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashRemixPostId = null
+                                    flashRemixAuthorUsername = null
+                                    flashInitialCaption = ""
                                     navController.popBackStack()
+                                    discoverVm.loadWorks(isRefresh = true)
                                     navigateToTab(2)
                                 },
                                 onClose = {
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashRemixPostId = null
+                                    flashRemixAuthorUsername = null
+                                    flashInitialCaption = ""
                                     navController.popBackStack()
                                 }
                             )
@@ -2076,6 +2110,7 @@ private fun AuthenticatedRoute(
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
                                     navController.popBackStack()
+                                    discoverVm.loadWorks(isRefresh = true)
                                     coroutineScope.launch {
                                         pagerState.animateScrollToPage(2)
                                     }
@@ -2168,11 +2203,29 @@ private fun AuthenticatedRoute(
                             },
                             onRemixVideo = { video ->
                                 val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-                                if (currentUid.isNullOrBlank()) {
+                                val isGuest = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
+                                if (currentUid.isNullOrBlank() || isGuest) {
                                     navController.navigate("login")
-                                } else {
-                                    val post = com.chroma.studio.data.DiscoverRepository.getInstance().mapFlashToDiscoverPost(video)
-                                    remixTargetPost = post
+                                } else if (!isPreparingRemixAudio) {
+                                    remixPrepJob?.cancel()
+                                    pendingFlashRemixSource = video
+                                    isPreparingRemixAudio = true
+                                    remixPrepJob = coroutineScope.launch {
+                                        val prepared = com.chroma.studio.utils.VideoProcessor.prepareFlashRemixAudio(
+                                            context = this@HomeActivity,
+                                            video = video
+                                        )
+                                        isPreparingRemixAudio = false
+                                        if (prepared != null) {
+                                            preparedFlashRemixAudio = prepared
+                                            navController.navigate("flash_remix_camera")
+                                        } else {
+                                            pendingFlashRemixSource = null
+                                            com.chroma.studio.ui.components.ToastManager.showToast(
+                                                "This Flash video has no audio track to remix"
+                                            )
+                                        }
+                                    }
                                 }
                             },
                             onNavigateToPost = { postId ->
@@ -2201,6 +2254,7 @@ private fun AuthenticatedRoute(
                                     navController.navigate("main") {
                                         popUpTo("main") { inclusive = false }
                                     }
+                                    discoverVm.loadWorks(isRefresh = true)
                                     navigateToTab(2)
                                 }
                             )
@@ -2459,7 +2513,12 @@ private fun AuthenticatedRoute(
                                         onSave = { updatedProfile ->
                                             discoverVm.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                                 try {
-                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("users").document(updatedProfile.uid).set(updatedProfile).await()
+                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                        .collection("users").document(updatedProfile.uid)
+                                                        .set(
+                                                            mapOf("unrecognizedLoginsEnabled" to updatedProfile.unrecognizedLoginsEnabled),
+                                                            com.google.firebase.firestore.SetOptions.merge()
+                                                        ).await()
                                                 } catch (e: Exception) {
                                                     android.util.Log.e("HomeActivity", "Failed to update profile", e)
                                                 }
@@ -2497,7 +2556,17 @@ private fun AuthenticatedRoute(
                                         onSave = { updatedProfile ->
                                             discoverVm.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                                 try {
-                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("users").document(updatedProfile.uid).set(updatedProfile).await()
+                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                        .collection("users").document(updatedProfile.uid)
+                                                        .set(
+                                                            mapOf(
+                                                                "privateAccount" to updatedProfile.isPrivateAccount,
+                                                                "isPrivateAccount" to updatedProfile.isPrivateAccount,
+                                                                "allowTagging" to updatedProfile.allowTagging,
+                                                                "showOnlineStatus" to updatedProfile.showOnlineStatus
+                                                            ),
+                                                            com.google.firebase.firestore.SetOptions.merge()
+                                                        ).await()
                                                 } catch (e: Exception) {
                                                     android.util.Log.e("HomeActivity", "Failed to update profile", e)
                                                 }
@@ -2547,7 +2616,16 @@ private fun AuthenticatedRoute(
                                         onSave = { updatedProfile ->
                                             discoverVm.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                                 try {
-                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("users").document(updatedProfile.uid).set(updatedProfile).await()
+                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                        .collection("users").document(updatedProfile.uid)
+                                                        .set(
+                                                            mapOf(
+                                                                "pushNotificationsEnabled" to updatedProfile.pushNotificationsEnabled,
+                                                                "emailNotificationsEnabled" to updatedProfile.emailNotificationsEnabled,
+                                                                "quietModeEnabled" to updatedProfile.quietModeEnabled
+                                                            ),
+                                                            com.google.firebase.firestore.SetOptions.merge()
+                                                        ).await()
                                                 } catch (e: Exception) {
                                                     android.util.Log.e("HomeActivity", "Failed to update profile", e)
                                                 }
@@ -2601,6 +2679,48 @@ private fun AuthenticatedRoute(
                     }
 
                     // ── Flash Upload Flow Routes ──────────────────────────────────────
+                    composable("flash_remix_camera") {
+                        AuthenticatedRoute(navController, "Flash Remix Camera") {
+                            val sourceVideo = pendingFlashRemixSource
+                            val preparedAudio = preparedFlashRemixAudio
+                            if (sourceVideo == null || preparedAudio == null) {
+                                androidx.compose.runtime.LaunchedEffect(Unit) { navController.popBackStack() }
+                                return@AuthenticatedRoute
+                            }
+                            com.chroma.studio.chat.ui.components.IosCameraScreen(
+                                initialMode = com.chroma.studio.chat.ui.components.IosCameraMode.VIDEO,
+                                lockToVideoMode = true,
+                                presetAudioUri = preparedAudio.localAudioUri,
+                                presetAudioLabel = preparedAudio.label,
+                                presetAudioStartMs = preparedAudio.startMs,
+                                presetAudioDurationMs = preparedAudio.durationMs,
+                                muxPresetAudioIntoOutput = true,
+                                initialCaption = "",
+                                autoDismissOnCapture = false,
+                                onDismiss = {
+                                    preparedFlashRemixAudio = null
+                                    pendingFlashRemixSource = null
+                                    navController.popBackStack()
+                                },
+                                onPhotoCaptured = { _, _ -> },
+                                onVideoCaptured = { capturedUri, enteredCaption ->
+                                    flashPickerVideoUri = capturedUri
+                                    flashMediaType = FlashMediaType.VIDEO
+                                    flashImportedMediaUris = listOf(capturedUri)
+                                    flashRemixPostId = sourceVideo.id
+                                    flashRemixAuthorUsername = sourceVideo.authorUsername
+                                    flashInitialCaption = enteredCaption.orEmpty()
+                                    com.chroma.studio.data.PendingMusicHandoff.set(preparedAudio.attachedMusic)
+                                    preparedFlashRemixAudio = null
+                                    pendingFlashRemixSource = null
+                                    navController.navigate("create_post/flash") {
+                                        popUpTo("flash_remix_camera") { inclusive = true }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
                     composable("flash_picker") {
                         AuthenticatedRoute(navController, "Flash Video") {
                             androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -2807,6 +2927,10 @@ private fun AuthenticatedRoute(
                                 }
                             },
                             onStoryViewerChange = { isProfileStoryViewerActive = it },
+                            onOpenQrScanner = { navController.navigate("qr_scanner") },
+                            onOpenFlashVideo = { videoId ->
+                                navController.navigate("flash_feed?videoId=${android.net.Uri.encode(videoId)}")
+                            },
                             onBack = { navController.popBackStack() }
                         )
                     }
@@ -2939,6 +3063,24 @@ private fun AuthenticatedRoute(
                         )
                     }
 
+                    composable("qr_scanner") {
+                        com.chroma.studio.ui.screens.QrProfileScannerScreen(
+                            onNavigateToProfile = { targetUid ->
+                                navController.navigate("userProfile/$targetUid") {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onNavigateToChat = { targetUid ->
+                                chatVm.startChat(targetUid) { roomId ->
+                                    navController.navigate("chat/$roomId") {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
                     composable("story_editor") {
                         AuthenticatedRoute(navController, "Story Editor") {
                             val onlyFriends: List<String> by storyVm.onlyFriendsIds.collectAsState()
@@ -2987,6 +3129,56 @@ private fun AuthenticatedRoute(
                                     com.chroma.studio.ui.components.ToastManager.showToast("Story published! 🌟")
                                 }
                             )
+                        }
+                    }
+                }
+            }
+            if (isPreparingRemixAudio) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f))
+                        .clickable(enabled = false) {},
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+                        color = androidx.compose.ui.graphics.Color(0xFF16161C),
+                        border = androidx.compose.foundation.BorderStroke(
+                            0.75.dp,
+                            androidx.compose.ui.graphics.Color.White.copy(alpha = 0.14f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = androidx.compose.ui.graphics.Color(0xFF0381FE),
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(30.dp)
+                            )
+                            Text(
+                                text = "Preparing original audio…",
+                                color = androidx.compose.ui.graphics.Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                            )
+                            TextButton(
+                                onClick = {
+                                    remixPrepJob?.cancel()
+                                    remixPrepJob = null
+                                    isPreparingRemixAudio = false
+                                    pendingFlashRemixSource = null
+                                }
+                            ) {
+                                Text(
+                                    text = "Cancel",
+                                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.72f),
+                                    fontSize = 13.sp
+                                )
+                            }
                         }
                     }
                 }

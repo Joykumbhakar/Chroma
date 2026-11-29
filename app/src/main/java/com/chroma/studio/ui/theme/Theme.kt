@@ -89,6 +89,10 @@ fun OscellionTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
             if (window != null) {
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                    window.isStatusBarContrastEnforced = false
+                }
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
                 val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
                 insetsController.isAppearanceLightStatusBars = !darkTheme

@@ -37,7 +37,10 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -98,6 +101,7 @@ fun OscellionOnboardingScreen(
     var isGoogleLoading by remember { mutableStateOf(false) }
     var isAppleLoading by remember { mutableStateOf(false) }
     var isConfirmingLoading by remember { mutableStateOf(false) }
+    var isDirectSigningIn by remember { mutableStateOf(false) }
     var showTermsModal by remember { mutableStateOf(false) }
     var showDuplicateDialog by remember { mutableStateOf(false) }
 
@@ -106,13 +110,85 @@ fun OscellionOnboardingScreen(
     var activeFirebaseUser by remember { mutableStateOf<FirebaseUser?>(null) }
     var wizardError by remember { mutableStateOf<String?>(null) }
     var wizardErrorKey by remember { mutableIntStateOf(0) }
-    var hasPlayedAuthIntro by remember { mutableStateOf(false) }
+    var isWizardProvisioned by remember { mutableStateOf(false) }
     var authToast by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var authToastKey by remember { mutableIntStateOf(0) }
 
     fun emitAuthError(message: String) {
         authToast = message to true
         authToastKey++
+    }
+
+    fun performDirectSignIn(rawIdentifier: String, rawPassword: String) {
+        if (isDirectSigningIn || isGoogleLoading || isConfirmingLoading) return
+        val cleanIdentifier = rawIdentifier.trim()
+        scope.launch {
+            isDirectSigningIn = true
+            try {
+                val normalized = cleanIdentifier.removePrefix("@").lowercase()
+                val isEmailFormat = normalized.contains("@")
+                val customEmail = "$normalized@oscellion.com"
+                val remoteProfile = if (!isEmailFormat) discoverRepo.getUserByUsername(normalized) else null
+                val resolvedEmail = when {
+                    isEmailFormat -> normalized
+                    remoteProfile != null && remoteProfile.customEmail.isNotBlank() -> remoteProfile.customEmail.lowercase()
+                    else -> savedAccounts.find { it.username.equals(normalized, ignoreCase = true) }?.email ?: customEmail
+                }
+
+                val authResult = try {
+                    auth.signInWithEmailAndPassword(resolvedEmail, rawPassword).await()
+                } catch (e: Exception) {
+                    if (!isEmailFormat && remoteProfile != null && remoteProfile.email.isNotBlank() &&
+                        !remoteProfile.email.equals(resolvedEmail, ignoreCase = true)
+                    ) {
+                        auth.signInWithEmailAndPassword(remoteProfile.email.lowercase(), rawPassword).await()
+                    } else {
+                        throw e
+                    }
+                }
+                val user = authResult.user ?: throw IllegalStateException("Authentication failed: No user returned")
+                val profile = discoverRepo.getUserProfile(user.uid) ?: remoteProfile
+                if (profile != null) {
+                    SavedAccountManager.saveFromProfile(context, profile, resolvedEmail)
+                } else {
+                    SavedAccountManager.saveAccount(
+                        context,
+                        SavedAccount(
+                            uid = user.uid,
+                            username = normalized.substringBefore("@"),
+                            displayName = normalized.substringBefore("@"),
+                            email = resolvedEmail,
+                            lastLoginMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+                com.chroma.studio.ChatStateManager.setCurrentUserId(user.uid)
+                com.chroma.studio.services.ChromaMessagingService.syncTokenForCurrentUser()
+                Toast.makeText(context, "Welcome back, ${profile?.displayName ?: cleanIdentifier}!", Toast.LENGTH_SHORT).show()
+                onLoginSuccess()
+            } catch (_: FirebaseAuthInvalidCredentialsException) {
+                emitAuthError("Incorrect password or credentials. Please try again.")
+            } catch (_: FirebaseAuthInvalidUserException) {
+                emitAuthError("No account found with this handle or email.")
+            } catch (_: FirebaseNetworkException) {
+                emitAuthError("Network error. Check your internet connection.")
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: e.message ?: ""
+                emitAuthError(
+                    when {
+                        msg.contains("password", ignoreCase = true) || msg.contains("credential", ignoreCase = true) ->
+                            "Incorrect password. Please verify and try again."
+                        msg.contains("no user", ignoreCase = true) || msg.contains("user-not-found", ignoreCase = true) ->
+                            "No account found. Switch to Create an Account instead."
+                        msg.contains("network", ignoreCase = true) ->
+                            "Network connection failed. Check your internet connection."
+                        else -> e.localizedMessage ?: "Sign in failed. Please check your credentials."
+                    }
+                )
+            } finally {
+                isDirectSigningIn = false
+            }
+        }
     }
 
     // Helper to purge Google & Firebase credentials cleanly
@@ -398,98 +474,28 @@ fun OscellionOnboardingScreen(
             when (state) {
                 AuthScreenState.WELCOME -> {
                     OscellionAuthScreen(
-                        playIntroOnStart = !hasPlayedAuthIntro,
-                        isLoading = isGoogleLoading || isConfirmingLoading,
+                        playIntroOnStart = false,
+                        isLoading = isGoogleLoading || isConfirmingLoading || isDirectSigningIn,
                         externalToast = authToast,
                         externalToastKey = authToastKey,
-                        onIntroFinished = { hasPlayedAuthIntro = true },
-                        onGoogleAuth = { isSignUp ->
-                            launchGoogleSignIn(if (isSignUp) AuthIntentMode.SIGN_UP else AuthIntentMode.LOGIN)
+                        onGoogleAuth = { _ ->
+                            launchGoogleSignIn(AuthIntentMode.LOGIN)
                         },
-                        onCreateAccount = { uname, pwd ->
-                            val clean = uname.trim().removePrefix("@").lowercase()
-                            if (clean.length < 3) {
-                                emitAuthError("Username must be at least 3 characters.")
-                            } else {
-                                scope.launch {
-                                    isConfirmingLoading = true
-                                    try {
-                                        val isAvailable = discoverRepo.checkUsernameAvailable(clean)
-                                        if (!isAvailable) {
-                                            emitAuthError("Username @$clean is already taken. Try another.")
-                                        } else {
-                                            initialSignupUsername = clean
-                                            initialSignupPassword = pwd
-                                            activeGoogleUserData = null
-                                            activeFirebaseUser = null
-                                            wizardError = null
-                                            currentScreenState = AuthScreenState.ONBOARDING_WIZARD
-                                        }
-                                    } catch (e: Exception) {
-                                        emitAuthError(e.localizedMessage ?: "Unable to verify username availability.")
-                                    } finally {
-                                        isConfirmingLoading = false
-                                    }
-                                }
-                            }
+                        onCreateAccount = { handle, pass ->
+                            initialSignupUsername = handle
+                            initialSignupPassword = pass
+                            activeGoogleUserData = null
+                            activeFirebaseUser = null
+                            wizardError = null
+                            isWizardProvisioned = false
+                            currentScreenState = AuthScreenState.ONBOARDING_WIZARD
                         },
-                        onSignIn = { uname, pwd ->
-                            scope.launch {
-                                isConfirmingLoading = true
-                                try {
-                                    val clean = uname.trim().removePrefix("@").lowercase()
-                                    val isEmailFormat = clean.contains("@")
-                                    val defaultCustomEmail = "$clean@oscellion.com"
-                                    val resolvedProfile = if (!isEmailFormat) discoverRepo.getUserByUsername(clean) else null
-                                    val resolvedEmail = when {
-                                        isEmailFormat -> clean
-                                        resolvedProfile != null && resolvedProfile.customEmail.isNotBlank() -> resolvedProfile.customEmail.lowercase()
-                                        else -> defaultCustomEmail
-                                    }
-                                    val authResult = try {
-                                        auth.signInWithEmailAndPassword(resolvedEmail, pwd).await()
-                                    } catch (e: Exception) {
-                                        if (!isEmailFormat && resolvedProfile != null && resolvedProfile.email.isNotBlank() && !resolvedProfile.email.equals(resolvedEmail, ignoreCase = true)) {
-                                            auth.signInWithEmailAndPassword(resolvedProfile.email.lowercase(), pwd).await()
-                                        } else {
-                                            throw e
-                                        }
-                                    }
-                                    val user = authResult.user
-                                    if (user != null) {
-                                        val prof = discoverRepo.getUserProfile(user.uid) ?: resolvedProfile
-                                        val savedAcc = SavedAccount(
-                                            uid = user.uid,
-                                            username = prof?.username ?: clean.substringBefore("@"),
-                                            displayName = prof?.displayName ?: clean.substringBefore("@"),
-                                            avatarUrl = prof?.avatarUrl ?: "",
-                                            email = user.email ?: resolvedEmail,
-                                            lastLoginMillis = System.currentTimeMillis(),
-                                            gender = prof?.gender ?: "UNSPECIFIED"
-                                        )
-                                        SavedAccountManager.saveAccount(context, savedAcc)
-                                        com.chroma.studio.ChatStateManager.setCurrentUserId(user.uid)
-                                        com.chroma.studio.services.ChromaMessagingService.syncTokenForCurrentUser()
-                                        Toast.makeText(context, "Welcome back, ${savedAcc.displayName}!", Toast.LENGTH_SHORT).show()
-                                        onLoginSuccess()
-                                    } else {
-                                        emitAuthError("Sign in failed. Please check your credentials.")
-                                    }
-                                } catch (e: com.google.firebase.auth.FirebaseAuthInvalidCredentialsException) {
-                                    emitAuthError("Incorrect password or credentials. Please try again.")
-                                } catch (e: com.google.firebase.auth.FirebaseAuthInvalidUserException) {
-                                    emitAuthError("No account found with this username.")
-                                } catch (e: com.google.firebase.FirebaseNetworkException) {
-                                    emitAuthError("Network error. Check your internet connection.")
-                                } catch (e: Exception) {
-                                    val msg = e.localizedMessage ?: "Invalid credentials"
-                                    emitAuthError(msg)
-                                } finally {
-                                    isConfirmingLoading = false
-                                }
-                            }
+                        onSignIn = { handle, pass ->
+                            performDirectSignIn(handle, pass)
                         },
-                        onContinueWithoutAccount = { enterAsGuest() }
+                        onContinueWithoutAccount = {
+                            enterAsGuest()
+                        }
                     )
                 }
 
@@ -516,50 +522,37 @@ fun OscellionOnboardingScreen(
                 }
 
                 AuthScreenState.CHECKING_DATABASE -> {
-                    val colors = com.chroma.studio.ui.theme.LocalOscellionColors.current
-                    val isDark = colors.isDark
-                    val screenBg = if (isDark) Color(0xFF09090B) else Color(0xFFFAFAFA)
-                    val surfaceBg = if (isDark) Color(0xFF13131A) else Color(0xFFFFFFFF)
-                    val textPrimary = if (isDark) Color(0xFFFAFAFA) else Color(0xFF09090B)
-                    val textMuted = if (isDark) Color(0xFFA1A1AA) else Color(0xFF71717A)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(screenBg)
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
+                    val appDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark
+                    OscellionHigTheme(darkTheme = appDark) {
+                        val colors = OscellionHigTheme.colors
+                        val typography = OscellionHigTheme.typography
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 32.dp, vertical = 28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                                .fillMaxSize()
+                                .background(colors.bgGrouped)
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Image(
-                                painter = painterResource(R.drawable.ic_oscellion_app_icon),
-                                contentDescription = "Oscellion",
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(26.dp),
-                                color = colors.primary,
-                                strokeWidth = 2.4.dp
-                            )
-                            Text(
-                                text = "Verifying Oscellion account…",
-                                color = textPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.2).sp
-                            )
-                            Text(
-                                text = "Checking directory & workspace profile",
-                                color = textMuted,
-                                fontSize = 13.sp
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                OscellionAppEmblem(size = 64.dp)
+                                AppleActivityIndicator(
+                                    color = colors.labelSecondary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Text(
+                                    text = "Verifying Oscellion account…",
+                                    style = typography.headline,
+                                    color = colors.labelPrimary
+                                )
+                                Text(
+                                    text = "Checking directory & workspace profile",
+                                    style = typography.footnote,
+                                    color = colors.labelSecondary
+                                )
+                            }
                         }
                     }
                 }
@@ -611,13 +604,16 @@ fun OscellionOnboardingScreen(
                         isOAuthUser = isOAuthFlow,
                         externalError = wizardError,
                         errorResetKey = wizardErrorKey,
+                        isProvisioned = isWizardProvisioned,
                         discoverRepo = discoverRepo,
                         onBackToWelcome = {
+                            isWizardProvisioned = false
                             purgeClientSession {
                                 currentScreenState = AuthScreenState.WELCOME
                             }
                         },
                         onComplete = { output ->
+                            isWizardProvisioned = false
                             scope.launch {
                                 wizardError = null
                                 try {
@@ -712,8 +708,7 @@ fun OscellionOnboardingScreen(
                                         }
                                         com.chroma.studio.ChatStateManager.setCurrentUserId(uid)
                                         com.chroma.studio.services.ChromaMessagingService.syncTokenForCurrentUser()
-                                        Toast.makeText(context, "Welcome to Oscellion, ${output.displayName}!", Toast.LENGTH_SHORT).show()
-                                        onLoginSuccess()
+                                        isWizardProvisioned = true
                                     } else {
                                         wizardError = "Could not save your profile to Oscellion. Tap Continue to retry."
                                         wizardErrorKey++
@@ -723,6 +718,9 @@ fun OscellionOnboardingScreen(
                                     wizardErrorKey++
                                 }
                             }
+                        },
+                        onEnterStudio = {
+                            onLoginSuccess()
                         }
                     )
                 }

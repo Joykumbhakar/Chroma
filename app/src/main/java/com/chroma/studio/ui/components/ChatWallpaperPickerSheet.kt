@@ -76,6 +76,7 @@ fun ChatWallpaperPickerSheet(
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -373,7 +373,7 @@ enum class StrokeLineStyle(val label: String) {
 }
 
 enum class WidgetType {
-    POLL, SLIDER, QUIZ, COUNTDOWN, QUESTION, MENTION, LINK, LOCATION, TIME, MUSIC
+    POLL, SLIDER, QUIZ, COUNTDOWN, QUESTION, MENTION, LINK, LOCATION, TIME, MUSIC, HASHTAG
 }
 
 enum class ActiveSheet {
@@ -517,9 +517,9 @@ data class WidgetStoryItem(
     val days: String = "03",
     val hours: String = "14",
     val mins: String = "28",
-    // Mention / Link / Location / Time / Music
-    val handle: String = "@DESIGNER",
-    val linkLabel: String = "apple.com/design",
+    // Mention / Link / Location / Time / Music / Hashtag
+    val handle: String = "@username",
+    val linkLabel: String = "oscellion.vercel.app",
     val place: String = "BENGALURU, IN",
     val timeText: String = "12:00 PM",
     val musicTitle: String = "",
@@ -530,7 +530,12 @@ data class WidgetStoryItem(
     val musicCoverUrl: String = "",
     val musicAudioUrl: String = "",
     val musicStartSec: Int = 0,
-    val musicDurationSec: Int = 15
+    val musicDurationSec: Int = 15,
+    val mentionUserId: String = "",
+    val mentionDisplayName: String = "",
+    val mentionAvatarUrl: String = "",
+    val hashtag: String = "#OSCELLION",
+    val stickerStyle: Int = 0
 ) : StoryItem {
     override fun copyTransform(
         xDp: Float, yDp: Float, scale: Float, rotation: Float, locked: Boolean, id: String
@@ -605,7 +610,7 @@ enum class Icon3DName {
     IMAGE_PLUS, UNDO, REDO, PIPETTE, SUN, MOON, PLAY, ARROW_UP_RIGHT,
     PLUS, MINUS, ROTATE_CCW, CLOSE, CHEVRON_DOWN,
     TYPE, STICKERS, PEN_TOOL, LAYOUT_GRID, SLIDERS_HORIZONTAL, MUSIC,
-    IMAGES, POLL, SLIDER_WIDGET, QUIZ, TIMER, QUESTION, MENTION, LINK, MAP_PIN, CLOCK,
+    IMAGES, POLL, SLIDER_WIDGET, QUIZ, TIMER, QUESTION, MENTION, HASHTAG, LINK, MAP_PIN, CLOCK,
     LAYOUT_SINGLE, LAYOUT_ROWS2, LAYOUT_COLS2, LAYOUT_GRID3, LAYOUT_GRID4,
     CONTRAST, DROPLET, THERMOMETER, APERTURE,
     EDIT, LAYERS, LOCK, UNLOCK, COPY, TRASH, FLIP_HORIZONTAL,
@@ -1302,6 +1307,14 @@ private fun Icon3D(
                     topLeft = Offset(px(5.8f), px(5.8f)), size = Size(px(12.4f), px(12.4f)),
                     style = Stroke(px(1.85f), cap = StrokeCap.Round)
                 )
+            }
+
+            Icon3DName.HASHTAG -> {
+                drawSculptedOrb(12f, 12f, 9.4f, gRose, gRoseDeep)
+                drawEmbossedLine(Offset(px(9.6f), px(6.8f)), Offset(px(8.4f), px(17.2f)), px(1.9f))
+                drawEmbossedLine(Offset(px(15.6f), px(6.8f)), Offset(px(14.4f), px(17.2f)), px(1.9f))
+                drawEmbossedLine(Offset(px(6.6f), px(9.8f)), Offset(px(17.6f), px(9.8f)), px(1.9f))
+                drawEmbossedLine(Offset(px(6.2f), px(14.4f)), Offset(px(17.2f), px(14.4f)), px(1.9f))
             }
 
             Icon3DName.LINK -> {
@@ -3562,8 +3575,9 @@ fun StoryStudioScreen(
                                     WidgetType.QUIZ -> WidgetStoryItem(widgetType = type, question = "Guess the city!", quizOpts = listOf("Cupertino", "Tokyo", "Bengaluru"), correctIndex = 0)
                                     WidgetType.COUNTDOWN -> WidgetStoryItem(widgetType = type, title = "LAUNCH DAY", days = "03", hours = "14", mins = "28")
                                     WidgetType.QUESTION -> WidgetStoryItem(widgetType = type, prompt = "Ask me anything...")
-                                    WidgetType.MENTION -> WidgetStoryItem(widgetType = type, handle = "@DESIGNER")
-                                    WidgetType.LINK -> WidgetStoryItem(widgetType = type, linkLabel = "apple.com/design")
+                                    WidgetType.MENTION -> WidgetStoryItem(widgetType = type, handle = "@")
+                                    WidgetType.HASHTAG -> WidgetStoryItem(widgetType = type, hashtag = "#OSCELLION")
+                                    WidgetType.LINK -> WidgetStoryItem(widgetType = type, linkLabel = "oscellion.vercel.app")
                                     WidgetType.LOCATION -> WidgetStoryItem(widgetType = type, place = "BENGALURU, IN")
                                     WidgetType.TIME -> WidgetStoryItem(widgetType = type, timeText = nowStr)
                                     WidgetType.MUSIC -> WidgetStoryItem(widgetType = type)
@@ -3571,6 +3585,9 @@ fun StoryStudioScreen(
                                 updateCurrentSlide { it.copy(items = it.items + item) }
                                 selectedItemId = item.id
                                 closeAllSheets()
+                                if (type == WidgetType.MENTION || type == WidgetType.HASHTAG || type == WidgetType.LINK || type == WidgetType.LOCATION) {
+                                    editingWidget = item
+                                }
                             },
                             onAddEmoji = { em ->
                                 val item = EmojiStoryItem(emoji = em)
@@ -4497,30 +4514,93 @@ private fun StoryWidgetNode(item: WidgetStoryItem) {
         }
 
         WidgetType.MENTION -> {
+            val cleanHandle = item.handle.trim().let { if (it.startsWith("@")) it else "@$it" }.let {
+                if (it == "@") "@mention" else it
+            }
+            val style = item.stickerStyle.coerceIn(0, 2)
+            val pillBrush = when (style) {
+                1 -> Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFFAF52DE)))
+                2 -> Brush.horizontalGradient(listOf(Color(0xD91C1C1E), Color(0xD92C2C2E)))
+                else -> Brush.horizontalGradient(listOf(Color(0xF5FFFFFF), Color(0xF5F4F8FF)))
+            }
+            val fgColor = if (style == 0) Color(0xFF007AFF) else Color.White
+            Row(
+                modifier = Modifier
+                    .shadow(10.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(pillBrush)
+                    .then(
+                        if (style == 2) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        else Modifier
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (item.mentionAvatarUrl.isNotBlank()) {
+                    com.chroma.studio.ui.components.IosAvatarView(
+                        name = item.mentionDisplayName.ifBlank { cleanHandle.removePrefix("@") },
+                        avatarUrl = item.mentionAvatarUrl,
+                        size = 18.dp
+                    )
+                }
+                Text(cleanHandle, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fgColor)
+            }
+        }
+
+        WidgetType.HASHTAG -> {
+            val rawTag = item.hashtag.trim().let { if (it.startsWith("#")) it else "#$it" }.uppercase()
+            val style = item.stickerStyle.coerceIn(0, 2)
+            val pillBrush = when (style) {
+                1 -> Brush.horizontalGradient(listOf(Color(0xFFFF2D55), Color(0xFFFF9500)))
+                2 -> Brush.horizontalGradient(listOf(Color(0xD91C1C1E), Color(0xD92C2C2E)))
+                else -> Brush.horizontalGradient(listOf(Color(0xF5FFFFFF), Color(0xF5FFF5F8)))
+            }
+            val fgColor = if (style == 0) Color(0xFFFF2D55) else Color.White
             Box(
-                modifier = Modifier.shadow(10.dp, CircleShape).clip(CircleShape).background(Color(0xF5FFFFFF)).padding(horizontal = 14.dp, vertical = 6.dp)
-            ) { Text(item.handle, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007AFF)) }
+                modifier = Modifier
+                    .shadow(10.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(pillBrush)
+                    .then(
+                        if (style == 2) Modifier.border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        else Modifier
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(rawTag, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fgColor, letterSpacing = 0.4.sp)
+            }
         }
 
         WidgetType.LINK -> {
+            val dark = item.stickerStyle == 2
             Row(
-                modifier = Modifier.shadow(10.dp, CircleShape).clip(CircleShape).background(Color(0xF5FFFFFF)).padding(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .shadow(10.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(if (dark) Color(0xE01C1C1E) else Color(0xF5FFFFFF))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("🔗", fontSize = 12.sp)
-                Text(item.linkLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
+                Text(item.linkLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (dark) Color.White else Color(0xFF007AFF))
             }
         }
 
         WidgetType.LOCATION -> {
+            val dark = item.stickerStyle == 2
             Row(
-                modifier = Modifier.shadow(10.dp, CircleShape).clip(CircleShape).background(Color(0xF5FFFFFF)).padding(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .shadow(10.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(if (dark) Color(0xE01C1C1E) else Color(0xF5FFFFFF))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text("📍", fontSize = 12.sp)
-                Text(item.place, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
+                Text(item.place, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (dark) Color.White else Color(0xFF111111))
             }
         }
 
@@ -4849,6 +4929,7 @@ private fun StickersAndWidgetsSheet(
         Triple("Timer", Icon3DName.TIMER, WidgetType.COUNTDOWN),
         Triple("Ask Me", Icon3DName.QUESTION, WidgetType.QUESTION),
         Triple("Mention", Icon3DName.MENTION, WidgetType.MENTION),
+        Triple("Tag #", Icon3DName.HASHTAG, WidgetType.HASHTAG),
         Triple("Link", Icon3DName.LINK, WidgetType.LINK),
         Triple("Place", Icon3DName.MAP_PIN, WidgetType.LOCATION),
         Triple("Clock", Icon3DName.CLOCK, WidgetType.TIME)
@@ -5769,8 +5850,36 @@ private fun WidgetEditDialog(
     var hours by remember(widget) { mutableStateOf(widget.hours) }
     var mins by remember(widget) { mutableStateOf(widget.mins) }
     var handle by remember(widget) { mutableStateOf(widget.handle) }
+    var mentionUserId by remember(widget) { mutableStateOf(widget.mentionUserId) }
+    var mentionDisplayName by remember(widget) { mutableStateOf(widget.mentionDisplayName) }
+    var mentionAvatarUrl by remember(widget) { mutableStateOf(widget.mentionAvatarUrl) }
+    var hashtag by remember(widget) { mutableStateOf(widget.hashtag) }
+    var stickerStyle by remember(widget) { mutableIntStateOf(widget.stickerStyle) }
+    var mentionSuggestions by remember(widget) { mutableStateOf<List<com.chroma.studio.model.UserProfile>>(emptyList()) }
+    var isSearchingMentions by remember(widget) { mutableStateOf(false) }
     var link by remember(widget) { mutableStateOf(widget.linkLabel) }
     var place by remember(widget) { mutableStateOf(widget.place) }
+
+    if (widget.widgetType == WidgetType.MENTION) {
+        LaunchedEffect(handle) {
+            val clean = handle.trim().removePrefix("@").trim()
+            kotlinx.coroutines.delay(180L)
+            isSearchingMentions = true
+            mentionSuggestions = withContext(Dispatchers.IO) {
+                try {
+                    val repo = com.chroma.studio.data.DiscoverRepository()
+                    if (clean.isBlank()) {
+                        repo.getSuggestedCreators(limit = 8)
+                    } else {
+                        repo.searchUsersByUsername(clean).ifEmpty { repo.searchUsers(clean) }.take(8)
+                    }
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
+            isSearchingMentions = false
+        }
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = colors.textPrimary,
@@ -5844,10 +5953,117 @@ private fun WidgetEditDialog(
                     }
                 }
                 WidgetType.QUESTION -> OutlinedTextField(prompt, { prompt = it }, label = { Text("Ask prompt") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
-                WidgetType.MENTION -> OutlinedTextField(handle, { handle = it }, label = { Text("@username") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
+                WidgetType.MENTION -> {
+                    OutlinedTextField(
+                        value = handle,
+                        onValueChange = { next ->
+                            handle = next
+                            mentionUserId = ""
+                            mentionDisplayName = ""
+                            mentionAvatarUrl = ""
+                        },
+                        label = { Text("@username") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (isSearchingMentions) {
+                        Text("Searching creators...", fontSize = 11.sp, color = colors.textSecondary)
+                    } else if (mentionSuggestions.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 172.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            mentionSuggestions.forEach { creator ->
+                                val pickedHandle = creator.username.trim().removePrefix("@")
+                                if (pickedHandle.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.bgSurfaceSecondary)
+                                            .clickable {
+                                                handle = "@$pickedHandle"
+                                                mentionUserId = creator.uid
+                                                mentionDisplayName = creator.displayName
+                                                mentionAvatarUrl = creator.avatarUrl
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        com.chroma.studio.ui.components.IosAvatarView(
+                                            name = creator.displayName,
+                                            avatarUrl = creator.avatarUrl,
+                                            size = 30.dp,
+                                            gender = creator.gender
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = creator.displayName.ifBlank { pickedHandle },
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (creator.verified) {
+                                                    Spacer(Modifier.width(4.dp))
+                                                    com.chroma.studio.ui.components.VerifiedBadge(
+                                                        size = 11.dp,
+                                                        tone = creator.verifiedTone
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "@$pickedHandle",
+                                                fontSize = 11.sp,
+                                                color = colors.accent,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                WidgetType.HASHTAG -> OutlinedTextField(hashtag, { hashtag = it }, label = { Text("#hashtag") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 WidgetType.LINK -> OutlinedTextField(link, { link = it }, label = { Text("URL / Label") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 WidgetType.LOCATION -> OutlinedTextField(place, { place = it }, label = { Text("City or Venue") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                 else -> Unit
+            }
+
+            if (widget.widgetType in listOf(WidgetType.MENTION, WidgetType.HASHTAG, WidgetType.LINK, WidgetType.LOCATION)) {
+                val styleLabels = listOf(0 to "Classic", 1 to "Gradient", 2 to "Dark")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    styleLabels.forEach { (styleId, lbl) ->
+                        val active = stickerStyle == styleId
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(if (active) colors.accent else colors.bgSurfaceSecondary)
+                                .clickable { stickerStyle = styleId }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = lbl,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else colors.textSecondary
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(6.dp))
@@ -5869,11 +6085,22 @@ private fun WidgetEditDialog(
                             )
                             WidgetType.QUESTION -> widget.copy(prompt = prompt.trim().ifEmpty { "Ask me anything" })
                             WidgetType.MENTION -> {
-                                val raw = handle.trim().ifEmpty { "USER" }
-                                widget.copy(handle = (if (raw.startsWith("@")) raw else "@$raw").uppercase())
+                                val raw = handle.trim().removePrefix("@").trim()
+                                val normalized = if (raw.isEmpty()) "username" else raw
+                                widget.copy(
+                                    handle = "@$normalized",
+                                    mentionUserId = mentionUserId,
+                                    mentionDisplayName = mentionDisplayName,
+                                    mentionAvatarUrl = mentionAvatarUrl,
+                                    stickerStyle = stickerStyle
+                                )
                             }
-                            WidgetType.LINK -> widget.copy(linkLabel = link.trim().ifEmpty { "apple.com" })
-                            WidgetType.LOCATION -> widget.copy(place = place.trim().ifEmpty { "LOCATION" }.uppercase())
+                            WidgetType.HASHTAG -> {
+                                val raw = hashtag.trim().removePrefix("#").trim().ifEmpty { "OSCELLION" }.uppercase()
+                                widget.copy(hashtag = "#$raw", stickerStyle = stickerStyle)
+                            }
+                            WidgetType.LINK -> widget.copy(linkLabel = link.trim().ifEmpty { "oscellion.vercel.app" }, stickerStyle = stickerStyle)
+                            WidgetType.LOCATION -> widget.copy(place = place.trim().ifEmpty { "LOCATION" }.uppercase(), stickerStyle = stickerStyle)
                             else -> widget
                         }
                         onSave(updated)
@@ -6604,9 +6831,10 @@ private fun drawWidgetOnAndroidCanvas(canvas: AndroidCanvas, item: WidgetStoryIt
             drawCenteredAndroidText(canvas, "Type something...", 0f, 18f * r, textPaint)
         }
 
-        WidgetType.MENTION, WidgetType.LINK, WidgetType.LOCATION -> {
+        WidgetType.MENTION, WidgetType.HASHTAG, WidgetType.LINK, WidgetType.LOCATION -> {
             val label = when (item.widgetType) {
                 WidgetType.MENTION -> item.handle
+                WidgetType.HASHTAG -> item.hashtag.ifBlank { "#OSCELLION" }.uppercase()
                 WidgetType.LINK -> "🔗 ${item.linkLabel}"
                 else -> "📍 ${item.place}"
             }
@@ -6615,9 +6843,14 @@ private fun drawWidgetOnAndroidCanvas(canvas: AndroidCanvas, item: WidgetStoryIt
             val pw = textPaint.measureText(label) + 30f * r
             val ph = 34f * r
             drawCardShadow(pw, ph, ph / 2f)
-            fillPaint.color = AndroidColor.argb(245, 255, 255, 255)
+            fillPaint.color = if (item.stickerStyle == 2) AndroidColor.argb(225, 28, 28, 30) else AndroidColor.argb(245, 255, 255, 255)
             canvas.drawRoundRect(RectF(-pw / 2f, -ph / 2f, pw / 2f, ph / 2f), ph / 2f, ph / 2f, fillPaint)
-            textPaint.color = if (item.widgetType == WidgetType.MENTION) AndroidColor.parseColor("#007AFF") else AndroidColor.parseColor("#111111")
+            textPaint.color = when {
+                item.stickerStyle == 2 -> AndroidColor.WHITE
+                item.widgetType == WidgetType.MENTION -> AndroidColor.parseColor("#007AFF")
+                item.widgetType == WidgetType.HASHTAG -> AndroidColor.parseColor("#FF2D55")
+                else -> AndroidColor.parseColor("#111111")
+            }
             drawCenteredAndroidText(canvas, label, 0f, 0f, textPaint)
         }
 

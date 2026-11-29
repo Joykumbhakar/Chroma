@@ -347,6 +347,7 @@ fun OneUiCollapsingHeaderLayout(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .navigationBarsPadding()
             ) {
                 content(collapseProgress)
             }

@@ -195,6 +195,9 @@ fun PostCreationFlowScreen(
     initialMediaUri: Uri? = null,
     initialPhotoUri: Uri? = initialMediaUri,
     initialMediaUris: List<Uri> = emptyList(),
+    remixedFromPostId: String? = null,
+    remixedFromAuthorUsername: String? = null,
+    initialCaption: String = "",
     onFinish: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -258,7 +261,16 @@ fun PostCreationFlowScreen(
     // Flash-specific states
     var flashTrimStartMs by remember { mutableLongStateOf(0L) }
     var flashTrimEndMs by remember { mutableLongStateOf(60000L) }
-    var audioTrackName by remember { mutableStateOf("Original Audio") }
+    var audioTrackName by remember(remixedFromAuthorUsername) {
+        val pending = com.chroma.studio.data.PendingMusicHandoff.peek()
+        mutableStateOf(
+            when {
+                pending != null -> "${pending.title} · ${pending.artist}"
+                !remixedFromAuthorUsername.isNullOrBlank() -> "Original audio · @$remixedFromAuthorUsername"
+                else -> "Original Audio"
+            }
+        )
+    }
 
     // Aspect Ratio & Filters
     var selectedAspectRatio by remember {
@@ -281,7 +293,15 @@ fun PostCreationFlowScreen(
     var allowDownload by remember { mutableStateOf(true) }
 
     // Post Details Input States
-    var caption by remember { mutableStateOf("") }
+    var caption by remember {
+        mutableStateOf(
+            when {
+                initialCaption.isNotBlank() -> initialCaption
+                !remixedFromAuthorUsername.isNullOrBlank() -> "Remix of @$remixedFromAuthorUsername "
+                else -> ""
+            }
+        )
+    }
     var tags by remember {
         mutableStateOf(
             when (currentPostType) {
@@ -357,6 +377,10 @@ fun PostCreationFlowScreen(
         isPublishing = true
         scope.launch {
             try {
+                val resolvedMusic = selectedMusic?.let { track ->
+                    com.chroma.studio.data.MusicRepository.getInstance()
+                        .resolvePlayableAudioSelection(context, track)
+                }
                 when (currentPostType) {
                     PostType.PHOTO -> {
                         val success = withContext(Dispatchers.IO) {
@@ -374,7 +398,7 @@ fun PostCreationFlowScreen(
                                     tags = tags,
                                     mentions = mentions,
                                     collaborators = invitedCollaborators,
-                                    musicTrack = selectedMusic
+                                    musicTrack = resolvedMusic
                                 )
                             } else {
                                 val singleRaw = selectedPhotoUris.first()
@@ -389,7 +413,7 @@ fun PostCreationFlowScreen(
                                     tags = tags,
                                     mentions = mentions,
                                     collaborators = invitedCollaborators,
-                                    musicTrack = selectedMusic
+                                    musicTrack = resolvedMusic
                                 )
                             }
                         }
@@ -430,8 +454,10 @@ fun PostCreationFlowScreen(
                             hashtags = tags,
                             mentions = mentions,
                             filterName = "Normal",
+                            remixedFromPostId = remixedFromPostId,
+                            remixedFromAuthorUsername = remixedFromAuthorUsername,
                             collaborators = invitedCollaborators,
-                            musicTrack = selectedMusic,
+                            musicTrack = resolvedMusic,
                             onSuccess = {
                                 com.chroma.studio.data.PendingMusicHandoff.consume()
                                 isPublishing = false
@@ -461,7 +487,7 @@ fun PostCreationFlowScreen(
                                     authorVerified = userProfile?.verified ?: false,
                                     aspectRatio = selectedAspectRatio,
                                     collaborators = invitedCollaborators,
-                                    musicTrack = selectedMusic
+                                    musicTrack = resolvedMusic
                                 )
                                 shared
                             } else {
@@ -483,7 +509,7 @@ fun PostCreationFlowScreen(
                                     tags = tags + listOf(workCategory.lowercase().replace(" ", "")),
                                     mentions = mentions,
                                     collaborators = invitedCollaborators,
-                                    musicTrack = selectedMusic
+                                    musicTrack = resolvedMusic
                                 )
                             }
                         }
@@ -508,7 +534,8 @@ fun PostCreationFlowScreen(
                                 backgroundColor = bgHex,
                                 audienceType = targetAudience,
                                 customAudienceIds = emptyList(),
-                                musicTrack = selectedMusic
+                                musicTrack = resolvedMusic,
+                                context = context
                             )
                         } else {
                             val storyUri = selectedPhotoUris.first()
@@ -517,7 +544,7 @@ fun PostCreationFlowScreen(
                                 uri = storyUri,
                                 audienceType = targetAudience,
                                 textContent = caption,
-                                musicTrack = selectedMusic
+                                musicTrack = resolvedMusic
                             )
                         }
                         com.chroma.studio.data.PendingMusicHandoff.consume()
@@ -603,9 +630,11 @@ fun PostCreationFlowScreen(
                             currentStep = PostCreationStep.POST_DETAILS
                         },
                         onMusicAttached = { attached ->
-                            selectedMusic = attached
-                            if (attached != null) {
-                                audioTrackName = "${attached.title} · ${attached.artist}"
+                            if (attached != null || selectedMusic?.mixedInVideo != true) {
+                                selectedMusic = attached
+                                if (attached != null) {
+                                    audioTrackName = "${attached.title} · ${attached.artist}"
+                                }
                             }
                         },
                         onBack = {
@@ -1251,6 +1280,9 @@ private fun WorkStudioPresentationView(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(colors.bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1428,6 +1460,10 @@ private fun StoryStudioStylingView(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(colors.bg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

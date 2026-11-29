@@ -134,8 +134,12 @@ fun NewDirectChatModal(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight, systemBarColor = colors.appBg)
         Surface(
             modifier = Modifier
                 .fillMaxSize()

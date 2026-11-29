@@ -23,12 +23,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -39,10 +43,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -68,6 +75,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -103,6 +111,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -131,6 +140,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
+import com.chroma.studio.R
 import com.chroma.studio.data.AttachedMusicSelection
 import com.chroma.studio.data.CatalogMusicTrack
 import com.chroma.studio.data.MusicLyricLine
@@ -391,7 +401,11 @@ fun StoryMusicPickerModal(
     val colors = LocalOscellionColors.current
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true
+        )
     ) {
         StoryMusicPickerScreen(
             modifier = Modifier.fillMaxSize(),
@@ -434,16 +448,23 @@ fun StoryMusicPickerScreen(
     var activeGenre by remember { mutableStateOf("All") }
     var activeCollection by remember { mutableStateOf<MusicMoodCollection?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var showDeviceAudioPicker by remember { mutableStateOf(false) }
 
     // Playback, Trimmer & Applied Selection State
     var playingTrackId by remember { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(false) }
     var selectedTrackForTrimmer by remember { mutableStateOf<PickerMusicTrack?>(null) }
     var appliedClip by remember { mutableStateOf<SelectedMusicClip?>(null) }
     var clipStartSec by remember { mutableIntStateOf(0) }
     var clipDurationSec by remember { mutableIntStateOf(15) }
     var showLyricsSticker by remember { mutableStateOf(true) }
     var playheadProgress by remember { mutableFloatStateOf(0f) }
+    var isDraggingTrimmer by remember { mutableStateOf(false) }
+    var lastSeekAtMs by remember { mutableLongStateOf(0L) }
+
+    val latestClipStartSec by rememberUpdatedState(clipStartSec)
+    val latestClipDurationSec by rememberUpdatedState(clipDurationSec)
 
     var toastMessage by remember { mutableStateOf<String?>(null) }
     var toastJob by remember { mutableStateOf<Job?>(null) }
@@ -474,13 +495,22 @@ fun StoryMusicPickerScreen(
         val listener = object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 isPlaying = false
+                isBuffering = false
                 playheadProgress = 0f
                 showToast("Could not stream preview (${error.errorCodeName})")
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING && exoPlayer.playWhenReady
+                if (playbackState == Player.STATE_READY && playingTrackId != null) {
+                    isPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
+                }
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
                 if (playingTrackId != null) {
                     isPlaying = playing
+                    if (playing) isBuffering = false
                 }
             }
         }
@@ -494,6 +524,16 @@ fun StoryMusicPickerScreen(
         }
     }
 
+    fun seekPlaybackTo(sec: Int) {
+        val active = selectedTrackForTrimmer ?: tracks.firstOrNull { it.id == playingTrackId } ?: return
+        if (playingTrackId != active.id || active.audioUrl.isBlank()) return
+        lastSeekAtMs = System.currentTimeMillis()
+        playheadProgress = 0f
+        try {
+            exoPlayer.seekTo((sec.coerceIn(0, active.durationSec)) * 1000L)
+        } catch (_: Throwable) {}
+    }
+
     fun startPlayback(track: PickerMusicTrack, startFromSec: Int = clipStartSec) {
         val streamUrl = com.chroma.studio.data.normalizeMusicStreamUrl(track.audioUrl)
         if (streamUrl.isBlank()) {
@@ -502,6 +542,8 @@ fun StoryMusicPickerScreen(
         }
         playingTrackId = track.id
         isPlaying = true
+        isBuffering = true
+        lastSeekAtMs = System.currentTimeMillis()
         playheadProgress = 0f
         try {
             val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
@@ -511,12 +553,15 @@ fun StoryMusicPickerScreen(
                 exoPlayer.prepare()
             } else if (exoPlayer.playbackState == Player.STATE_IDLE) {
                 exoPlayer.prepare()
+            } else if (exoPlayer.playbackState == Player.STATE_READY) {
+                isBuffering = false
             }
             exoPlayer.seekTo((startFromSec.coerceIn(0, track.durationSec)) * 1000L)
             exoPlayer.playWhenReady = true
             exoPlayer.play()
         } catch (_: Throwable) {
             isPlaying = false
+            isBuffering = false
             showToast("Failed to start audio preview")
         }
     }
@@ -527,6 +572,7 @@ fun StoryMusicPickerScreen(
             if (clearTrack) exoPlayer.stop()
         } catch (_: Throwable) {}
         isPlaying = false
+        isBuffering = false
         if (clearTrack) {
             playingTrackId = null
             playheadProgress = 0f
@@ -545,6 +591,7 @@ fun StoryMusicPickerScreen(
     fun openTrimmer(track: PickerMusicTrack) {
         focusManager.clearFocus()
         keyboardController?.hide()
+        isDraggingTrimmer = false
         selectedTrackForTrimmer = track
         if (appliedClip?.track?.id == track.id) {
             clipDurationSec = appliedClip!!.durationSec
@@ -563,6 +610,8 @@ fun StoryMusicPickerScreen(
         playheadProgress = 0f
         if (playingTrackId != track.id || !isPlaying) {
             startPlayback(track, clipStartSec)
+        } else {
+            seekPlaybackTo(clipStartSec)
         }
     }
 
@@ -588,37 +637,40 @@ fun StoryMusicPickerScreen(
         }
     }
 
-    // Debounced seek when dragging scrubber/dial
-    LaunchedEffect(clipStartSec, selectedTrackForTrimmer?.id, isPlaying) {
+    // Clean seek only after user finishes dragging (or discrete button adjustment) — prevents audio/playhead flicker
+    LaunchedEffect(clipStartSec, selectedTrackForTrimmer?.id, isPlaying, isDraggingTrimmer) {
         val activeTrack = selectedTrackForTrimmer ?: return@LaunchedEffect
-        if (!isPlaying || playingTrackId != activeTrack.id || activeTrack.audioUrl.isBlank()) return@LaunchedEffect
-        delay(180L)
-        try {
-            exoPlayer.seekTo(clipStartSec * 1000L)
-        } catch (_: Throwable) {}
+        if (isDraggingTrimmer) return@LaunchedEffect
+        if (playingTrackId != activeTrack.id || activeTrack.audioUrl.isBlank()) return@LaunchedEffect
+        delay(90L)
+        seekPlaybackTo(clipStartSec)
     }
 
-    // Sync playhead progress with live ExoPlayer playback position and loop clip window cleanly
-    LaunchedEffect(isPlaying, playingTrackId, selectedTrackForTrimmer?.id, clipStartSec, clipDurationSec) {
-        if (!isPlaying) return@LaunchedEffect
-        val stepMs = 50L
-        while (isActive && isPlaying) {
+    // Smooth 30fps playhead loop reading latest bounds without restarting during drag
+    LaunchedEffect(isPlaying, isDraggingTrimmer, playingTrackId, selectedTrackForTrimmer?.id) {
+        if (!isPlaying || isDraggingTrimmer) return@LaunchedEffect
+        val stepMs = 32L
+        while (isActive && isPlaying && !isDraggingTrimmer) {
             delay(stepMs)
             val active = selectedTrackForTrimmer ?: tracks.firstOrNull { it.id == playingTrackId }
-            val startSec = if (selectedTrackForTrimmer != null) clipStartSec else (active?.chorusSec ?: 0)
-            val loopDur = if (selectedTrackForTrimmer != null) clipDurationSec else min(20, active?.durationSec ?: 20)
+            val startSec = if (selectedTrackForTrimmer != null) latestClipStartSec else (active?.chorusSec ?: 0)
+            val loopDur = if (selectedTrackForTrimmer != null) latestClipDurationSec else min(20, active?.durationSec ?: 20)
             val safeLoopDurMs = max(1, loopDur) * 1000L
 
             if (exoPlayer.playbackState == Player.STATE_READY) {
-                val relMs = (exoPlayer.currentPosition - startSec * 1000L).coerceAtLeast(0L)
-                val next = (relMs.toFloat() / safeLoopDurMs.toFloat())
-                if (next >= 1f) {
+                val nowMs = System.currentTimeMillis()
+                val relMs = exoPlayer.currentPosition - startSec * 1000L
+                val next = relMs.toFloat() / safeLoopDurMs.toFloat()
+                if (next >= 1f && (nowMs - lastSeekAtMs) > 320L) {
+                    lastSeekAtMs = nowMs
                     playheadProgress = 0f
                     if (active != null && active.audioUrl.isNotBlank()) {
                         try { exoPlayer.seekTo(startSec * 1000L) } catch (_: Throwable) {}
                     }
-                } else {
+                } else if (relMs >= 0L) {
                     playheadProgress = next.coerceIn(0f, 1f)
+                } else if ((nowMs - lastSeekAtMs) > 320L) {
+                    playheadProgress = 0f
                 }
             }
         }
@@ -670,6 +722,7 @@ fun StoryMusicPickerScreen(
     val hasActiveFilters = searchQuery.isNotBlank() || activeGenre != "All" || activeCollection != null
 
     CompositionLocalProvider(LocalMusicPickerColors provides colors) {
+        ConfigureDialogEdgeToEdge(isDark = isDark, systemBarColor = colors.surface)
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -698,6 +751,12 @@ fun StoryMusicPickerScreen(
                         keyboardController?.hide()
                         activeTab = tab
                         activeCollection = null
+                    },
+                    onOpenDeviceAudio = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        stopPlayback(clearTrack = false)
+                        showDeviceAudioPicker = true
                     }
                 )
 
@@ -705,7 +764,10 @@ fun StoryMusicPickerScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(bottom = if (playingTrack != null) 112.dp else 32.dp)
+                    contentPadding = PaddingValues(
+                        bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                            if (playingTrack != null) 112.dp else 32.dp
+                    )
                 ) {
                     if (activeTab != PickerTab.SAVED) {
                         item(key = "genres") {
@@ -782,7 +844,11 @@ fun StoryMusicPickerScreen(
                                     activeGenre = "All"
                                     activeCollection = null
                                 },
-                                onRetryCatalog = { catalogReloadNonce += 1 }
+                                onRetryCatalog = { catalogReloadNonce += 1 },
+                                onPickDeviceAudio = {
+                                    stopPlayback(clearTrack = false)
+                                    showDeviceAudioPicker = true
+                                }
                             )
                         }
                     } else {
@@ -828,10 +894,17 @@ fun StoryMusicPickerScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 playingTrack?.let { track ->
+                    val miniDurSec = if (appliedClip?.track?.id == track.id) {
+                        appliedClip!!.durationSec
+                    } else {
+                        min(20, track.durationSec)
+                    }
                     FloatingMiniPlayer(
                         track = track,
                         isPlaying = isPlaying,
+                        isBuffering = isBuffering && playingTrackId == track.id,
                         progress = playheadProgress,
+                        previewDurationSec = miniDurSec,
                         onOpenTrimmer = { openTrimmer(track) },
                         onTogglePlay = { togglePlayback(track) },
                         onDismissPlayer = { stopPlayback(clearTrack = true) }
@@ -879,10 +952,15 @@ fun StoryMusicPickerScreen(
                         clipStartSec = clipStartSec,
                         clipDurationSec = clipDurationSec,
                         isPlaying = isPlaying && playingTrackId == track.id,
+                        isBuffering = isBuffering && playingTrackId == track.id,
                         playheadProgress = playheadProgress,
                         showLyricsSticker = showLyricsSticker,
-                        onCancel = { selectedTrackForTrimmer = null },
+                        onCancel = {
+                            isDraggingTrimmer = false
+                            selectedTrackForTrimmer = null
+                        },
                         onDone = {
+                            isDraggingTrimmer = false
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             val confirmed = SelectedMusicClip(
                                 track = track,
@@ -909,24 +987,37 @@ fun StoryMusicPickerScreen(
                             )
                         },
                         onTogglePlay = { togglePlayback(track) },
+                        onReplayClip = {
+                            if (playingTrackId != track.id || !isPlaying) {
+                                startPlayback(track, clipStartSec)
+                            } else {
+                                seekPlaybackTo(clipStartSec)
+                            }
+                        },
                         onLyricsToggle = { showLyricsSticker = it },
+                        onDraggingChange = { isDraggingTrimmer = it },
                         onDurationPresetSelect = { dur ->
                             val effective = dur.coerceAtMost(track.durationSec)
                             clipDurationSec = effective
                             val maxStart = max(0, track.durationSec - effective)
                             clipStartSec = clipStartSec.coerceIn(0, maxStart)
                             playheadProgress = 0f
+                            seekPlaybackTo(clipStartSec)
                         },
                         onClipWindowChange = { newStart, newDur ->
+                            val startChanged = newStart != clipStartSec
                             clipDurationSec = newDur
                             clipStartSec = newStart
-                            playheadProgress = 0f
+                            if (startChanged) {
+                                playheadProgress = 0f
+                            }
                         },
                         onJumpToChorus = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             val maxStart = max(0, track.durationSec - clipDurationSec)
                             clipStartSec = min(maxStart, track.chorusSec)
                             playheadProgress = 0f
+                            seekPlaybackTo(clipStartSec)
                             showToast("Best part (${formatMusicTime(clipStartSec)})")
                         }
                     )
@@ -956,6 +1047,34 @@ fun StoryMusicPickerScreen(
                     )
                 }
             }
+
+            if (showDeviceAudioPicker) {
+                DeviceMusicTrimmerModal(
+                    videoDurationSec = 60f,
+                    onAudioSelected = { uri, name, dur, start, end ->
+                        showDeviceAudioPicker = false
+                        stopPlayback(clearTrack = true)
+                        val startSec = start.toInt().coerceAtLeast(0)
+                        val clipSec = (end - start).toInt().coerceIn(5, 60)
+                        val totalSec = dur.toInt().coerceAtLeast(clipSec)
+                        onClipConfirmed(
+                            AttachedMusicSelection(
+                                trackId = "device_${uri.toString().hashCode()}",
+                                title = name.ifBlank { "Device Audio" },
+                                artist = "My Music Library",
+                                album = "Device Audio",
+                                coverUrl = "",
+                                audioUrl = uri.toString(),
+                                startSec = startSec,
+                                durationSec = clipSec,
+                                totalTrackSec = totalSec,
+                                showLyricsSticker = showLyricsSticker
+                            )
+                        )
+                    },
+                    onDismiss = { showDeviceAudioPicker = false }
+                )
+            }
         }
     }
 }
@@ -974,7 +1093,8 @@ private fun PickerHeader(
     onCancel: () -> Unit,
     onToggleTheme: () -> Unit,
     onSearchChange: (String) -> Unit,
-    onTabSelected: (PickerTab) -> Unit
+    onTabSelected: (PickerTab) -> Unit,
+    onOpenDeviceAudio: () -> Unit = {}
 ) {
     val colors = LocalMusicPickerColors.current
     val focusManager = LocalFocusManager.current
@@ -1022,26 +1142,6 @@ private fun PickerHeader(
                 color = colors.textPrimary,
                 modifier = Modifier.align(Alignment.Center)
             )
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(colors.secondarySurface)
-                    .border(0.5.dp, colors.coverBorder, CircleShape)
-                    .clickable(role = Role.Button, onClick = onToggleTheme)
-                    .semantics {
-                        contentDescription = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode"
-                    }
-            ) {
-                if (isDark) {
-                    Sun3DIcon(modifier = Modifier.size(16.dp))
-                } else {
-                    Moon3DIcon(modifier = Modifier.size(16.dp))
-                }
-            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -1183,11 +1283,7 @@ private fun AppleSegmentedControl(
                         .clip(RoundedCornerShape(7.dp))
                         .semantics {
                             selected = isSelected
-                            contentDescription = if (tab == PickerTab.SAVED && savedCount > 0) {
-                                "${tab.label}, $savedCount saved"
-                            } else {
-                                tab.label
-                            }
+                            contentDescription = tab.label
                         }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -1203,22 +1299,6 @@ private fun AppleSegmentedControl(
                         fontWeight = FontWeight.Medium,
                         color = textColor
                     )
-                    if (tab == PickerTab.SAVED && savedCount > 0) {
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.14f))
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = savedCount.toString(),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.accent
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -1381,39 +1461,25 @@ private fun CuratedMoodCard(
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "cardScale"
     )
-    val artRotation by animateFloatAsState(
-        targetValue = if (selected || isPressed) 9f else 14f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "artRotation"
-    )
     val artScale by animateFloatAsState(
         targetValue = if (selected || isPressed) 1.06f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "artScale"
     )
 
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) {
-            colors.accent.copy(alpha = if (colors.isDark) 0.16f else 0.08f)
-        } else {
-            colors.secondarySurface
-        },
-        animationSpec = tween(180),
-        label = "moodBg"
-    )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) colors.accent else Color.Transparent,
+        targetValue = if (selected) colors.accent else Color.White.copy(alpha = if (colors.isDark) 0.16f else 0.30f),
         animationSpec = tween(180),
         label = "moodBorder"
     )
+    val borderWidth = if (selected) 1.5.dp else 0.75.dp
 
     BoxWithConstraints(
         modifier = modifier
             .scale(scale)
             .height(88.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+            .border(borderWidth, borderColor, RoundedCornerShape(16.dp))
             .semantics {
                 this.selected = selected
                 contentDescription = "${collection.title}, $countLabel"
@@ -1424,23 +1490,36 @@ private fun CuratedMoodCard(
                 onClick = onClick
             )
     ) {
-        val artSize = maxWidth / 3f
+        CuratedMoodCardBackground(
+            collection = collection,
+            modifier = Modifier.fillMaxSize()
+        )
 
         Box(
             modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.34f),
+                            Color.Black.copy(alpha = 0.12f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        val artWidth = maxWidth * 0.54f
+
+        MoodCharacterArtwork(
+            collection = collection,
+            modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .offset(x = 4.dp, y = 12.dp)
-                .size(artSize)
+                .width(artWidth)
+                .height(78.dp)
+                .padding(end = 2.dp)
                 .scale(artScale)
-                .rotate(artRotation)
-                .clip(RoundedCornerShape(12.dp))
-                .border(0.75.dp, colors.coverBorder, RoundedCornerShape(12.dp))
-        ) {
-            MoodEditorialIllustration(
-                collection = collection,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        )
 
         Column(
             modifier = Modifier
@@ -1452,7 +1531,7 @@ private fun CuratedMoodCard(
                 text = countLabel,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
-                color = if (selected) colors.accent else colors.textTertiary
+                color = if (selected) Color.White else Color.White.copy(alpha = 0.86f)
             )
             Text(
                 text = collection.title,
@@ -1460,9 +1539,9 @@ private fun CuratedMoodCard(
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.3).sp,
                 lineHeight = 18.sp,
-                color = colors.textPrimary,
+                color = Color.White,
                 maxLines = 2,
-                modifier = Modifier.padding(end = artSize * 0.72f)
+                modifier = Modifier.padding(end = artWidth * 0.78f)
             )
         }
     }
@@ -1668,7 +1747,8 @@ private fun EmptySongsState(
     errorMessage: String? = null,
     canResetFilters: Boolean,
     onResetFilters: () -> Unit,
-    onRetryCatalog: (() -> Unit)? = null
+    onRetryCatalog: (() -> Unit)? = null,
+    onPickDeviceAudio: (() -> Unit)? = null
 ) {
     val colors = LocalMusicPickerColors.current
     Column(
@@ -1708,23 +1788,46 @@ private fun EmptySongsState(
             textAlign = TextAlign.Center,
             lineHeight = 20.sp
         )
-        if (canResetFilters || errorMessage != null || (!isSavedEmpty && onRetryCatalog != null)) {
+        if (canResetFilters || errorMessage != null || (!isSavedEmpty && onRetryCatalog != null) || onPickDeviceAudio != null) {
             Spacer(modifier = Modifier.height(16.dp))
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.10f))
-                    .clickable(role = Role.Button, onClick = {
-                        if (canResetFilters) onResetFilters() else onRetryCatalog?.invoke()
-                    })
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (canResetFilters) "Reset Filters" else "Refresh Library",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.accent
-                )
+                if (canResetFilters || errorMessage != null || (!isSavedEmpty && onRetryCatalog != null)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.10f))
+                            .clickable(role = Role.Button, onClick = {
+                                if (canResetFilters) onResetFilters() else onRetryCatalog?.invoke()
+                            })
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = if (canResetFilters) "Reset Filters" else "Refresh Library",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.accent
+                        )
+                    }
+                }
+                if (onPickDeviceAudio != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.accent)
+                            .clickable(role = Role.Button, onClick = onPickDeviceAudio)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Use Device Audio",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
             }
         }
     }
@@ -1734,12 +1837,16 @@ private fun EmptySongsState(
 private fun FloatingMiniPlayer(
     track: PickerMusicTrack,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     progress: Float,
+    previewDurationSec: Int = 20,
     onOpenTrimmer: () -> Unit,
     onTogglePlay: () -> Unit,
     onDismissPlayer: () -> Unit
 ) {
     val colors = LocalMusicPickerColors.current
+    val safePreviewDur = previewDurationSec.coerceAtLeast(1)
+    val elapsedSec = (progress.coerceIn(0f, 1f) * safePreviewDur).roundToInt()
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1766,7 +1873,7 @@ private fun FloatingMiniPlayer(
                         cornerRadius = 8.dp,
                         coverUrl = track.coverUrl,
                         isActive = true,
-                        showEqualizer = isPlaying,
+                        showEqualizer = isPlaying && !isBuffering,
                         iconSize = 20.dp
                     )
                     Spacer(modifier = Modifier.width(12.dp))
@@ -1780,11 +1887,16 @@ private fun FloatingMiniPlayer(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${track.artist} • Tap to trim",
+                            text = if (isPlaying || progress > 0.01f) {
+                                "${track.artist} • ${formatMusicTime(elapsedSec)} / ${formatMusicTime(safePreviewDur)}"
+                            } else {
+                                "${track.artist} • Tap to trim"
+                            },
                             fontSize = 12.sp,
                             color = colors.textTertiary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontFeatureSettings = "tnum")
                         )
                     }
                 }
@@ -1800,11 +1912,19 @@ private fun FloatingMiniPlayer(
                         .clickable(role = Role.Button, onClick = onTogglePlay)
                         .semantics { contentDescription = if (isPlaying) "Pause preview" else "Play preview" }
                 ) {
-                    PlayPauseIcon(
-                        isPlaying = isPlaying,
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            color = colors.accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        PlayPauseIcon(
+                            isPlaying = isPlaying,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1844,20 +1964,27 @@ private fun FloatingMiniPlayer(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Box(
+            Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.dp)
-                    .clip(CircleShape)
-                    .background(colors.separator)
+                    .height(2.5.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(colors.accent)
+                val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(
+                    color = colors.separator,
+                    topLeft = Offset.Zero,
+                    size = size,
+                    cornerRadius = trackRadius
                 )
+                val fillW = (size.width * progress.coerceIn(0f, 1f)).coerceAtLeast(0f)
+                if (fillW > 0.5f) {
+                    drawRoundRect(
+                        color = colors.accent,
+                        topLeft = Offset.Zero,
+                        size = Size(fillW, size.height),
+                        cornerRadius = trackRadius
+                    )
+                }
             }
         }
     }
@@ -1873,12 +2000,15 @@ private fun ClipTrimmerBottomSheet(
     clipStartSec: Int,
     clipDurationSec: Int,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     playheadProgress: Float,
     showLyricsSticker: Boolean,
     onCancel: () -> Unit,
     onDone: () -> Unit,
     onTogglePlay: () -> Unit,
+    onReplayClip: () -> Unit = {},
     onLyricsToggle: (Boolean) -> Unit,
+    onDraggingChange: (Boolean) -> Unit = {},
     onDurationPresetSelect: (Int) -> Unit,
     onClipWindowChange: (startSec: Int, durationSec: Int) -> Unit,
     onJumpToChorus: () -> Unit
@@ -1899,7 +2029,6 @@ private fun ClipTrimmerBottomSheet(
 
     val maxStart = max(0, track.durationSec - clipDurationSec)
     val clampedStart = clipStartSec.coerceIn(0, maxStart)
-    val currentLyric = remember(track, clampedStart) { "\"${lyricAtTime(track, clampedStart)}\"" }
 
     Surface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -2021,19 +2150,20 @@ private fun ClipTrimmerBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
+            // Track Info & Enhanced Player Button with Live Clip Progress Ring
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 BeveledSongCover(
-                    size = 56.dp,
+                    size = 54.dp,
                     cornerRadius = 12.dp,
                     coverUrl = track.coverUrl,
                     isActive = true,
-                    showEqualizer = false,
-                    iconSize = 26.dp
+                    showEqualizer = isPlaying && !isBuffering,
+                    iconSize = 25.dp
                 )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -2053,33 +2183,71 @@ private fun ClipTrimmerBottomSheet(
                         if (track.explicit) ExplicitBadge()
                     }
                     Spacer(modifier = Modifier.height(2.dp))
+                    val liveElapsed = (playheadProgress.coerceIn(0f, 1f) * clipDurationSec).roundToInt()
                     Text(
-                        text = if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist,
-                        fontSize = 14.sp,
+                        text = buildString {
+                            append(if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist)
+                            if (isPlaying || playheadProgress > 0.01f) {
+                                append("  •  ${formatMusicTime(liveElapsed)} / ${formatMusicTime(clipDurationSec)}")
+                            }
+                        },
+                        fontSize = 13.5.sp,
                         color = colors.textTertiary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
+
+                // Play/Pause Button with Circular Sweep Progress Ring & Buffering Spinner
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(colors.secondarySurface)
                         .clickable(role = Role.Button, onClick = onTogglePlay)
                         .semantics { contentDescription = if (isPlaying) "Pause preview" else "Play preview" }
                 ) {
-                    PlayPauseIcon(
-                        isPlaying = isPlaying,
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+                        val ringStroke = 2.dp.toPx()
+                        drawArc(
+                            color = colors.separator.copy(alpha = 0.6f),
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = ringStroke)
+                        )
+                        val sweep = (playheadProgress.coerceIn(0f, 1f) * 360f)
+                        if (sweep > 1f) {
+                            drawArc(
+                                color = colors.accent,
+                                startAngle = -90f,
+                                sweepAngle = sweep,
+                                useCenter = false,
+                                style = Stroke(width = ringStroke, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            color = colors.accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        PlayPauseIcon(
+                            isPlaying = isPlaying,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             WaveformTrimmerControl(
                 track = track,
@@ -2087,10 +2255,102 @@ private fun ClipTrimmerBottomSheet(
                 clipDurationSec = clipDurationSec,
                 playheadProgress = playheadProgress,
                 showDragTooltip = isDraggingAny,
-                onDragStateChange = { isDraggingAny = it },
+                onDragStateChange = { dragging ->
+                    isDraggingAny = dragging
+                    onDraggingChange(dragging)
+                },
                 onClipWindowChange = onClipWindowChange,
                 onJumpToChorus = onJumpToChorus
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Fine-Tune Step & Quick Jump Controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StepCircleButton(
+                        symbol = "−1s",
+                        contentDesc = "Nudge clip 1 second earlier",
+                        enabled = clampedStart > 0,
+                        onClick = {
+                            val nextStart = (clampedStart - 1).coerceAtLeast(0)
+                            if (nextStart != clampedStart) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClipWindowChange(nextStart, clipDurationSec)
+                            }
+                        }
+                    )
+                    StepCircleButton(
+                        symbol = "+1s",
+                        contentDesc = "Nudge clip 1 second later",
+                        enabled = clampedStart < maxStart,
+                        onClick = {
+                            val nextStart = (clampedStart + 1).coerceAtMost(maxStart)
+                            if (nextStart != clampedStart) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onClipWindowChange(nextStart, clipDurationSec)
+                            }
+                        }
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (track.chorusSec > 0 && track.chorusSec < track.durationSec) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(colors.chorusMarker.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
+                                .clickable(role = Role.Button, onClick = onJumpToChorus)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.chorusMarker)
+                            )
+                            Text(
+                                text = "Best part • ${formatMusicTime(track.chorusSec)}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.chorusMarker,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.secondarySurface)
+                            .clickable(role = Role.Button) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onReplayClip()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Replay",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -2109,26 +2369,31 @@ private fun ClipTrimmerBottomSheet(
 private fun StepCircleButton(
     symbol: String,
     contentDesc: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val colors = LocalMusicPickerColors.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(28.dp)
+            .height(28.dp)
             .clip(CircleShape)
-            .background(colors.secondarySurface)
-            .clickable(role = Role.Button, onClick = onClick)
+            .background(colors.secondarySurface.copy(alpha = if (enabled) 1f else 0.45f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp)
             .semantics { contentDescription = contentDesc }
     ) {
         Text(
             text = symbol,
-            fontSize = 15.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = colors.textPrimary
+            color = if (enabled) colors.textPrimary else colors.textTertiary,
+            style = TextStyle(fontFeatureSettings = "tnum")
         )
     }
 }
+
+private enum class TrimmerDragTarget { LEFT_HANDLE, RIGHT_HANDLE, WINDOW }
 
 @Composable
 private fun WaveformTrimmerControl(
@@ -2143,13 +2408,30 @@ private fun WaveformTrimmerControl(
 ) {
     val colors = LocalMusicPickerColors.current
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
 
-    val minClipSec = min(5, track.durationSec)
-    val maxClipSec = min(60, track.durationSec)
+    val totalSec = max(1, track.durationSec)
+    val minClipSec = min(5, totalSec)
+    val maxClipSec = min(60, totalSec)
 
-    val startRatio = (clipStartSec.toFloat() / track.durationSec.toFloat()).coerceIn(0f, 1f)
-    val widthRatio = (clipDurationSec.toFloat() / track.durationSec.toFloat()).coerceIn(0f, 1f - startRatio)
-    val chorusRatio = (track.chorusSec.toFloat() / track.durationSec.toFloat()).coerceIn(0.04f, 0.96f)
+    // Smooth continuous visual bounds while actively dragging — zero quantization jump or flicker!
+    var activeHandle by remember { mutableStateOf<TrimmerDragTarget?>(null) }
+    var dragStartSecFloat by remember(track.id) { mutableFloatStateOf(clipStartSec.toFloat()) }
+    var dragDurSecFloat by remember(track.id) { mutableFloatStateOf(clipDurationSec.toFloat()) }
+
+    LaunchedEffect(clipStartSec, clipDurationSec, activeHandle) {
+        if (activeHandle == null) {
+            dragStartSecFloat = clipStartSec.toFloat()
+            dragDurSecFloat = clipDurationSec.toFloat()
+        }
+    }
+
+    val displayStartSecFloat = if (activeHandle != null) dragStartSecFloat else clipStartSec.toFloat()
+    val displayDurSecFloat = if (activeHandle != null) dragDurSecFloat else clipDurationSec.toFloat()
+
+    val startRatio = (displayStartSecFloat / totalSec.toFloat()).coerceIn(0f, 1f)
+    val widthRatio = (displayDurSecFloat / totalSec.toFloat()).coerceIn(0f, 1f - startRatio)
+    val chorusRatio = (track.chorusSec.toFloat() / totalSec.toFloat()).coerceIn(0.03f, 0.97f)
     val windowCenterRatio = (startRatio + widthRatio / 2f).coerceIn(0.18f, 0.82f)
 
     val latestTrack by rememberUpdatedState(track)
@@ -2159,18 +2441,18 @@ private fun WaveformTrimmerControl(
     val latestOnDragState by rememberUpdatedState(onDragStateChange)
 
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
-    var activeHandle by remember { mutableStateOf<String?>(null) }
+    val railInsetPx = with(density) { 12.dp.toPx() }
+    val handleHitSlopPx = with(density) { 24.dp.toPx() }
+    val touchSlopPx = with(density) { 4.dp.toPx() }
 
-    val leftHandleWidth by animateDpAsState(
-        targetValue = if (activeHandle == "left") 14.dp else 12.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "leftHandleW"
+    val tooltipAlpha by animateFloatAsState(
+        targetValue = if (showDragTooltip || activeHandle != null) 1f else 0f,
+        animationSpec = tween(140),
+        label = "tooltipAlpha"
     )
-    val rightHandleWidth by animateDpAsState(
-        targetValue = if (activeHandle == "right") 14.dp else 12.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
-        label = "rightHandleW"
-    )
+
+    val displayStartInt = displayStartSecFloat.roundToInt().coerceIn(0, max(0, totalSec - 1))
+    val displayDurInt = displayDurSecFloat.roundToInt().coerceIn(minClipSec, totalSec)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -2184,7 +2466,7 @@ private fun WaveformTrimmerControl(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = formatMusicTime(clipStartSec),
+                    text = formatMusicTime(displayStartInt),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.textTertiary,
@@ -2198,15 +2480,16 @@ private fun WaveformTrimmerControl(
                         .padding(horizontal = 10.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "${clipDurationSec}s clip",
+                        text = "${displayDurInt}s clip",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.accent
+                        color = colors.accent,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
 
                 Text(
-                    text = formatMusicTime(clipStartSec + clipDurationSec),
+                    text = formatMusicTime((displayStartInt + displayDurInt).coerceAtMost(totalSec)),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.textTertiary,
@@ -2214,26 +2497,30 @@ private fun WaveformTrimmerControl(
                 )
             }
 
-            val tooltipOffsetX = ((headerWidthDp * windowCenterRatio) - (headerWidthDp / 2f))
-                .coerceIn(-(headerWidthDp * 0.28f), headerWidthDp * 0.28f)
-
-            androidx.compose.animation.AnimatedVisibility(
-                visible = showDragTooltip,
-                enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.92f, animationSpec = tween(130)),
-                exit = fadeOut(tween(130)) + scaleOut(targetScale = 0.94f, animationSpec = tween(130)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(x = tooltipOffsetX, y = (-28).dp)
-            ) {
+            // Always composed tooltip modulated with graphicsLayer -> ZERO layout shift or flicker on touch
+            val tooltipOffsetPx = with(density) {
+                (((headerWidthDp * windowCenterRatio) - (headerWidthDp / 2f))
+                    .coerceIn(-(headerWidthDp * 0.28f), headerWidthDp * 0.28f)).toPx()
+            }
+            val tooltipYOffsetPx = with(density) { (-30).dp.toPx() }
+            if (tooltipAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            alpha = tooltipAlpha
+                            translationX = tooltipOffsetPx
+                            translationY = tooltipYOffsetPx
+                            scaleX = 0.94f + 0.06f * tooltipAlpha
+                            scaleY = 0.94f + 0.06f * tooltipAlpha
+                        }
                         .shadow(6.dp, CircleShape)
                         .clip(CircleShape)
                         .background(colors.toastBg)
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "${formatMusicTime(clipStartSec)} – ${formatMusicTime(clipStartSec + clipDurationSec)} (${clipDurationSec}s)",
+                        text = "${formatMusicTime(displayStartInt)} – ${formatMusicTime((displayStartInt + displayDurInt).coerceAtMost(totalSec))} (${displayDurInt}s)",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.toastText,
@@ -2243,167 +2530,66 @@ private fun WaveformTrimmerControl(
             }
         }
 
-        BoxWithConstraints(
+        // Fixed outer track container owns ALL pointer gestures cleanly so moving handles NEVER oscillate!
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp)
+                .height(60.dp)
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-        ) {
-            val fullWidthDp = maxWidth
-            val windowOffsetDp = fullWidthDp * startRatio
-            val windowWidthDp = (fullWidthDp * widthRatio).coerceAtLeast(28.dp)
+                .pointerInput(track.id, totalSec) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val trackTotalSec = max(1, latestTrack.durationSec)
+                        val minSec = min(5, trackTotalSec).toFloat()
+                        val maxSec = min(60, trackTotalSec).toFloat()
+                        val timelinePx = (trackWidthPx - railInsetPx * 2f).coerceAtLeast(1f)
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.secondarySurface)
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            val ratio = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                            val centerSec = (ratio * latestTrack.durationSec).roundToInt()
-                            val maxStart = max(0, latestTrack.durationSec - latestDur)
-                            val nextStart = (centerSec - latestDur / 2).coerceIn(0, maxStart)
-                            latestOnChange(nextStart, latestDur)
+                        val initialStart = latestStart.toFloat()
+                        val initialDur = latestDur.toFloat()
+                        val leftEdgeX = railInsetPx + (initialStart / trackTotalSec) * timelinePx
+                        val rightEdgeX = railInsetPx + ((initialStart + initialDur) / trackTotalSec) * timelinePx
+                        val downX = down.position.x
+
+                        val distLeft = abs(downX - leftEdgeX)
+                        val distRight = abs(downX - rightEdgeX)
+                        val target = when {
+                            distLeft <= handleHitSlopPx && distRight <= handleHitSlopPx ->
+                                if (distLeft <= distRight) TrimmerDragTarget.LEFT_HANDLE else TrimmerDragTarget.RIGHT_HANDLE
+                            distLeft <= handleHitSlopPx -> TrimmerDragTarget.LEFT_HANDLE
+                            distRight <= handleHitSlopPx -> TrimmerDragTarget.RIGHT_HANDLE
+                            else -> TrimmerDragTarget.WINDOW
                         }
-                    }
-                    .pointerInput(Unit) {
-                        var initialStart = 0
+
+                        var movedPastSlop = false
                         var accumulatedPx = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                initialStart = latestStart
-                                accumulatedPx = 0f
+                        var hitBoundary = false
+                        var lastEmittedStart = latestStart
+                        var lastEmittedDur = latestDur
+
+                        dragStartSecFloat = initialStart
+                        dragDurSecFloat = initialDur
+
+                        val dragResult = horizontalDrag(down.id) { change ->
+                            val dx = change.position.x - change.previousPosition.x
+                            accumulatedPx += dx
+                            if (!movedPastSlop && abs(accumulatedPx) > touchSlopPx) {
+                                movedPastSlop = true
+                                activeHandle = target
                                 latestOnDragState(true)
-                            },
-                            onDragEnd = { latestOnDragState(false) },
-                            onDragCancel = { latestOnDragState(false) },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                accumulatedPx += dragAmount
-                                val deltaSec = ((accumulatedPx / trackWidthPx) * latestTrack.durationSec).roundToInt()
-                                val maxStart = max(0, latestTrack.durationSec - latestDur)
-                                val nextStart = (initialStart + deltaSec).coerceIn(0, maxStart)
-                                if (nextStart != latestStart) {
-                                    latestOnChange(nextStart, latestDur)
-                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                        )
-                    }
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    val count = track.waveform.size
-                    val gapPx = 3.dp.toPx()
-                    val barW = ((size.width - gapPx * (count - 1)) / count).coerceAtLeast(2f)
-                    val centerY = size.height / 2f
+                            if (!movedPastSlop) return@horizontalDrag
+                            change.consume()
 
-                    track.waveform.forEachIndexed { idx, amp ->
-                        val barPos = (idx + 0.5f) / count.toFloat()
-                        val inSelection = barPos >= startRatio && barPos <= (startRatio + widthRatio)
-                        val barH = (amp * size.height).coerceAtLeast(6f)
-                        val leftX = idx * (barW + gapPx)
-                        drawRoundRect(
-                            color = if (inSelection) colors.accent else colors.waveformInactive,
-                            topLeft = Offset(leftX, centerY - barH / 2f),
-                            size = Size(barW, barH),
-                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
-                        )
-                    }
-                }
-            }
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .offset(x = fullWidthDp * chorusRatio - 12.dp, y = (-12).dp)
-                    .size(24.dp)
-                    .semantics { contentDescription = "Jump to Best Part" }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onJumpToChorus
-                    )
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(colors.chorusMarker)
-                        .border(1.5.dp, colors.surface, CircleShape)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .offset(x = windowOffsetDp)
-                    .width(windowWidthDp)
-                    .fillMaxHeight()
-                    .padding(vertical = 3.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.13f))
-                        .border(2.dp, colors.accent, RoundedCornerShape(10.dp))
-                )
-
-                val innerTravelDp = (windowWidthDp - 24.dp).coerceAtLeast(0.dp)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = 12.dp + innerTravelDp * playheadProgress.coerceIn(0f, 1f))
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .padding(vertical = 4.dp)
-                        .clip(CircleShape)
-                        .background(colors.accent)
-                )
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = (-12).dp)
-                        .width(28.dp)
-                        .fillMaxHeight()
-                        .pointerInput(Unit) {
-                            var initialStart = 0
-                            var initialDur = 15
-                            var accumulatedPx = 0f
-                            var hitBoundary = false
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    initialStart = latestStart
-                                    initialDur = latestDur
-                                    accumulatedPx = 0f
-                                    hitBoundary = false
-                                    activeHandle = "left"
-                                    latestOnDragState(true)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                onDragEnd = {
-                                    activeHandle = null
-                                    latestOnDragState(false)
-                                },
-                                onDragCancel = {
-                                    activeHandle = null
-                                    latestOnDragState(false)
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    accumulatedPx += dragAmount
-                                    val deltaSec = ((accumulatedPx / trackWidthPx) * latestTrack.durationSec).roundToInt()
+                            val deltaSec = (accumulatedPx / timelinePx) * trackTotalSec
+                            when (target) {
+                                TrimmerDragTarget.LEFT_HANDLE -> {
                                     val fixedEnd = initialStart + initialDur
-                                    val minAllowedStart = max(0, fixedEnd - maxClipSec)
-                                    val maxAllowedStart = max(0, fixedEnd - minClipSec)
+                                    val minAllowedStart = max(0f, fixedEnd - maxSec)
+                                    val maxAllowedStart = max(0f, fixedEnd - minSec)
                                     val rawStart = initialStart + deltaSec
-                                    val newStart = rawStart.coerceIn(minAllowedStart, maxAllowedStart)
-                                    val newDur = max(1, fixedEnd - newStart)
+                                    val clamped = rawStart.coerceIn(minAllowedStart, maxAllowedStart)
+                                    val newDur = max(1f, fixedEnd - clamped)
                                     val atLimit = rawStart < minAllowedStart || rawStart > maxAllowedStart
                                     if (atLimit && !hitBoundary) {
                                         hitBoundary = true
@@ -2411,98 +2597,244 @@ private fun WaveformTrimmerControl(
                                     } else if (!atLimit) {
                                         hitBoundary = false
                                     }
-                                    if (newStart != latestStart || newDur != latestDur) {
-                                        latestOnChange(newStart, newDur)
+                                    dragStartSecFloat = clamped
+                                    dragDurSecFloat = newDur
+                                    val snappedEnd = fixedEnd.roundToInt()
+                                    val snappedStart = clamped.roundToInt().coerceIn(
+                                        max(0, snappedEnd - maxSec.toInt()),
+                                        max(0, snappedEnd - minSec.toInt())
+                                    )
+                                    val snappedDur = max(1, snappedEnd - snappedStart)
+                                    if (snappedStart != lastEmittedStart || snappedDur != lastEmittedDur) {
+                                        lastEmittedStart = snappedStart
+                                        lastEmittedDur = snappedDur
+                                        latestOnChange(snappedStart, snappedDur)
                                     }
                                 }
-                            )
-                        }
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(leftHandleWidth)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(topStart = 9.dp, bottomStart = 9.dp))
-                            .background(colors.accent)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(1.5.dp)
-                                .height(16.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.95f))
-                        )
-                    }
-                }
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .offset(x = 12.dp)
-                        .width(28.dp)
-                        .fillMaxHeight()
-                        .pointerInput(Unit) {
-                            var initialStart = 0
-                            var initialDur = 15
-                            var accumulatedPx = 0f
-                            var hitBoundary = false
-                            detectHorizontalDragGestures(
-                                onDragStart = {
-                                    initialStart = latestStart
-                                    initialDur = latestDur
-                                    accumulatedPx = 0f
-                                    hitBoundary = false
-                                    activeHandle = "right"
-                                    latestOnDragState(true)
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                },
-                                onDragEnd = {
-                                    activeHandle = null
-                                    latestOnDragState(false)
-                                },
-                                onDragCancel = {
-                                    activeHandle = null
-                                    latestOnDragState(false)
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    accumulatedPx += dragAmount
-                                    val deltaSec = ((accumulatedPx / trackWidthPx) * latestTrack.durationSec).roundToInt()
-                                    val maxAllowedDur = max(minClipSec, min(maxClipSec, latestTrack.durationSec - initialStart))
+                                TrimmerDragTarget.RIGHT_HANDLE -> {
+                                    val maxAllowedDur = max(minSec, min(maxSec, trackTotalSec - initialStart))
                                     val rawDur = initialDur + deltaSec
-                                    val newDur = rawDur.coerceIn(minClipSec, maxAllowedDur)
-                                    val atLimit = rawDur < minClipSec || rawDur > maxAllowedDur
+                                    val clampedDur = rawDur.coerceIn(minSec, maxAllowedDur)
+                                    val atLimit = rawDur < minSec || rawDur > maxAllowedDur
                                     if (atLimit && !hitBoundary) {
                                         hitBoundary = true
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     } else if (!atLimit) {
                                         hitBoundary = false
                                     }
-                                    if (newDur != latestDur) {
-                                        latestOnChange(initialStart, newDur)
+                                    dragStartSecFloat = initialStart
+                                    dragDurSecFloat = clampedDur
+                                    val snappedDur = clampedDur.roundToInt().coerceIn(minSec.toInt(), maxAllowedDur.toInt())
+                                    if (snappedDur != lastEmittedDur) {
+                                        lastEmittedDur = snappedDur
+                                        latestOnChange(initialStart.roundToInt(), snappedDur)
                                     }
                                 }
-                            )
+
+                                TrimmerDragTarget.WINDOW -> {
+                                    val maxStartBound = max(0f, trackTotalSec - initialDur)
+                                    // If touch started outside selection window, jump window center cleanly once drag begins
+                                    val baseStart = if (downX < leftEdgeX || downX > rightEdgeX) {
+                                        val tapRatio = ((downX - railInsetPx) / timelinePx).coerceIn(0f, 1f)
+                                        (tapRatio * trackTotalSec - initialDur / 2f).coerceIn(0f, maxStartBound)
+                                    } else {
+                                        initialStart
+                                    }
+                                    val rawStart = baseStart + deltaSec
+                                    val clamped = rawStart.coerceIn(0f, maxStartBound)
+                                    dragStartSecFloat = clamped
+                                    dragDurSecFloat = initialDur
+                                    val snappedStart = clamped.roundToInt().coerceIn(0, maxStartBound.roundToInt())
+                                    val snappedDur = initialDur.roundToInt()
+                                    if (snappedStart != lastEmittedStart) {
+                                        lastEmittedStart = snappedStart
+                                        latestOnChange(snappedStart, snappedDur)
+                                    }
+                                }
+                            }
                         }
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .width(rightHandleWidth)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(topEnd = 9.dp, bottomEnd = 9.dp))
-                            .background(colors.accent)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(1.5.dp)
-                                .height(16.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.95f))
+
+                        if (!movedPastSlop && dragResult) {
+                            // Clean tap without drag: if outside current selection, smoothly jump window centered on tap
+                            if (downX < leftEdgeX || downX > rightEdgeX) {
+                                val tapRatio = ((downX - railInsetPx) / timelinePx).coerceIn(0f, 1f)
+                                val centerSec = (tapRatio * trackTotalSec).roundToInt()
+                                val maxStartInt = max(0, trackTotalSec - latestDur)
+                                val nextStart = (centerSec - latestDur / 2).coerceIn(0, maxStartInt)
+                                if (nextStart != latestStart) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    latestOnChange(nextStart, latestDur)
+                                }
+                            }
+                        }
+
+                        if (movedPastSlop) {
+                            activeHandle = null
+                            latestOnDragState(false)
+                        }
+                    }
+                }
+        ) {
+            val timelinePx = (trackWidthPx - railInsetPx * 2f).coerceAtLeast(1f)
+            val selLeftPx = railInsetPx + startRatio * timelinePx
+            val selRightPx = (selLeftPx + widthRatio * timelinePx).coerceAtLeast(selLeftPx + 4f)
+
+            // Rounded background track
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.secondarySurface)
+            )
+
+            // Single high-FPS Canvas draws waveform bars, active tint, played progress bars, selection box, playhead & handles!
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val innerLeft = railInsetPx
+                val innerWidth = (size.width - railInsetPx * 2f).coerceAtLeast(1f)
+                val barVertPad = 10.dp.toPx()
+                val waveHeight = (size.height - barVertPad * 2f).coerceAtLeast(4f)
+                val centerY = size.height / 2f
+
+                // Selection highlight fill inside timeline bounds
+                val winTop = 3.dp.toPx()
+                val winBottom = size.height - 3.dp.toPx()
+                val winHeight = (winBottom - winTop).coerceAtLeast(4f)
+                val winLeft = selLeftPx
+                val winWidth = (selRightPx - selLeftPx).coerceAtLeast(4f)
+
+                drawRect(
+                    color = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.13f),
+                    topLeft = Offset(winLeft, winTop),
+                    size = Size(winWidth, winHeight)
+                )
+
+                // Waveform bars aligned 1:1 with [innerLeft .. innerLeft + innerWidth]
+                val count = track.waveform.size
+                val playheadAbsRatio = startRatio + widthRatio * playheadProgress.coerceIn(0f, 1f)
+                if (count > 0) {
+                    val gapPx = 3.dp.toPx()
+                    val barW = ((innerWidth - gapPx * (count - 1)) / count).coerceAtLeast(2f)
+                    track.waveform.forEachIndexed { idx, amp ->
+                        val barPos = (idx + 0.5f) / count.toFloat()
+                        val inSelection = barPos >= startRatio && barPos <= (startRatio + widthRatio)
+                        val isPlayed = inSelection && barPos <= playheadAbsRatio
+                        val barH = (amp * waveHeight).coerceAtLeast(6f)
+                        val leftX = innerLeft + idx * (barW + gapPx)
+                        val barColor = when {
+                            isPlayed -> colors.accent
+                            inSelection -> colors.accent.copy(alpha = if (colors.isDark) 0.72f else 0.62f)
+                            else -> colors.waveformInactive
+                        }
+                        drawRoundRect(
+                            color = barColor,
+                            topLeft = Offset(leftX, centerY - barH / 2f),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
                         )
                     }
+                }
+
+                // Crisp top & bottom borders on selection frame
+                val borderStroke = 2.dp.toPx()
+                drawLine(
+                    color = colors.accent,
+                    start = Offset(winLeft, winTop + borderStroke / 2f),
+                    end = Offset(selRightPx, winTop + borderStroke / 2f),
+                    strokeWidth = borderStroke
+                )
+                drawLine(
+                    color = colors.accent,
+                    start = Offset(winLeft, winBottom - borderStroke / 2f),
+                    end = Offset(selRightPx, winBottom - borderStroke / 2f),
+                    strokeWidth = borderStroke
+                )
+
+                // Live Playhead line inside selection window
+                if (winWidth > 4f && activeHandle == null) {
+                    val playX = (winLeft + winWidth * playheadProgress.coerceIn(0f, 1f))
+                        .coerceIn(winLeft + 2.dp.toPx(), selRightPx - 2.dp.toPx())
+                    drawLine(
+                        color = if (colors.isDark) Color.White else Color(0xFF0051A8),
+                        start = Offset(playX, winTop + 4.dp.toPx()),
+                        end = Offset(playX, winBottom - 4.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Left & Right Trim Handles (drawn cleanly within the 12dp rail padding -> zero edge clip!)
+                val leftW = if (activeHandle == TrimmerDragTarget.LEFT_HANDLE) 14.dp.toPx() else 12.dp.toPx()
+                val rightW = if (activeHandle == TrimmerDragTarget.RIGHT_HANDLE) 14.dp.toPx() else 12.dp.toPx()
+                val handleCorner = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                val gripHeight = 16.dp.toPx()
+                val gripWidth = 1.6.dp.toPx()
+
+                // Left Handle anchored outward from winLeft
+                val leftHandleX = (winLeft - leftW).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = colors.accent,
+                    topLeft = Offset(leftHandleX, winTop),
+                    size = Size(leftW, winHeight),
+                    cornerRadius = handleCorner
+                )
+                drawRect(
+                    color = colors.accent,
+                    topLeft = Offset(leftHandleX + leftW / 2f, winTop),
+                    size = Size(leftW / 2f, winHeight)
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.95f),
+                    topLeft = Offset(leftHandleX + (leftW - gripWidth) / 2f, centerY - gripHeight / 2f),
+                    size = Size(gripWidth, gripHeight),
+                    cornerRadius = CornerRadius(gripWidth / 2f, gripWidth / 2f)
+                )
+
+                // Right Handle anchored outward from selRightPx
+                val rightHandleX = selRightPx.coerceAtMost(size.width - rightW)
+                drawRoundRect(
+                    color = colors.accent,
+                    topLeft = Offset(rightHandleX, winTop),
+                    size = Size(rightW, winHeight),
+                    cornerRadius = handleCorner
+                )
+                drawRect(
+                    color = colors.accent,
+                    topLeft = Offset(rightHandleX, winTop),
+                    size = Size(rightW / 2f, winHeight)
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.95f),
+                    topLeft = Offset(rightHandleX + (rightW - gripWidth) / 2f, centerY - gripHeight / 2f),
+                    size = Size(gripWidth, gripHeight),
+                    cornerRadius = CornerRadius(gripWidth / 2f, gripWidth / 2f)
+                )
+            }
+
+            // Chorus marker dot above the exact timeline position
+            if (track.chorusSec > 0 && track.chorusSec < track.durationSec) {
+                val chorusPx = railInsetPx + chorusRatio * timelinePx
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .offset {
+                            IntOffset((chorusPx - with(density) { 12.dp.toPx() }).roundToInt(), with(density) { (-12).dp.toPx() }.roundToInt())
+                        }
+                        .size(24.dp)
+                        .semantics { contentDescription = "Jump to Best Part" }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onJumpToChorus
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(colors.chorusMarker)
+                            .border(1.5.dp, colors.surface, CircleShape)
+                    )
                 }
             }
         }
@@ -3023,56 +3355,18 @@ private fun CloseCrossIcon(tint: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MoodEditorialIllustration(collection: MusicMoodCollection, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val sx = size.width / 80f
-        val sy = size.height / 80f
-        when (collection) {
-            MusicMoodCollection.MORNING_COFFEE -> {
-                drawRect(Color(0xFFF4EBE1))
-                drawCircle(Color(0xFFEBD8C3), radius = 24f * sx, center = Offset(58f * sx, 18f * sy))
-                drawRect(Color(0xFFDEC8B0), Offset(0f, 56f * sy), Size(80f * sx, 24f * sy))
-                drawRoundRect(Color(0xFFC49E7B), Offset(17f * sx, 55f * sy), Size(40f * sx, 4.5f * sy), CornerRadius(2.25f * sx))
-                val mug = Path().apply {
-                    moveTo(21f * sx, 33f * sy); lineTo(52f * sx, 33f * sy); lineTo(52f * sx, 45f * sy)
-                    cubicTo(52f * sx, 51.6f * sy, 46.6f * sx, 57f * sy, 40f * sx, 57f * sy)
-                    lineTo(33f * sx, 57f * sy); cubicTo(26.4f * sx, 57f * sy, 21f * sx, 51.6f * sy, 21f * sx, 45f * sy); close()
-                }
-                drawPath(mug, Color.White)
-                drawOval(Color(0xFF7A4B2A), Offset(21f * sx, 29.8f * sy), Size(31f * sx, 6.4f * sy))
-            }
-            MusicMoodCollection.GOLDEN_HOUR -> {
-                drawRect(Color(0xFFFBE3BE))
-                drawRect(Color(0xFFF7C588), Offset(0f, 20f * sy), Size(80f * sx, 24f * sy))
-                drawRect(Color(0xFFF09E6B), Offset(0f, 36f * sy), Size(80f * sx, 18f * sy))
-                drawCircle(Color(0xFFFFF2D6), 15f * sx, Offset(40f * sx, 45f * sy))
-                val ridge = Path().apply {
-                    moveTo(0f, 54f * sy); cubicTo(14f * sx, 47f * sy, 28f * sx, 49f * sy, 42f * sx, 55f * sy)
-                    cubicTo(55f * sx, 60f * sy, 68f * sx, 57f * sy, 80f * sx, 51f * sy); lineTo(80f * sx, 80f * sy); lineTo(0f, 80f * sy); close()
-                }
-                drawPath(ridge, Color(0xFFC96444))
-            }
-            MusicMoodCollection.CITY_NIGHTS -> {
-                drawRect(Color(0xFF1C2336))
-                drawCircle(Color(0xFFE8ECF4), 8.5f * sx, Offset(53f * sx, 20f * sy))
-                drawCircle(Color(0xFF1C2336), 7.8f * sx, Offset(57f * sx, 17f * sy))
-                drawRoundRect(Color(0xFF2A344E), Offset(8f * sx, 42f * sy), Size(16f * sx, 38f * sy), CornerRadius(1.5f * sx))
-                drawRoundRect(Color(0xFF121726), Offset(22f * sx, 30f * sy), Size(22f * sx, 50f * sy), CornerRadius(1.5f * sx))
-                drawRoundRect(Color(0xFFF2CF7E), Offset(27f * sx, 36f * sy), Size(4f * sx, 4f * sy), CornerRadius(0.8f * sx))
-                drawRoundRect(Color(0xFFF2CF7E), Offset(35f * sx, 36f * sy), Size(4f * sx, 4f * sy), CornerRadius(0.8f * sx))
-            }
-            MusicMoodCollection.WEEKEND_DRIVE -> {
-                drawRect(Color(0xFFDCEAF7))
-                drawCircle(Color(0xFFFFF7E2), 8f * sx, Offset(24f * sx, 21f * sy))
-                val hill = Path().apply {
-                    moveTo(0f, 44f * sy); cubicTo(16f * sx, 34f * sy, 30f * sx, 34f * sy, 46f * sx, 44f * sy)
-                    cubicTo(58f * sx, 51f * sy, 70f * sx, 49f * sy, 80f * sx, 42f * sy); lineTo(80f * sx, 80f * sy); lineTo(0f, 80f * sy); close()
-                }
-                drawPath(hill, Color(0xFF8FB3D6))
-                val road = Path().apply { moveTo(40f * sx, 50f * sy); lineTo(16f * sx, 80f * sy); lineTo(64f * sx, 80f * sy); close() }
-                drawPath(road, Color(0xFF2E3845))
-                drawLine(Color.White, Offset(40f * sx, 54f * sy), Offset(40f * sx, 76f * sy), 2.2f * sx, StrokeCap.Round)
-            }
-        }
+private fun MoodCharacterArtwork(collection: MusicMoodCollection, modifier: Modifier = Modifier) {
+    val drawableRes = when (collection) {
+        MusicMoodCollection.MORNING_COFFEE -> R.drawable.mood_morning_coffee
+        MusicMoodCollection.GOLDEN_HOUR -> R.drawable.mood_golden_hour
+        MusicMoodCollection.CITY_NIGHTS -> R.drawable.mood_city_nights
+        MusicMoodCollection.WEEKEND_DRIVE -> R.drawable.mood_weekend_drive
     }
+    Image(
+        painter = painterResource(id = drawableRes),
+        contentDescription = null,
+        contentScale = ContentScale.Fit,
+        alignment = Alignment.BottomEnd,
+        modifier = modifier
+    )
 }

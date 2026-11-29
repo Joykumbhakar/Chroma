@@ -728,8 +728,10 @@ fun AppLockerScreen(
             onDismissRequest = { showRelockTimingSheet = false },
             sheetState = sheetState,
             containerColor = if (isDark) Color(0xFF1C1C1E) else Color.White,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            windowInsets = WindowInsets(0.dp)
         ) {
+            ConfigureDialogEdgeToEdge(isDark = isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

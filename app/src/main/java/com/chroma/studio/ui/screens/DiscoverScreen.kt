@@ -249,6 +249,7 @@ import com.chroma.studio.model.GradientLayer
 import com.chroma.studio.ui.components.*
 
 import com.chroma.studio.ui.theme.ChromaIcons
+import com.chroma.studio.ui.components.LucideFilled
 
 import com.chroma.studio.ui.theme.LocalOscellionColors
 
@@ -360,31 +361,31 @@ object LayerCache {
 
  */
 
-enum class CommunityFeedTab(val label: String, val icon: ImageVector) {
+enum class CommunityFeedTab(val label: String, val icon: ImageVector, val activeIcon: ImageVector) {
 
-    ALL("For You", Lucide.Sparkles),
+    ALL("For You", Lucide.Sparkles, LucideFilled.Sparkles),
 
-    FOLLOWING("Following", Lucide.Users),
+    FOLLOWING("Following", Lucide.Users, LucideFilled.Users),
 
-    SAVED("Saved", Lucide.Bookmark),
+    SAVED("Saved", Lucide.Bookmark, ChromaIcons.BookmarkFilled),
 
-    FLASH("Flash Videos", Lucide.Film),
+    FLASH("Flash Videos", Lucide.Film, ChromaIcons.FilmFilled),
 
-    TRENDING("Trending", Lucide.Flame)
+    TRENDING("Trending", Lucide.Flame, ChromaIcons.FlameFilled)
 
 }
 
 
 
-enum class CommunitySortOrder(val label: String, val icon: ImageVector) {
+enum class CommunitySortOrder(val label: String, val icon: ImageVector, val activeIcon: ImageVector) {
 
-    FOR_YOU("For You", Lucide.Sparkles),
+    FOR_YOU("For You", Lucide.Sparkles, LucideFilled.Sparkles),
 
-    LATEST("Latest Drops", Lucide.Clock),
+    LATEST("Latest Drops", Lucide.Clock, ChromaIcons.ClockFilled),
 
-    TOP_LIKED("Most Liked", ChromaIcons.HeartFilled),
+    TOP_LIKED("Most Liked", Lucide.Heart, ChromaIcons.HeartFilled),
 
-    MOST_REMIXED("Most Remixed", Lucide.Sparkles)
+    MOST_REMIXED("Most Remixed", Lucide.Sparkles, LucideFilled.Sparkles)
 
 }
 
@@ -465,6 +466,8 @@ fun DiscoverScreen(
     chatViewModel: com.chroma.studio.viewmodel.ChatViewModel,
 
     storyViewModel: StoryViewModel? = null,
+
+    isScreenVisible: Boolean = true,
 
     onRefresh: () -> Unit,
 
@@ -639,9 +642,9 @@ fun DiscoverScreen(
 
 
 
-    // Global feed audio mute state (synced across all feed videos)
+    // Global feed audio mute state (synced across all feed videos and photo music posts)
 
-    var isFeedMuted by rememberSaveable { mutableStateOf(true) }
+    var isFeedMuted by rememberSaveable { mutableStateOf(false) }
 
 
 
@@ -1022,7 +1025,7 @@ fun DiscoverScreen(
 
             .fillMaxSize()
 
-            .background(if (colors.isDark) Color(0xFF000000) else Color(0xFFF2F4F7))
+            .background(if (colors.isDark) Color(0xFF000000) else Color.White)
 
     ) {
 
@@ -1345,7 +1348,7 @@ fun DiscoverScreen(
                         myStoryGender = if (isLoading) null else myProfile?.gender,
 
                         myStoriesList = if (isLoading) emptyList() else myStories,
-                        isMyStoryVerified = myProfile?.verified == true,
+                        isMyStoryVerified = (myProfile?.verified == true || myProfile?.isPro == true),
                         isUploading = isUploadingStory,
 
                         isUploadFailed = failedStoryUpload != null,
@@ -1408,67 +1411,7 @@ fun DiscoverScreen(
 
                 }
 
-                item(key = "live_studio_entry_row") {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showLiveStudioSheet = true }
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Lucide.Radio,
-                                    contentDescription = "Live Studio",
-                                    tint = Color(0xFF0381FE),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = "Live Studio Lounge",
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textMain
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(Color(0xFF10B981))
-                                        )
-                                    }
-                                    Text(
-                                        text = "Real-time palettes, critique & live polls",
-                                        fontSize = 11.5.sp,
-                                        color = colors.textMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "Join",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF0381FE)
-                            )
-                        }
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = colors.glassBorder.copy(alpha = 0.6f)
-                        )
-                    }
-                }
+
 
 
 
@@ -1660,7 +1603,7 @@ fun DiscoverScreen(
 
                                 isFollowingCreator = isFollowing,
 
-                                isInViewport = (activePlayingPostId == work.id),
+                                isInViewport = isScreenVisible && !showStoryViewer && !isSearchExpanded && !showCreateMenu && (activePlayingPostId == work.id),
 
                                 isFeedMuted = isFeedMuted,
 
@@ -3162,7 +3105,7 @@ fun CommunityFeedTabBar(
 
                                 Icon(
 
-                                    imageVector = sort.icon,
+                                    imageVector = if (isSortSelected) sort.activeIcon else sort.icon,
 
                                     contentDescription = sort.label,
 
@@ -3429,6 +3372,8 @@ fun CommunityGuidelinesSheet(
         windowInsets = WindowInsets(0.dp)
 
     ) {
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
 
         Column(
 
@@ -3782,45 +3727,77 @@ object LucideComposeIcons {
 
     fun bookmark(isSaved: Boolean, savedColor: Color = Color(0xFF0381FE), outlineColor: Color = Color(0xFF334155)): ImageVector {
 
-        val stroke = if (isSaved) savedColor else outlineColor
+        return if (isSaved) {
 
-        val fill = if (isSaved) SolidColor(savedColor) else null
+            ImageVector.Builder("BookmarkFilled", 20.dp, 20.dp, 24f, 24f).apply {
 
-        return ImageVector.Builder(if (isSaved) "BookmarkFilled" else "BookmarkOutline", 20.dp, 20.dp, 24f, 24f).apply {
+                path(fill = SolidColor(savedColor)) {
 
-            path(
+                    moveTo(5.0f, 5.5f)
 
-                fill = fill,
+                    arcTo(2.5f, 2.5f, 0f, false, true, 7.5f, 3.0f)
 
-                stroke = SolidColor(stroke),
+                    horizontalLineTo(16.5f)
 
-                strokeLineWidth = 2f,
+                    arcTo(2.5f, 2.5f, 0f, false, true, 19.0f, 5.5f)
 
-                strokeLineCap = StrokeCap.Round,
+                    verticalLineTo(19.55f)
 
-                strokeLineJoin = StrokeJoin.Round
+                    curveTo(19.0f, 20.85f, 17.75f, 21.45f, 16.7f, 20.85f)
 
-            ) {
+                    lineTo(13.35f, 18.25f)
 
-                moveTo(19f, 21f)
+                    quadTo(12.0f, 17.2f, 10.65f, 18.25f)
 
-                lineTo(12f, 16f)
+                    lineTo(7.3f, 20.85f)
 
-                lineTo(5f, 21f)
+                    curveTo(6.25f, 21.45f, 5.0f, 20.85f, 5.0f, 19.55f)
 
-                verticalLineTo(5f)
+                    close()
 
-                arcTo(2f, 2f, 0f, false, true, 7f, 3f)
+                }
 
-                horizontalLineTo(17f)
+            }.build()
 
-                arcTo(2f, 2f, 0f, false, true, 19f, 5f)
+        } else {
 
-                close()
+            ImageVector.Builder("BookmarkOutline", 20.dp, 20.dp, 24f, 24f).apply {
 
-            }
+                path(
 
-        }.build()
+                    fill = null,
+
+                    stroke = SolidColor(outlineColor),
+
+                    strokeLineWidth = 2f,
+
+                    strokeLineCap = StrokeCap.Round,
+
+                    strokeLineJoin = StrokeJoin.Round
+
+                ) {
+
+                    moveTo(19f, 21f)
+
+                    lineTo(12f, 16f)
+
+                    lineTo(5f, 21f)
+
+                    verticalLineTo(5f)
+
+                    arcTo(2f, 2f, 0f, false, true, 7f, 3f)
+
+                    horizontalLineTo(17f)
+
+                    arcTo(2f, 2f, 0f, false, true, 19f, 5f)
+
+                    close()
+
+                }
+
+            }.build()
+
+        }
 
     }
 
@@ -4726,7 +4703,7 @@ fun CreatorFeedHeader(
 
                         CommunityHeadingDropdownRow(
 
-                            icon = tab.icon,
+                            icon = if (isSelected) tab.activeIcon else tab.icon,
 
                             label = label,
 
@@ -5732,7 +5709,7 @@ private fun FeedPostHeader(
                 primaryAvatarUrl = avatarUrl,
                 secondaryName = firstCollab.displayName.ifBlank { firstCollab.username },
                 secondaryAvatarUrl = firstCollab.avatarUrl,
-                cutoutRingColor = colors.cardSurface,
+                cutoutRingColor = if (colors.isDark) Color(0xFF000000) else Color.White,
                 size = 30.dp,
                 onClick = onCollabClick
             )
@@ -6364,19 +6341,27 @@ private fun FeedPostActionRow(
 
                     Icon(
 
-                        imageVector = rememberLucideHeartHandshakeIcon(
+                        imageVector = if (effectiveRemixed) {
 
-                            isRemixed = effectiveRemixed || displayRemixCount > 0,
+                            ChromaIcons.HeartHandshakeFilled
 
-                            strokeColor = if (effectiveRemixed) Color(0xFF0381FE) else colors.textMain,
+                        } else {
 
-                            heartFillColor = if (effectiveRemixed) Color(0xFF0381FE).copy(alpha = 0.15f) else null
+                            rememberLucideHeartHandshakeIcon(
 
-                        ),
+                                isRemixed = displayRemixCount > 0,
+
+                                strokeColor = colors.textMain,
+
+                                heartFillColor = null
+
+                            )
+
+                        },
 
                         contentDescription = "Remix",
 
-                        tint = Color.Unspecified,
+                        tint = if (effectiveRemixed) Color(0xFF0381FE) else Color.Unspecified,
 
                         modifier = Modifier.size(20.dp)
 
@@ -6456,7 +6441,7 @@ private fun FeedPostActionRow(
 
                 Icon(
 
-                    imageVector = LucideComposeIcons.Download,
+                    imageVector = if (effectiveDownloaded) LucideFilled.Download else LucideComposeIcons.Download,
 
                     contentDescription = "Save to Studio",
 
@@ -6552,19 +6537,11 @@ private fun FeedPostActionRow(
 
                 Icon(
 
-                    imageVector = LucideComposeIcons.bookmark(
-
-                        isSaved = effectiveSaved,
-
-                        savedColor = Color(0xFF0381FE),
-
-                        outlineColor = colors.textMain
-
-                    ),
+                    imageVector = if (effectiveSaved) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
 
                     contentDescription = "Bookmark",
 
-                    tint = Color.Unspecified,
+                    tint = if (effectiveSaved) Color(0xFF0381FE) else colors.textMain,
 
                     modifier = Modifier.size(20.dp)
 
@@ -6694,7 +6671,11 @@ private fun FeedPostMetadata(
 
     onAuthorClick: ((String) -> Unit)? = null,
 
-    onMusicClick: (() -> Unit)? = null
+    onMusicClick: (() -> Unit)? = null,
+
+    externalIsMusicPlaying: Boolean? = null,
+
+    onToggleExternalMusicPlayPause: (() -> Unit)? = null
 
 ) {
 
@@ -7104,9 +7085,10 @@ private fun FeedPostMetadata(
             val musicArtist = work.musicArtist?.takeIf { it.isNotBlank() } ?: "Chroma Music"
             val streamUrl = com.chroma.studio.data.normalizeMusicStreamUrl(work.musicAudioUrl)
             val context = androidx.compose.ui.platform.LocalContext.current
-            var isPreviewPlaying by remember(work.id, streamUrl) { mutableStateOf(false) }
-            val feedMusicPlayer = remember(work.id, streamUrl) {
-                if (streamUrl.isBlank()) null
+            val usesExternalPlayer = onToggleExternalMusicPlayPause != null
+            var localIsPreviewPlaying by remember(work.id, streamUrl) { mutableStateOf(false) }
+            val feedMusicPlayer = remember(work.id, streamUrl, usesExternalPlayer) {
+                if (usesExternalPlayer || streamUrl.isBlank()) null
                 else androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
                     repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
                     volume = 1f
@@ -7117,10 +7099,10 @@ private fun FeedPostMetadata(
                 val listener = if (p != null) {
                     object : androidx.media3.common.Player.Listener {
                         override fun onIsPlayingChanged(playing: Boolean) {
-                            isPreviewPlaying = playing
+                            localIsPreviewPlaying = playing
                         }
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                            isPreviewPlaying = false
+                            localIsPreviewPlaying = false
                         }
                     }
                 } else null
@@ -7135,6 +7117,7 @@ private fun FeedPostMetadata(
                     }
                 }
             }
+            val isPreviewPlaying = externalIsMusicPlaying ?: localIsPreviewPlaying
             val pillShape = RoundedCornerShape(999.dp)
             Row(
                 modifier = Modifier
@@ -7181,7 +7164,7 @@ private fun FeedPostMetadata(
                     )
                 }
 
-                if (feedMusicPlayer != null && streamUrl.isNotBlank()) {
+                if (streamUrl.isNotBlank() && (usesExternalPlayer || feedMusicPlayer != null)) {
                     Box(
                         modifier = Modifier
                             .size(26.dp)
@@ -7196,18 +7179,23 @@ private fun FeedPostMetadata(
                                 CircleShape
                             )
                             .clickable {
-                                if (isPreviewPlaying) {
-                                    feedMusicPlayer.pause()
+                                if (onToggleExternalMusicPlayPause != null) {
+                                    onToggleExternalMusicPlayPause()
                                 } else {
-                                    try {
-                                        if (feedMusicPlayer.currentMediaItem?.localConfiguration?.uri?.toString() != streamUrl) {
-                                            feedMusicPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(streamUrl))
-                                            feedMusicPlayer.prepare()
-                                        }
-                                        feedMusicPlayer.seekTo((work.musicStartSec * 1000L).coerceAtLeast(0L))
-                                        feedMusicPlayer.playWhenReady = true
-                                        feedMusicPlayer.play()
-                                    } catch (_: Throwable) {}
+                                    val p = feedMusicPlayer ?: return@clickable
+                                    if (localIsPreviewPlaying) {
+                                        p.pause()
+                                    } else {
+                                        try {
+                                            if (p.currentMediaItem?.localConfiguration?.uri?.toString() != streamUrl) {
+                                                p.setMediaItem(androidx.media3.common.MediaItem.fromUri(streamUrl))
+                                                p.prepare()
+                                            }
+                                            p.seekTo((work.musicStartSec * 1000L).coerceAtLeast(0L))
+                                            p.playWhenReady = true
+                                            p.play()
+                                        } catch (_: Throwable) {}
+                                    }
                                 }
                             },
                         contentAlignment = Alignment.Center
@@ -7982,13 +7970,196 @@ fun FeedPostCard(
     val isPendingInvitee = !currentUserId.isNullOrBlank() && localPendingCollabIds.contains(currentUserId)
     val isAcceptedCollaborator = !currentUserId.isNullOrBlank() && localAcceptedCollabIds.contains(currentUserId)
 
+    // Instagram-style Photo / Work Post Background Music Autoplay & Clip Looping
+    val hasVideoSlide = remember(work, mediaSlides) {
+        isVideoPost(work) || mediaSlides.any { it is PostMediaSlide.VideoSlide }
+    }
+    val postMusicStreamUrl = remember(work.musicAudioUrl) {
+        com.chroma.studio.data.normalizeMusicStreamUrl(work.musicAudioUrl)
+    }
+    val hasPhotoMusic = !hasVideoSlide && postMusicStreamUrl.isNotBlank()
+    val clipStartMs = remember(work.musicStartSec) { (work.musicStartSec * 1000L).coerceAtLeast(0L) }
+    val clipEndMs = remember(work.musicStartSec, work.musicDurationSec) {
+        if (work.musicDurationSec > 0) clipStartMs + (work.musicDurationSec * 1000L) else 0L
+    }
+    var isPhotoMusicPlaying by remember(work.id, postMusicStreamUrl) { mutableStateOf(false) }
+    var userPausedPhotoMusic by remember(work.id, postMusicStreamUrl) { mutableStateOf(false) }
+    var manualPhotoMusicRequested by remember(work.id, postMusicStreamUrl) { mutableStateOf(false) }
+    val photoMusicPlayer = remember(work.id, postMusicStreamUrl, hasPhotoMusic) {
+        if (!hasPhotoMusic) null
+        else androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+            volume = if (isFeedMuted) 0f else 1f
+        }
+    }
+    val photoLifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    var isAppResumed by remember { mutableStateOf(true) }
+
+    DisposableEffect(photoLifecycleOwner, photoMusicPlayer) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    isAppResumed = false
+                    try {
+                        photoMusicPlayer?.playWhenReady = false
+                        photoMusicPlayer?.pause()
+                    } catch (_: Throwable) {}
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    isAppResumed = true
+                }
+                else -> {}
+            }
+        }
+        photoLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            photoLifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(photoMusicPlayer) {
+        val p = photoMusicPlayer
+        val listener = if (p != null) {
+            object : androidx.media3.common.Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPhotoMusicPlaying = playing
+                }
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    isPhotoMusicPlaying = false
+                }
+            }
+        } else null
+        if (p != null && listener != null) p.addListener(listener)
+        onDispose {
+            if (p != null) {
+                if (listener != null) p.removeListener(listener)
+                try {
+                    p.stop()
+                    p.release()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    LaunchedEffect(isInViewport) {
+        if (!isInViewport) {
+            userPausedPhotoMusic = false
+            manualPhotoMusicRequested = false
+        }
+    }
+
+    LaunchedEffect(isFeedMuted, manualPhotoMusicRequested, photoMusicPlayer) {
+        val p = photoMusicPlayer ?: return@LaunchedEffect
+        p.volume = if (isFeedMuted && !manualPhotoMusicRequested) 0f else 1f
+    }
+
+    LaunchedEffect(
+        photoMusicPlayer,
+        isInViewport,
+        manualPhotoMusicRequested,
+        userPausedPhotoMusic,
+        showAudioDetailModal,
+        modalState.showMenu,
+        isAppResumed,
+        postMusicStreamUrl
+    ) {
+        val p = photoMusicPlayer ?: return@LaunchedEffect
+        val shouldPlay = (isInViewport || manualPhotoMusicRequested) &&
+            !userPausedPhotoMusic &&
+            !showAudioDetailModal &&
+            !modalState.showMenu &&
+            isAppResumed
+        if (shouldPlay) {
+            if (isInViewport && !manualPhotoMusicRequested) {
+                kotlinx.coroutines.delay(150L)
+            }
+            if (!isAppResumed || showAudioDetailModal || modalState.showMenu || userPausedPhotoMusic) {
+                return@LaunchedEffect
+            }
+            try {
+                if (p.currentMediaItem?.localConfiguration?.uri?.toString() != postMusicStreamUrl) {
+                    p.setMediaItem(androidx.media3.common.MediaItem.fromUri(postMusicStreamUrl), clipStartMs)
+                    p.prepare()
+                } else if (p.playbackState == androidx.media3.common.Player.STATE_IDLE ||
+                    p.playbackState == androidx.media3.common.Player.STATE_ENDED
+                ) {
+                    p.prepare()
+                    p.seekTo(clipStartMs)
+                } else if (clipEndMs > clipStartMs && (p.currentPosition < clipStartMs || p.currentPosition >= clipEndMs)) {
+                    p.seekTo(clipStartMs)
+                }
+                p.volume = if (isFeedMuted && !manualPhotoMusicRequested) 0f else 1f
+                p.playWhenReady = true
+                p.play()
+            } catch (_: Throwable) {}
+        } else {
+            try {
+                p.playWhenReady = false
+                p.pause()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    LaunchedEffect(isPhotoMusicPlaying, clipStartMs, clipEndMs, photoMusicPlayer) {
+        val p = photoMusicPlayer ?: return@LaunchedEffect
+        if (!isPhotoMusicPlaying || clipEndMs <= clipStartMs) return@LaunchedEffect
+        while (isPhotoMusicPlaying) {
+            kotlinx.coroutines.delay(200L)
+            val pos = p.currentPosition
+            if (pos >= clipEndMs || pos < clipStartMs - 400L) {
+                try {
+                    p.seekTo(clipStartMs)
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    val handleTogglePhotoMusicMute: () -> Unit = {
+        userPausedPhotoMusic = false
+        onToggleFeedMute?.invoke()
+    }
+
+    val handleTogglePhotoMusicPlayPause: () -> Unit = {
+        val p = photoMusicPlayer
+        if (p != null) {
+            if (isPhotoMusicPlaying) {
+                userPausedPhotoMusic = true
+                manualPhotoMusicRequested = false
+                try {
+                    p.playWhenReady = false
+                    p.pause()
+                } catch (_: Throwable) {}
+            } else {
+                userPausedPhotoMusic = false
+                manualPhotoMusicRequested = true
+                if (isFeedMuted) {
+                    onToggleFeedMute?.invoke()
+                }
+                p.volume = 1f
+                try {
+                    if (p.currentMediaItem?.localConfiguration?.uri?.toString() != postMusicStreamUrl) {
+                        p.setMediaItem(androidx.media3.common.MediaItem.fromUri(postMusicStreamUrl), clipStartMs)
+                        p.prepare()
+                    } else {
+                        p.seekTo(clipStartMs)
+                    }
+                    p.playWhenReady = true
+                    p.play()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    val postCardBg = if (colors.isDark) Color(0xFF000000) else Color.White
+
     Column(
 
         modifier = Modifier
 
             .fillMaxWidth()
 
-            .background(colors.cardSurface)
+            .background(postCardBg)
 
             .padding(top = 2.dp)
 
@@ -8125,6 +8296,10 @@ fun FeedPostCard(
 
                     onToggleFeedMute = onToggleFeedMute,
 
+                    hasAttachedMusic = hasPhotoMusic,
+
+                    onToggleMusicMute = handleTogglePhotoMusicMute,
+
                     onDoubleTap = { offset ->
 
                         val uid = FirebaseAuth.getInstance().currentUser?.uid
@@ -8186,6 +8361,10 @@ fun FeedPostCard(
                 isFeedMuted = isFeedMuted,
 
                 onToggleFeedMute = onToggleFeedMute,
+
+                hasAttachedMusic = hasPhotoMusic,
+
+                onToggleMusicMute = handleTogglePhotoMusicMute,
 
                 onDoubleTap = { offset ->
 
@@ -8273,7 +8452,11 @@ fun FeedPostCard(
 
             onAuthorClick = onAuthorClick,
 
-            onMusicClick = { showAudioDetailModal = true }
+            onMusicClick = { showAudioDetailModal = true },
+
+            externalIsMusicPlaying = if (hasPhotoMusic) isPhotoMusicPlaying else null,
+
+            onToggleExternalMusicPlayPause = if (hasPhotoMusic) handleTogglePhotoMusicPlayPause else null
 
         )
 
@@ -9451,6 +9634,8 @@ fun PostOptionsDrawerSheet(
 
     ) {
 
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+
         Column(
 
             modifier = Modifier
@@ -10056,6 +10241,8 @@ fun OriginalPostInspectorSheet(
         windowInsets = WindowInsets(0.dp)
 
     ) {
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
 
         Column(
 

@@ -320,6 +320,7 @@ fun StoryAnalyticsModal(
         },
         windowInsets = WindowInsets(0.dp)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

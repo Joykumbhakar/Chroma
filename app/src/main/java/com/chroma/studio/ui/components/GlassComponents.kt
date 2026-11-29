@@ -160,6 +160,7 @@ fun GlassDialog(
         properties = properties
     ) {
         val colors = LocalOscellionColors.current
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         val hazeState = LocalHazeState.current
         val shape = RoundedCornerShape(cornerRadius.dp)
 
@@ -259,6 +260,7 @@ fun GlassBottomSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         windowInsets = androidx.compose.foundation.layout.WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         androidx.compose.foundation.layout.Column(
             modifier = Modifier
                 .fillMaxWidth()

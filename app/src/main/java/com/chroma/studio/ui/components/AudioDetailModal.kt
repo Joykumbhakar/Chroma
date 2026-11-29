@@ -58,6 +58,7 @@ import com.chroma.studio.data.CatalogMusicTrack
 import com.chroma.studio.data.MusicRepository
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.FlashVideo
+import com.chroma.studio.ui.theme.ChromaIcons
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.composables.icons.lucide.Bookmark
 import com.composables.icons.lucide.Film
@@ -109,22 +110,29 @@ fun AudioDetailModal(
     fallbackArtist: String? = null,
     fallbackCoverUrl: String? = null,
     fallbackAudioUrl: String? = null,
+    prioritizeFlashes: Boolean = false,
     onDismiss: () -> Unit,
     onUseAudio: ((CatalogMusicTrack) -> Unit)? = null,
     onFlashClick: ((FlashVideo) -> Unit)? = null,
     onPostClick: ((DiscoverPost) -> Unit)? = null
 ) {
-    val cleanTrackId = trackId?.takeIf { it.isNotBlank() } ?: return
+    val cleanTrackId = trackId?.trim().orEmpty()
+    val cleanFallbackAudio = fallbackAudioUrl?.trim().orEmpty()
+    if (cleanTrackId.isBlank() && cleanFallbackAudio.isBlank()) return
+    val stateKey = cleanTrackId.ifBlank { cleanFallbackAudio }
     val context = LocalContext.current
     val colors = LocalOscellionColors.current
     val repo = remember { MusicRepository.getInstance() }
 
-    var track by remember(cleanTrackId) { mutableStateOf<CatalogMusicTrack?>(null) }
-    var flashes by remember(cleanTrackId) { mutableStateOf<List<FlashVideo>>(emptyList()) }
-    var posts by remember(cleanTrackId) { mutableStateOf<List<DiscoverPost>>(emptyList()) }
-    var isLoading by remember(cleanTrackId) { mutableStateOf(true) }
-    var isPlaying by remember(cleanTrackId) { mutableStateOf(false) }
-    var isSaved by remember(cleanTrackId) { mutableStateOf(false) }
+    var track by remember(stateKey) { mutableStateOf<CatalogMusicTrack?>(null) }
+    var flashes by remember(stateKey) { mutableStateOf<List<FlashVideo>>(emptyList()) }
+    var posts by remember(stateKey) { mutableStateOf<List<DiscoverPost>>(emptyList()) }
+    var isLoading by remember(stateKey) { mutableStateOf(true) }
+    var isPlaying by remember(stateKey) { mutableStateOf(false) }
+    var isSaved by remember(stateKey) { mutableStateOf(false) }
+    var selectedGridTab by remember(stateKey, prioritizeFlashes) {
+        mutableStateOf(if (prioritizeFlashes) 0 else 1) // 0 = Flash Videos only, 1 = All / Posts+Flashes
+    }
 
     val exoPlayer = remember(context) {
         ExoPlayer.Builder(context)
@@ -147,14 +155,20 @@ fun AudioDetailModal(
         }
     }
 
-    LaunchedEffect(cleanTrackId) {
+    LaunchedEffect(stateKey) {
         isLoading = true
-        val fetchedTrack = repo.fetchTrackById(context, cleanTrackId)
-        val (usedFlashes, usedPosts) = repo.fetchMediaUsingTrack(cleanTrackId)
+        val fetchedTrack = if (cleanTrackId.isNotBlank()) repo.fetchTrackById(context, cleanTrackId) else null
+        val (usedFlashes, usedPosts) = repo.fetchMediaUsingTrack(
+            trackId = cleanTrackId,
+            fallbackAudioUrl = cleanFallbackAudio.ifBlank { fetchedTrack?.audioUrl }
+        )
         track = fetchedTrack
-        isSaved = fetchedTrack?.saved ?: (cleanTrackId in repo.getSavedTrackIds(context))
+        isSaved = fetchedTrack?.saved ?: (cleanTrackId.isNotBlank() && cleanTrackId in repo.getSavedTrackIds(context))
         flashes = usedFlashes
         posts = usedPosts
+        if (!prioritizeFlashes && usedFlashes.isEmpty() && usedPosts.isNotEmpty()) {
+            selectedGridTab = 1
+        }
         isLoading = false
     }
 
@@ -163,22 +177,33 @@ fun AudioDetailModal(
     val effectiveCover = track?.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCoverUrl.orEmpty()
     val effectiveAudio = track?.audioUrl?.takeIf { it.isNotBlank() } ?: fallbackAudioUrl.orEmpty()
 
-    val gridItems = remember(flashes, posts) {
-        flashes.map { AudioUsageGridItem.FlashEntry(it) } + posts.map { AudioUsageGridItem.PostEntry(it) }
+    val gridItems = remember(flashes, posts, selectedGridTab, prioritizeFlashes) {
+        if (selectedGridTab == 0 || prioritizeFlashes && selectedGridTab == 0) {
+            flashes.map { AudioUsageGridItem.FlashEntry(it) }
+        } else {
+            flashes.map { AudioUsageGridItem.FlashEntry(it) } + posts.map { AudioUsageGridItem.PostEntry(it) }
+        }
     }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = true
+        )
     ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Surface(
             color = colors.bg,
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+            modifier = Modifier.fillMaxSize()
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
                 // Top Bar
                 Row(
                     modifier = Modifier
@@ -197,20 +222,22 @@ fun AudioDetailModal(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IconButton(
-                            onClick = {
-                                val next = repo.toggleSavedTrack(context, cleanTrackId)
-                                isSaved = next
-                                ToastManager.showToast(if (next) "Saved audio" else "Removed from Saved")
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Lucide.Bookmark,
-                                contentDescription = "Save audio",
-                                tint = if (isSaved) Color(0xFF0381FE) else colors.textMuted,
-                                modifier = Modifier.size(19.dp)
-                            )
+                        if (cleanTrackId.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    val next = repo.toggleSavedTrack(context, cleanTrackId)
+                                    isSaved = next
+                                    ToastManager.showToast(if (next) "Saved audio" else "Removed from Saved")
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isSaved) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
+                                    contentDescription = "Save audio",
+                                    tint = if (isSaved) Color(0xFF0381FE) else colors.textMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                         IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
                             Icon(
@@ -348,7 +375,11 @@ fun AudioDetailModal(
                                     if (t != null) {
                                         append("${t.category} • ${formatTrackSec(t.durationSec)} • ")
                                     }
-                                    append("${gridItems.size} posts & Flashes")
+                                    if (selectedGridTab == 0) {
+                                        append("${flashes.size} Flash videos")
+                                    } else {
+                                        append("${gridItems.size} posts & Flashes")
+                                    }
                                 },
                                 fontSize = 12.sp,
                                 color = colors.textMuted
@@ -395,7 +426,17 @@ fun AudioDetailModal(
                         }
                     }
 
-                    if (onUseAudio != null && track != null && track?.status == "active") {
+                    val actionTrack = track ?: if (effectiveAudio.isNotBlank()) {
+                        CatalogMusicTrack(
+                            id = cleanTrackId,
+                            title = effectiveTitle,
+                            artist = effectiveArtist,
+                            coverUrl = effectiveCover,
+                            audioUrl = effectiveAudio,
+                            status = "active"
+                        )
+                    } else null
+                    if (onUseAudio != null && actionTrack != null && actionTrack.status == "active") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -403,7 +444,7 @@ fun AudioDetailModal(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
                                 .clickable {
-                                    onUseAudio(track!!)
+                                    onUseAudio(actionTrack)
                                     onDismiss()
                                 },
                             contentAlignment = Alignment.Center
@@ -419,6 +460,42 @@ fun AudioDetailModal(
                 }
 
                 Spacer(Modifier.height(14.dp))
+                if (posts.isNotEmpty() || flashes.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val tabs = if (posts.isNotEmpty()) {
+                            listOf(0 to "Flash Videos (${flashes.size})", 1 to "All (${flashes.size + posts.size})")
+                        } else {
+                            listOf(0 to "Flash Videos (${flashes.size})")
+                        }
+                        tabs.forEach { (tabIdx, label) ->
+                            val selected = selectedGridTab == tabIdx
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) colors.primary.copy(alpha = 0.16f) else colors.glassBg)
+                                    .border(
+                                        0.75.dp,
+                                        if (selected) colors.primary else colors.glassBorder,
+                                        CircleShape
+                                    )
+                                    .clickable { selectedGridTab = tabIdx }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) colors.primary else colors.textMuted
+                                )
+                            }
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -444,7 +521,11 @@ fun AudioDetailModal(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No Posts or Flash videos have used this track yet.",
+                            text = if (selectedGridTab == 0) {
+                                "No Flash videos have used this track yet."
+                            } else {
+                                "No Posts or Flash videos have used this track yet."
+                            },
                             fontSize = 13.5.sp,
                             color = colors.textMuted
                         )

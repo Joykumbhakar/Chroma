@@ -82,6 +82,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -3223,33 +3224,48 @@ private fun Contacts3DIcon(modifier: Modifier = Modifier) {
 internal fun HandsetIcon(modifier: Modifier = Modifier, rotationDegrees: Float = 0f) {
     Canvas(modifier = modifier) {
         val s = size.minDimension / 36f
-        rotate(rotationDegrees) {
-            val handset = Path().apply {
-                moveTo(27.3f * s, 22.4f * s)
-                cubicTo(25.65f * s, 22.4f * s, 24.06f * s, 22.14f * s, 22.57f * s, 21.64f * s)
-                cubicTo(22.05f * s, 21.46f * s, 21.48f * s, 21.6f * s, 21.13f * s, 21.98f * s)
-                lineTo(18.95f * s, 24.46f * s)
-                cubicTo(15.13f * s, 22.54f * s, 11.77f * s, 19.18f * s, 9.85f * s, 15.36f * s)
-                lineTo(12.33f * s, 13.18f * s)
-                cubicTo(12.71f * s, 12.83f * s, 12.85f * s, 12.26f * s, 12.67f * s, 11.74f * s)
-                cubicTo(12.17f * s, 10.25f * s, 11.91f * s, 8.66f * s, 11.91f * s, 7.01f * s)
-                cubicTo(11.91f * s, 6.21f * s, 11.26f * s, 5.56f * s, 10.46f * s, 5.56f * s)
-                lineTo(6.12f * s, 5.56f * s)
-                cubicTo(5.25f * s, 5.56f * s, 4.5f * s, 6.08f * s, 4.5f * s, 7.15f * s)
-                cubicTo(4.5f * s, 19.86f * s, 14.82f * s, 30.18f * s, 27.53f * s, 30.18f * s)
-                cubicTo(28.6f * s, 30.18f * s, 29.12f * s, 29.43f * s, 29.12f * s, 28.56f * s)
-                lineTo(29.12f * s, 23.85f * s)
-                cubicTo(29.12f * s, 23.05f * s, 28.47f * s, 22.4f * s, 27.67f * s, 22.4f * s)
-                close()
-            }
-            drawPath(
-                path = handset,
-                brush = Brush.linearGradient(
-                    listOf(Color.White, Color(0xFFF8FAFC), Color(0xFFE2E8F0)),
-                    Offset(4f * s, 4f * s), Offset(30f * s, 30f * s)
-                )
-            )
+        val handset = Path().apply {
+            moveTo(27.3f * s, 22.4f * s)
+            cubicTo(25.65f * s, 22.4f * s, 24.06f * s, 22.14f * s, 22.57f * s, 21.64f * s)
+            cubicTo(22.05f * s, 21.46f * s, 21.48f * s, 21.6f * s, 21.13f * s, 21.98f * s)
+            lineTo(18.95f * s, 24.46f * s)
+            cubicTo(15.13f * s, 22.54f * s, 11.77f * s, 19.18f * s, 9.85f * s, 15.36f * s)
+            lineTo(12.33f * s, 13.18f * s)
+            cubicTo(12.71f * s, 12.83f * s, 12.85f * s, 12.26f * s, 12.67f * s, 11.74f * s)
+            cubicTo(12.17f * s, 10.25f * s, 11.91f * s, 8.66f * s, 11.91f * s, 7.01f * s)
+            cubicTo(11.91f * s, 6.21f * s, 11.26f * s, 5.56f * s, 10.46f * s, 5.56f * s)
+            lineTo(6.12f * s, 5.56f * s)
+            cubicTo(5.25f * s, 5.56f * s, 4.5f * s, 6.08f * s, 4.5f * s, 7.15f * s)
+            cubicTo(4.5f * s, 19.86f * s, 14.82f * s, 30.18f * s, 27.53f * s, 30.18f * s)
+            cubicTo(28.6f * s, 30.18f * s, 29.12f * s, 29.43f * s, 29.12f * s, 28.56f * s)
+            lineTo(29.12f * s, 23.85f * s)
+            cubicTo(29.12f * s, 23.05f * s, 28.47f * s, 22.4f * s, 27.67f * s, 22.4f * s)
+            close()
         }
+
+        // Center rotated bounding box cleanly inside the circular button canvas
+        val rawBounds = handset.getBounds()
+        handset.translate(Offset(-rawBounds.center.x, -rawBounds.center.y))
+        if (rotationDegrees != 0f) {
+            handset.transform(Matrix().apply { rotateZ(rotationDegrees) })
+        }
+        val rotatedBounds = handset.getBounds()
+        handset.translate(
+            Offset(
+                x = (size.width / 2f) - rotatedBounds.center.x,
+                y = (size.height / 2f) - rotatedBounds.center.y
+            )
+        )
+        val finalBounds = handset.getBounds()
+
+        drawPath(
+            path = handset,
+            brush = Brush.linearGradient(
+                listOf(Color.White, Color(0xFFF8FAFC), Color(0xFFE2E8F0)),
+                start = finalBounds.topLeft,
+                end = finalBounds.bottomRight
+            )
+        )
     }
 }
 

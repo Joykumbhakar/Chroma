@@ -438,7 +438,7 @@ fun CommunityCategoryPills(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = tab.icon,
+                        imageVector = if (isSelected) tab.activeIcon else tab.icon,
                         contentDescription = label,
                         tint = if (isSelected) Color.White else textMuted,
                         modifier = Modifier.size(15.dp)

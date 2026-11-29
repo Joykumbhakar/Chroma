@@ -23,13 +23,10 @@ import com.chroma.studio.ui.components.ShareStoryAudienceSheet
 import com.chroma.studio.ui.components.OnlyFriendsManagementSheet
 
 import com.chroma.studio.ui.components.ChromaPillButton
-import com.chroma.studio.ui.components.AppleWorksGraphic
+import com.chroma.studio.ui.components.ProfileEmptyState
+import com.chroma.studio.ui.components.ProfileEmptyStateType
 import com.chroma.studio.ui.components.ApplePhotosGraphic
-import com.chroma.studio.ui.components.AppleFlashGraphic
-import com.chroma.studio.ui.components.AppleRemixGraphic
-import com.chroma.studio.ui.components.AppleHeartHandshakeGraphic
 import com.chroma.studio.ui.components.AppleLockGraphic
-import com.chroma.studio.ui.components.AppleSavedWorksGraphic
 import com.chroma.studio.ui.components.rememberAppleGraphicAnimationState
 import com.chroma.studio.ui.components.AiWaveSphereVector
 // Apple HIG 3D Empty States
@@ -198,6 +195,8 @@ fun UserProfileScreen(
     onNavigateToEditProfile: () -> Unit = {},
     onNavigateToUpgradeToPro: () -> Unit = {},
     onNavigateToCreateStory: ((android.net.Uri?) -> Unit)? = null,
+    onOpenQrScanner: (() -> Unit)? = null,
+    onOpenFlashVideo: ((String) -> Unit)? = null,
     onStoryViewerChange: ((Boolean) -> Unit)? = null,
     onBack: () -> Unit
 ) {
@@ -589,7 +588,11 @@ fun UserProfileScreen(
         }
     }
 
+    var profileAvatarBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var storyViewerOriginBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+
     val launchStoryViewer = {
+        storyViewerOriginBounds = profileAvatarBounds
         if (isCurrentUser) {
             storyViewerInitialIndex = -1
             showStoryViewer = true
@@ -714,6 +717,7 @@ fun UserProfileScreen(
                     showBackButton = showBackButton,
                     onBack = onBack,
                     onQrClick = { showShareCardModal = true },
+                    onScanQrClick = onOpenQrScanner,
                     onEditBannerClick = { showBannerLibrarySheet = true },
                     onSettingsClick = { showSettingsBottomSheet = true },
                     onMoreClick = { showOtherUserOptionsSheet = true },
@@ -740,7 +744,13 @@ fun UserProfileScreen(
                     onAvatarLongClick = {
                         showAvatarActionSheet = true
                     },
-                    onNavigateToUserList = onNavigateToUserList
+                    onAvatarBoundsChanged = { bounds ->
+                        profileAvatarBounds = bounds
+                    },
+                    onNavigateToUserList = onNavigateToUserList,
+                    currentUserId = currentUserId,
+                    onNavigateToProfile = { targetUid -> onNavigateToOriginal(targetUid, "") },
+                    onRequireLogin = onRequireLogin
                 )
             }
 
@@ -945,18 +955,17 @@ fun UserProfileScreen(
                         }
                     } else if (allCombinedWorks.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val worksGraphicState = rememberAppleGraphicAnimationState()
-                            AppleEmptyTabState(
-                                graphic = {
-                                    AppleWorksGraphic(
-                                        modifier = Modifier.size(130.dp),
-                                        state = worksGraphicState,
-                                        enableClickToAnimate = true
-                                    )
-                                },
-                                title = "No Works Yet",
-                                subtitle = "Creations, photos, and videos will appear here once published."
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 40.dp, bottom = 120.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileEmptyState(
+                                    type = ProfileEmptyStateType.ALL_POSTS,
+                                    darkTheme = colors.isDark
+                                )
+                            }
                         }
                     } else {
                         items(allCombinedWorks.size, key = { allCombinedWorks[it].id }) { index ->
@@ -978,18 +987,17 @@ fun UserProfileScreen(
                         }
                     } else if (photoAndArtPosts.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val photosGraphicState = rememberAppleGraphicAnimationState()
-                            AppleEmptyTabState(
-                                graphic = {
-                                    ApplePhotosGraphic(
-                                        modifier = Modifier.size(150.dp),
-                                        state = photosGraphicState,
-                                        enableClickToAnimate = true
-                                    )
-                                },
-                                title = "No Posts Yet",
-                                subtitle = "Photo and studio posts will appear here once shared."
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 40.dp, bottom = 120.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileEmptyState(
+                                    type = ProfileEmptyStateType.POSTS,
+                                    darkTheme = colors.isDark
+                                )
+                            }
                         }
                     } else {
                         items(photoAndArtPosts.size, key = { photoAndArtPosts[it].id }) { index ->
@@ -1011,18 +1019,17 @@ fun UserProfileScreen(
                         }
                     } else if (flashPosts.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val flashGraphicState = rememberAppleGraphicAnimationState()
-                            AppleEmptyTabState(
-                                graphic = {
-                                    AppleFlashGraphic(
-                                        modifier = Modifier.size(150.dp),
-                                        state = flashGraphicState,
-                                        enableClickToAnimate = true
-                                    )
-                                },
-                                title = "No Flash Videos",
-                                subtitle = "Short video moments will appear here."
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 40.dp, bottom = 120.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileEmptyState(
+                                    type = ProfileEmptyStateType.FLASH,
+                                    darkTheme = colors.isDark
+                                )
+                            }
                         }
                     } else {
                         items(
@@ -1050,18 +1057,17 @@ fun UserProfileScreen(
                         }
                     } else if (remixWorks.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val remixGraphicState = rememberAppleGraphicAnimationState()
-                            AppleEmptyTabState(
-                                graphic = {
-                                    AppleHeartHandshakeGraphic(
-                                        modifier = Modifier.size(150.dp),
-                                        state = remixGraphicState,
-                                        enableClickToAnimate = true
-                                    )
-                                },
-                                title = "No Remixes",
-                                subtitle = "Remixed co-creations will appear here."
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 40.dp, bottom = 120.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileEmptyState(
+                                    type = ProfileEmptyStateType.REMIXES,
+                                    darkTheme = colors.isDark
+                                )
+                            }
                         }
                     } else {
                         items(remixWorks.size, key = { remixWorks[it].id }) { index ->
@@ -1083,18 +1089,17 @@ fun UserProfileScreen(
                         }
                     } else if (savedWorks.isEmpty()) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val savedGraphicState = rememberAppleGraphicAnimationState()
-                            AppleEmptyTabState(
-                                graphic = {
-                                    AppleSavedWorksGraphic(
-                                        modifier = Modifier.size(150.dp),
-                                        state = savedGraphicState,
-                                        enableClickToAnimate = true
-                                    )
-                                },
-                                title = "No Saved Works",
-                                subtitle = "Works and posts you bookmark will appear here."
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 40.dp, bottom = 120.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ProfileEmptyState(
+                                    type = ProfileEmptyStateType.SAVED,
+                                    darkTheme = colors.isDark
+                                )
+                            }
                         }
                     } else {
                         items(savedWorks.size, key = { savedWorks[it].id }) { index ->
@@ -1274,12 +1279,13 @@ fun UserProfileScreen(
                         }
                     }
 
-                    // Right: Compact Follow/Edit pill + 32dp QR Card trigger
+                    // Right: Compact Follow/Edit pill + 3-dot more menu trigger
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(start = 8.dp)
                     ) {
+                        var showCompactOwnerMenu by remember { mutableStateOf(false) }
                         if (isCurrentUser) {
                             Box(
                                 modifier = Modifier
@@ -1302,40 +1308,32 @@ fun UserProfileScreen(
                                     style = ScreenTightTextStyle
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(topIconBg)
-                                    .clickable {
-                                        com.chroma.studio.chat.sound.SoundManager.playReaction()
-                                        showShareCardModal = true
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Lucide.QrCode,
-                                    contentDescription = "Profile Card",
-                                    tint = actionIconTint,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(topIconBg)
-                                    .clickable {
-                                        com.chroma.studio.chat.sound.SoundManager.playReaction()
-                                        showSettingsBottomSheet = true
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Lucide.Settings,
-                                    contentDescription = "Settings",
-                                    tint = actionIconTint,
-                                    modifier = Modifier.size(14.dp)
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            com.chroma.studio.chat.sound.SoundManager.playReaction()
+                                            showCompactOwnerMenu = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Lucide.EllipsisVertical,
+                                        contentDescription = "More Options",
+                                        tint = actionIconTint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                ProfileOwnerOverflowDropdownMenu(
+                                    expanded = showCompactOwnerMenu,
+                                    onDismissRequest = { showCompactOwnerMenu = false },
+                                    onScanQrClick = onOpenQrScanner,
+                                    onQrClick = { showShareCardModal = true },
+                                    onSettingsClick = { showSettingsBottomSheet = true }
                                 )
                             }
                         } else {
@@ -1399,19 +1397,20 @@ fun UserProfileScreen(
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(topIconBg)
-                                    .clickable {
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) {
                                         com.chroma.studio.chat.sound.SoundManager.playReaction()
-                                        showShareCardModal = true
+                                        showOtherUserOptionsSheet = true
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Lucide.QrCode,
-                                    contentDescription = "Show Profile Card",
+                                    Lucide.EllipsisVertical,
+                                    contentDescription = "More Options",
                                     tint = actionIconTint,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -1441,7 +1440,35 @@ fun UserProfileScreen(
             works = works,
             flashes = flashPosts,
             context = context,
-            isDark = colors.isDark
+            isDark = colors.isDark,
+            isOwnProfile = isCurrentUser,
+            onProfileMusicUpdated = { updated ->
+                profile = if (updated == null) {
+                    profile?.copy(
+                        musicTrackId = null,
+                        musicTitle = null,
+                        musicArtist = null,
+                        musicAlbum = null,
+                        musicCoverUrl = null,
+                        musicAudioUrl = null,
+                        musicStartSec = 0,
+                        musicDurationSec = 0,
+                        musicShowLyrics = true
+                    )
+                } else {
+                    profile?.copy(
+                        musicTrackId = updated.trackId,
+                        musicTitle = updated.title,
+                        musicArtist = updated.artist,
+                        musicAlbum = updated.album,
+                        musicCoverUrl = updated.coverUrl,
+                        musicAudioUrl = updated.audioUrl,
+                        musicStartSec = updated.startSec,
+                        musicDurationSec = updated.durationSec,
+                        musicShowLyrics = updated.showLyricsSticker
+                    )
+                }
+            }
         )
     }
 
@@ -1538,6 +1565,20 @@ fun UserProfileScreen(
 
             val safeIndex = (selectedPostIndex ?: 0).coerceIn(0, (activeList.size - 1).coerceAtLeast(0))
             val feedListState = rememberLazyListState(initialFirstVisibleItemIndex = safeIndex)
+            var isProfileFeedMuted by remember { mutableStateOf(false) }
+            val activePlayingPostId by remember(feedListState, activeList) {
+                derivedStateOf {
+                    val layoutInfo = feedListState.layoutInfo
+                    val visibleItems = layoutInfo.visibleItemsInfo
+                    if (visibleItems.isEmpty()) return@derivedStateOf null
+                    val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+                    val closest = visibleItems.minByOrNull { item ->
+                        val itemCenter = item.offset + item.size / 2
+                        kotlin.math.abs(itemCenter - viewportCenter)
+                    }
+                    closest?.let { activeList.getOrNull(it.index)?.id }
+                }
+            }
             Box(modifier = Modifier.fillMaxSize().background(colors.bg)) {
                 LazyColumn(
                     state = feedListState,
@@ -1549,6 +1590,10 @@ fun UserProfileScreen(
                             work = work,
                             isLiked = likedWorkIds.contains(work.id),
                             isSaved = savedWorkIds.contains(work.id),
+                            isInViewport = (activePlayingPostId == work.id),
+                            isFeedMuted = isProfileFeedMuted,
+                            onToggleFeedMute = { isProfileFeedMuted = !isProfileFeedMuted },
+                            onFlashVideoClick = onOpenFlashVideo,
                             repository = repository,
                             onRequireLogin = onRequireLogin,
                             onLikeClick = {
@@ -1816,15 +1861,18 @@ fun UserProfileScreen(
             currentUserProfile = if (isCurrentUser) profile else null,
             isHighlightViewer = activeHighlightGroup != null,
             activeHighlightTitle = activeHighlightTitle,
+            originBoundsInWindow = if (activeHighlightGroup == null) storyViewerOriginBounds else null,
             onClose = {
                 showStoryViewer = false
                 highlightStoriesViewerGroup = null
                 activeHighlightTitle = null
+                storyViewerOriginBounds = null
             },
             onAuthorClick = { clickedUid ->
                 showStoryViewer = false
                 highlightStoriesViewerGroup = null
                 activeHighlightTitle = null
+                storyViewerOriginBounds = null
                 if (clickedUid != userId && clickedUid.isNotBlank()) {
                     onNavigateToOriginal(clickedUid, "")
                 }
@@ -2028,7 +2076,8 @@ fun UserProfileScreen(
             profile = profile!!,
             userId = userId,
             worksCount = works.size,
-            onDismiss = { showShareCardModal = false }
+            onDismiss = { showShareCardModal = false },
+            onScanQrClick = onOpenQrScanner
         )
     }
 
@@ -2058,6 +2107,7 @@ fun UserProfileScreen(
         showOtherUserOptionsSheet = showOtherUserOptionsSheet,
         onDismissOtherUserOptions = { showOtherUserOptionsSheet = false },
         onShowShareCardModal = { showShareCardModal = true },
+        onOpenQrScanner = onOpenQrScanner,
         onNavigateToChat = onNavigateToChat,
         isMutedStories = isMutedStories,
         onToggleMuteStories = {
@@ -2137,6 +2187,7 @@ private fun UserProfileSettingsAndSignOutSheets(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
+            ConfigureDialogEdgeToEdge(isDark = isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2318,6 +2369,7 @@ private fun UserProfileModalsAndSheets(
     showOtherUserOptionsSheet: Boolean,
     onDismissOtherUserOptions: () -> Unit,
     onShowShareCardModal: () -> Unit,
+    onOpenQrScanner: (() -> Unit)?,
     onNavigateToChat: ((String) -> Unit)?,
     isMutedStories: Boolean,
     onToggleMuteStories: () -> Unit,
@@ -2359,6 +2411,7 @@ private fun UserProfileModalsAndSheets(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
+            ConfigureDialogEdgeToEdge(isDark = isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2367,7 +2420,7 @@ private fun UserProfileModalsAndSheets(
                     .padding(bottom = 24.dp)
             ) {
                 ProfileOptionSheetRow(
-                    title = "Share Profile Card",
+                    title = "Profile Pass Card QR",
                     icon = Lucide.QrCode,
                     iconTint = Color(0xFF0064FA),
                     textColor = rowText,
@@ -2377,6 +2430,20 @@ private fun UserProfileModalsAndSheets(
                     }
                 )
                 HorizontalDivider(color = rowDivider, thickness = 0.75.dp)
+
+                if (onOpenQrScanner != null) {
+                    ProfileOptionSheetRow(
+                        title = "Scan QR Code",
+                        icon = Lucide.ScanLine,
+                        iconTint = Color(0xFF0064FA),
+                        textColor = rowText,
+                        onClick = {
+                            onDismissOtherUserOptions()
+                            onOpenQrScanner()
+                        }
+                    )
+                    HorizontalDivider(color = rowDivider, thickness = 0.75.dp)
+                }
 
                 ProfileOptionSheetRow(
                     title = "Copy Profile URL",
@@ -2480,6 +2547,7 @@ private fun UserProfileModalsAndSheets(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
+            ConfigureDialogEdgeToEdge(isDark = isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2590,12 +2658,29 @@ private fun UserProfileModalsAndSheets(
     }
 
     if (showBannerLibrarySheet) {
+        val isDark = colors.isDark
+        val sheetSurface = OscellionProfilePalette.sheetBg(isDark)
+        val inkMain = OscellionProfilePalette.inkPrimary(isDark)
+        val inkSub = OscellionProfilePalette.subInk(isDark)
+        val pillTrack = OscellionProfilePalette.softPill(isDark)
+        val pillCard = OscellionProfilePalette.pillSurface(isDark)
         ModalBottomSheet(
             onDismissRequest = { if (!isUploadingBanner) onDismissBannerLibrary() },
-            containerColor = colors.bg,
-            dragHandle = { BottomSheetDefaults.DragHandle() },
+            containerColor = sheetSurface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 6.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color(0xFF3A4458) else Color(0xFFCBD5E1))
+                )
+            },
             windowInsets = WindowInsets(0.dp)
         ) {
+            ConfigureDialogEdgeToEdge(isDark = isDark)
             var libraryTab by remember { mutableIntStateOf(0) }
             var showResetBannerConfirm by remember { mutableStateOf(false) }
             val myWorksWithImages = remember(works) { works.filter { !it.imageUrl.isNullOrBlank() } }
@@ -2604,69 +2689,130 @@ private fun UserProfileModalsAndSheets(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = 20.dp)
                     .navigationBarsPadding()
-                    .padding(bottom = 24.dp)
+                    .padding(top = 4.dp, bottom = 24.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
                         Text(
-                            "Choose Profile Banner",
-                            color = colors.textMain,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                            text = "Profile Banner",
+                            color = inkMain,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp,
+                            fontFamily = InterFontFamily,
+                            style = ScreenTightTextStyle
                         )
                         Text(
-                            "Select a vector preset, published work, or upload an image",
-                            color = colors.textMuted,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Choose a signature wave, published work, or upload from device",
+                            color = inkSub,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                            fontFamily = InterFontFamily
                         )
                     }
                     if (isUploadingBanner) {
-                        OscellionLoadingSpinner(modifier = Modifier.size(24.dp))
-                    } else {
-                        IconButton(
-                            onClick = onDismissBannerLibrary,
-                            modifier = Modifier.size(32.dp)
+                        Box(
+                            modifier = Modifier.size(34.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Lucide.X, contentDescription = "Close", tint = colors.textMain, modifier = Modifier.size(16.dp))
+                            OscellionLoadingSpinner(modifier = Modifier.size(22.dp))
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(pillTrack)
+                                .clickable {
+                                    com.chroma.studio.chat.sound.SoundManager.playReaction()
+                                    onDismissBannerLibrary()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Lucide.X,
+                                contentDescription = "Close",
+                                tint = inkMain,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ChromaPillButton(
-                        onClick = onUploadBannerFromDevice,
-                        variant = ChromaPillVariant.Blue,
-                        modifier = Modifier.weight(1f).height(40.dp),
+                    OscellionPrimaryGradientButton(
+                        onClick = {
+                            com.chroma.studio.chat.sound.SoundManager.playReaction()
+                            onUploadBannerFromDevice()
+                        },
+                        modifier = Modifier.weight(1f),
+                        height = 42.dp,
                         enabled = !isUploadingBanner
                     ) {
-                        Icon(Lucide.Upload, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Upload from Device", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                        Icon(
+                            imageVector = Lucide.Upload,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = "Upload from Device",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            fontFamily = InterFontFamily,
+                            style = ScreenTightTextStyle
+                        )
                     }
 
                     if (!profile?.bannerUrl.isNullOrBlank()) {
-                        ChromaPillButton(
-                            onClick = { showResetBannerConfirm = true },
-                            variant = ChromaPillVariant.Rose,
-                            modifier = Modifier.height(40.dp),
-                            enabled = !isUploadingBanner
+                        val resetTint = if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
+                        val resetBg = resetTint.copy(alpha = if (isDark) 0.16f else 0.10f)
+                        Row(
+                            modifier = Modifier
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .background(resetBg)
+                                .clickable(enabled = !isUploadingBanner) {
+                                    com.chroma.studio.chat.sound.SoundManager.playReaction()
+                                    showResetBannerConfirm = true
+                                }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Lucide.Trash2, contentDescription = null, tint = Color(0xFFFF3B30), modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Reset", color = Color(0xFFFF3B30), fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                            Icon(
+                                imageVector = Lucide.Trash2,
+                                contentDescription = "Reset Banner",
+                                tint = resetTint,
+                                modifier = Modifier.size(14.5.dp)
+                            )
+                            Text(
+                                text = "Reset",
+                                color = resetTint,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                fontFamily = InterFontFamily,
+                                style = ScreenTightTextStyle
+                            )
                         }
                     }
                 }
@@ -2682,7 +2828,11 @@ private fun UserProfileModalsAndSheets(
                             val uid = currentUserId ?: return@IosAlertDialog
                             scope.launch {
                                 try {
-                                    com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("users").document(uid).update("bannerUrl", "").await()
+                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                        .collection("users").document(uid)
+                                        .update("bannerUrl", "")
+                                        .await()
+                                    com.chroma.studio.data.DiscoverRepository.getInstance().invalidateProfile(uid)
                                     onBannerUrlUpdated("")
                                     ToastManager.showToast("Banner removed")
                                 } catch (e: Exception) {
@@ -2698,29 +2848,52 @@ private fun UserProfileModalsAndSheets(
 
                 Spacer(Modifier.height(14.dp))
 
+                // Apple-style elevated segmented switcher
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7))
-                        .padding(3.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(pillTrack)
+                        .padding(3.5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf("Waves (${wavePresets.size})", "Work (${myWorksWithImages.size})").forEachIndexed { index, title ->
+                    listOf("Waves (${wavePresets.size})", "Works (${myWorksWithImages.size})").forEachIndexed { index, title ->
                         val isSelected = libraryTab == index
+                        val segmentBg by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                if (isDark) Color(0xFF252E42) else Color.White
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(180),
+                            label = "bannerTabBg"
+                        )
+                        val segmentShadow = if (isSelected && !isDark) 2.dp else 0.dp
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) Color(0xFF0381FE) else Color.Transparent)
-                                .clickable { libraryTab = index }
-                                .padding(vertical = 7.dp),
+                                .shadow(
+                                    elevation = segmentShadow,
+                                    shape = RoundedCornerShape(10.5.dp),
+                                    ambientColor = Color.Black.copy(alpha = 0.08f),
+                                    spotColor = Color.Black.copy(alpha = 0.08f)
+                                )
+                                .clip(RoundedCornerShape(10.5.dp))
+                                .background(segmentBg)
+                                .clickable {
+                                    com.chroma.studio.chat.sound.SoundManager.playReaction()
+                                    libraryTab = index
+                                }
+                                .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                title,
-                                color = if (isSelected) Color.White else colors.textMuted,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                text = title,
+                                color = if (isSelected) inkMain else inkSub,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                fontFamily = InterFontFamily,
+                                style = ScreenTightTextStyle
                             )
                         }
                     }
@@ -2732,62 +2905,43 @@ private fun UserProfileModalsAndSheets(
                     0 -> {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 390.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(wavePresets, key = { it.id }) { preset ->
                                 val isSelected = profile?.bannerUrl == preset.id
-                                Column(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .border(
-                                            width = if (isSelected) 2.dp else 0.75.dp,
-                                            color = if (isSelected) Color(0xFF0381FE) else colors.glassBorder,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable {
-                                            val uid = currentUserId ?: return@clickable
-                                            scope.launch {
-                                                try {
-                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("users").document(uid).set(mapOf("bannerUrl" to preset.id), com.google.firebase.firestore.SetOptions.merge()).await()
-                                                    com.chroma.studio.data.DiscoverRepository.getInstance().invalidateProfile(uid)
-                                                    onBannerUrlUpdated(preset.id)
-                                                    ToastManager.showToast("Banner set to ${preset.name}")
-                                                } catch (e: Exception) {
-                                                    ToastManager.showToast("Failed to update banner")
-                                                }
-                                                onDismissBannerLibrary()
+                                BannerLibraryGridCard(
+                                    label = preset.name,
+                                    isSelected = isSelected,
+                                    surfaceColor = pillCard,
+                                    textColor = inkMain,
+                                    onClick = {
+                                        val uid = currentUserId ?: return@BannerLibraryGridCard
+                                        scope.launch {
+                                            try {
+                                                com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                    .collection("users").document(uid)
+                                                    .set(mapOf("bannerUrl" to preset.id), com.google.firebase.firestore.SetOptions.merge())
+                                                    .await()
+                                                com.chroma.studio.data.DiscoverRepository.getInstance().invalidateProfile(uid)
+                                                onBannerUrlUpdated(preset.id)
+                                                ToastManager.showToast("Banner set to ${preset.name}")
+                                            } catch (e: Exception) {
+                                                ToastManager.showToast("Failed to update banner")
                                             }
+                                            onDismissBannerLibrary()
                                         }
+                                    }
                                 ) {
-                                    Box(modifier = Modifier.fillMaxWidth().height(60.dp)) {
-                                        Image(
-                                            painter = painterResource(id = preset.drawableRes),
-                                            contentDescription = preset.name,
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop
-                                        )
-                                        if (isSelected) {
-                                            Icon(
-                                                Lucide.Check,
-                                                contentDescription = null,
-                                                tint = Color(0xFF0381FE),
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(6.dp)
-                                                    .size(18.dp)
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFF9F9F9))
-                                            .padding(horizontal = 8.dp, vertical = 5.dp)
-                                    ) {
-                                        Text(preset.name, color = colors.textMain, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
+                                    Image(
+                                        painter = painterResource(id = preset.drawableRes),
+                                        contentDescription = preset.name,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
                                 }
                             }
                         }
@@ -2797,7 +2951,7 @@ private fun UserProfileModalsAndSheets(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(180.dp),
+                                    .height(190.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 val photosState = rememberAppleGraphicAnimationState()
@@ -2816,52 +2970,30 @@ private fun UserProfileModalsAndSheets(
                         } else {
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(2),
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 390.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 items(myWorksWithImages, key = { it.id }) { work ->
                                     val isSelected = profile?.bannerUrl == work.imageUrl
-                                    Column(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .border(
-                                                width = if (isSelected) 2.dp else 0.75.dp,
-                                                color = if (isSelected) Color(0xFF0381FE) else colors.glassBorder,
-                                                shape = RoundedCornerShape(10.dp)
-                                            )
-                                            .clickable {
-                                                val workImg = work.imageUrl ?: return@clickable
-                                                onSelectWorkForBannerCrop(Uri.parse(workImg))
-                                            }
+                                    BannerLibraryGridCard(
+                                        label = work.title.ifBlank { "Creation" },
+                                        isSelected = isSelected,
+                                        surfaceColor = pillCard,
+                                        textColor = inkMain,
+                                        onClick = {
+                                            val workImg = work.imageUrl ?: return@BannerLibraryGridCard
+                                            onSelectWorkForBannerCrop(Uri.parse(workImg))
+                                        }
                                     ) {
-                                        Box(modifier = Modifier.fillMaxWidth().height(60.dp)) {
-                                            AsyncImage(
-                                                model = work.imageUrl,
-                                                contentDescription = work.title,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                            if (isSelected) {
-                                                Icon(
-                                                    Lucide.Check,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFF0381FE),
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(6.dp)
-                                                        .size(18.dp)
-                                                )
-                                            }
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .background(if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFF9F9F9))
-                                                .padding(horizontal = 8.dp, vertical = 5.dp)
-                                        ) {
-                                            Text(work.title.ifBlank { "Creation" }, color = colors.textMain, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
+                                        AsyncImage(
+                                            model = work.imageUrl,
+                                            contentDescription = work.title,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
                                     }
                                 }
                             }
@@ -2869,6 +3001,75 @@ private fun UserProfileModalsAndSheets(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BannerLibraryGridCard(
+    label: String,
+    isSelected: Boolean,
+    surfaceColor: Color,
+    textColor: Color,
+    onClick: () -> Unit,
+    artwork: @Composable BoxScope.() -> Unit
+) {
+    val cardShape = RoundedCornerShape(14.dp)
+    val selectedRingModifier = if (isSelected) {
+        Modifier.border(2.dp, OscellionProfilePalette.BlueAccent, cardShape)
+    } else {
+        Modifier
+    }
+    Column(
+        modifier = Modifier
+            .clip(cardShape)
+            .background(surfaceColor)
+            .then(selectedRingModifier)
+            .clickable {
+                com.chroma.studio.chat.sound.SoundManager.playReaction()
+                onClick()
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(70.dp)
+        ) {
+            artwork()
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(OscellionProfilePalette.BlueAccent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.Check,
+                        contentDescription = "Selected",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = label,
+                color = if (isSelected) OscellionProfilePalette.BlueAccent else textColor,
+                fontSize = 11.5.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                fontFamily = InterFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = ScreenTightTextStyle
+            )
         }
     }
 }
@@ -3383,7 +3584,7 @@ fun ProfileWorkCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Lucide.Bookmark,
+                        imageVector = ChromaIcons.BookmarkFilled,
                         contentDescription = "Saved",
                         tint = Color.White,
                         modifier = Modifier.size(12.dp)

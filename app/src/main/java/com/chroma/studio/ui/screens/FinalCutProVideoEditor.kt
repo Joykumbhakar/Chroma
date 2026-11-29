@@ -1212,7 +1212,9 @@ fun FinalCutProVideoEditorScreen(
     // ── Custom Soundtrack & Video Audio Extraction State ──────────────────
     var customAudio by remember {
         mutableStateOf<FcpCustomAudio?>(
-            com.chroma.studio.data.PendingMusicHandoff.peek()?.takeIf { it.audioUrl.isNotBlank() }?.let { pending ->
+            com.chroma.studio.data.PendingMusicHandoff.peek()
+                ?.takeIf { it.audioUrl.isNotBlank() && !it.mixedInVideo }
+                ?.let { pending ->
                 FcpCustomAudio(
                     uri = Uri.parse(pending.audioUrl),
                     name = "${pending.title} · ${pending.artist}",
@@ -7267,8 +7269,9 @@ private fun FcpFontDropdownSelector(
     if (showDialog) {
         Dialog(
             onDismissRequest = { showDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -12414,6 +12417,7 @@ fun FcpTransitionDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -12440,6 +12444,7 @@ fun FcpTransitionDialog(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {}
+                    .navigationBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 14.dp)
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -12875,8 +12880,9 @@ fun FcpExportSheet(
 
     Dialog(
         onDismissRequest = { if (!isExporting) onDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -12898,6 +12904,7 @@ fun FcpExportSheet(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }
                     ) {}
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
                 Column(
@@ -13933,6 +13940,7 @@ fun FcpExitConfirmationDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         val scaleAnim = remember { Animatable(0.95f) }
         val alphaAnim = remember { Animatable(0f) }
         LaunchedEffect(Unit) {
@@ -14077,6 +14085,7 @@ fun FcpDurationWarningDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         val scaleAnim = remember { Animatable(0.95f) }
         val alphaAnim = remember { Animatable(0f) }
         LaunchedEffect(Unit) {
@@ -14289,8 +14298,9 @@ fun FcpClipAnimationDialog(
     )
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -14305,6 +14315,7 @@ fun FcpClipAnimationDialog(
                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
                     .background(dlgCardBg)
                     .border(0.5.dp, dlgCardBorder, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .navigationBarsPadding()
                     .padding(horizontal = 18.dp, vertical = 16.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

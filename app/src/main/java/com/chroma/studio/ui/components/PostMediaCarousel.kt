@@ -623,10 +623,17 @@ fun PostMediaCarousel(
     isInViewport: Boolean = false,
     isFeedMuted: Boolean = true,
     onToggleFeedMute: (() -> Unit)? = null,
+    hasAttachedMusic: Boolean = false,
+    onToggleMusicMute: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val currentSlideIsVideo = if (slides.size > 1) {
+        slides.getOrNull(pagerState.currentPage) is PostMediaSlide.VideoSlide
+    } else {
+        slides.firstOrNull() is PostMediaSlide.VideoSlide
+    }
 
     Box(
         modifier = modifier
@@ -657,9 +664,12 @@ fun PostMediaCarousel(
                         .fillMaxSize()
                         .then(
                             if (!isVideoSlide) {
-                                Modifier.pointerInput(pageIndex) {
+                                Modifier.pointerInput(pageIndex, hasAttachedMusic) {
                                     detectTapGestures(
-                                        onDoubleTap = onDoubleTap
+                                        onDoubleTap = onDoubleTap,
+                                        onTap = if (hasAttachedMusic) {
+                                            { (onToggleMusicMute ?: onToggleFeedMute)?.invoke() }
+                                        } else null
                                     )
                                 }
                             } else Modifier
@@ -736,9 +746,12 @@ fun PostMediaCarousel(
                     .fillMaxSize()
                     .then(
                         if (!isVideoSlide) {
-                            Modifier.pointerInput(work.id) {
+                            Modifier.pointerInput(work.id, hasAttachedMusic) {
                                 detectTapGestures(
-                                    onDoubleTap = onDoubleTap
+                                    onDoubleTap = onDoubleTap,
+                                    onTap = if (hasAttachedMusic) {
+                                        { (onToggleMusicMute ?: onToggleFeedMute)?.invoke() }
+                                    } else null
                                 )
                             }
                         } else Modifier
@@ -883,6 +896,33 @@ fun PostMediaCarousel(
                             pagerState.animateScrollToPage(targetIndex)
                         }
                     }
+                )
+            }
+        }
+
+        // Instagram-style Audio Mute/Unmute toggle button for Photo / Work posts with attached music
+        if (hasAttachedMusic && !currentSlideIsVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = 10.dp, end = 10.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        (onToggleMusicMute ?: onToggleFeedMute)?.invoke()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isFeedMuted) Lucide.VolumeX else Lucide.Volume2,
+                    contentDescription = if (isFeedMuted) "Unmute soundtrack" else "Mute soundtrack",
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }

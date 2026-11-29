@@ -430,8 +430,12 @@ fun ProfileIdentityScreen(
         bottomBar = {
             // Floating Frosted Save Changes Bar
             Surface(
-                color = if (isDark) Color(0xFF161618).copy(alpha = 0.94f) else Color.White.copy(alpha = 0.94f),
-                shadowElevation = 8.dp,
+                color = if (isDark) Color(0xFF141820).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f),
+                shadowElevation = 10.dp,
+                border = BorderStroke(
+                    0.5.dp,
+                    if (isDark) Color.White.copy(alpha = 0.08f) else Color(0x14070B18)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
@@ -439,7 +443,7 @@ fun ProfileIdentityScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     ChromaPillButton(
                         onClick = { handleSave() },
@@ -486,28 +490,40 @@ fun ProfileIdentityScreen(
                 .padding(paddingValues)
                 .verticalScroll(rememberScrollState())
                 .imeNestedScroll()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // ── 1. SIGNATURE HERO IDENTITY SHOWCASE CARD ────────────────────────
+            val showcaseShape = RoundedCornerShape(24.dp)
+            val isGoldenUser = profile.verified || profile.isPro
+            val hasCustomOrPresetBanner = selectedBannerUri != null ||
+                (bannerUrl.isNotBlank() &&
+                    !bannerUrl.contains("midnight_glow", ignoreCase = true) &&
+                    !bannerUrl.contains("default_banner", ignoreCase = true))
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(if (isDark) Color(0xFF1C1C1E) else Color.White)
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = showcaseShape,
+                        ambientColor = Color(0x140A183E),
+                        spotColor = Color(0x140A183E)
+                    )
+                    .clip(showcaseShape)
+                    .background(OscellionProfilePalette.elevatedCard(isDark))
                     .border(
-                        0.5.dp,
-                        if (isDark) Color.White.copy(alpha = 0.10f) else Color(0x18000000),
-                        RoundedCornerShape(20.dp)
+                        0.75.dp,
+                        if (isDark) Color.White.copy(alpha = 0.10f) else OscellionProfilePalette.borderLight(isDark),
+                        showcaseShape
                     )
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Cover Banner with specular vignette
+                    // Cover Banner with Liquid-Wave fallback & frosted "Edit Cover" control
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(138.dp)
-                            .background(if (isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA))
+                            .height(132.dp)
                     ) {
                         val bannerRes = remember(bannerUrl) {
                             if (bannerUrl.isNotBlank() && bannerUrl.startsWith("preset:")) {
@@ -515,46 +531,55 @@ fun ProfileIdentityScreen(
                             } else null
                         }
 
-
-                        if (selectedBannerUri != null) {
-                            Image(
-                                painter = rememberAsyncImagePainter(selectedBannerUri),
-                                contentDescription = "Cover Banner",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else if (bannerRes != null) {
-                            Image(
-                                painter = painterResource(id = bannerRes),
-                                contentDescription = "Cover Banner",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else if (bannerUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = bannerUrl,
-                                contentDescription = "Cover Banner",
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
+                        when {
+                            selectedBannerUri != null -> {
+                                Image(
+                                    painter = rememberAsyncImagePainter(selectedBannerUri),
+                                    contentDescription = "Cover Banner",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                            bannerRes != null && hasCustomOrPresetBanner -> {
+                                Image(
+                                    painter = painterResource(id = bannerRes),
+                                    contentDescription = "Cover Banner",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                            hasCustomOrPresetBanner -> {
+                                AsyncImage(
+                                    model = bannerUrl,
+                                    contentDescription = "Cover Banner",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                            else -> {
+                                LiquidWaveBannerCanvas(
+                                    isDark = isDark,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
 
-
-                        // Specular vignette overlay
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.Black.copy(alpha = 0.35f),
-                                            Color.Transparent,
-                                            Color.Black.copy(alpha = 0.45f)
+                        // Subtle vignette when custom image banner is used
+                        if (hasCustomOrPresetBanner) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.25f),
+                                                Color.Transparent,
+                                                Color.Black.copy(alpha = 0.38f)
+                                            )
                                         )
                                     )
-                                )
-                        )
-
+                            )
+                        }
 
                         // Banner upload indicator
                         if (isUploadingBanner) {
@@ -572,58 +597,73 @@ fun ProfileIdentityScreen(
                             }
                         }
 
-
-                        // "Edit Cover" glass pill button in top right
+                        // "Edit Cover" frosted glass pill button in top right
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(12.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .border(0.5.dp, Color.White.copy(alpha = 0.30f), CircleShape)
+                                .background(
+                                    if (hasCustomOrPresetBanner || isDark) Color(0x99121722)
+                                    else OscellionProfilePalette.topIconBg(isDark)
+                                )
+                                .border(
+                                    0.75.dp,
+                                    if (hasCustomOrPresetBanner || isDark) Color.White.copy(alpha = 0.28f)
+                                    else OscellionProfilePalette.topIconBorder(isDark),
+                                    CircleShape
+                                )
                                 .clickable {
                                     selectedTabIndex = 1 // Switch to Media tab
                                 }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
+                            val coverChipInk = if (hasCustomOrPresetBanner || isDark) Color.White else OscellionProfilePalette.inkPrimary(isDark)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(Lucide.Image, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Text("Edit Cover", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Lucide.Image, null, tint = coverChipInk, modifier = Modifier.size(13.dp))
+                                Text(
+                                    text = "Edit Cover",
+                                    color = coverChipInk,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
 
-
-                    // User Identity Details Area (Clean surface below the banner - zero overlap on cover art!)
+                    // User Identity Details Area (matches main Profile hierarchy: Name + Verified + Role Capsule)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
-                        verticalAlignment = Alignment.Top
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Spacer accommodating the overlapping floating avatar
-                        Spacer(Modifier.width(92.dp))
+                        // Spacer accommodating the overhanging 86dp floating avatar
+                        Spacer(Modifier.width(98.dp))
 
                         // User Identity Text Column
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy((-1).dp)
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     text = displayName.ifBlank { "Your Name" },
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 19.sp,
-                                    lineHeight = 21.sp,
-                                    color = if (isDark) Color.White else Color(0xFF000000),
+                                    fontSize = 18.sp,
+                                    lineHeight = 22.sp,
+                                    color = OscellionProfilePalette.inkPrimary(isDark),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = ProfileTightTextStyle,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (profile.verified) {
                                     VerifiedBadge(
@@ -633,78 +673,101 @@ fun ProfileIdentityScreen(
                                         animated = true
                                     )
                                 }
+                                val displayRole = role.ifBlank { "Creator" }
+                                Box(
+                                    modifier = Modifier.clickable {
+                                        if (!com.chroma.studio.data.isPrivilegedAccountRole(profile.role)) {
+                                            activePickerSheet = PickerSheetConfig(
+                                                title = "Select Professional Role",
+                                                options = listOf("Developer", "Designer", "Creator", "Photographer", "Video Editor", "Manager", "Student", "Artist", "Other"),
+                                                selected = role,
+                                                onSelect = { role = it }
+                                            )
+                                        } else {
+                                            Toast.makeText(context, "${profile.role} role is verified by Oscellion Console", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                ) {
+                                    OscellionRoleCapsuleBadge(
+                                        role = displayRole,
+                                        isDark = isDark
+                                    )
+                                }
                             }
 
                             Text(
                                 text = "@${username.ifBlank { "handle" }}",
-                                fontSize = 13.5.sp,
-                                lineHeight = 15.5.sp,
-                                color = Color(0xFF8E8E93),
+                                fontSize = 13.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = OscellionProfilePalette.inkMuted(isDark),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                style = ProfileTightTextStyle
                             )
 
-                            Spacer(Modifier.height(3.dp))
-
-                            // Role Chip (Apple pill button)
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0381FE).copy(alpha = 0.12f))
-                                    .clickable {
-                                        activePickerSheet = PickerSheetConfig(
-                                            title = "Select Professional Role",
-                                            options = listOf("Developer", "Designer", "Creator", "Photographer", "Video Editor", "Manager", "Student", "Artist", "Other"),
-                                            selected = role,
-                                            onSelect = { role = it }
-                                        )
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Lucide.Briefcase, null, tint = Color(0xFF0381FE), modifier = Modifier.size(12.dp))
-                                    Text(
-                                        text = role.ifBlank { "Creator" },
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF0381FE)
-                                    )
-                                }
+                            val cleanBioPreview = bio.trim()
+                            if (cleanBioPreview.isNotEmpty()) {
+                                Text(
+                                    text = cleanBioPreview,
+                                    fontSize = 12.sp,
+                                    lineHeight = 15.sp,
+                                    color = OscellionProfilePalette.subInk(isDark),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
 
-                // Floating Overlapping Avatar: perfectly anchored at banner bottom boundary (95dp from top)
+                // Floating Overlapping Avatar: 1:1 circular with Pro/Verified Golden Ring & crisp camera badge
+                val ringBrush = remember(isGoldenUser, isDark) {
+                    if (isGoldenUser) {
+                        Brush.sweepGradient(
+                            listOf(
+                                OscellionProfilePalette.GoldTop,
+                                OscellionProfilePalette.GoldShimmer,
+                                OscellionProfilePalette.GoldMid,
+                                OscellionProfilePalette.GoldDeep,
+                                OscellionProfilePalette.GoldTop
+                            )
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            listOf(OscellionProfilePalette.ringInactive(isDark), OscellionProfilePalette.ringInactive(isDark))
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
-                        .padding(start = 16.dp, top = 95.dp)
-                        .size(92.dp),
+                        .padding(start = 16.dp, top = 86.dp)
+                        .requiredSize(88.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    val presetRes = remember(avatarUrl) { getAvatarPresetDrawableRes(avatarUrl) }
-
                     Box(
                         modifier = Modifier
-                            .size(86.dp)
-                            .shadow(8.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.28f))
-                            .background(if (isDark) Color(0xFF1C1C1E) else Color.White, CircleShape)
-                            .padding(3.5.dp)
+                            .requiredSize(88.dp)
+                            .shadow(8.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.24f))
                             .clip(CircleShape)
-                            .clickable { showAvatarDialog = true }
+                            .background(ringBrush)
+                            .padding(2.8.dp)
+                            .clip(CircleShape)
+                            .background(OscellionProfilePalette.elevatedCard(isDark))
+                            .padding(2.8.dp)
+                            .clip(CircleShape)
+                            .clickable { showAvatarDialog = true },
+                        contentAlignment = Alignment.Center
                     ) {
                         if (selectedAvatarUri != null) {
-                            AsyncImage(selectedAvatarUri, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            AsyncImage(selectedAvatarUri, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
                         } else {
                             IosAvatarView(
                                 name = displayName,
                                 avatarUrl = avatarUrl,
-                                size = 86.dp,
+                                size = 76.dp,
                                 gender = gender,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize().clip(CircleShape)
                             )
                         }
 
@@ -718,21 +781,22 @@ fun ProfileIdentityScreen(
                         }
                     }
 
-                    // Anchored Camera Action Badge - fully unclipped with crisp border
+                    // Anchored Camera Action Badge
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .size(28.dp)
+                            .offset(x = 2.dp, y = 2.dp)
+                            .size(27.dp)
                             .shadow(3.dp, CircleShape)
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
-                                    listOf(Color(0xFF0381FE), Color(0xFF0051D5)),
+                                    listOf(OscellionProfilePalette.BlueBright, OscellionProfilePalette.BlueDeep),
                                     start = Offset.Zero,
                                     end = Offset.Infinite
                                 )
                             )
-                            .border(2.dp, if (isDark) Color(0xFF1C1C1E) else Color.White, CircleShape)
+                            .border(2.dp, OscellionProfilePalette.elevatedCard(isDark), CircleShape)
                             .clickable { showAvatarDialog = true },
                         contentAlignment = Alignment.Center
                     ) {
@@ -740,7 +804,7 @@ fun ProfileIdentityScreen(
                             imageVector = Lucide.Camera,
                             contentDescription = "Change Avatar",
                             tint = Color.White,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(12.5.dp)
                         )
                     }
                 }
@@ -759,12 +823,20 @@ fun ProfileIdentityScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
+                    .height(44.dp)
                     .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF1C1C1E) else Color(0xFFE5E5EA))
-                    .padding(3.dp)
+                    .background(if (isDark) Color(0xFF1A202E) else Color(0xFFE7ECF5))
+                    .border(
+                        0.5.dp,
+                        if (isDark) Color.White.copy(alpha = 0.06f) else Color(0x14070B18),
+                        CircleShape
+                    )
+                    .padding(4.dp)
             ) {
-                Row(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     tabs.forEachIndexed { index, (title, icon) ->
                         val isSelected = selectedTabIndex == index
                         Box(
@@ -772,14 +844,15 @@ fun ProfileIdentityScreen(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .shadow(
-                                    elevation = if (isSelected) 2.dp else 0.dp,
+                                    elevation = if (isSelected) 3.dp else 0.dp,
                                     shape = CircleShape,
-                                    spotColor = Color.Black.copy(alpha = 0.15f)
+                                    ambientColor = Color(0x1F070B18),
+                                    spotColor = Color(0x1F070B18)
                                 )
                                 .clip(CircleShape)
                                 .background(
                                     if (isSelected) {
-                                        if (isDark) Color(0xFF2C2C2E) else Color.White
+                                        if (isDark) Color(0xFF283247) else Color.White
                                     } else Color.Transparent
                                 )
                                 .clickable {
@@ -790,19 +863,22 @@ fun ProfileIdentityScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
-                                    tint = if (isSelected) Color(0xFF0381FE) else Color(0xFF8E8E93),
+                                    tint = if (isSelected) OscellionProfilePalette.BlueAccent else OscellionProfilePalette.inkMuted(isDark),
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = title,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (isSelected) colors.textMain else Color(0xFF8E8E93)
+                                    color = if (isSelected) OscellionProfilePalette.inkPrimary(isDark) else OscellionProfilePalette.subInk(isDark),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -865,17 +941,29 @@ fun ProfileIdentityScreen(
                         )
 
 
+                        val roleRowIcon = when {
+                            com.chroma.studio.data.isPrivilegedAccountRole(role) -> Lucide.ShieldCheck
+                            role.contains("developer", ignoreCase = true) -> Lucide.Code
+                            role.contains("design", ignoreCase = true) -> Lucide.Palette
+                            role.contains("photo", ignoreCase = true) -> Lucide.Camera
+                            role.contains("video", ignoreCase = true) -> Lucide.Video
+                            else -> Lucide.Sparkles
+                        }
                         AppleSettingNavRow(
-                            icon = Lucide.Briefcase,
-                            title = "Professional Role",
+                            icon = roleRowIcon,
+                            title = if (com.chroma.studio.data.isPrivilegedAccountRole(profile.role)) "Staff Role" else "Professional Role",
                             valueText = role,
                             onClick = {
-                                activePickerSheet = PickerSheetConfig(
-                                    title = "Select Professional Role",
-                                    options = listOf("Developer", "Designer", "Creator", "Photographer", "Video Editor", "Manager", "Student", "Artist", "Other"),
-                                    selected = role,
-                                    onSelect = { role = it }
-                                )
+                                if (com.chroma.studio.data.isPrivilegedAccountRole(profile.role)) {
+                                    Toast.makeText(context, "${profile.role} role is managed by Oscellion Console", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    activePickerSheet = PickerSheetConfig(
+                                        title = "Select Professional Role",
+                                        options = listOf("Developer", "Designer", "Creator", "Photographer", "Video Editor", "Manager", "Student", "Artist", "Other"),
+                                        selected = role,
+                                        onSelect = { role = it }
+                                    )
+                                }
                             }
                         )
                     }
@@ -1395,7 +1483,7 @@ fun ProfileIdentityScreen(
                 }
             }
 
-            Spacer(Modifier.height(36.dp))
+            Spacer(Modifier.height(52.dp))
         }
     }
 
@@ -1409,6 +1497,7 @@ fun ProfileIdentityScreen(
             dragHandle = { BottomSheetDefaults.DragHandle() },
             windowInsets = WindowInsets(0.dp)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1535,6 +1624,7 @@ fun ProfileIdentityScreen(
             dragHandle = { BottomSheetDefaults.DragHandle() },
             windowInsets = WindowInsets(0.dp)
         ) {
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)

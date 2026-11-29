@@ -1187,6 +1187,7 @@ fun LiquidGlassBottomSheet(
         dragHandle = dragHandle,
         windowInsets = WindowInsets(0.dp),
         content = {
+            ConfigureDialogEdgeToEdge(isDark = colors.isDark)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

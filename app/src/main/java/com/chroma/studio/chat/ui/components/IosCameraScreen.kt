@@ -94,6 +94,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.composables.icons.lucide.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -334,7 +335,16 @@ fun IosCameraScreen(
     onDismiss: () -> Unit,
     onPhotoCaptured: (Uri, String?) -> Unit,
     onVideoCaptured: ((Uri, String?) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialMode: IosCameraMode = IosCameraMode.PHOTO,
+    lockToVideoMode: Boolean = false,
+    presetAudioUri: Uri? = null,
+    presetAudioLabel: String? = null,
+    presetAudioStartMs: Long = 0L,
+    presetAudioDurationMs: Long = 0L,
+    muxPresetAudioIntoOutput: Boolean = false,
+    initialCaption: String = "",
+    autoDismissOnCapture: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -380,8 +390,15 @@ fun IosCameraScreen(
     // Camera Configuration State
     var cameraSelector by remember { mutableStateOf(CameraSelector.DEFAULT_BACK_CAMERA) }
     var flashMode by remember { mutableStateOf(IosFlashMode.OFF) }
-    var selectedMode by remember { mutableStateOf(IosCameraMode.PHOTO) }
-    var aspectRatio by remember { mutableStateOf(ProAspectRatio.RATIO_4_3) }
+    var selectedMode by remember {
+        mutableStateOf(if (lockToVideoMode || presetAudioUri != null) IosCameraMode.VIDEO else initialMode)
+    }
+    var aspectRatio by remember {
+        mutableStateOf(
+            if (lockToVideoMode || presetAudioUri != null) ProAspectRatio.RATIO_16_9
+            else ProAspectRatio.RATIO_4_3
+        )
+    }
     var selectedFilter by remember { mutableStateOf(ProCameraFilter.STANDARD) }
     var selectedCategory by remember { mutableStateOf(FilterCategory.BEAUTY) }
     var filterIntensity by remember { mutableFloatStateOf(0.80f) }
@@ -419,7 +436,36 @@ fun IosCameraScreen(
     var capturedVideoFile by remember { mutableStateOf<File?>(null) }
     var isCapturingPhotoAnimation by remember { mutableStateOf(false) }
     var isReviewing by remember { mutableStateOf(false) }
-    var captionText by remember { mutableStateOf("") }
+    var captionText by remember(initialCaption) { mutableStateOf(initialCaption) }
+    var isPreviewingPresetAudio by remember(presetAudioUri) { mutableStateOf(false) }
+    var isMuxingPresetAudio by remember { mutableStateOf(false) }
+
+    // Pre-loaded Original Audio / Soundtrack player for Flash Remix recording
+    val presetAudioPlayer = remember(presetAudioUri, context) {
+        if (presetAudioUri == null) null
+        else androidx.media3.exoplayer.ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
+            .build().apply {
+                setMediaItem(androidx.media3.common.MediaItem.fromUri(presetAudioUri))
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                prepare()
+                if (presetAudioStartMs > 0L) seekTo(presetAudioStartMs)
+            }
+    }
+    DisposableEffect(presetAudioPlayer) {
+        onDispose {
+            try {
+                presetAudioPlayer?.stop()
+                presetAudioPlayer?.release()
+            } catch (_: Throwable) {}
+        }
+    }
 
     // Recent device media thumbnail for bottom-left preview
     var recentMediaUri by remember { mutableStateOf<Uri?>(null) }
@@ -443,6 +489,13 @@ fun IosCameraScreen(
             while (isRecordingVideo) {
                 delay(1000)
                 videoDurationSeconds++
+                if ((lockToVideoMode || muxPresetAudioIntoOutput) && videoDurationSeconds >= 60) {
+                    activeRecording?.stop()
+                    activeRecording = null
+                    isRecordingVideo = false
+                    isQuickTake = false
+                    break
+                }
             }
         } else {
             videoDurationSeconds = 0
@@ -459,7 +512,31 @@ fun IosCameraScreen(
             activeRecording = null
             isRecordingVideo = false
             isQuickTake = false
+            try {
+                presetAudioPlayer?.pause()
+                if (presetAudioStartMs > 0L) presetAudioPlayer?.seekTo(presetAudioStartMs) else presetAudioPlayer?.seekTo(0L)
+            } catch (_: Throwable) {}
             SoundManager.playPop()
+        }
+    }
+
+    androidx.activity.compose.BackHandler(enabled = lockToVideoMode || presetAudioUri != null) {
+        when {
+            isMuxingPresetAudio -> Unit
+            isRecordingVideo -> stopVideoRecording()
+            isReviewing -> {
+                capturedPhotoFile?.delete()
+                capturedVideoFile?.delete()
+                capturedPhotoUri = null
+                capturedVideoUri = null
+                capturedPhotoFile = null
+                capturedVideoFile = null
+                isReviewing = false
+            }
+            else -> {
+                try { presetAudioPlayer?.pause() } catch (_: Throwable) {}
+                onDismiss()
+            }
         }
     }
 
@@ -468,12 +545,16 @@ fun IosCameraScreen(
         val cap = videoCap ?: return
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         SoundManager.playPop()
+        isPreviewingPresetAudio = false
+        try { presetAudioPlayer?.pause() } catch (_: Throwable) {}
 
         val videoFile = File(context.cacheDir, "camera_video_${System.currentTimeMillis()}.mp4")
         val outputOptions = FileOutputOptions.Builder(videoFile).build()
 
         val pendingRecording = cap.output.prepareRecording(context, outputOptions)
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+        if (!muxPresetAudioIntoOutput &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
             try {
                 pendingRecording.withAudioEnabled()
             } catch (_: Exception) {}
@@ -483,13 +564,49 @@ fun IosCameraScreen(
             when (recordEvent) {
                 is VideoRecordEvent.Start -> {
                     isRecordingVideo = true
+                    try {
+                        presetAudioPlayer?.let { audioExo ->
+                            audioExo.seekTo(presetAudioStartMs.coerceAtLeast(0L))
+                            audioExo.volume = 1f
+                            audioExo.play()
+                        }
+                    } catch (_: Throwable) {}
                 }
                 is VideoRecordEvent.Finalize -> {
                     isRecordingVideo = false
+                    try {
+                        presetAudioPlayer?.pause()
+                        presetAudioPlayer?.seekTo(presetAudioStartMs.coerceAtLeast(0L))
+                    } catch (_: Throwable) {}
                     if (!recordEvent.hasError()) {
-                        capturedVideoFile = videoFile
-                        capturedVideoUri = Uri.fromFile(videoFile)
-                        isReviewing = true
+                        if (presetAudioUri != null && muxPresetAudioIntoOutput) {
+                            coroutineScope.launch {
+                                isMuxingPresetAudio = true
+                                val muxedFile = File(context.cacheDir, "camera_remix_${System.currentTimeMillis()}.mp4")
+                                val finalFile = com.chroma.studio.utils.VideoProcessor.muxVideoWithExternalAudio(
+                                    context = context,
+                                    videoFile = videoFile,
+                                    audioUri = presetAudioUri,
+                                    audioStartMs = presetAudioStartMs,
+                                    outputFile = muxedFile
+                                )
+                                isMuxingPresetAudio = false
+                                if (finalFile != null && finalFile.exists() && finalFile.length() > 0L) {
+                                    try { videoFile.delete() } catch (_: Throwable) {}
+                                    capturedVideoFile = finalFile
+                                    capturedVideoUri = Uri.fromFile(finalFile)
+                                    isReviewing = true
+                                } else {
+                                    capturedVideoFile = videoFile
+                                    capturedVideoUri = Uri.fromFile(videoFile)
+                                    isReviewing = true
+                                }
+                            }
+                        } else {
+                            capturedVideoFile = videoFile
+                            capturedVideoUri = Uri.fromFile(videoFile)
+                            isReviewing = true
+                        }
                     } else {
                         Toast.makeText(context, "Video recording error: ${recordEvent.cause?.message}", Toast.LENGTH_SHORT).show()
                     }
@@ -526,12 +643,12 @@ fun IosCameraScreen(
                     } else {
                         onPhotoCaptured(vidUri, caption)
                     }
-                    onDismiss()
+                    if (autoDismissOnCapture) onDismiss()
                 } else if (capturedPhotoUri != null) {
                     val photoUri = capturedPhotoUri!!
                     val caption = captionText.takeIf { it.isNotBlank() }
                     onPhotoCaptured(photoUri, caption)
-                    onDismiss()
+                    if (autoDismissOnCapture) onDismiss()
                 }
             }
         )
@@ -1064,6 +1181,91 @@ fun IosCameraScreen(
             }
         }
 
+        // Preset Original Audio / Soundtrack Pill when Remixing in Camera
+        if (!presetAudioLabel.isNullOrBlank() && presetAudioUri != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 24.dp, end = 24.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable(enabled = !isRecordingVideo && presetAudioPlayer != null) {
+                                val nextPlay = !isPreviewingPresetAudio
+                                isPreviewingPresetAudio = nextPlay
+                                try {
+                                    presetAudioPlayer?.let { p ->
+                                        if (nextPlay) {
+                                            p.seekTo(presetAudioStartMs.coerceAtLeast(0L))
+                                            p.volume = 1f
+                                            p.play()
+                                        } else {
+                                            p.pause()
+                                        }
+                                    }
+                                } catch (_: Throwable) {}
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Lucide.Music,
+                            contentDescription = null,
+                            tint = Color(0xFFFFCC00),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = presetAudioLabel,
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (!isRecordingVideo && presetAudioPlayer != null) {
+                            Icon(
+                                imageVector = if (isPreviewingPresetAudio) Lucide.Pause else Lucide.Play,
+                                contentDescription = if (isPreviewingPresetAudio) "Pause audio preview" else "Preview audio",
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isMuxingPresetAudio) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .clickable(enabled = false) {},
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = Color(0xFFFFCC00), strokeWidth = 3.dp)
+                    Text(
+                        text = "Applying original audio…",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         // ── 11. Bottom Controls: Filters, Zoom, Mode Carousel, Shutter ──────
         Column(
             modifier = Modifier
@@ -1277,10 +1479,11 @@ fun IosCameraScreen(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IosCameraMode.values().forEach { mode ->
+                val visibleModes = if (lockToVideoMode) listOf(IosCameraMode.VIDEO) else IosCameraMode.values().toList()
+                visibleModes.forEach { mode ->
                     val isSelected = selectedMode == mode
                     Text(
-                        text = mode.title,
+                        text = if (lockToVideoMode && presetAudioUri != null) "REMIX · VIDEO" else mode.title,
                         color = if (isSelected) Color(0xFFFFCC00) else Color.White.copy(alpha = 0.65f),
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
@@ -1290,7 +1493,7 @@ fun IosCameraScreen(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
-                                if (!isRecordingVideo) {
+                                if (!isRecordingVideo && !lockToVideoMode) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     selectedMode = mode
                                     if (mode == IosCameraMode.SQUARE) {

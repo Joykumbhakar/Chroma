@@ -1560,7 +1560,6 @@ private fun UnderlineTabNavigation(
         ) {
             tabs.forEach { (key, label) ->
                 val isSelected = selectedTab == key
-                val badge = if (key == "unread" && unreadCount > 0) unreadCount else null
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1573,39 +1572,12 @@ private fun UnderlineTabNavigation(
                         }
                         .padding(vertical = 6.dp, horizontal = 2.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSelected) colors.iosBlue else colors.textMuted
-                        )
-
-                        if (badge != null && badge > 0) {
-                            Box(
-                                modifier = Modifier
-                                    .height(16.dp)
-                                    .widthIn(min = 16.dp)
-                                    .background(colors.iosBlue, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 4.5.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (badge > 99) "99+" else badge.toString(),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    style = TextStyle(
-                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                        textAlign = TextAlign.Center
-                                    )
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = label,
+                        fontSize = 15.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) colors.iosBlue else colors.textMuted
+                    )
 
                     Spacer(Modifier.height(6.dp))
 

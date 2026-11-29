@@ -668,6 +668,7 @@ fun FlashPostScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
         ) {
             Spacer(Modifier.height(14.dp))

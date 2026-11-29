@@ -986,26 +986,45 @@ private suspend fun saveModernBlueCardToGallery(
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val handle = "@${profile.username.ifBlank { userId.take(10) }}"
-        canvas.drawText(handle, 88f, 396f, handlePaint)
+        canvas.drawText(handle, 88f, 386f, handlePaint)
 
-        val pillRect = RectF(88f, 456f, 430f, 520f)
-        canvas.drawRoundRect(pillRect, 32f, 32f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26FFFFFF })
-        canvas.drawRoundRect(
-            pillRect,
-            32f,
-            32f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 2f
-                color = 0x45FFFFFF
-            }
-        )
-        val scanPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            textSize = 24f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        // Bottom-left bare scanner icon (no background)
+        val iconLeft = 88f
+        val iconBottom = height - 56f
+        val iconSize = 46f
+        val iconTop = iconBottom - iconSize
+        val iconRight = iconLeft + iconSize
+        val arm = 12f
+        val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = 0xEBFFFFFF.toInt()
+            strokeWidth = 4.5f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
         }
-        canvas.drawText("Scan to view profile", 140f, 496f, scanPaint)
+        val scanPath = android.graphics.Path().apply {
+            // Top-left corner bracket
+            moveTo(iconLeft, iconTop + arm)
+            lineTo(iconLeft, iconTop)
+            lineTo(iconLeft + arm, iconTop)
+            // Top-right corner bracket
+            moveTo(iconRight - arm, iconTop)
+            lineTo(iconRight, iconTop)
+            lineTo(iconRight, iconTop + arm)
+            // Bottom-right corner bracket
+            moveTo(iconRight, iconBottom - arm)
+            lineTo(iconRight, iconBottom)
+            lineTo(iconRight - arm, iconBottom)
+            // Bottom-left corner bracket
+            moveTo(iconLeft + arm, iconBottom)
+            lineTo(iconLeft, iconBottom)
+            lineTo(iconLeft, iconBottom - arm)
+            // Horizontal scan line
+            val midY = (iconTop + iconBottom) / 2f
+            moveTo(iconLeft + 4f, midY)
+            lineTo(iconRight - 4f, midY)
+        }
+        canvas.drawPath(scanPath, iconPaint)
 
         // White QR Card on Right
         val qrCardRect = RectF(780f, 120f, 1188f, 600f)
@@ -1368,8 +1387,7 @@ private fun ModernBlueCardView(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = (3.15f * cqw).dp, end = (2.2f * cqw).dp)
-                        .offset(y = (0.5f * cqw).dp),
+                        .padding(start = (3.15f * cqw).dp, end = (2.2f * cqw).dp),
                     verticalArrangement = Arrangement.Center
                 ) {
                     Row(
@@ -1379,10 +1397,12 @@ private fun ModernBlueCardView(
                         Text(
                             text = profile.displayName.ifBlank { handle },
                             fontSize = (4.15f * cqw).sp,
+                            lineHeight = (4.4f * cqw).sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            style = com.chroma.studio.ui.screens.ProfileTightTextStyle,
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (profile.verified) {
@@ -1397,46 +1417,14 @@ private fun ModernBlueCardView(
                     Text(
                         text = "@$handle",
                         fontSize = (2.45f * cqw).sp,
+                        lineHeight = (2.75f * cqw).sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xE0CEE3FF),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = (0.65f * cqw).dp)
+                        style = com.chroma.studio.ui.screens.ProfileTightTextStyle,
+                        modifier = Modifier.padding(top = (0.35f * cqw).dp)
                     )
-
-                    Row(
-                        modifier = Modifier
-                            .padding(top = (2.55f * cqw).dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0x29FFFFFF), Color(0x17FFFFFF))
-                                )
-                            )
-                            .border(0.8.dp, Color(0x57FFFFFF), CircleShape)
-                            .padding(
-                                start = (1.85f * cqw).dp,
-                                end = (2.15f * cqw).dp,
-                                top = (1.05f * cqw).dp,
-                                bottom = (1.05f * cqw).dp
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy((1.25f * cqw).dp)
-                    ) {
-                        Icon(
-                            imageVector = Lucide.ScanLine,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size((2.3f * cqw).dp)
-                        )
-                        Text(
-                            text = "Scan to view profile",
-                            fontSize = (1.82f * cqw).sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                    }
                 }
 
                 // 3. Fading Vertical Hairline Divider
@@ -1480,6 +1468,18 @@ private fun ModernBlueCardView(
                     }
                 }
             }
+
+            // Bottom-left bare scanner icon (no background)
+            Icon(
+                imageVector = Lucide.ScanLine,
+                contentDescription = "Scan to view profile",
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = (4.2f * cqw).dp, bottom = (3.6f * cqw).dp)
+                    .size((4.4f * cqw).dp)
+                    .clickable(onClick = onQrClick)
+            )
         }
     }
 }
@@ -1494,7 +1494,8 @@ fun AppleProfileCardSheet(
     userId: String,
     worksCount: Int = 0,
     totalLikes: Int = 0,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onScanQrClick: (() -> Unit)? = null
 ) {
     val colors = LocalOscellionColors.current
     val isDark = colors.isDark
@@ -1532,6 +1533,7 @@ fun AppleProfileCardSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         windowInsets = WindowInsets(0.dp)
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1542,7 +1544,7 @@ fun AppleProfileCardSheet(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header row: Profile Card | Ready to share
+            // Header row: Profile Card | Scan QR or Ready to share
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1556,12 +1558,41 @@ fun AppleProfileCardSheet(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                Text(
-                    text = "Ready to share",
-                    color = if (isDark) Color(0xFF8C9AB0) else Color(0xFF8B95AA),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
+                if (onScanQrClick != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isDark) Color(0xFF1F2A3F) else Color(0xFFEAF2FF))
+                            .border(0.75.dp, Color(0xFF0064FA).copy(alpha = 0.35f), CircleShape)
+                            .clickable {
+                                onDismiss()
+                                onScanQrClick()
+                            }
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Lucide.ScanLine,
+                            contentDescription = "Scan Profile QR",
+                            tint = Color(0xFF0064FA),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Scan QR",
+                            color = Color(0xFF0064FA),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Ready to share",
+                        color = if (isDark) Color(0xFF8C9AB0) else Color(0xFF8B95AA),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
             // Modern 16:9 Blue Profile Card
@@ -1686,8 +1717,12 @@ fun AppleProfileCardSheet(
     if (showEnlargedQr) {
         Dialog(
             onDismissRequest = { showEnlargedQr = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
+            ConfigureDialogEdgeToEdge(isDark = true)
             Box(
                 modifier = Modifier
                     .fillMaxSize()

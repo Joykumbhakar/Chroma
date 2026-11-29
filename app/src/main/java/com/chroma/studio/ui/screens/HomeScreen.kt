@@ -4157,6 +4157,8 @@ fun ViewModeBottomSheet(
 
     ) {
 
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
+
         Column(
 
             modifier = Modifier

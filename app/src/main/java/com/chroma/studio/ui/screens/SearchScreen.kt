@@ -101,11 +101,16 @@ import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.GradientLayer
 import com.chroma.studio.model.UserProfile
 import com.chroma.studio.ui.components.*
+import com.chroma.studio.ui.onboarding.OscellionHairlineDivider
+import com.chroma.studio.ui.onboarding.OscellionHigTheme
+import com.chroma.studio.ui.onboarding.OscellionInsetGroup
+import com.chroma.studio.ui.onboarding.OscellionSegmentedControl
 import com.chroma.studio.ui.theme.InterFontFamily
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.chroma.studio.ui.theme.LightPalette
 import com.chroma.studio.ui.theme.DarkPalette
 import com.chroma.studio.ui.theme.ChromaIcons
+import com.chroma.studio.ui.components.LucideFilled
 import com.chroma.studio.viewmodel.DiscoverViewModel
 import com.composables.icons.lucide.*
 import kotlinx.coroutines.Dispatchers
@@ -340,16 +345,23 @@ fun GalaxyAiAuroraSearchBar(
         }
     }
 
-    val containerBg = if (isFocused || query.isNotEmpty()) colors.cardSurfaceElevated else colors.inputBg
-    val textColor = colors.textMain
-    val placeholderColor = colors.textMuted.copy(alpha = 0.78f)
+    val higColors = OscellionHigTheme.colors
+    val containerBg = if (isFocused || query.isNotEmpty()) higColors.bgSurface else higColors.fillTertiary
+    val textColor = higColors.labelPrimary
+    val placeholderColor = higColors.labelSecondary
+    val rimColor by animateColorAsState(
+        targetValue = if (isFocused) higColors.accentBorder else higColors.borderSubtle,
+        animationSpec = tween(180),
+        label = "auroraPillBorder"
+    )
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .height(46.dp)
+            .clip(CircleShape)
             .background(containerBg)
+            .border(if (isFocused) 1.dp else 0.5.dp, rimColor, CircleShape)
     ) {
         Row(
             modifier = Modifier
@@ -410,7 +422,8 @@ fun GalaxyAiAuroraSearchBar(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
+                        .background(higColors.fillQuaternary)
                         .clickable { onQueryChange("") },
                     contentAlignment = Alignment.Center
                 ) {
@@ -467,35 +480,36 @@ fun OneUiSearchBarPill(
         label = "pillScale"
     )
 
+    val higColors = OscellionHigTheme.colors
     val pillBgColor by animateColorAsState(
-        targetValue = if (hasFocus || isFocusedMode) colors.cardSurface else colors.inputBg,
+        targetValue = if (hasFocus || isFocusedMode) higColors.bgSurface else higColors.fillTertiary,
         animationSpec = tween(180),
-        label = "pillBg"
+        label = "oneUiPillBg"
     )
-
     val borderColor by animateColorAsState(
         targetValue = when {
-            hasFocus -> accentColor.copy(alpha = 0.45f)
-            isFocusedMode -> colors.cardBorder
-            else -> colors.cardBorderSubtle
+            hasFocus -> accentColor.copy(alpha = 0.55f)
+            isFocusedMode -> higColors.borderSubtle
+            else -> higColors.borderSubtle
         },
         animationSpec = tween(180),
         label = "pillBorder"
     )
 
-    val textColor = colors.textMain
-    val hintColor = colors.textMuted.copy(alpha = 0.82f)
+    val textColor = higColors.labelPrimary
+    val hintColor = higColors.labelSecondary
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(46.dp)
             .graphicsLayer {
                 scaleX = pillScale
                 scaleY = pillScale
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .background(pillBgColor)
+            .border(if (hasFocus) 1.dp else 0.5.dp, borderColor, CircleShape)
             .padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -578,7 +592,8 @@ fun OneUiSearchBarPill(
             Box(
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(CircleShape)
+                    .background(higColors.fillQuaternary)
                     .clickable { onQueryChange("") },
                 contentAlignment = Alignment.Center
             ) {
@@ -771,6 +786,70 @@ private val EXPLORE_CATEGORIES = listOf(
     "Aurora"
 )
 
+/**
+ * Shared One UI × Apple HIG primary gradient pill brush. Uses the Apple HIG three-stop
+ * vertical blue gradient when the active accent matches HIG blue, or derives a subtle
+ * vertical specular gradient from the user's selected One UI accent color.
+ */
+@Composable
+private fun rememberHigAccentPillBrush(accentColor: Color): Brush {
+    val higColors = OscellionHigTheme.colors
+    return remember(accentColor, higColors.accent, higColors.primaryBtnGradient) {
+        if (accentColor == higColors.accent || accentColor == OneUiBlueLight || accentColor == OneUiBlueDark) {
+            Brush.verticalGradient(higColors.primaryBtnGradient)
+        } else {
+            val topHighlight = Color(
+                red = (accentColor.red + (1f - accentColor.red) * 0.22f).coerceIn(0f, 1f),
+                green = (accentColor.green + (1f - accentColor.green) * 0.22f).coerceIn(0f, 1f),
+                blue = (accentColor.blue + (1f - accentColor.blue) * 0.22f).coerceIn(0f, 1f),
+                alpha = accentColor.alpha
+            )
+            val bottomDepth = Color(
+                red = (accentColor.red * 0.84f).coerceIn(0f, 1f),
+                green = (accentColor.green * 0.84f).coerceIn(0f, 1f),
+                blue = (accentColor.blue * 0.84f).coerceIn(0f, 1f),
+                alpha = accentColor.alpha
+            )
+            Brush.verticalGradient(listOf(topHighlight, accentColor, bottomDepth))
+        }
+    }
+}
+
+/**
+ * Unified One UI 24.dp Focus Block backed by Apple HIG elevated surface and hairline border.
+ */
+@Composable
+private fun OneUiHigFocusBlock(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 24.dp,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val higColors = OscellionHigTheme.colors
+    val shape = RoundedCornerShape(cornerRadius)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (!higColors.isDark) {
+                    Modifier.shadow(
+                        elevation = 2.dp,
+                        shape = shape,
+                        ambientColor = Color.Black.copy(alpha = 0.05f),
+                        spotColor = Color.Black.copy(alpha = 0.05f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(shape)
+            .background(higColors.bgSurface)
+            .border(0.5.dp, higColors.borderSubtle, shape)
+            .padding(contentPadding),
+        content = content
+    )
+}
+
 @Composable
 fun SearchScreen(
     repository: WorkRepository? = null,
@@ -778,6 +857,7 @@ fun SearchScreen(
     onNavigateToProfile: (String) -> Unit,
     onNavigateToPost: ((creatorId: String, postId: String) -> Unit)? = null,
     onRemixWork: ((DiscoverPost) -> Unit)? = null,
+    onOpenQrScanner: (() -> Unit)? = null,
     onRequireLogin: () -> Unit = {},
     onBack: () -> Unit
 ) {
@@ -993,12 +1073,12 @@ fun SearchScreen(
     }
 
     // ── Samsung One UI 6/7 Expanded Header Metrics (Matching Community Tab) ────
-    val maxViewingHeight = 240.dp
+    val maxViewingHeight = 204.dp
     val maxCollapsePx = remember(density) { with(density) { maxViewingHeight.toPx() } }
 
-    // Restore exact collapsed/expanded fraction from SharedPreferences (default: collapsed = 1f)
+    // Restore exact collapsed/expanded fraction from SharedPreferences (default: expanded = 0f)
     var collapseOffsetPx by remember(maxCollapsePx) {
-        val savedFraction = prefs.getFloat("oneui_search_appbar_collapse_fraction", 1f).coerceIn(0f, 1f)
+        val savedFraction = prefs.getFloat("oneui_search_appbar_collapse_fraction", 0f).coerceIn(0f, 1f)
         mutableFloatStateOf(savedFraction * maxCollapsePx)
     }
 
@@ -1139,16 +1219,19 @@ fun SearchScreen(
         }
     }
 
-    // Theme & One UI Palette Tokens (from LocalOscellionColors)
-    val headerBgColor = colors.bg
-    val screenBgColor = colors.bg
-    val textPrimary = colors.textMain
-    val textDark = colors.textMain
-    val textMuted = colors.textMuted
-    val cardBgColor = colors.cardSurface
-    val dividerColor = colors.cardBorderSubtle
-    val activeAccent = if (gradientStyle == OneUiGradientStyle.SOLID) colors.primary else gradientStyle.primaryColor
-    val keyboardController = LocalSoftwareKeyboardController.current
+    OscellionHigTheme(darkTheme = isDark) {
+        val higColors = OscellionHigTheme.colors
+        // Unified One UI × Apple HIG Palette Tokens
+        val headerBgColor = higColors.bgGrouped
+        val screenBgColor = higColors.bgGrouped
+        val textPrimary = higColors.labelPrimary
+        val textDark = higColors.labelPrimary
+        val textMuted = higColors.labelSecondary
+        val cardBgColor = higColors.bgSurface
+        val dividerColor = higColors.separator
+        val activeAccent = if (gradientStyle == OneUiGradientStyle.SOLID) higColors.accent else gradientStyle.primaryColor
+        val activePillBrush = rememberHigAccentPillBrush(activeAccent)
+        val keyboardController = LocalSoftwareKeyboardController.current
     val hasScrolledGrid by remember {
         derivedStateOf {
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 8
@@ -1236,18 +1319,37 @@ fun SearchScreen(
                                         scaleY = scale
                                     }
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(activeAccent.copy(alpha = if (isDark) 0.16f else 0.10f))
+                                        .border(0.5.dp, activeAccent.copy(alpha = 0.25f), CircleShape)
+                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = if (selectedCategory == "All") "DISCOVER" else selectedCategory.uppercase(),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.8.sp,
+                                        color = activeAccent,
+                                        fontFamily = InterFontFamily
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
                                 Text(
                                     text = resolvedHeaderTitle,
                                     fontSize = extendedTitleFontSize,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = (-0.6).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.8).sp,
                                     color = textPrimary,
                                     textAlign = TextAlign.Center
                                 )
 
                                 val subtitleText = if (isSearchActive) "Search creations & creators"
                                 else if (useDynamicTitle) "${selectedCategory.lowercase().replaceFirstChar { it.uppercase() }} creations"
-                                else "Discover creations & creators"
+                                else "Curated community creations & artists"
 
                                 if (subtitleText.isNotBlank()) {
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -1311,24 +1413,48 @@ fun SearchScreen(
                         )
                     }
 
-                    // RIGHT: More options action button
+                    // RIGHT: QR Scanner + More options action buttons (Apple HIG circular controls)
                     Row(
                         modifier = Modifier.align(Alignment.CenterEnd),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (onOpenQrScanner != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(higColors.fillQuaternary)
+                                    .border(0.5.dp, higColors.borderSubtle, CircleShape)
+                                    .clickable {
+                                        SoundManager.playReaction()
+                                        onOpenQrScanner()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.ScanLine,
+                                    contentDescription = "Scan Profile QR",
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
                         Box {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(higColors.fillQuaternary)
+                                    .border(0.5.dp, higColors.borderSubtle, CircleShape)
                                     .clickable { showMoreOptionsMenu = true },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Lucide.EllipsisVertical,
+                                    imageVector = Lucide.Ellipsis,
                                     contentDescription = "More options",
                                     tint = textPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
@@ -1337,15 +1463,15 @@ fun SearchScreen(
                                 onDismissRequest = { showMoreOptionsMenu = false },
                                 offset = DpOffset(x = 0.dp, y = 6.dp),
                                 modifier = Modifier
-                                    .width(240.dp)
+                                    .width(244.dp)
                                     .background(
-                                        color = colors.cardSurface,
-                                        shape = RoundedCornerShape(16.dp)
+                                        color = higColors.bgElevated,
+                                        shape = RoundedCornerShape(20.dp)
                                     )
                                     .border(
                                         width = 0.5.dp,
-                                        color = colors.cardBorderSubtle,
-                                        shape = RoundedCornerShape(16.dp)
+                                        color = higColors.borderSubtle,
+                                        shape = RoundedCornerShape(20.dp)
                                     )
                             ) {
                                 Text(
@@ -1492,12 +1618,10 @@ fun SearchScreen(
                     }
                 }
 
-                // 4. SAMSUNG ONE UI HEADER HAIRLINE DIVIDER (Fixed alpha scaling — crisp 0.5dp hr line)
+                // 4. ONE UI × APPLE HIG HEADER HAIRLINE DIVIDER
                 HorizontalDivider(
                     thickness = 0.5.dp,
-                    color = colors.textMain.copy(
-                        alpha = (if (isDark) 0.12f else 0.08f) * animatedHeaderDividerAlpha
-                    )
+                    color = higColors.separator.copy(alpha = animatedHeaderDividerAlpha)
                 )
             }
 
@@ -1529,45 +1653,24 @@ fun SearchScreen(
                     .weight(1f)
             ) {
                 if (isSearchActive) {
-                    // ── 5A. In Search Mode: One UI Scope Filter Subtabs ────
+                    // ── 5A. In Search Mode: Apple HIG Segmented Scope Control ──
                     item(span = StaggeredGridItemSpan.FullLine) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SearchScope.entries.forEach { scope ->
-                                val isSelected = scope == selectedScope
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelected) activeAccent else colors.inputBg)
-                                        .clickable { selectedScope = scope },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = scope.label,
-                                        color = if (isSelected) colors.onPrimary else textDark,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        fontFamily = InterFontFamily
-                                    )
+                        OscellionSegmentedControl(
+                            options = SearchScope.entries.map { it.label },
+                            selectedOption = selectedScope.label,
+                            onSelect = { label ->
+                                SearchScope.entries.firstOrNull { it.label == label }?.let {
+                                    selectedScope = it
                                 }
-                            }
-                        }
+                            },
+                            modifier = Modifier.padding(vertical = 2.dp)
+                        )
                     }
 
-                    // ── Search Mode: Open Borderless Recent Searches & Suggested Prompts ──
+                    // ── Search Mode: Recent Searches & Suggested Prompts (One UI Focus Block) ──
                     if (searchQuery.isBlank()) {
                         item(span = StaggeredGridItemSpan.FullLine) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp)
-                            ) {
+                            OneUiHigFocusBlock(cornerRadius = 22.dp) {
                                 if (searchHistory.isNotEmpty()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1575,21 +1678,23 @@ fun SearchScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Recent searches",
-                                            fontSize = 14.sp,
+                                            text = "RECENT SEARCHES",
+                                            fontSize = 11.5.sp,
+                                            letterSpacing = 0.6.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = textMuted,
                                             fontFamily = InterFontFamily
                                         )
                                         Text(
-                                            text = "Clear all",
-                                            fontSize = 13.sp,
+                                            text = "Clear All",
+                                            fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = activeAccent,
                                             fontFamily = InterFontFamily,
-                                            modifier = Modifier.clickable {
-                                                showClearHistoryConfirmDialog = true
-                                            }
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { showClearHistoryConfirmDialog = true }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
                                     Spacer(Modifier.height(10.dp))
@@ -1598,7 +1703,8 @@ fun SearchScreen(
                                             Row(
                                                 modifier = Modifier
                                                     .clip(CircleShape)
-                                                    .background(colors.inputBg)
+                                                    .background(higColors.fillTertiary)
+                                                    .border(0.5.dp, higColors.borderSubtle, CircleShape)
                                                     .clickable { handleUserClick(recentUser) }
                                                     .padding(start = 5.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1638,24 +1744,28 @@ fun SearchScreen(
                                         }
                                     }
                                     Spacer(Modifier.height(14.dp))
+                                    OscellionHairlineDivider(insetStart = 0.dp)
+                                    Spacer(Modifier.height(14.dp))
                                 }
 
                                 Text(
-                                    text = "Suggested searches",
-                                    fontSize = 13.sp,
+                                    text = "SUGGESTED PROMPTS",
+                                    fontSize = 11.5.sp,
+                                    letterSpacing = 0.6.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = textMuted,
                                     fontFamily = InterFontFamily
                                 )
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(10.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(SUGGESTED_SEARCH_PROMPTS) { suggestion ->
                                         Row(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(activeAccent.copy(alpha = 0.10f))
-                                                                                                .clickable { searchQuery = suggestion }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                .background(activeAccent.copy(alpha = if (isDark) 0.16f else 0.10f))
+                                                .border(0.5.dp, activeAccent.copy(alpha = 0.25f), CircleShape)
+                                                .clickable { searchQuery = suggestion }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
@@ -1706,8 +1816,9 @@ fun SearchScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Creators (${userResults.size})",
-                                        fontSize = 14.sp,
+                                        text = "CREATORS (${userResults.size})",
+                                        fontSize = 12.sp,
+                                        letterSpacing = 0.6.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = textMuted,
                                         fontFamily = InterFontFamily
@@ -1721,18 +1832,25 @@ fun SearchScreen(
                                     }
                                 }
                             }
-                            items(
-                                items = userResults,
-                                key = { "search_user_${it.uid}" },
-                                span = { StaggeredGridItemSpan.FullLine }
-                            ) { user ->
-                                CreatorSearchResultCard(
-                                    user = user,
-                                    searchQuery = searchQuery,
-                                    colors = colors,
-                                    accentColor = activeAccent,
-                                    onClick = { handleUserClick(user) }
-                                )
+                            item(
+                                key = "search_users_inset_group",
+                                span = StaggeredGridItemSpan.FullLine
+                            ) {
+                                OscellionInsetGroup {
+                                    userResults.forEachIndexed { index, user ->
+                                        CreatorSearchResultCard(
+                                            user = user,
+                                            searchQuery = searchQuery,
+                                            colors = colors,
+                                            accentColor = activeAccent,
+                                            groupedRow = true,
+                                            onClick = { handleUserClick(user) }
+                                        )
+                                        if (index < userResults.lastIndex) {
+                                            OscellionHairlineDivider(insetStart = 72.dp)
+                                        }
+                                    }
+                                }
                             }
                         } else if (selectedScope == SearchScope.CREATORS && !isSearchingUsers && searchQuery.isNotBlank()) {
                             item(span = StaggeredGridItemSpan.FullLine) {
@@ -1752,20 +1870,14 @@ fun SearchScreen(
                         }
                     }
 
-                    // ── Search Mode: Matching Tags (One UI 26.dp Focus Block) ────
+                    // ── Search Mode: Matching Tags (One UI 24.dp Focus Block) ────
                     if ((selectedScope == SearchScope.ALL || selectedScope == SearchScope.TAGS) && matchingTags.isNotEmpty()) {
                         item(span = StaggeredGridItemSpan.FullLine) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(colors.sheetCornerRadius))
-                                    .background(cardBgColor)
-                                    .border(0.5.dp, dividerColor, RoundedCornerShape(colors.sheetCornerRadius))
-                                    .padding(16.dp)
-                            ) {
+                            OneUiHigFocusBlock(cornerRadius = 24.dp) {
                                 Text(
-                                    text = "Tags & Topics",
-                                    fontSize = 14.sp,
+                                    text = "TAGS & TOPICS",
+                                    fontSize = 11.5.sp,
+                                    letterSpacing = 0.6.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = textMuted,
                                     fontFamily = InterFontFamily
@@ -1777,8 +1889,9 @@ fun SearchScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(activeAccent.copy(alpha = 0.12f))
-                                                                                                .clickable { searchQuery = cleanTag }
+                                                .background(activeAccent.copy(alpha = if (isDark) 0.16f else 0.10f))
+                                                .border(0.5.dp, activeAccent.copy(alpha = 0.22f), CircleShape)
+                                                .clickable { searchQuery = cleanTag }
                                                 .padding(horizontal = 14.dp, vertical = 7.dp)
                                         ) {
                                             Text(
@@ -1872,7 +1985,7 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    // ── 5B. In Explore Mode: One UI Category Subtabs ────
+                    // ── 5B. In Explore Mode: One UI × Apple HIG Category Pills ────
                     item(span = StaggeredGridItemSpan.FullLine) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1880,16 +1993,34 @@ fun SearchScreen(
                         ) {
                             items(EXPLORE_CATEGORIES) { filter ->
                                 val isSelected = filter == selectedCategory
+                                val chipBrush = if (isSelected) activePillBrush else SolidColor(cardBgColor)
                                 Box(
                                     modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelected) activeAccent else colors.inputBg)
+                                        .height(36.dp)
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.shadow(
+                                                    elevation = 4.dp,
+                                                    shape = CircleShape,
+                                                    ambientColor = activeAccent.copy(alpha = 0.25f),
+                                                    spotColor = activeAccent.copy(alpha = 0.25f)
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clip(CircleShape)
+                                        .background(chipBrush)
+                                        .border(
+                                            width = if (isSelected) 0.75.dp else 0.5.dp,
+                                            color = if (isSelected) higColors.primaryBtnSpecular else higColors.borderSubtle,
+                                            shape = CircleShape
+                                        )
                                         .clickable {
                                             selectedCategory = filter
                                             SoundManager.playTap(context)
                                         }
-                                        .padding(horizontal = 14.dp),
+                                        .padding(horizontal = 15.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(
@@ -1900,10 +2031,17 @@ fun SearchScreen(
                                             AppleTrendingFireIcon(modifier = Modifier.size(15.dp))
                                         } else if (filter == "Photos") {
                                             ApplePhotosIcon(modifier = Modifier.size(15.dp))
+                                        } else if (filter == "All") {
+                                            Icon(
+                                                imageVector = if (isSelected) LucideFilled.Sparkles else Lucide.Sparkles,
+                                                contentDescription = null,
+                                                tint = if (isSelected) Color.White else activeAccent,
+                                                modifier = Modifier.size(13.5.dp)
+                                            )
                                         }
                                         Text(
                                             text = filter,
-                                            color = if (isSelected) colors.onPrimary else textDark,
+                                            color = if (isSelected) Color.White else textDark,
                                             fontSize = 13.5.sp,
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                             fontFamily = InterFontFamily
@@ -1937,24 +2075,31 @@ fun SearchScreen(
                         }
                     }
 
-                    // ── Explore Mode: Community Trending Tags (One UI 26.dp Focus Block) ──
+                    // ── Explore Mode: Community Trending Tags (One UI 24.dp Focus Block) ──
                     if (matchingTags.isNotEmpty()) {
                         item(span = StaggeredGridItemSpan.FullLine) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(colors.sheetCornerRadius))
-                                    .background(cardBgColor)
-                                    .border(0.5.dp, dividerColor, RoundedCornerShape(colors.sheetCornerRadius))
-                                    .padding(16.dp)
-                            ) {
-                                Text(
-                                    text = "Trending Tags",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = textMuted,
-                                    fontFamily = InterFontFamily
-                                )
+                            OneUiHigFocusBlock(cornerRadius = 24.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "TRENDING TAGS",
+                                        fontSize = 11.5.sp,
+                                        letterSpacing = 0.6.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textMuted,
+                                        fontFamily = InterFontFamily
+                                    )
+                                    Text(
+                                        text = "${matchingTags.size} topics",
+                                        fontSize = 11.5.sp,
+                                        color = textMuted,
+                                        fontFamily = InterFontFamily,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                }
                                 Spacer(Modifier.height(10.dp))
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(matchingTags) { tag ->
@@ -1962,7 +2107,8 @@ fun SearchScreen(
                                         Row(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(colors.inputBg)
+                                                .background(higColors.fillTertiary)
+                                                .border(0.5.dp, higColors.borderSubtle, CircleShape)
                                                 .clickable { searchQuery = cleanTag }
                                                 .padding(horizontal = 13.dp, vertical = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically
@@ -1991,11 +2137,12 @@ fun SearchScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (selectedCategory == "Trending") {
-                                    AppleTrendingFireIcon(modifier = Modifier.size(17.dp))
+                                    AppleTrendingFireIcon(modifier = Modifier.size(16.dp))
                                 }
                                 Text(
-                                    text = if (selectedCategory == "All") "Explore Creations" else "$selectedCategory Creations",
-                                    fontSize = 14.5.sp,
+                                    text = if (selectedCategory == "All") "EXPLORE CREATIONS" else "${selectedCategory.uppercase()} CREATIONS",
+                                    fontSize = 12.sp,
+                                    letterSpacing = 0.6.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = textMuted,
                                     fontFamily = InterFontFamily
@@ -2009,14 +2156,14 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(cardBgColor)
-                                        .border(0.5.dp, dividerColor, CircleShape)
+                                        .border(0.5.dp, higColors.borderSubtle, CircleShape)
                                         .clickable {
                                             val orders = OneUiSortOrder.entries
                                             val nextSort = orders[(orders.indexOf(sortOrder) + 1) % orders.size]
                                             sortOrder = nextSort
                                             prefs.edit().putString("oneui_search_sort_order", nextSort.name).apply()
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .padding(horizontal = 11.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -2035,10 +2182,12 @@ fun SearchScreen(
                                     )
                                 }
                                 Text(
-                                    text = "${filteredArtworks.size} ${if (filteredArtworks.size == 1) "item" else "items"}",
+                                    text = "${filteredArtworks.size}",
                                     fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = textMuted,
-                                    fontFamily = InterFontFamily
+                                    fontFamily = InterFontFamily,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
                                 )
                             }
                         }
@@ -2185,29 +2334,39 @@ fun SearchScreen(
                 }
             )
         }
+        }
     }
 }
 
-// ── Creator Search Result Card (One UI 26.dp Focus Block + Live Highlighting) ──
+// ── Creator Search Result Row / Card (Apple HIG Inset Row + Live Highlighting) ──
 @Composable
 private fun CreatorSearchResultCard(
     user: UserProfile,
     searchQuery: String = "",
     colors: com.chroma.studio.ui.theme.OscellionPalette,
     accentColor: Color = OneUiBlueLight,
+    groupedRow: Boolean = false,
     onClick: () -> Unit
 ) {
+    val higColors = OscellionHigTheme.colors
     val displayName = user.displayName.ifBlank { user.username }
     val cardShape = RoundedCornerShape(colors.sheetCornerRadius)
-    Box(
-        modifier = Modifier
+    val rowModifier = if (groupedRow) {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+    } else {
+        Modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(colors.cardSurface)
-            .border(0.5.dp, colors.cardBorderSubtle, cardShape)
+            .background(higColors.bgSurface)
+            .border(0.5.dp, higColors.borderSubtle, cardShape)
             .clickable { onClick() }
             .padding(15.dp)
-    ) {
+    }
+    Box(modifier = rowModifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -2227,14 +2386,14 @@ private fun CreatorSearchResultCard(
                     isOnline = searchUserIsOnline
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy((-2).dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = rememberHighlightedText(displayName, searchQuery, accentColor),
-                            color = colors.textMain,
-                            fontWeight = FontWeight.Bold,
+                            color = higColors.labelPrimary,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
-                            lineHeight = 17.sp,
+                            lineHeight = 18.sp,
                             fontFamily = InterFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2250,16 +2409,16 @@ private fun CreatorSearchResultCard(
                     }
                     Text(
                         text = rememberHighlightedText("@${user.username}", searchQuery, accentColor),
-                        color = colors.textMuted,
+                        color = higColors.labelSecondary,
                         fontSize = 13.sp,
-                        lineHeight = 15.sp,
+                        lineHeight = 16.sp,
                         fontFamily = InterFontFamily
                     )
                     if (user.bio.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
+                        Spacer(Modifier.height(1.dp))
                         Text(
                             text = rememberHighlightedText(user.bio, searchQuery, accentColor),
-                            color = colors.textMain.copy(alpha = 0.72f),
+                            color = higColors.labelSecondary.copy(alpha = 0.85f),
                             fontSize = 11.5.sp,
                             fontFamily = InterFontFamily,
                             maxLines = 1,
@@ -2269,19 +2428,30 @@ private fun CreatorSearchResultCard(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accentColor)
-                    .clickable { onClick() }
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = "View",
-                    color = colors.onPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.5.sp,
-                    fontFamily = InterFontFamily
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = if (higColors.isDark) 0.18f else 0.11f))
+                        .clickable { onClick() }
+                        .padding(horizontal = 13.dp, vertical = 6.5.dp)
+                ) {
+                    Text(
+                        text = "View",
+                        color = accentColor,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        fontFamily = InterFontFamily
+                    )
+                }
+                Icon(
+                    imageVector = Lucide.ChevronRight,
+                    contentDescription = null,
+                    tint = higColors.labelTertiary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -2296,16 +2466,13 @@ private fun SpotlightCreatorBanner(
     accentColor: Color = OneUiBlueLight,
     onClick: () -> Unit
 ) {
-    val bannerShape = RoundedCornerShape(colors.cardCornerRadius)
-    val bannerBg = colors.cardSurface
+    val higColors = OscellionHigTheme.colors
+    val ctaBrush = rememberHigAccentPillBrush(accentColor)
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(bannerShape)
-            .background(bannerBg)
-            .clickable { onClick() }
-            .padding(14.dp)
+    OneUiHigFocusBlock(
+        cornerRadius = 26.dp,
+        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.clickable { onClick() }
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2319,11 +2486,11 @@ private fun SpotlightCreatorBanner(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(54.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                listOf(Color(0xFFFF9500), Color(0xFFFF2D55), accentColor)
+                                listOf(higColors.orange, Color(0xFFFF2D55), accentColor)
                             )
                         )
                         .padding(2.dp),
@@ -2332,11 +2499,11 @@ private fun SpotlightCreatorBanner(
                     IosAvatarView(
                         name = post.authorDisplayName,
                         avatarUrl = post.authorAvatarUrl,
-                        size = 48.dp
+                        size = 50.dp
                     )
                 }
 
-                Column {
+                Column(modifier = Modifier.padding(end = 8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2344,23 +2511,25 @@ private fun SpotlightCreatorBanner(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0xFFFF9500).copy(alpha = 0.14f))
+                                .background(higColors.orangeTint)
+                                .border(0.5.dp, higColors.orange.copy(alpha = 0.28f), CircleShape)
                                 .padding(horizontal = 8.dp, vertical = 2.5.dp)
                         ) {
                             Text(
-                                text = "✦ Featured Creator",
-                                color = Color(0xFFFF9500),
-                                fontSize = 10.sp,
+                                text = "FEATURED CREATOR",
+                                color = higColors.orange,
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.6.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = InterFontFamily
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(5.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = post.authorDisplayName.ifBlank { post.authorUsername },
-                            color = colors.textMain,
+                            color = higColors.labelPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.5.sp,
                             fontFamily = InterFontFamily,
@@ -2378,7 +2547,7 @@ private fun SpotlightCreatorBanner(
                     }
                     Text(
                         text = "@${post.authorUsername} • ${post.title.ifBlank { "Studio Masterwork" }}",
-                        color = colors.textMuted,
+                        color = higColors.labelSecondary,
                         fontSize = 12.sp,
                         fontFamily = InterFontFamily,
                         maxLines = 1,
@@ -2389,15 +2558,22 @@ private fun SpotlightCreatorBanner(
 
             Box(
                 modifier = Modifier
+                    .shadow(
+                        elevation = 5.dp,
+                        shape = CircleShape,
+                        ambientColor = accentColor.copy(alpha = 0.25f),
+                        spotColor = accentColor.copy(alpha = 0.25f)
+                    )
                     .clip(CircleShape)
-                    .background(accentColor)
+                    .background(ctaBrush)
+                    .border(0.75.dp, higColors.primaryBtnSpecular, CircleShape)
                     .clickable { onClick() }
-                    .padding(horizontal = 15.dp, vertical = 7.5.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Studio",
-                    color = colors.onPrimary,
+                    color = Color.White,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = InterFontFamily
@@ -2581,6 +2757,7 @@ fun ExploreQuickLookSheet(
             decorFitsSystemWindows = false
         )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
         // Pure One UI Dark Gallery Viewer Stage (#000000 edge-to-edge)
         Box(
             modifier = Modifier
@@ -3020,7 +3197,7 @@ fun ExploreQuickLookSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = ChromaIcons.HeartFilled,
+                                imageVector = if (localIsLiked) ChromaIcons.HeartFilled else Lucide.Heart,
                                 contentDescription = "Like",
                                 tint = if (localIsLiked) Color(0xFFFF2D55) else Color.White,
                                 modifier = Modifier.size(20.dp)
@@ -3145,7 +3322,8 @@ fun ExploreQuickLookSheet(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(CircleShape)
+                                    .background(colors.inputBg)
                                     .clickable { showDetailsDrawer = false },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -3355,10 +3533,11 @@ fun ExploreQuickLookSheet(
 // ── Skeleton Loader for Explore Grid ──────────────────────────────────────────
 @Composable
 private fun ExploreSkeletonGrid() {
+    val higColors = OscellionHigTheme.colors
     val infiniteTransition = rememberInfiniteTransition(label = "sk_explore")
     val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.2f,
-        targetValue = 0.45f,
+        initialValue = 0.25f,
+        targetValue = 0.55f,
         animationSpec = infiniteRepeatable(
             animation = tween(900),
             repeatMode = RepeatMode.Reverse
@@ -3367,7 +3546,7 @@ private fun ExploreSkeletonGrid() {
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        repeat(3) {
+        repeat(3) { rowIndex ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -3375,17 +3554,35 @@ private fun ExploreSkeletonGrid() {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(160.dp)
+                        .height(if (rowIndex % 2 == 0) 190.dp else 156.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Color.Gray.copy(alpha = alpha))
-                )
+                        .background(higColors.bgSurface)
+                        .border(0.5.dp, higColors.borderSubtle, RoundedCornerShape(22.dp))
+                        .padding(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(higColors.fillTertiary.copy(alpha = alpha))
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(160.dp)
+                        .height(if (rowIndex % 2 == 0) 156.dp else 190.dp)
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Color.Gray.copy(alpha = alpha))
-                )
+                        .background(higColors.bgSurface)
+                        .border(0.5.dp, higColors.borderSubtle, RoundedCornerShape(22.dp))
+                        .padding(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(higColors.fillTertiary.copy(alpha = alpha))
+                    )
+                }
             }
         }
     }
@@ -3403,9 +3600,16 @@ fun ExploreWorkGridCard(
     onDoubleTapLike: (() -> Unit)? = null
 ) {
     val colors = LocalOscellionColors.current
+    val higColors = OscellionHigTheme.colors
     val haptic = LocalHapticFeedback.current
     val doubleTapLikeState = rememberDoubleTapLikeState()
     var localIsLiked by remember(work.id, isLiked) { mutableStateOf(isLiked) }
+    var isPressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "cardPressScale"
+    )
     var layers by remember(work.jsonUrl) { mutableStateOf<List<GradientLayer>?>(LayerCache.get(work.jsonUrl)) }
     val isVideo = remember(work) { isVideoPost(work) }
     val thumbUrl = remember(work) {
@@ -3433,9 +3637,25 @@ fun ExploreWorkGridCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .then(
+                if (!higColors.isDark) {
+                    Modifier.shadow(
+                        elevation = 3.dp,
+                        shape = outerShape,
+                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                        spotColor = Color.Black.copy(alpha = 0.06f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .clip(outerShape)
-            .background(colors.cardSurface)
-            .border(0.5.dp, colors.cardBorderSubtle, outerShape)
+            .background(higColors.bgSurface)
+            .border(0.5.dp, higColors.borderSubtle, outerShape)
             .padding(7.dp)
     ) {
         Box(
@@ -3443,9 +3663,14 @@ fun ExploreWorkGridCard(
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
                 .clip(mediaShape)
-                .background(colors.inputBg)
+                .background(higColors.fillTertiary)
                 .pointerInput(work.id) {
                     detectTapGestures(
+                        onPress = {
+                            isPressed = true
+                            tryAwaitRelease()
+                            isPressed = false
+                        },
                         onTap = { onClick() },
                         onDoubleTap = { offset ->
                             if (!localIsLiked) {
@@ -3539,8 +3764,9 @@ fun ExploreWorkGridCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .padding(horizontal = 8.dp, vertical = 3.5.dp)
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .padding(horizontal = 8.5.dp, vertical = 3.5.dp)
                 ) {
                     Text(
                         text = badgeLabel,
@@ -3552,22 +3778,23 @@ fun ExploreWorkGridCard(
                 }
             }
 
-            // Top-Right Media Type Indicator (Video Play / Multi-Slide / Expand Hint)
+            // Top-Right Media Type Indicator (Apple HIG frosted circular badge)
             if (isVideo) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                         .size(26.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.45f)),
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.18f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Lucide.Play,
                         contentDescription = "Flash Video",
                         tint = Color.White,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(11.dp)
                     )
                 }
             } else if (work.imageUrls.size > 1 || work.workUrls.size > 1) {
@@ -3576,15 +3803,16 @@ fun ExploreWorkGridCard(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                         .size(26.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.45f)),
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.52f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.18f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Lucide.Layers,
                         contentDescription = "Carousel",
                         tint = Color.White,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(11.5.dp)
                     )
                 }
             }
@@ -3600,9 +3828,9 @@ fun ExploreWorkGridCard(
 
         Text(
             text = rememberHighlightedText(work.title.ifBlank { "Creation" }, searchQuery, accentColor),
-            color = colors.textMain,
+            color = higColors.labelPrimary,
             fontSize = 13.5.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             fontFamily = InterFontFamily,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -3628,7 +3856,7 @@ fun ExploreWorkGridCard(
                 )
                 Text(
                     text = rememberHighlightedText("@${work.authorUsername.ifBlank { "creator" }}", searchQuery, accentColor),
-                    color = colors.textMuted,
+                    color = higColors.labelSecondary,
                     fontSize = 11.sp,
                     fontFamily = InterFontFamily,
                     maxLines = 1,
@@ -3661,17 +3889,18 @@ fun ExploreWorkGridCard(
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Icon(
-                        imageVector = ChromaIcons.HeartFilled,
+                        imageVector = if (localIsLiked) ChromaIcons.HeartFilled else Lucide.Heart,
                         contentDescription = null,
-                        tint = if (localIsLiked) Color(0xFFFF2D55) else colors.textMuted,
+                        tint = if (localIsLiked) Color(0xFFFF2D55) else higColors.labelSecondary,
                         modifier = Modifier.size(11.dp)
                     )
                     Text(
                         text = effectiveLikes.toString(),
-                        color = if (localIsLiked) Color(0xFFFF2D55) else colors.textMuted,
+                        color = if (localIsLiked) Color(0xFFFF2D55) else higColors.labelSecondary,
                         fontSize = 10.5.sp,
                         fontFamily = InterFontFamily,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                 }
             }

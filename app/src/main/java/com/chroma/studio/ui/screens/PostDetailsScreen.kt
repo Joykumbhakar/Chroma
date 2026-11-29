@@ -133,6 +133,10 @@ fun PostDetailsScreen(
         isPosting = true
         errorMessage = null
         try {
+            val resolvedMusic = selectedMusic?.let { track ->
+                com.chroma.studio.data.MusicRepository.getInstance()
+                    .resolvePlayableAudioSelection(context, track)
+            }
             if (work != null) {
                 // Publish JSON work
                 val modifiedWork = work.copy(name = caption.trim(), description = description.trim())
@@ -142,7 +146,7 @@ fun PostDetailsScreen(
                         aspectRatio = work.canvasShape,
                         tags = tags,
                         mentions = mentions,
-                        musicTrack = selectedMusic
+                        musicTrack = resolvedMusic
                     )
                 }
                 SoundManager.playSend()
@@ -162,7 +166,7 @@ fun PostDetailsScreen(
                         aspectRatio = aspectRatio,
                         tags = tags,
                         mentions = mentions,
-                        musicTrack = selectedMusic
+                        musicTrack = resolvedMusic
                     )
                 }
                 if (success) {
