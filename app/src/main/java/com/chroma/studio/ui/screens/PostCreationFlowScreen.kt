@@ -356,7 +356,7 @@ fun PostCreationFlowScreen(
             when {
                 pending != null -> "${pending.title} · ${pending.artist}"
                 !loadedDraft?.musicTitle.isNullOrBlank() ->
-                    "${loadedDraft?.musicTitle} · ${loadedDraft?.musicArtist.orEmpty().ifBlank { "Chroma Music" }}"
+                    "${loadedDraft.musicTitle} · ${loadedDraft.musicArtist.orEmpty().ifBlank { "Chroma Music" }}"
                 !remixedFromAuthorUsername.isNullOrBlank() -> "Original audio · @$remixedFromAuthorUsername"
                 else -> "Original Audio"
             }
@@ -399,8 +399,8 @@ fun PostCreationFlowScreen(
         mutableStateOf(
             when {
                 initialCaption.isNotBlank() -> initialCaption
-                !loadedDraft?.description.isNullOrBlank() -> loadedDraft?.description.orEmpty()
-                !loadedDraft?.title.isNullOrBlank() && currentPostType != PostType.WORK -> loadedDraft?.title.orEmpty()
+                !loadedDraft?.description.isNullOrBlank() -> loadedDraft.description.orEmpty()
+                !loadedDraft?.title.isNullOrBlank() && currentPostType != PostType.WORK -> loadedDraft.title.orEmpty()
                 !remixedFromAuthorUsername.isNullOrBlank() -> "Remix of @$remixedFromAuthorUsername "
                 else -> ""
             }

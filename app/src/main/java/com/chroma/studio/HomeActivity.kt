@@ -2013,7 +2013,7 @@ private fun AuthenticatedRoute(
                                             },
                                             onRemixWork = onRemixCommunityPost,
                                             onNavigateToOriginal = { authorId, origPostId ->
-                                                if (origPostId != null) {
+                                                if (origPostId.isNotBlank()) {
                                                     navController.navigate("userProfile/$authorId?postId=$origPostId")
                                                 } else {
                                                     navController.navigate("userProfile/$authorId")
