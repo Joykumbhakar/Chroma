@@ -89,6 +89,7 @@ import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -479,6 +480,7 @@ private data class PhotoState(
     val xDp: Float = 0f,
     val yDp: Float = 0f,
     val scale: Float = 1f,
+    val rotationDeg: Float = 0f,
     val fitMode: PhotoFitMode = PhotoFitMode.CONTAIN,
     val flipX: Boolean = false,
     val muted: Boolean = true,
@@ -1722,6 +1724,58 @@ private fun buildComposeColorFilter(f: FilterState): ColorFilter {
     return ColorFilter.colorMatrix(ColorMatrix(buildFilterAndroidColorMatrix(f).array))
 }
 
+private fun computeAutoBalanceFilter(bmp: Bitmap?, current: FilterState): FilterState {
+    if (bmp == null) {
+        return current.copy(
+            preset = "Auto",
+            brightness = 104f,
+            contrast = 114f,
+            saturate = 118f,
+            sepia = 0f,
+            grayscale = 0f,
+            vignette = 6f
+        )
+    }
+    val sample = Bitmap.createScaledBitmap(bmp, 32, 32, true)
+    var lumSum = 0f
+    var lumSqSum = 0f
+    var satSum = 0f
+    val total = 32 * 32
+    val hsv = FloatArray(3)
+    for (y in 0 until 32) {
+        for (x in 0 until 32) {
+            val px = sample.getPixel(x, y)
+            val r = AndroidColor.red(px)
+            val g = AndroidColor.green(px)
+            val b = AndroidColor.blue(px)
+            val lum = 0.299f * r + 0.587f * g + 0.114f * b
+            lumSum += lum
+            lumSqSum += lum * lum
+            AndroidColor.RGBToHSV(r, g, b, hsv)
+            satSum += hsv[1]
+        }
+    }
+    if (sample !== bmp && !sample.isRecycled) sample.recycle()
+    val meanLum = lumSum / total
+    val variance = ((lumSqSum / total) - (meanLum * meanLum)).coerceAtLeast(0f)
+    val stdDev = kotlin.math.sqrt(variance)
+    val meanSat = satSum / total
+
+    val targetBrightness = (100f + (126f - meanLum) * 0.28f).coerceIn(92f, 118f)
+    val targetContrast = (118f - (stdDev - 48f) * 0.22f).coerceIn(106f, 128f)
+    val targetSaturate = (124f - (meanSat - 0.35f) * 32f).coerceIn(106f, 134f)
+
+    return current.copy(
+        preset = "Auto",
+        brightness = targetBrightness,
+        contrast = targetContrast,
+        saturate = targetSaturate,
+        sepia = 0f,
+        grayscale = 0f,
+        vignette = 8f
+    )
+}
+
 /**
  * Fast, zero-dependency separable box blur for both live background blur preview
  * (across all Android API levels) and 1:1 high-res PNG canvas export.
@@ -2055,6 +2109,7 @@ fun PostStudioScreen(
     onExportSuccess: ((Uri) -> Unit)? = null,
     onExportAllSuccess: ((List<Uri>) -> Unit)? = null,
     onPostMetadataExport: ((aspectRatio: String, caption: String, location: String, tags: List<String>) -> Unit)? = null,
+    onMusicSelected: ((com.chroma.studio.data.AttachedMusicSelection) -> Unit)? = null,
     onBack: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -2164,8 +2219,11 @@ fun PostStudioScreen(
     var customSampledArgb by remember { mutableStateOf<Int?>(null) }
     var customBgArgb by remember { mutableStateOf<Int?>(null) }
 
-    // Fullscreen Interactive Feed Post Preview Modal
+    // Fullscreen Interactive Feed Post Preview Modal & Compare State
     var showPreviewPlayer by remember { mutableStateOf(false) }
+    var isComparingOriginal by remember { mutableStateOf(false) }
+    var showMusicPickerModal by remember { mutableStateOf(false) }
+    var selectedOscellionTrackId by remember { mutableStateOf<String?>(null) }
 
     // Toast Notification State
     var toastMsg by remember { mutableStateOf<String?>(null) }
@@ -2975,6 +3033,16 @@ fun PostStudioScreen(
 
                             HigPressable(
                                 onClick = {
+                                    closeAllSheets()
+                                    selectedItemId = null
+                                    activeSheet = ActiveSheet.SHARE
+                                },
+                                enabled = !isScrubbing,
+                                modifier = Modifier.size(26.dp)
+                            ) { Icon3D(Icon3DName.DOWNLOAD, size = 15.dp) }
+
+                            HigPressable(
+                                onClick = {
                                     updateCurrentSlide { s -> StorySlide(id = s.id) }
                                     selectedItemId = null
                                     selectedCollageCell = null
@@ -3136,8 +3204,9 @@ fun PostStudioScreen(
                     val stageH = if (availRatio > targetRatio) maxHeight else maxWidth / targetRatio
 
                     val backdrop = getSlideBackdrop(currentSlide)
-                    val composeColorFilter = remember(currentSlide.filters) {
-                        buildComposeColorFilter(currentSlide.filters)
+                    val activeFilters = if (isComparingOriginal) FilterState() else currentSlide.filters
+                    val composeColorFilter = remember(activeFilters) {
+                        buildComposeColorFilter(activeFilters)
                     }
 
                     Box(
@@ -3189,9 +3258,11 @@ fun PostStudioScreen(
                         }
 
                         // Layer 2: Collage Grid OR Single Photo/Video OR Empty State
+                        val stageBaseUriKey = currentSlide.photo.uriKey
+                        val stageDisplayKey = currentSlide.photo.thumbKey ?: stageBaseUriKey
                         if (currentSlide.layout != LayoutType.NONE) {
                             CollageLayoutGridLayer(
-                                slide = currentSlide,
+                                slide = if (isComparingOriginal) currentSlide.copy(filters = FilterState()) else currentSlide,
                                 bitmapCache = bitmapCache,
                                 colorFilter = composeColorFilter,
                                 selectedCell = selectedCollageCell,
@@ -3238,13 +3309,12 @@ fun PostStudioScreen(
                                     showToast("Centered collage photo", Icon3DName.LAYOUT_GRID)
                                 }
                             )
-                        } else if (currentSlide.photo.uriKey != null && bitmapCache.containsKey(currentSlide.photo.thumbKey ?: currentSlide.photo.uriKey)) {
+                        } else if (stageBaseUriKey != null && stageDisplayKey != null && bitmapCache.containsKey(stageDisplayKey)) {
                             val photo = currentSlide.photo
-                            val displayKey = photo.thumbKey ?: photo.uriKey!!
-                            val bmp = liveSoftBlurPhotoBmp ?: bitmapCache[displayKey]!!
+                            val bmp = (if (isComparingOriginal) null else liveSoftBlurPhotoBmp) ?: bitmapCache[stageDisplayKey]!!
                             val imageBmp = remember(bmp) { bmp.asImageBitmap() }
-                            val mediaBlurModifier = if (currentSlide.filters.blurDp > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                Modifier.blur(currentSlide.filters.blurDp.dp, BlurredEdgeTreatment.Rectangle)
+                            val mediaBlurModifier = if (!isComparingOriginal && activeFilters.blurDp > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Modifier.blur(activeFilters.blurDp.dp, BlurredEdgeTreatment.Rectangle)
                             } else {
                                 Modifier
                             }
@@ -3265,8 +3335,9 @@ fun PostStudioScreen(
                                                 if (event.changes.none { it.pressed }) break
                                                 val pan = event.calculatePan()
                                                 val zoom = event.calculateZoom()
-                                                if (pan != Offset.Zero || zoom != 1f) {
-                                                    if (hypot(pan.x.toDouble(), pan.y.toDouble()) > 1.0 || abs(zoom - 1f) > 0.005f) {
+                                                val rot = event.calculateRotation()
+                                                if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
+                                                    if (hypot(pan.x.toDouble(), pan.y.toDouble()) > 1.0 || abs(zoom - 1f) > 0.005f || abs(rot) > 0.35f) {
                                                         photoMoved = true
                                                     }
                                                     event.changes.forEach { it.consume() }
@@ -3274,7 +3345,14 @@ fun PostStudioScreen(
                                                     val dyDp = with(density) { pan.y.toDp().value }
                                                     updateCurrentSlide(commitHistory = false) { s ->
                                                         val p = s.photo
-                                                        s.copy(photo = p.copy(xDp = p.xDp + dxDp, yDp = p.yDp + dyDp, scale = (p.scale * zoom).coerceIn(0.35f, 3.5f)))
+                                                        s.copy(
+                                                            photo = p.copy(
+                                                                xDp = p.xDp + dxDp,
+                                                                yDp = p.yDp + dyDp,
+                                                                scale = (p.scale * zoom).coerceIn(0.35f, 3.5f),
+                                                                rotationDeg = (p.rotationDeg + rot) % 360f
+                                                            )
+                                                        )
                                                     }
                                                 }
                                             }
@@ -3286,7 +3364,7 @@ fun PostStudioScreen(
                                                     lastPhotoTapMs = 0L
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     updateCurrentSlide { s ->
-                                                        s.copy(photo = s.photo.copy(xDp = 0f, yDp = 0f, scale = 1f))
+                                                        s.copy(photo = s.photo.copy(xDp = 0f, yDp = 0f, scale = 1f, rotationDeg = 0f))
                                                     }
                                                     showToast("Reset photo framing", Icon3DName.WAND)
                                                 } else {
@@ -3298,11 +3376,11 @@ fun PostStudioScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (photo.mediaType == PsMediaType.VIDEO) {
-                                    key(currentSlide.id, photo.uriKey) {
+                                    key(currentSlide.id, stageBaseUriKey) {
                                         AndroidView(
                                             factory = { ctx ->
                                                 VideoView(ctx).apply {
-                                                    setVideoURI(Uri.parse(photo.uriKey))
+                                                    setVideoURI(Uri.parse(stageBaseUriKey))
                                                     setOnPreparedListener { mp ->
                                                         tag = mp
                                                         mp.isLooping = true
@@ -3328,6 +3406,7 @@ fun PostStudioScreen(
                                                     translationY = with(density) { photo.yDp.dp.toPx() }
                                                     scaleX = photo.scale * (if (photo.flipX) -1f else 1f)
                                                     scaleY = photo.scale
+                                                    rotationZ = photo.rotationDeg
                                                 }
                                         )
                                     }
@@ -3345,6 +3424,7 @@ fun PostStudioScreen(
                                                 translationY = with(density) { photo.yDp.dp.toPx() }
                                                 scaleX = photo.scale * (if (photo.flipX) -1f else 1f)
                                                 scaleY = photo.scale
+                                                rotationZ = photo.rotationDeg
                                             }
                                     )
                                 }
@@ -3409,8 +3489,8 @@ fun PostStudioScreen(
                         }
 
                         // Layer 4: Optical Vignette & Film Grain
-                        if (currentSlide.filters.vignette > 0f) {
-                            val vigAlpha = (currentSlide.filters.vignette / 100f).coerceIn(0f, 0.85f)
+                        if (!isComparingOriginal && activeFilters.vignette > 0f) {
+                            val vigAlpha = (activeFilters.vignette / 100f).coerceIn(0f, 0.85f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -3422,8 +3502,28 @@ fun PostStudioScreen(
                             )
                         }
 
-                        if (currentSlide.filters.grainPercent > 0f) {
-                            FilmGrainOverlay(alpha = (currentSlide.filters.grainPercent / 100f) * 0.45f)
+                        if (!isComparingOriginal && activeFilters.grainPercent > 0f) {
+                            FilmGrainOverlay(alpha = (activeFilters.grainPercent / 100f) * 0.45f)
+                        }
+
+                        if (isComparingOriginal) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp)
+                                    .clip(RoundedCornerShape(appColors.chipCornerRadius))
+                                    .background(Color.Black.copy(alpha = 0.68f))
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(appColors.chipCornerRadius))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "ORIGINAL",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    color = Color.White
+                                )
+                            }
                         }
 
                         // Layer 4B: Editorial Post Frame Overlay
@@ -3760,7 +3860,7 @@ fun PostStudioScreen(
                                                     if (selectedItem.widgetType == WidgetType.MUSIC) activeSheet = ActiveSheet.MUSIC
                                                     else editingWidget = selectedItem
                                                 }
-                                                else -> Unit
+                                                is EmojiStoryItem -> Unit
                                             }
                                         },
                                         modifier = Modifier.height(30.dp).padding(horizontal = 6.dp)
@@ -3926,8 +4026,32 @@ fun PostStudioScreen(
                                 }
                                 Box(Modifier.width(0.5.dp).height(12.dp).background(colors.separator))
                                 HigPressable(onClick = {
+                                    val nextRot = (p.rotationDeg + 90f) % 360f
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    updateCurrentSlide { it.copy(photo = p.copy(rotationDeg = nextRot)) }
+                                    showToast("Rotated ${nextRot.roundToInt()}°", Icon3DName.ROTATE_CCW)
+                                }) { Icon3D(Icon3DName.ROTATE_CCW, size = 15.dp) }
+                                Box(Modifier.width(0.5.dp).height(12.dp).background(colors.separator))
+                                HigPressable(onClick = {
                                     updateCurrentSlide { it.copy(photo = p.copy(flipX = !p.flipX)) }
                                 }) { Icon3D(Icon3DName.FLIP_HORIZONTAL, size = 16.dp) }
+                                Box(Modifier.width(0.5.dp).height(12.dp).background(colors.separator))
+                                Box(
+                                    modifier = Modifier
+                                        .pointerInput(Unit) {
+                                            awaitEachGesture {
+                                                awaitFirstDown(requireUnconsumed = false)
+                                                isComparingOriginal = true
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                waitForUpOrCancellation()
+                                                isComparingOriginal = false
+                                            }
+                                        }
+                                        .padding(2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon3D(Icon3DName.EYE, size = 15.dp, alpha = if (isComparingOriginal) 1f else 0.78f)
+                                }
                                 Box(Modifier.width(0.5.dp).height(12.dp).background(colors.separator))
                                 HigPressable(onClick = ::applyPhotoMatchBackdrop) {
                                     Icon3D(Icon3DName.WAND, size = 15.dp)
@@ -3935,7 +4059,7 @@ fun PostStudioScreen(
                                 Box(Modifier.width(0.5.dp).height(12.dp).background(colors.separator))
                                 Text("${(p.scale * 100).roundToInt()}%", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = colors.textSecondary)
                                 HigPressable(onClick = {
-                                    updateCurrentSlide { it.copy(photo = p.copy(xDp = 0f, yDp = 0f, scale = 1f, flipX = false)) }
+                                    updateCurrentSlide { it.copy(photo = p.copy(xDp = 0f, yDp = 0f, scale = 1f, rotationDeg = 0f, flipX = false)) }
                                 }) {
                                     Text("Reset", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
                                 }
@@ -4303,6 +4427,18 @@ fun PostStudioScreen(
                             previewBitmap = blurSourceBmp,
                             backdrop = getSlideBackdrop(currentSlide),
                             activeScrubId = activeScrubSliderId,
+                            isComparingOriginal = isComparingOriginal,
+                            onCompareHold = { holding -> isComparingOriginal = holding },
+                            onAutoEnhance = {
+                                scope.launch {
+                                    val balanced = withContext(Dispatchers.Default) {
+                                        computeAutoBalanceFilter(blurSourceBmp, currentSlide.filters)
+                                    }
+                                    updateCurrentSlide { it.copy(filters = balanced) }
+                                    try { SoundManager.playReaction() } catch (_: Throwable) {}
+                                    showToast("Applied Auto Enhance", Icon3DName.SPARKLES)
+                                }
+                            },
                             onScrubChange = { activeScrubSliderId = it },
                             onPresetSelected = { preset ->
                                 updateCurrentSlide {
@@ -4333,6 +4469,10 @@ fun PostStudioScreen(
                         ActiveSheet.MUSIC -> SoundtrackSheet(
                             activeMusicTitle = currentSlide.items.filterIsInstance<WidgetStoryItem>()
                                 .firstOrNull { it.widgetType == WidgetType.MUSIC }?.musicTitle,
+                            onBrowseLibrary = {
+                                closeAllSheets()
+                                showMusicPickerModal = true
+                            },
                             onSelectTrack = { track ->
                                 scope.launch { playAmbientChordAudio(track.freq) }
                                 val musicWidget = WidgetStoryItem(
@@ -4353,6 +4493,7 @@ fun PostStudioScreen(
                                 updateCurrentSlide { s ->
                                     s.copy(items = s.items.filterNot { it is WidgetStoryItem && it.widgetType == WidgetType.MUSIC })
                                 }
+                                selectedOscellionTrackId = null
                                 closeAllSheets()
                                 showToast("Soundtrack removed", Icon3DName.MUSIC)
                             },
@@ -4706,6 +4847,32 @@ fun PostStudioScreen(
                     onPlayChord = { freq -> scope.launch { playAmbientChordAudio(freq) } },
                     onToast = ::showToast,
                     onClose = { showPreviewPlayer = false }
+                )
+            }
+
+            if (showMusicPickerModal) {
+                com.chroma.studio.ui.components.StoryMusicPickerModal(
+                    isOpen = true,
+                    initialTrackId = selectedOscellionTrackId,
+                    headerTitle = "Add Soundtrack",
+                    onDismiss = { showMusicPickerModal = false },
+                    onClipConfirmed = { picked ->
+                        selectedOscellionTrackId = picked.trackId
+                        val musicWidget = WidgetStoryItem(
+                            widgetType = WidgetType.MUSIC,
+                            musicTitle = picked.title,
+                            musicArtist = picked.artist,
+                            yDp = -150f
+                        )
+                        updateCurrentSlide { s ->
+                            val filtered = s.items.filterNot { it is WidgetStoryItem && it.widgetType == WidgetType.MUSIC }
+                            s.copy(items = filtered + musicWidget)
+                        }
+                        onMusicSelected?.invoke(picked)
+                        showMusicPickerModal = false
+                        try { SoundManager.playReaction() } catch (_: Throwable) {}
+                        showToast("Added \"${picked.title}\"", Icon3DName.MUSIC)
+                    }
                 )
             }
 
@@ -5862,6 +6029,9 @@ private fun FiltersAdjustSheet(
     previewBitmap: Bitmap?,
     backdrop: StoryBackdrop,
     activeScrubId: String?,
+    isComparingOriginal: Boolean,
+    onCompareHold: (Boolean) -> Unit,
+    onAutoEnhance: () -> Unit,
     onScrubChange: (String?) -> Unit,
     onPresetSelected: (FilterPreset) -> Unit,
     onFilterChanged: (FilterState) -> Unit,
@@ -5870,13 +6040,51 @@ private fun FiltersAdjustSheet(
     onClose: () -> Unit
 ) {
     val colors = LocalHigColors.current
+    val appColors = LocalOscellionColors.current
     val thumbImageBmp = remember(previewBitmap) { previewBitmap?.asImageBitmap() }
     val hideOthersAlpha by animateFloatAsState(if (activeScrubId != null) 0f else 1f, tween(140), label = "filtersHideAlpha")
 
     Row(Modifier.fillMaxWidth().alpha(hideOthersAlpha), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text("Filters & Light", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            HigPressable(onClick = onReset, enabled = activeScrubId == null) { Text("Reset", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.accent) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (previewBitmap != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(appColors.chipCornerRadius))
+                        .background(if (isComparingOriginal) colors.accent.copy(alpha = 0.22f) else colors.bgSurface)
+                        .border(0.75.dp, if (isComparingOriginal) colors.accent else colors.separator, RoundedCornerShape(appColors.chipCornerRadius))
+                        .pointerInput(activeScrubId) {
+                            if (activeScrubId != null) return@pointerInput
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                onCompareHold(true)
+                                waitForUpOrCancellation()
+                                onCompareHold(false)
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon3D(Icon3DName.EYE, size = 14.dp)
+                    Text("Hold", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (isComparingOriginal) colors.accent else colors.textSecondary)
+                }
+            }
+            HigPressable(
+                onClick = onAutoEnhance,
+                enabled = activeScrubId == null,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(appColors.chipCornerRadius))
+                    .background(colors.accent.copy(alpha = 0.14f))
+                    .border(0.75.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(appColors.chipCornerRadius))
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon3D(Icon3DName.SPARKLES, size = 14.dp)
+                    Text("Auto", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                }
+            }
+            HigPressable(onClick = onReset, enabled = activeScrubId == null) { Text("Reset", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = colors.textSecondary) }
             HigPressable(onClick = onClose, enabled = activeScrubId == null, modifier = Modifier.size(30.dp)) { Icon3D(Icon3DName.CLOSE, size = 18.dp) }
         }
     }
@@ -5925,8 +6133,9 @@ private fun FiltersAdjustSheet(
     Spacer(Modifier.height(8.dp))
 
     @Composable
-    fun AdjustRow(sliderId: String, icon: Icon3DName, label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+    fun AdjustRow(sliderId: String, icon: Icon3DName, label: String, value: Float, defaultValue: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
         val isActive = activeScrubId == sliderId
+        val isModified = abs(value - defaultValue) > 0.4f
         val rowAlpha by animateFloatAsState(if (activeScrubId != null && !isActive) 0f else 1f, tween(140), label = "adjRow_$sliderId")
         Row(
             modifier = Modifier
@@ -5934,10 +6143,21 @@ private fun FiltersAdjustSheet(
                 .alpha(rowAlpha)
                 .then(if (isActive) Modifier.clip(CircleShape).background(colors.bgMaterial).padding(horizontal = 10.dp) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon3D(icon, size = 18.dp)
-            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.textSecondary, modifier = Modifier.width(62.dp))
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (isModified) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isModified) colors.accent else colors.textSecondary,
+                modifier = Modifier
+                    .width(62.dp)
+                    .clickable(enabled = activeScrubId == null && isModified) {
+                        onChange(defaultValue)
+                        onCommitHistory()
+                    }
+            )
             HigScrubSlider(
                 sliderId = sliderId,
                 value = value,
@@ -5948,6 +6168,14 @@ private fun FiltersAdjustSheet(
                 onScrubChange = onScrubChange,
                 modifier = Modifier.weight(1f).height(30.dp)
             )
+            Text(
+                text = "${value.roundToInt()}",
+                fontSize = 10.5.sp,
+                fontFamily = FontFamily.Monospace,
+                color = if (isModified) colors.textPrimary else colors.textTertiary,
+                modifier = Modifier.width(28.dp),
+                textAlign = TextAlign.End
+            )
         }
     }
 
@@ -5955,13 +6183,13 @@ private fun FiltersAdjustSheet(
         modifier = Modifier.heightIn(max = 216.dp).verticalScroll(rememberScrollState(), enabled = activeScrubId == null),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        AdjustRow("adj-brightness", Icon3DName.SUN, "Exposure", filters.brightness, 60f..140f) { onFilterChanged(filters.copy(brightness = it, preset = "Custom")) }
-        AdjustRow("adj-contrast", Icon3DName.CONTRAST, "Contrast", filters.contrast, 60f..150f) { onFilterChanged(filters.copy(contrast = it, preset = "Custom")) }
-        AdjustRow("adj-saturate", Icon3DName.DROPLET, "Vibrance", filters.saturate, 0f..180f) { onFilterChanged(filters.copy(saturate = it, preset = "Custom")) }
-        AdjustRow("adj-sepia", Icon3DName.THERMOMETER, "Warmth", filters.sepia, 0f..60f) { onFilterChanged(filters.copy(sepia = it, preset = "Custom")) }
-        AdjustRow("adj-vignette", Icon3DName.APERTURE, "Vignette", filters.vignette, 0f..85f) { onFilterChanged(filters.copy(vignette = it, preset = "Custom")) }
-        AdjustRow("adj-blur", Icon3DName.DROPLETS, "Soft Blur", filters.blurDp, 0f..14f) { onFilterChanged(filters.copy(blurDp = it, preset = "Custom")) }
-        AdjustRow("adj-grain", Icon3DName.FILM, "Film Grain", filters.grainPercent, 0f..60f) { onFilterChanged(filters.copy(grainPercent = it, preset = "Custom")) }
+        AdjustRow("adj-brightness", Icon3DName.SUN, "Exposure", filters.brightness, 100f, 60f..140f) { onFilterChanged(filters.copy(brightness = it, preset = "Custom")) }
+        AdjustRow("adj-contrast", Icon3DName.CONTRAST, "Contrast", filters.contrast, 100f, 60f..150f) { onFilterChanged(filters.copy(contrast = it, preset = "Custom")) }
+        AdjustRow("adj-saturate", Icon3DName.DROPLET, "Vibrance", filters.saturate, 100f, 0f..180f) { onFilterChanged(filters.copy(saturate = it, preset = "Custom")) }
+        AdjustRow("adj-sepia", Icon3DName.THERMOMETER, "Warmth", filters.sepia, 0f, 0f..60f) { onFilterChanged(filters.copy(sepia = it, preset = "Custom")) }
+        AdjustRow("adj-vignette", Icon3DName.APERTURE, "Vignette", filters.vignette, 0f, 0f..85f) { onFilterChanged(filters.copy(vignette = it, preset = "Custom")) }
+        AdjustRow("adj-blur", Icon3DName.DROPLETS, "Soft Blur", filters.blurDp, 0f, 0f..14f) { onFilterChanged(filters.copy(blurDp = it, preset = "Custom")) }
+        AdjustRow("adj-grain", Icon3DName.FILM, "Film Grain", filters.grainPercent, 0f, 0f..60f) { onFilterChanged(filters.copy(grainPercent = it, preset = "Custom")) }
     }
 }
 
@@ -6460,11 +6688,13 @@ private fun PostCaptionSheet(
 @Composable
 private fun SoundtrackSheet(
     activeMusicTitle: String?,
+    onBrowseLibrary: () -> Unit,
     onSelectTrack: (MusicTrack) -> Unit,
     onRemoveMusic: () -> Unit,
     onClose: () -> Unit
 ) {
     val colors = LocalHigColors.current
+    val appColors = LocalOscellionColors.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text("Soundtrack", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -6474,12 +6704,37 @@ private fun SoundtrackSheet(
     }
     Spacer(Modifier.height(10.dp))
 
+    HigPressable(
+        onClick = onBrowseLibrary,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(appColors.buttonCornerRadius))
+            .background(colors.accent.copy(alpha = 0.14f))
+            .border(0.75.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(appColors.buttonCornerRadius))
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon3D(Icon3DName.SPARKLES, size = 20.dp)
+                Column {
+                    Text("Browse Oscellion Library", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                    Text("Trending tracks, trim clip & album artwork", fontSize = 11.5.sp, color = colors.textSecondary)
+                }
+            }
+            Icon3D(Icon3DName.CHEVRON_RIGHT, size = 16.dp)
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    Text("QUICK AMBIENT CHORDS", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textSecondary, letterSpacing = 0.8.sp)
+    Spacer(Modifier.height(8.dp))
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MUSIC_TRACKS.forEach { track ->
             val isActive = track.title == activeMusicTitle
             Row(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.bgSurface)
-                    .border(0.75.dp, if (isActive) colors.accent else colors.separator, RoundedCornerShape(16.dp))
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(appColors.cardCornerRadius)).background(colors.bgSurface)
+                    .border(0.75.dp, if (isActive) colors.accent else colors.separator, RoundedCornerShape(appColors.cardCornerRadius))
                     .clickable { onSelectTrack(track) }.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -7055,11 +7310,12 @@ private fun PostPreviewModal(
                 val scaleFactor = maxWidth.value / stageWdp.coerceAtLeast(180f)
                 val previewImageBmp = remember(renderedBmp) { renderedBmp?.asImageBitmap() }
 
-                if (isLiveVideo && slide.photo.uriKey != null) {
+                val videoUriStr = slide.photo.uriKey
+                if (isLiveVideo && videoUriStr != null) {
                     AndroidView(
                         factory = { ctx ->
                             VideoView(ctx).apply {
-                                setVideoURI(Uri.parse(slide.photo.uriKey))
+                                setVideoURI(Uri.parse(videoUriStr))
                                 setOnPreparedListener { mp ->
                                     mp.isLooping = true
                                     val vol = if (slide.photo.muted) 0f else 1f
@@ -7300,7 +7556,7 @@ private fun renderCompositeBitmap(
             canvas.save()
             val clipP = AndroidPath().apply { addRoundRect(dest, rad, rad, AndroidPath.Direction.CW) }
             canvas.clipPath(clipP)
-            if (cellBmp != null && cellMedia != null) {
+            if (cellBmp != null) {
                 val drawCell = if (slide.filters.blurDp > 0.5f) {
                     createBlurredBitmap(cellBmp, slide.filters.blurDp.roundToInt(), maxDimension = 560)
                 } else {
@@ -7321,6 +7577,7 @@ private fun renderCompositeBitmap(
             val drawSrc = if (slide.filters.blurDp > 0.5f) createBlurredBitmap(bmp, slide.filters.blurDp.roundToInt(), maxDimension = 720) else bmp
             canvas.save()
             canvas.translate(outW / 2f + p.xDp * ratioX, outH / 2f + p.yDp * ratioY)
+            canvas.rotate(p.rotationDeg)
             canvas.scale(p.scale * (if (p.flipX) -1f else 1f), p.scale)
             val baseScale = if (p.fitMode == PhotoFitMode.COVER) max(outW.toFloat() / bmp.width, outH.toFloat() / bmp.height) else min(outW.toFloat() / bmp.width, outH.toFloat() / bmp.height)
             val dw = bmp.width * baseScale

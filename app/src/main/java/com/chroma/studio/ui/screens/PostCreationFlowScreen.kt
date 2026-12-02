@@ -1063,6 +1063,10 @@ fun PostCreationFlowScreen(
                                 tags = (tags + exportedTags).distinct().take(20)
                             }
                         },
+                        onMusicSelected = { picked ->
+                            selectedMusic = picked
+                            audioTrackName = "${picked.title} · ${picked.artist}"
+                        },
                         onExportSuccess = { proEditedUri ->
                             val activeRaw = allUris.getOrElse(currentPhotoIndex) { allUris.first() }
                             editedPhotoUris = editedPhotoUris + (activeRaw to proEditedUri)
