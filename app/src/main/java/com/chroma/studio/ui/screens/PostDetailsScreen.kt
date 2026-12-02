@@ -240,6 +240,18 @@ fun PostDetailsScreen(
                     ) {
                         // Visual Thumbnail
                         if (work != null) {
+                            var workLayers by remember(work.layersJson) {
+                                mutableStateOf<List<com.chroma.studio.model.GradientLayer>?>(null)
+                            }
+                            LaunchedEffect(work.layersJson) {
+                                workLayers = withContext(Dispatchers.IO) {
+                                    try {
+                                        com.chroma.studio.data.WorkRepository(context).deserializeLayers(work.layersJson)
+                                    } catch (_: Exception) {
+                                        emptyList()
+                                    }
+                                }
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(96.dp)
@@ -248,20 +260,31 @@ fun PostDetailsScreen(
                                     .border(1.dp, colors.glassBorder, RoundedCornerShape(14.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(
-                                        imageVector = Lucide.Layers,
-                                        contentDescription = "Canvas",
-                                        modifier = Modifier.size(36.dp),
-                                        tint = colors.primary
+                                val layers = workLayers
+                                if (!layers.isNullOrEmpty()) {
+                                    com.chroma.studio.ui.components.CanvasPreview(
+                                        layers = layers,
+                                        shape = "full",
+                                        borderColor = Color.Transparent,
+                                        isStatic = true,
+                                        modifier = Modifier.fillMaxSize()
                                     )
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = "Canvas",
-                                        color = colors.textMuted,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                } else {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(
+                                            imageVector = Lucide.Layers,
+                                            contentDescription = "Canvas",
+                                            modifier = Modifier.size(36.dp),
+                                            tint = colors.primary
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Canvas",
+                                            color = colors.textMuted,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                         } else {

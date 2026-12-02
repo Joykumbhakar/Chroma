@@ -636,7 +636,8 @@ class DiscoverRepository {
         toolsUsed: List<String> = emptyList(),
         allowDownload: Boolean = true,
         collaborators: List<CollabParticipant> = emptyList(),
-        musicTrack: AttachedMusicSelection? = null
+        musicTrack: AttachedMusicSelection? = null,
+        postType: String = "image"
     ): Boolean {
         return try {
             val user = auth.currentUser ?: throw Exception("User not authenticated")
@@ -660,7 +661,7 @@ class DiscoverRepository {
                 title = caption,
                 description = description,
                 imageUrl = imageUrl,
-                postType = "image",
+                postType = postType,
                 tags = tags,
                 mentions = mentions,
                 collaborators = normalizedCollabs,
@@ -745,8 +746,11 @@ class DiscoverRepository {
         audienceVisibility: String = "public",
         allowedViewerIds: List<String> = emptyList(),
         location: String = "",
+        toolsUsed: List<String> = emptyList(),
+        allowDownload: Boolean = true,
         collaborators: List<CollabParticipant> = emptyList(),
-        musicTrack: AttachedMusicSelection? = null
+        musicTrack: AttachedMusicSelection? = null,
+        postType: String = "image"
     ): Boolean {
         return try {
             val user = auth.currentUser ?: throw Exception("User not authenticated")
@@ -772,14 +776,16 @@ class DiscoverRepository {
             }
 
             val newWorkId = collection.document().id
-            val allTags = if (!categoryTag.isNullOrBlank()) (tags + categoryTag).distinct() else tags
+            val allTags = if (!categoryTag.isNullOrBlank()) {
+                (tags + categoryTag.lowercase().replace(" ", "")).distinct()
+            } else tags
             val communityWork = DiscoverPost(
                 id = newWorkId,
                 title = caption,
                 description = description,
                 imageUrl = uploadedUrls.firstOrNull(),
                 imageUrls = uploadedUrls,
-                postType = "image",
+                postType = postType,
                 tags = allTags,
                 mentions = mentions,
                 collaborators = normalizedCollabs,
@@ -797,9 +803,13 @@ class DiscoverRepository {
                 audienceVisibility = cleanAudience,
                 allowedViewerIds = resolvedAllowedIds,
                 location = location.trim(),
+                allowDownload = allowDownload,
+                toolsUsed = toolsUsed,
+                category = categoryTag.orEmpty(),
                 likesCount = 0,
                 hideLikesCount = hideLikesCount,
                 hideRemixesCount = turnOffRemix,
+                hideDownloadsCount = !allowDownload,
                 turnOffComments = turnOffComments,
                 turnOffRemix = turnOffRemix,
                 musicTrackId = musicTrack?.trackId,
@@ -1234,11 +1244,13 @@ class DiscoverRepository {
             val mergedTags = if (!categoryTag.isNullOrBlank()) {
                 (tags + categoryTag.lowercase().replace(" ", "")).distinct()
             } else tags
+            val newWorkId = collection.document().id
             val communityWork = DiscoverPost(
-                id = work.id, 
+                id = newWorkId,
                 title = work.name,
                 description = work.description,
                 jsonUrl = com.chroma.studio.utils.DataCompressionUtils.compressText(work.layersJson),
+                postType = "work",
                 tags = mergedTags,
                 mentions = mentions,
                 collaborators = normalizedCollabs,
@@ -1265,6 +1277,12 @@ class DiscoverRepository {
                 turnOffComments = turnOffComments,
                 turnOffRemix = turnOffRemix,
                 likesCount = 0,
+                remixedFromPostId = work.remixedFromPostId,
+                remixedFromAuthorId = work.remixedFromAuthorId,
+                remixedFromAuthorUsername = work.remixedFromAuthorUsername,
+                remixedFromAuthorDisplayName = work.remixedFromAuthorDisplayName,
+                remixedFromAuthorAvatar = work.remixedFromAuthorAvatar,
+                remixedFromAuthorVerified = work.remixedFromAuthorVerified,
                 musicTrackId = musicTrack?.trackId,
                 musicTitle = musicTrack?.title,
                 musicArtist = musicTrack?.artist,
@@ -1275,7 +1293,7 @@ class DiscoverRepository {
                 musicDurationSec = musicTrack?.durationSec ?: 0,
                 musicShowLyrics = musicTrack?.showLyricsSticker ?: false
             )
-            collection.document(communityWork.id).set(communityWork).await()
+            collection.document(newWorkId).set(communityWork).await()
             if (musicTrack != null) {
                 try { MusicRepository.getInstance().incrementTrackUsage(musicTrack.trackId) } catch (_: Exception) {}
             }
@@ -1283,15 +1301,16 @@ class DiscoverRepository {
                 if (pendingCollabIds.isNotEmpty()) {
                     NotificationDispatcher.dispatchCollabInviteNotifications(
                         invitedUids = pendingCollabIds,
-                        postId = communityWork.id,
+                        postId = newWorkId,
                         isFlash = false,
                         titleSnippet = work.name
                     )
                 }
                 NotificationDispatcher.dispatchMentionNotifications(
                     texts = listOf(work.name, work.description),
+                    explicitMentions = mentions,
                     surface = MentionSurface.POST,
-                    targetId = communityWork.id,
+                    targetId = newWorkId,
                     detailSnippet = work.description.ifBlank { work.name }
                 )
             } catch (e: Exception) {

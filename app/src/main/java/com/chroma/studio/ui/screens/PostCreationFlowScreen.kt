@@ -77,8 +77,10 @@ import com.chroma.studio.model.CreatorPostDraft
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.FlashMediaType
 import com.chroma.studio.model.FlashVideo
+import com.chroma.studio.model.GradientLayer
 import com.chroma.studio.model.UserProfile
 import com.chroma.studio.ui.components.AppleSwitch
+import com.chroma.studio.ui.components.CanvasPreview
 import com.chroma.studio.ui.components.GalleryMediaTypeFilter
 import com.chroma.studio.ui.components.IosAlertDialog
 import com.chroma.studio.ui.components.IosAvatarView
@@ -382,8 +384,13 @@ fun PostCreationFlowScreen(
             loadedDraft?.workToolsUsed?.takeIf { it.isNotEmpty() } ?: listOf("Chroma Studio")
         )
     }
-    var workTitle by remember { mutableStateOf(loadedDraft?.title.orEmpty()) }
+    var workTitle by remember {
+        mutableStateOf(
+            loadedDraft?.takeIf { it.mode.equals("work", ignoreCase = true) }?.title.orEmpty()
+        )
+    }
     var allowDownload by remember { mutableStateOf(loadedDraft?.allowDownloads ?: true) }
+    var editingWorkPhoto by remember { mutableStateOf(false) }
 
     // Post Details Input States
     var caption by remember {
@@ -396,6 +403,11 @@ fun PostCreationFlowScreen(
                 else -> ""
             }
         )
+    }
+    LaunchedEffect(selectedLocalWork) {
+        val w = selectedLocalWork ?: return@LaunchedEffect
+        if (workTitle.isBlank()) workTitle = w.name
+        if (caption.isBlank()) caption = w.description
     }
     var tags by remember {
         mutableStateOf(
@@ -684,6 +696,12 @@ fun PostCreationFlowScreen(
             }
         }
 
+        if (currentPostType == PostType.WORK && workTitle.trim().isBlank()) {
+            validationError = "Please enter a Work Title before publishing."
+            ToastManager.showToast("Please enter a Work Title")
+            return
+        }
+
         val finalTags = resolvedMergedTags()
         val finalMentions = resolvedMergedMentions()
         val audienceKey = resolvedAudienceKey()
@@ -891,15 +909,31 @@ fun PostCreationFlowScreen(
                     PostType.WORK -> {
                         val savedId = activeDraftId
                         draftRepo.saveDraft(buildCurrentDraft())
+                        val firstWorkPreviewUri = selectedPhotoUris.firstOrNull()?.let { editedPhotoUris[it] ?: it }
+                        val workThumbBmp = if (firstWorkPreviewUri != null) {
+                            withContext(Dispatchers.IO) {
+                                try {
+                                    context.contentResolver.openInputStream(firstWorkPreviewUri)?.use { BitmapFactory.decodeStream(it) }
+                                } catch (_: Exception) { null }
+                            }
+                        } else null
+                        val localWork = selectedLocalWork
+                        val resolvedWorkTitle = workTitle.trim().ifBlank { localWork?.name ?: "New Masterwork" }
+                        FlashUploadManager.startUpload(
+                            thumbnailBitmap = workThumbBmp,
+                            title = resolvedWorkTitle,
+                            statusText = if (selectedPhotoUris.size > 1) "Uploading ${selectedPhotoUris.size} work visuals…" else "Publishing Masterwork…",
+                            draftId = savedId,
+                            retryAction = { executePublish() }
+                        )
                         val success = withContext(Dispatchers.IO) {
-                            val localWork = selectedLocalWork
-                            val resolvedWorkTitle = workTitle.trim().ifBlank { caption.trim().take(50) }.ifBlank { localWork?.name ?: "New Masterwork" }
                             if (localWork != null) {
                                 val editedWork = localWork.copy(
                                     name = resolvedWorkTitle,
                                     description = caption.trim().ifBlank { localWork.description }
                                 )
                                 val userProfile = myUserProfile ?: discoverRepo.getUserProfile(user.uid)
+                                FlashUploadManager.updateProgress(0.45f, "Publishing project to Portfolio…")
                                 discoverRepo.shareWork(
                                     work = editedWork,
                                     authorName = userProfile?.displayName ?: (user.displayName ?: "Creator"),
@@ -923,13 +957,6 @@ fun PostCreationFlowScreen(
                                     musicTrack = resolvedMusic
                                 )
                             } else {
-                                val singleRaw = selectedPhotoUris.first()
-                                val finalToUploadUri = editedPhotoUris[singleRaw] ?: singleRaw
-                                val imageBytes = com.chroma.studio.utils.ImageUtils.compressPostImage(
-                                    context,
-                                    finalToUploadUri,
-                                    highQuality = highQualityUpload
-                                ) ?: throw Exception("Failed to process artwork image")
                                 val descWithMeta = buildString {
                                     if (caption.isNotBlank()) append(caption.trim())
                                     if (workToolsUsed.isNotEmpty()) {
@@ -938,34 +965,78 @@ fun PostCreationFlowScreen(
                                         append(" · Tools: ").append(workToolsUsed.joinToString(", "))
                                     }
                                 }
-                                discoverRepo.uploadImagePost(
-                                    imageBytes = imageBytes,
-                                    caption = resolvedWorkTitle,
-                                    description = descWithMeta,
-                                    aspectRatio = selectedAspectRatio,
-                                    tags = (finalTags + workCategory.lowercase().replace(" ", "")).distinct(),
-                                    mentions = finalMentions,
-                                    hideLikesCount = hideLikesCount,
-                                    turnOffComments = turnOffComments,
-                                    turnOffRemix = turnOffRemix,
-                                    audienceVisibility = audienceKey,
-                                    allowedViewerIds = resolvedAllowedViewerIds,
-                                    location = cleanLocation,
-                                    categoryTag = workCategory,
-                                    toolsUsed = workToolsUsed,
-                                    allowDownload = allowDownload,
-                                    collaborators = invitedCollaborators,
-                                    musicTrack = resolvedMusic
-                                )
+                                if (selectedPhotoUris.size > 1) {
+                                    val bytesList = selectedPhotoUris.mapNotNull { rawUri ->
+                                        val finalUri = editedPhotoUris[rawUri] ?: rawUri
+                                        com.chroma.studio.utils.ImageUtils.compressPostImage(
+                                            context,
+                                            finalUri,
+                                            highQuality = highQualityUpload
+                                        )
+                                    }
+                                    if (bytesList.isEmpty()) throw Exception("Failed to process showcase images")
+                                    FlashUploadManager.updateProgress(0.45f, "Publishing ${bytesList.size} showcase visuals…")
+                                    discoverRepo.uploadMultiImagePost(
+                                        imageBytesList = bytesList,
+                                        caption = resolvedWorkTitle,
+                                        description = descWithMeta,
+                                        aspectRatio = selectedAspectRatio,
+                                        tags = finalTags,
+                                        mentions = finalMentions,
+                                        categoryTag = workCategory,
+                                        hideLikesCount = hideLikesCount,
+                                        turnOffComments = turnOffComments,
+                                        turnOffRemix = turnOffRemix,
+                                        audienceVisibility = audienceKey,
+                                        allowedViewerIds = resolvedAllowedViewerIds,
+                                        location = cleanLocation,
+                                        toolsUsed = workToolsUsed,
+                                        allowDownload = allowDownload,
+                                        collaborators = invitedCollaborators,
+                                        musicTrack = resolvedMusic,
+                                        postType = "work"
+                                    )
+                                } else {
+                                    val singleRaw = selectedPhotoUris.first()
+                                    val finalToUploadUri = editedPhotoUris[singleRaw] ?: singleRaw
+                                    val imageBytes = com.chroma.studio.utils.ImageUtils.compressPostImage(
+                                        context,
+                                        finalToUploadUri,
+                                        highQuality = highQualityUpload
+                                    ) ?: throw Exception("Failed to process artwork image")
+                                    FlashUploadManager.updateProgress(0.45f, "Publishing artwork to Portfolio…")
+                                    discoverRepo.uploadImagePost(
+                                        imageBytes = imageBytes,
+                                        caption = resolvedWorkTitle,
+                                        description = descWithMeta,
+                                        aspectRatio = selectedAspectRatio,
+                                        tags = (finalTags + workCategory.lowercase().replace(" ", "")).distinct(),
+                                        mentions = finalMentions,
+                                        hideLikesCount = hideLikesCount,
+                                        turnOffComments = turnOffComments,
+                                        turnOffRemix = turnOffRemix,
+                                        audienceVisibility = audienceKey,
+                                        allowedViewerIds = resolvedAllowedViewerIds,
+                                        location = cleanLocation,
+                                        categoryTag = workCategory,
+                                        toolsUsed = workToolsUsed,
+                                        allowDownload = allowDownload,
+                                        collaborators = invitedCollaborators,
+                                        musicTrack = resolvedMusic,
+                                        postType = "work"
+                                    )
+                                }
                             }
                         }
                         if (success) {
                             draftRepo.deleteDraft(savedId)
+                            FlashUploadManager.setSuccess("Published! 🎨")
                             com.chroma.studio.data.PendingMusicHandoff.consume()
                             SoundManager.playSend()
                             ToastManager.showToast("Creative Work published to Portfolio! 🎨")
                             onFinish()
                         } else {
+                            FlashUploadManager.setFailed("Work upload failed. Retry from Drafts.") { executePublish() }
                             validationError = "Failed to publish work. Your progress is saved in Drafts."
                         }
                     }
@@ -1014,9 +1085,11 @@ fun PostCreationFlowScreen(
         }
     }
 
-    val isEmbeddedEditorActive = currentStep == PostCreationStep.IMAGE_EDITOR &&
-        (currentPostType == PostType.FLASH || currentPostType == PostType.PHOTO) &&
-        (rawPhotoUri != null || selectedPhotoUris.isNotEmpty())
+    val isEmbeddedEditorActive = currentStep == PostCreationStep.IMAGE_EDITOR && (
+        ((currentPostType == PostType.FLASH || currentPostType == PostType.PHOTO) &&
+            (rawPhotoUri != null || selectedPhotoUris.isNotEmpty())) ||
+            (currentPostType == PostType.WORK && editingWorkPhoto && (rawPhotoUri != null || selectedPhotoUris.isNotEmpty()))
+        )
 
     // Back handling (yield to embedded Video / PostStudio editors' own BackHandlers while active)
     BackHandler(enabled = !isEmbeddedEditorActive) {
@@ -1137,48 +1210,113 @@ fun PostCreationFlowScreen(
 
             PostType.WORK -> {
                 handledByStage2 = true
-                Scaffold(
-                    containerColor = colors.bg,
-                    contentWindowInsets = WindowInsets(0.dp),
-                    topBar = {
-                        OneUiPostCreationTopBar(
-                            postType = currentPostType,
-                            currentStep = currentStep,
-                            onBack = {
-                                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
-                                else currentStep = PostCreationStep.MEDIA_PICKER
-                            },
-                            onNext = {
-                                SoundManager.playReaction()
-                                currentStep = PostCreationStep.POST_DETAILS
-                            },
-                            isNextEnabled = true,
-                            isPublishing = false
-                        )
-                    }
-                ) { stage2Padding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(stage2Padding)) {
-                        WorkStudioPresentationView(
-                            coverUri = editedPhotoUri ?: rawPhotoUri,
-                            selectedWork = selectedLocalWork,
-                            aspectRatio = selectedAspectRatio,
-                            onAspectRatioChange = { selectedAspectRatio = it },
-                            category = workCategory,
-                            onCategoryChange = { workCategory = it },
-                            tools = workToolsUsed,
-                            onToggleTool = { tool ->
-                                workToolsUsed = if (workToolsUsed.contains(tool)) workToolsUsed - tool else workToolsUsed + tool
-                                SoundManager.playReaction()
-                            },
-                            onNext = {
-                                SoundManager.playReaction()
-                                currentStep = PostCreationStep.POST_DETAILS
-                            },
-                            onBack = {
-                                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
-                                else currentStep = PostCreationStep.MEDIA_PICKER
+                if (editingWorkPhoto && (rawPhotoUri != null || selectedPhotoUris.isNotEmpty())) {
+                    val allUris = if (selectedPhotoUris.isNotEmpty()) selectedPhotoUris else listOfNotNull(rawPhotoUri)
+                    val targetUri = editedPhotoUri ?: allUris.getOrElse(currentPhotoIndex) { allUris.first() }
+                    PostStudioScreen(
+                        initialPhotoUri = targetUri,
+                        initialPhotoUris = allUris,
+                        initialIndex = currentPhotoIndex,
+                        initialAspectRatio = selectedAspectRatio,
+                        exportButtonLabel = "Apply",
+                        onPostMetadataExport = { ratioLabel, exportedCaption, exportedLocation, exportedTags ->
+                            selectedAspectRatio = ratioLabel
+                            if (exportedCaption.isNotBlank() && caption.isBlank()) {
+                                caption = exportedCaption
                             }
-                        )
+                            if (exportedLocation.isNotBlank() && locationInput.isBlank()) {
+                                locationInput = exportedLocation
+                            }
+                            if (exportedTags.isNotEmpty()) {
+                                tags = (tags + exportedTags).distinct().take(20)
+                            }
+                        },
+                        onMusicSelected = { picked ->
+                            selectedMusic = picked
+                            audioTrackName = "${picked.title} · ${picked.artist}"
+                        },
+                        onExportSuccess = { proEditedUri ->
+                            val activeRaw = allUris.getOrElse(currentPhotoIndex) { allUris.first() }
+                            editedPhotoUris = editedPhotoUris + (activeRaw to proEditedUri)
+                            SoundManager.playReaction()
+                            editingWorkPhoto = false
+                        },
+                        onExportAllSuccess = { allEditedUris ->
+                            if (allEditedUris.isNotEmpty()) {
+                                if (allEditedUris.size != allUris.size) {
+                                    selectedPhotoUris = allEditedUris
+                                    editedPhotoUris = allEditedUris.associateWith { it }
+                                } else {
+                                    val updatedMap = editedPhotoUris.toMutableMap()
+                                    allUris.forEachIndexed { idx, raw ->
+                                        if (idx < allEditedUris.size) {
+                                            updatedMap[raw] = allEditedUris[idx]
+                                        }
+                                    }
+                                    editedPhotoUris = updatedMap
+                                }
+                            }
+                            SoundManager.playReaction()
+                            editingWorkPhoto = false
+                        },
+                        onBack = {
+                            editingWorkPhoto = false
+                        }
+                    )
+                } else {
+                    Scaffold(
+                        containerColor = colors.bg,
+                        contentWindowInsets = WindowInsets(0.dp),
+                        topBar = {
+                            OneUiPostCreationTopBar(
+                                postType = currentPostType,
+                                currentStep = currentStep,
+                                onBack = {
+                                    if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
+                                    else currentStep = PostCreationStep.MEDIA_PICKER
+                                },
+                                onNext = {
+                                    SoundManager.playReaction()
+                                    currentStep = PostCreationStep.POST_DETAILS
+                                },
+                                isNextEnabled = true,
+                                isPublishing = false
+                            )
+                        }
+                    ) { stage2Padding ->
+                        Box(modifier = Modifier.fillMaxSize().padding(stage2Padding)) {
+                            WorkStudioPresentationView(
+                                workRepo = workRepo,
+                                photoUris = selectedPhotoUris.map { editedPhotoUris[it] ?: it },
+                                selectedPhotoIndex = currentPhotoIndex.coerceIn(0, (selectedPhotoUris.size - 1).coerceAtLeast(0)),
+                                onSelectPhotoIndex = { currentPhotoIndex = it },
+                                onEditPhotosClick = { editingWorkPhoto = true },
+                                onAddMorePhotosClick = { showAddPhotoPicker = true },
+                                selectedWork = selectedLocalWork,
+                                workTitle = workTitle,
+                                onWorkTitleChange = {
+                                    workTitle = it
+                                    validationError = null
+                                },
+                                aspectRatio = selectedAspectRatio,
+                                onAspectRatioChange = { selectedAspectRatio = it },
+                                category = workCategory,
+                                onCategoryChange = { workCategory = it },
+                                tools = workToolsUsed,
+                                onToggleTool = { tool ->
+                                    workToolsUsed = if (workToolsUsed.contains(tool)) workToolsUsed - tool else workToolsUsed + tool
+                                    SoundManager.playReaction()
+                                },
+                                onNext = {
+                                    SoundManager.playReaction()
+                                    currentStep = PostCreationStep.POST_DETAILS
+                                },
+                                onBack = {
+                                    if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
+                                    else currentStep = PostCreationStep.MEDIA_PICKER
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1295,8 +1433,12 @@ fun PostCreationFlowScreen(
                                     SoundManager.playReaction()
                                     currentPostType = newType
                                     selectedPhotoUris = emptyList()
+                                    editedPhotoUris = emptyMap()
+                                    currentPhotoIndex = 0
                                     selectedLocalWork = null
                                     useGradientCanvas = false
+                                    editingWorkPhoto = false
+                                    validationError = null
                                     selectedAspectRatio = when (newType) {
                                         PostType.PHOTO -> "4:5"
                                         PostType.FLASH -> "9:16"
@@ -1345,10 +1487,17 @@ fun PostCreationFlowScreen(
                         if (currentPostType == PostType.WORK && userSavedWorks.isNotEmpty()) {
                             WorkSavedProjectsQuickStrip(
                                 works = userSavedWorks,
+                                workRepo = workRepo,
                                 selectedWork = selectedLocalWork,
                                 onSelectWork = { w ->
                                     selectedLocalWork = w
-                                    if (workTitle.isBlank()) workTitle = w.name
+                                    selectedPhotoUris = emptyList()
+                                    editedPhotoUris = emptyMap()
+                                    currentPhotoIndex = 0
+                                    useGradientCanvas = false
+                                    editingWorkPhoto = false
+                                    validationError = null
+                                    workTitle = w.name
                                     if (caption.isBlank()) caption = w.description
                                     SoundManager.playReaction()
                                     currentStep = PostCreationStep.IMAGE_EDITOR
@@ -1392,17 +1541,22 @@ fun PostCreationFlowScreen(
                             onSelectionChanged = { uris ->
                                 selectedPhotoUris = uris
                                 if (uris.isNotEmpty()) {
+                                    selectedLocalWork = null
                                     currentPhotoIndex = 0
                                     editedPhotoUris = emptyMap()
                                     useGradientCanvas = false
+                                    validationError = null
                                 }
                             },
                             onPhotosSelected = { uris ->
                                 if (uris.isNotEmpty()) {
                                     selectedPhotoUris = uris
+                                    selectedLocalWork = null
                                     currentPhotoIndex = 0
                                     editedPhotoUris = emptyMap()
                                     useGradientCanvas = false
+                                    editingWorkPhoto = false
+                                    validationError = null
                                     SoundManager.playReaction()
                                     currentStep = PostCreationStep.IMAGE_EDITOR
                                 }
@@ -1420,10 +1574,11 @@ fun PostCreationFlowScreen(
                     // STAGE 3: POST INFORMATION INPUTS & PUBLISHING
                     UniversalPostDetailsInputView(
                         postType = currentPostType,
+                        workRepo = workRepo,
                         previewUri = editedPhotoUri ?: rawPhotoUri,
                         flashThumbnailBitmap = flashThumbnailBitmap,
                         flashDurationSec = ((flashTrimEndMs - flashTrimStartMs) / 1000L).coerceAtLeast(1L),
-                        selectedPhotoUris = selectedPhotoUris,
+                        selectedPhotoUris = selectedPhotoUris.map { editedPhotoUris[it] ?: it },
                         onRemovePhotoAt = { idx ->
                             if (selectedPhotoUris.size > 1 && idx in selectedPhotoUris.indices) {
                                 val target = selectedPhotoUris[idx]
@@ -1435,13 +1590,19 @@ fun PostCreationFlowScreen(
                             }
                         },
                         onEditMediaClick = {
-                            if (currentPostType == PostType.FLASH) {
-                                showCoverPickerSheet = true
-                            } else {
-                                currentStep = PostCreationStep.IMAGE_EDITOR
+                            when {
+                                currentPostType == PostType.FLASH -> showCoverPickerSheet = true
+                                currentPostType == PostType.WORK -> {
+                                    editingWorkPhoto = false
+                                    currentStep = PostCreationStep.IMAGE_EDITOR
+                                }
+                                else -> currentStep = PostCreationStep.IMAGE_EDITOR
                             }
                         },
                         onReopenEditorClick = {
+                            if (currentPostType == PostType.WORK) {
+                                editingWorkPhoto = true
+                            }
                             currentStep = PostCreationStep.IMAGE_EDITOR
                         },
                         onAddMorePhotosClick = {
@@ -1456,9 +1617,15 @@ fun PostCreationFlowScreen(
                         aspectRatio = selectedAspectRatio,
                         onAspectRatioChange = { selectedAspectRatio = it },
                         workTitle = workTitle,
-                        onWorkTitleChange = { workTitle = it },
+                        onWorkTitleChange = {
+                            workTitle = it
+                            validationError = null
+                        },
                         caption = caption,
-                        onCaptionChange = { caption = it },
+                        onCaptionChange = {
+                            caption = it
+                            validationError = null
+                        },
                         captionMentionSuggestions = captionMentionSuggestions,
                         onSelectCaptionMention = { user ->
                             val lastAt = caption.lastIndexOf('@')
@@ -1537,6 +1704,7 @@ fun PostCreationFlowScreen(
 
         if (showAddPhotoPicker) {
             val addSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val maxMediaLimit = if (currentPostType == PostType.WORK) 4 else 10
             ModalBottomSheet(
                 onDismissRequest = { showAddPhotoPicker = false },
                 sheetState = addSheetState,
@@ -1547,15 +1715,17 @@ fun PostCreationFlowScreen(
                 Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f)) {
                     OscellionGalleryLayout(
                         layoutMode = com.chroma.studio.ui.components.GalleryLayoutMode.BOTTOM_SHEET,
-                        title = "Add Carousel Photos",
-                        maxSelection = (10 - selectedPhotoUris.size).coerceAtLeast(1),
+                        title = if (currentPostType == PostType.WORK) "Add Showcase Images" else "Add Carousel Photos",
+                        maxSelection = (maxMediaLimit - selectedPhotoUris.size).coerceAtLeast(1),
                         allowedMediaFilter = GalleryMediaTypeFilter.PHOTOS,
                         showCameraTile = false,
                         showAlbumsTab = false,
                         showHeader = true,
                         onPhotosSelected = { newUris ->
                             if (newUris.isNotEmpty()) {
-                                selectedPhotoUris = (selectedPhotoUris + newUris).distinct().take(10)
+                                selectedLocalWork = null
+                                selectedPhotoUris = (selectedPhotoUris + newUris).distinct().take(maxMediaLimit)
+                                validationError = null
                             }
                             showAddPhotoPicker = false
                         },
@@ -1841,12 +2011,51 @@ private fun PostTypeSegmentedBar(
     }
 }
 
+@Composable
+private fun WorkLayersCanvasThumb(
+    layersJson: String,
+    workRepo: WorkRepository,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalOscellionColors.current
+    var layers by remember(layersJson) { mutableStateOf<List<GradientLayer>?>(null) }
+
+    LaunchedEffect(layersJson) {
+        layers = withContext(Dispatchers.IO) {
+            try {
+                workRepo.deserializeLayers(layersJson)
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    val loaded = layers
+    if (!loaded.isNullOrEmpty()) {
+        CanvasPreview(
+            layers = loaded,
+            shape = "full",
+            borderColor = Color.Transparent,
+            isStatic = true,
+            modifier = modifier
+        )
+    } else {
+        Box(
+            modifier = modifier.background(Brush.linearGradient(listOf(Color(0xFF6366F1), colors.primary))),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Lucide.Palette, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
 /**
  * Quick Picker for User's Saved Chroma Works
  */
 @Composable
 private fun WorkSavedProjectsQuickStrip(
     works: List<ChromaWork>,
+    workRepo: WorkRepository,
     selectedWork: ChromaWork?,
     onSelectWork: (ChromaWork) -> Unit
 ) {
@@ -1896,12 +2105,13 @@ private fun WorkSavedProjectsQuickStrip(
                         .padding(10.dp)
                 ) {
                     Column {
-                        Box(
+                        WorkLayersCanvasThumb(
+                            layersJson = work.layersJson,
+                            workRepo = workRepo,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(54.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Brush.linearGradient(listOf(Color(0xFF6366F1), colors.primary)))
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -1988,8 +2198,15 @@ private fun StoryGradientPromptCard(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 private fun WorkStudioPresentationView(
-    coverUri: Uri?,
+    workRepo: WorkRepository,
+    photoUris: List<Uri>,
+    selectedPhotoIndex: Int,
+    onSelectPhotoIndex: (Int) -> Unit,
+    onEditPhotosClick: () -> Unit,
+    onAddMorePhotosClick: () -> Unit,
     selectedWork: ChromaWork?,
+    workTitle: String,
+    onWorkTitleChange: (String) -> Unit,
     aspectRatio: String,
     onAspectRatioChange: (String) -> Unit,
     category: String,
@@ -2003,11 +2220,19 @@ private fun WorkStudioPresentationView(
     val scrollState = rememberScrollState()
     val textMain = colors.textMain
     val textMuted = colors.textMuted
+    val coverUri = photoUris.getOrNull(selectedPhotoIndex) ?: photoUris.firstOrNull()
+    val previewAspect = when (aspectRatio) {
+        "16:9" -> 1.777f
+        "1:1" -> 1f
+        "4:5" -> 0.8f
+        else -> 1.333f
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.bg)
+            .imePadding()
             .navigationBarsPadding()
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -2018,7 +2243,7 @@ private fun WorkStudioPresentationView(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(if (aspectRatio == "16:9") 1.777f else if (aspectRatio == "1:1") 1f else 1.333f)
+                .aspectRatio(previewAspect)
                 .clip(RoundedCornerShape(colors.cardCornerRadius))
                 .background(colors.cardSurface)
                 .border(0.5.dp, colors.glassBorder, RoundedCornerShape(colors.cardCornerRadius))
@@ -2028,8 +2253,14 @@ private fun WorkStudioPresentationView(
             if (coverUri != null) {
                 AsyncImage(
                     model = coverUri,
-                    contentDescription = "Work Cover",
+                    contentDescription = "Work Showcase Visual",
                     contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (selectedWork != null) {
+                WorkLayersCanvasThumb(
+                    layersJson = selectedWork.layersJson,
+                    workRepo = workRepo,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -2043,7 +2274,7 @@ private fun WorkStudioPresentationView(
                         Icon(Lucide.Palette, null, tint = colors.onPrimary, modifier = Modifier.size(40.dp))
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = selectedWork?.name ?: "Chroma Canvas Project",
+                            text = workTitle.ifBlank { "Chroma Showcase Project" },
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.onPrimary
@@ -2051,6 +2282,108 @@ private fun WorkStudioPresentationView(
                     }
                 }
             }
+
+            if (coverUri != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(colors.buttonCornerRadius))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(colors.buttonCornerRadius))
+                        .clickable {
+                            SoundManager.playReaction()
+                            onEditPhotosClick()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Lucide.SlidersHorizontal, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    Text("Edit in Studio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+            }
+        }
+
+        // Showcase Multi-Image Strip (when gallery photos selected)
+        if (selectedWork == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(photoUris) { idx, uri ->
+                        val isCurrent = idx == selectedPhotoIndex
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(colors.buttonCornerRadius))
+                                .border(
+                                    width = if (isCurrent) 2.dp else 0.75.dp,
+                                    color = if (isCurrent) colors.primary else colors.cardBorderSubtle,
+                                    shape = RoundedCornerShape(colors.buttonCornerRadius)
+                                )
+                                .clickable { onSelectPhotoIndex(idx) }
+                        ) {
+                            AsyncImage(
+                                model = uri,
+                                contentDescription = "Showcase ${idx + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(3.dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("${idx + 1}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            }
+                        }
+                    }
+                    if (photoUris.size < 4) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(colors.buttonCornerRadius))
+                                    .background(colors.cardSurface)
+                                    .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(colors.buttonCornerRadius))
+                                    .clickable { onAddMorePhotosClick() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Lucide.Plus, contentDescription = "Add Image", tint = colors.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Work Title Field
+        OneUiSettingsGroup(title = "Work Title") {
+            TextField(
+                value = workTitle,
+                onValueChange = { if (it.length <= 120) onWorkTitleChange(it) },
+                placeholder = { Text("Name your masterwork (e.g. Obsidian HUD System)", color = textMuted, fontSize = 13.5.sp) },
+                singleLine = true,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedTextColor = textMain,
+                    unfocusedTextColor = textMain
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+            )
         }
 
         // Aspect Ratio Pills
@@ -2061,7 +2394,7 @@ private fun WorkStudioPresentationView(
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("4:3", "16:9", "1:1").forEach { ratio ->
+                listOf("4:3", "16:9", "1:1", "4:5").forEach { ratio ->
                     val isSelected = aspectRatio == ratio
                     Box(
                         modifier = Modifier
@@ -2363,6 +2696,7 @@ private fun StoryStudioStylingView(
 @Composable
 private fun UniversalPostDetailsInputView(
     postType: PostType,
+    workRepo: WorkRepository,
     previewUri: Uri?,
     flashThumbnailBitmap: Bitmap? = null,
     flashDurationSec: Long = 0L,
@@ -2546,6 +2880,12 @@ private fun UniversalPostDetailsInputView(
                                     contentDescription = "Post Thumbnail",
                                     contentScale = ContentScale.Crop,
                                     colorFilter = colorMatrix?.let { ColorFilter.colorMatrix(it) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else if (selectedWork != null) {
+                                WorkLayersCanvasThumb(
+                                    layersJson = selectedWork.layersJson,
+                                    workRepo = workRepo,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -2735,12 +3075,27 @@ private fun UniversalPostDetailsInputView(
                                     .clip(RoundedCornerShape(chipR))
                                     .background(colors.cardSurfaceElevated)
                                     .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(chipR))
-                                    .clickable { onEditMediaClick() }
+                                    .clickable {
+                                        if (postType == PostType.WORK && selectedWork == null && selectedPhotoUris.isNotEmpty()) {
+                                            onReopenEditorClick()
+                                        } else {
+                                            onEditMediaClick()
+                                        }
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Icon(Lucide.SlidersHorizontal, null, tint = colors.primary, modifier = Modifier.size(13.dp))
-                                    Text(if (postType == PostType.STORY) "Edit Story" else "Edit Media", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = textMain)
+                                    Text(
+                                        text = when {
+                                            postType == PostType.STORY -> "Edit Story"
+                                            postType == PostType.WORK && selectedWork == null -> "Edit Visuals"
+                                            else -> "Edit Media"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = textMain
+                                    )
                                 }
                             }
                         }
@@ -2750,9 +3105,10 @@ private fun UniversalPostDetailsInputView(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(chipR))
                                     .background(colors.primary.copy(alpha = 0.12f))
+                                    .clickable { onEditMediaClick() }
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
-                                Text(workCategory, color = colors.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("$workCategory · Edit", color = colors.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             if (selectedWork != null) {
                                 Box(
@@ -2767,8 +3123,12 @@ private fun UniversalPostDetailsInputView(
                         }
                     }
 
-                    // Photo Aspect Ratio Selector + Carousel Strip
-                    if (postType == PostType.PHOTO) {
+                    // Photo / Work Showcase Aspect Ratio Selector + Multi-Image Strip
+                    val showRatioAndStrip = postType == PostType.PHOTO || (postType == PostType.WORK && selectedWork == null)
+                    if (showRatioAndStrip) {
+                        val ratioOptions = if (postType == PostType.WORK) listOf("4:3", "16:9", "1:1", "4:5") else listOf("4:5", "1:1", "3:4", "16:9")
+                        val maxCount = if (postType == PostType.WORK) 4 else 10
+                        val stripTitle = if (postType == PostType.WORK) "Showcase Visuals (${selectedPhotoUris.size}/$maxCount)" else "Selected Photos (${selectedPhotoUris.size}/$maxCount)"
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2776,7 +3136,7 @@ private fun UniversalPostDetailsInputView(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text("Ratio:", fontSize = 11.5.sp, color = textMuted, fontWeight = FontWeight.Medium)
-                            listOf("4:5", "1:1", "3:4", "16:9").forEach { ratio ->
+                            ratioOptions.forEach { ratio ->
                                 val selected = aspectRatio == ratio
                                 Box(
                                     modifier = Modifier
@@ -2810,7 +3170,7 @@ private fun UniversalPostDetailsInputView(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Selected Photos (${selectedPhotoUris.size}/10)",
+                                text = stripTitle,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.primary,
@@ -2859,7 +3219,7 @@ private fun UniversalPostDetailsInputView(
                                     }
                                 }
                             }
-                            if (selectedPhotoUris.size < 10) {
+                            if (selectedPhotoUris.size < maxCount) {
                                 item {
                                     Box(
                                         modifier = Modifier
