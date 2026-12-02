@@ -97,7 +97,7 @@ import com.chroma.studio.ui.components.ShareStoryAudienceSheet
 import com.chroma.studio.ui.components.OnlyFriendsManagementSheet
 
 import com.chroma.studio.ui.screens.StoryViewerScreen
-import com.chroma.studio.ui.screens.ChromaPhotoEditorScreen
+import com.chroma.studio.ui.screens.PostStudioScreen
 import com.chroma.studio.sticker.StickerItem
 import com.chroma.studio.sticker.StickerPickerSheet
 import com.chroma.studio.sticker.StickerStudioModal
@@ -4914,9 +4914,9 @@ private fun ChatScreenContent(
         if (editingChatPhotoUris != null && editingChatPhotoUris!!.isNotEmpty()) {
             val chatEditorUris = editingChatPhotoUris!!
             val initialIdx = editingChatPhotoInitialIndex.coerceIn(0, chatEditorUris.size - 1)
-            ChromaPhotoEditorScreen(
-                photoUri = chatEditorUris[initialIdx],
-                photoUris = chatEditorUris,
+            PostStudioScreen(
+                initialPhotoUri = chatEditorUris[initialIdx],
+                initialPhotoUris = chatEditorUris,
                 initialIndex = initialIdx,
                 exportButtonLabel = "Send",
                 onExportSuccess = { singleEditedUri ->

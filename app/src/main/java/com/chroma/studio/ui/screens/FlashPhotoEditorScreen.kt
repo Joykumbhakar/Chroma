@@ -35,10 +35,11 @@ fun FlashPhotoEditorScreen(
     onSaveDraft: (filterName: String) -> Unit = {},
     onBack: () -> Unit
 ) {
-    ChromaPhotoEditorScreen(
-        photoUri = photoUris.getOrNull(initialSlideIndex) ?: Uri.EMPTY,
-        photoUris = photoUris,
+    PostStudioScreen(
+        initialPhotoUri = photoUris.getOrNull(initialSlideIndex) ?: Uri.EMPTY,
+        initialPhotoUris = photoUris,
         initialIndex = initialSlideIndex,
+        initialAspectRatio = initialAspectRatio.label,
         exportButtonLabel = nextButtonLabel,
         onExportSuccess = { singleUri ->
             onExportUris(listOf(singleUri))

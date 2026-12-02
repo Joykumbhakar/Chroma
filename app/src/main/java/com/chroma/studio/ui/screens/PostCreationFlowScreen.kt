@@ -1014,12 +1014,12 @@ fun PostCreationFlowScreen(
         }
     }
 
-    val isVideoEditorActive = currentStep == PostCreationStep.IMAGE_EDITOR &&
-        currentPostType == PostType.FLASH &&
+    val isEmbeddedEditorActive = currentStep == PostCreationStep.IMAGE_EDITOR &&
+        (currentPostType == PostType.FLASH || currentPostType == PostType.PHOTO) &&
         (rawPhotoUri != null || selectedPhotoUris.isNotEmpty())
 
-    // Back handling (yield to FinalCutProVideoEditorScreen's own BackHandler while video editor is active)
-    BackHandler(enabled = !isVideoEditorActive) {
+    // Back handling (yield to embedded Video / PostStudio editors' own BackHandlers while active)
+    BackHandler(enabled = !isEmbeddedEditorActive) {
         when (currentStep) {
             PostCreationStep.POST_DETAILS -> {
                 if (selectedPhotoUris.isNotEmpty() || selectedLocalWork != null || useGradientCanvas) {
@@ -1045,11 +1045,24 @@ fun PostCreationFlowScreen(
                     handledByStage2 = true
                     val allUris = if (selectedPhotoUris.isNotEmpty()) selectedPhotoUris else listOfNotNull(rawPhotoUri)
                     val targetUri = editedPhotoUri ?: allUris.getOrElse(currentPhotoIndex) { allUris.first() }
-                    ChromaPhotoEditorScreen(
-                        photoUri = targetUri,
-                        photoUris = allUris,
+                    PostStudioScreen(
+                        initialPhotoUri = targetUri,
+                        initialPhotoUris = allUris,
                         initialIndex = currentPhotoIndex,
+                        initialAspectRatio = selectedAspectRatio,
                         exportButtonLabel = "Next",
+                        onPostMetadataExport = { ratioLabel, exportedCaption, exportedLocation, exportedTags ->
+                            selectedAspectRatio = ratioLabel
+                            if (exportedCaption.isNotBlank() && caption.isBlank()) {
+                                caption = exportedCaption
+                            }
+                            if (exportedLocation.isNotBlank() && locationInput.isBlank()) {
+                                locationInput = exportedLocation
+                            }
+                            if (exportedTags.isNotEmpty()) {
+                                tags = (tags + exportedTags).distinct().take(20)
+                            }
+                        },
                         onExportSuccess = { proEditedUri ->
                             val activeRaw = allUris.getOrElse(currentPhotoIndex) { allUris.first() }
                             editedPhotoUris = editedPhotoUris + (activeRaw to proEditedUri)
@@ -1057,13 +1070,20 @@ fun PostCreationFlowScreen(
                             currentStep = PostCreationStep.POST_DETAILS
                         },
                         onExportAllSuccess = { allEditedUris ->
-                            val updatedMap = editedPhotoUris.toMutableMap()
-                            allUris.forEachIndexed { idx, raw ->
-                                if (idx < allEditedUris.size) {
-                                    updatedMap[raw] = allEditedUris[idx]
+                            if (allEditedUris.isNotEmpty()) {
+                                if (allEditedUris.size != allUris.size) {
+                                    selectedPhotoUris = allEditedUris
+                                    editedPhotoUris = allEditedUris.associateWith { it }
+                                } else {
+                                    val updatedMap = editedPhotoUris.toMutableMap()
+                                    allUris.forEachIndexed { idx, raw ->
+                                        if (idx < allEditedUris.size) {
+                                            updatedMap[raw] = allEditedUris[idx]
+                                        }
+                                    }
+                                    editedPhotoUris = updatedMap
                                 }
                             }
-                            editedPhotoUris = updatedMap
                             SoundManager.playReaction()
                             currentStep = PostCreationStep.POST_DETAILS
                         },

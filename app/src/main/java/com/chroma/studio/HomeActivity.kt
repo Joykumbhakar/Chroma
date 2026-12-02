@@ -37,7 +37,7 @@ import com.chroma.studio.ui.components.extractVideoUrlFromPost
 import com.chroma.studio.ui.screens.HomeScreen
 import com.chroma.studio.ui.screens.FlashFeedScreen
 import com.chroma.studio.ui.screens.FlashPickerScreen
-import com.chroma.studio.ui.screens.ChromaPhotoEditorScreen
+import com.chroma.studio.ui.screens.PostStudioScreen
 import com.chroma.studio.ui.theme.OscellionTheme
 import com.chroma.studio.viewmodel.HomeViewModel
 import com.chroma.studio.viewmodel.FlashViewModel
@@ -2847,9 +2847,9 @@ private fun AuthenticatedRoute(
                             return@composable
                         }
                         val photoUri = uris.first()
-                        ChromaPhotoEditorScreen(
-                            photoUri = photoUri,
-                            photoUris = uris,
+                        PostStudioScreen(
+                            initialPhotoUri = photoUri,
+                            initialPhotoUris = uris,
                             exportButtonLabel = "Done",
                             onExportSuccess = { savedUri ->
                                 flashPickerPhotoUris = listOf(savedUri)
@@ -2886,8 +2886,8 @@ private fun AuthenticatedRoute(
                             return@composable
                         }
 
-                        ChromaPhotoEditorScreen(
-                            photoUri = photoUri,
+                        PostStudioScreen(
+                            initialPhotoUri = photoUri,
                             exportButtonLabel = "Done",
                             onExportSuccess = { savedUri ->
                                 flashPickerPhotoUris = listOf(savedUri)
