@@ -132,6 +132,42 @@ import {
   computeEqualizedDimensions,
   computeRepeatGridClones,
 } from './autoLayout';
+import {
+  DEFAULT_LAYOUT_GRID_CONFIG,
+  applyLayoutGridPreset,
+  computeBaselineGridLines,
+  computeColumnGridRects,
+  computeIosSafeAreaZones,
+  computeMinimapProjection,
+  minimapPointToWorld,
+} from './layoutGrid';
+import {
+  extractLayerStyleSnapshot,
+  matchesSameFill,
+  summarizeCopiedStyle,
+} from './styleClipboard';
+import {
+  addVersionSnapshot,
+  createVersionSnapshot,
+  deleteVersionSnapshot,
+  filterVersionSnapshots,
+  formatSnapshotTimestamp,
+  parseStoredSnapshots,
+  renameVersionSnapshot,
+} from './versionHistory';
+import {
+  HOVER_GUIDE_TOOLS,
+  computeHoverGuidePosition,
+  computeTourProgress,
+  getHoverGuideTool,
+} from './hoverGuideTour';
+import {
+  PWA_APP_CONFIG,
+  buildWebAppManifest,
+  computeOfflineWorkspaceSummary,
+  formatLastSavedLabel,
+  validateManifestCompliance,
+} from './pwaConfig';
 
 test('hex normalization, validation, and rgba conversion', () => {
   assert.equal(normalizeHex('007aff'), '#007aff');
@@ -1316,4 +1352,269 @@ test('Smart Auto-Layout Pack, Dimension Equalizer, Repeat Grid Cloner, and new C
   }
 });
 
+test('layoutGrid computes column bands, 8pt baselines, iOS safe areas, and minimap projection', () => {
+  const ios4Col = applyLayoutGridPreset(DEFAULT_LAYOUT_GRID_CONFIG, 'ios-4col');
+  assert.equal(ios4Col.enabled, true);
+  assert.equal(ios4Col.columns, 4);
+  assert.equal(ios4Col.margin, 16);
+  assert.equal(ios4Col.gutter, 12);
+
+  const cols = computeColumnGridRects(393, 852, ios4Col);
+  assert.equal(cols.length, 4);
+  assert.equal(cols[0].x, 16);
+  assert.equal(cols[0].y, 0);
+  assert.equal(cols[0].height, 852);
+  // 393 - 32 (margins) - 36 (3 * 12 gutters) = 325 / 4 = 81.25
+  assert.equal(cols[0].width, 81.25);
+
+  const baselines = computeBaselineGridLines(852, 8);
+  assert.ok(baselines.length > 100);
+  assert.equal(baselines[0], 8);
+  assert.equal(baselines[1], 16);
+
+  const safeZones = computeIosSafeAreaZones(393, 852);
+  assert.equal(safeZones.topInset, 59);
+  assert.equal(safeZones.bottomInset, 34);
+  assert.ok(safeZones.islandRect);
+  assert.ok(safeZones.homeBarRect);
+
+  const proj = computeMinimapProjection(
+    [
+      {
+        id: 'ab-1',
+        name: 'iPhone 16 Pro',
+        left: 100,
+        top: 80,
+        width: 393,
+        height: 852,
+        fill: '#121214',
+        isArtboard: true,
+        isActive: true,
+      },
+      {
+        id: 'obj-1',
+        name: 'Card',
+        left: 150,
+        top: 200,
+        width: 120,
+        height: 80,
+        fill: '#007AFF',
+        isArtboard: false,
+      },
+    ],
+    { left: 0, top: 0, width: 800, height: 600 },
+    184,
+    122
+  );
+  assert.equal(proj.items.length, 2);
+  assert.ok(proj.scale > 0);
+
+  const worldCenter = minimapPointToWorld(92, 61, proj);
+  assert.ok(Number.isFinite(worldCenter.x));
+  assert.ok(Number.isFinite(worldCenter.y));
+});
+
+test('styleClipboard extracts visual attributes, summarizes style, and matches same fill', () => {
+  const snap = extractLayerStyleSnapshot({
+    id: 'layer-1',
+    name: 'Hero Card',
+    type: 'rect',
+    isGroup: false,
+    isMultiSelection: false,
+    selectionCount: 1,
+    isMasked: false,
+    maskInverted: false,
+    isText: false,
+    isImage: false,
+    isPolygon: false,
+    isLine: false,
+    isRectOrImage: true,
+    supportsCornerRadius: true,
+    canConvertToPoints: false,
+    left: 20,
+    top: 40,
+    width: 240,
+    height: 160,
+    angle: 0,
+    flipX: false,
+    flipY: false,
+    opacity: 85,
+    blendMode: 'source-over',
+    backdropBlur: 12,
+    layerBlur: 0,
+    fill: '#007AFF',
+    gradientEnabled: false,
+    gradientStart: '#007AFF',
+    gradientEnd: '#5856D6',
+    gradientAngle: 135,
+    stroke: '#5856D6',
+    strokeWidth: 2,
+    strokeDashStyle: 'solid',
+    independentBorders: false,
+    borderSides: { top: 2, right: 2, bottom: 2, left: 2 },
+    rx: 24,
+    independentCorners: false,
+    cornerRadii: { tl: 24, tr: 24, br: 24, bl: 24 },
+    numPoints: 0,
+    points: [],
+    fontFamily: 'Inter',
+    fontWeight: '600',
+    fontSize: 16,
+    lineHeight: 1.2,
+    charSpacing: 0,
+    textAlign: 'left',
+    underline: false,
+    linethrough: false,
+    shadowEnabled: true,
+    shadowX: 0,
+    shadowY: 8,
+    shadowBlur: 20,
+    shadowColor: '#000000',
+    shadowOpacity: 35,
+    insetShadowEnabled: false,
+    insetShadowX: 0,
+    insetShadowY: 2,
+    insetShadowBlur: 4,
+    insetShadowColor: '#000000',
+    insetShadowOpacity: 25,
+    bevelEnabled: false,
+    bevelSize: 4,
+    bevelAngle: 135,
+    bevelStrength: 50,
+    bevelHighlightColor: '#FFFFFF',
+    bevelShadowColor: '#000000',
+    protoTargetId: '',
+    protoTransition: 'instant',
+    groupChildren: [],
+  });
+
+  assert.equal(snap.fill, '#007AFF');
+  assert.equal(snap.stroke, '#5856D6');
+  assert.equal(snap.rx, 24);
+  assert.equal(snap.opacity, 85);
+  const summaryParts = summarizeCopiedStyle(snap);
+  assert.ok(summaryParts.includes('Fill #007AFF'));
+  assert.ok(summaryParts.includes('Radius 24px'));
+
+  assert.equal(matchesSameFill('#007AFF', '#007aff'), true);
+  assert.equal(matchesSameFill('#007AFF', '#34C759'), false);
+});
+
+test('versionHistory creates, adds, filters, renames, and deletes workspace snapshots', () => {
+  const s1 = createVersionSnapshot({
+    name: 'Initial Layout',
+    projectTitle: 'NexGen Mobile OS',
+    canvasJson: '{"objects":[]}',
+    layerCount: 4,
+    artboardCount: 2,
+    now: 1773153000000,
+  });
+  const s2 = createVersionSnapshot({
+    name: 'Dark Glass Hero',
+    projectTitle: 'NexGen Mobile OS',
+    canvasJson: '{"objects":[1,2]}',
+    layerCount: 9,
+    artboardCount: 2,
+    now: 1773157500000,
+  });
+
+  let list = addVersionSnapshot([], s1);
+  list = addVersionSnapshot(list, s2);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].name, 'Dark Glass Hero');
+
+  const filtered = filterVersionSnapshots(list, 'glass');
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].id, s2.id);
+
+  const renamed = renameVersionSnapshot(list, s1.id, 'V1 Baseline');
+  assert.equal(renamed.find((item) => item.id === s1.id)?.name, 'V1 Baseline');
+
+  const afterDelete = deleteVersionSnapshot(renamed, s2.id);
+  assert.equal(afterDelete.length, 1);
+  assert.equal(afterDelete[0].id, s1.id);
+
+  const parsed = parseStoredSnapshots(JSON.stringify(afterDelete));
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].name, 'V1 Baseline');
+  assert.ok(formatSnapshotTimestamp(s1.createdAt, s1.createdAt + 120000).includes('2m ago'));
+});
+
+test('hoverGuideTour resolves tool guides, viewport-clamped card position, and progress', () => {
+  assert.ok(Object.keys(HOVER_GUIDE_TOOLS).length >= 25);
+  const penTool = getHoverGuideTool('pen');
+  assert.ok(penTool);
+  assert.equal(penTool.shortcut, 'B');
+  assert.equal(getHoverGuideTool('non-existent'), null);
+
+  const cardSize = { width: 292, height: 186 };
+  const viewport = { width: 1440, height: 900 };
+
+  // Top-bar tool places popover below the button
+  const topPlacement = computeHoverGuidePosition(
+    { left: 320, top: 12, width: 32, height: 32 },
+    cardSize,
+    viewport
+  );
+  assert.equal(topPlacement.placement, 'bottom');
+  assert.equal(topPlacement.top, 12 + 32 + 12);
+
+  // Bottom-bar tool places popover above the button
+  const bottomPlacement = computeHoverGuidePosition(
+    { left: 600, top: 856, width: 72, height: 28 },
+    cardSize,
+    viewport
+  );
+  assert.equal(bottomPlacement.placement, 'top');
+  assert.ok(bottomPlacement.top < 856);
+
+  // Left-edge clamping keeps popover >= 12px from viewport edge
+  const leftEdgePlacement = computeHoverGuidePosition(
+    { left: 8, top: 12, width: 32, height: 32 },
+    cardSize,
+    viewport
+  );
+  assert.equal(leftEdgePlacement.left, 12);
+
+  const progress = computeTourProgress(['select', 'pen', 'chroma', 'unknown-id']);
+  assert.equal(progress.explored, 3);
+  assert.equal(progress.total, Object.keys(HOVER_GUIDE_TOOLS).length);
+  assert.ok(progress.percent > 0);
+});
+
+test('pwaConfig builds a standards-compliant Web App Manifest and offline workspace summary', () => {
+  const manifest = buildWebAppManifest();
+  const validation = validateManifestCompliance(manifest);
+  assert.equal(validation.valid, true, validation.errors.join(', '));
+  assert.equal(manifest.id, '/');
+  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.scope, '/');
+  assert.equal(manifest.display, 'standalone');
+  assert.ok((manifest.short_name || '').length <= 12);
+  assert.equal(manifest.short_name, PWA_APP_CONFIG.short_name);
+
+  // Rejects invalid short_name > 12 chars or combined 'any maskable'
+  const invalidCheck = validateManifestCompliance({
+    ...manifest,
+    short_name: 'TooLongShortName123',
+  });
+  assert.equal(invalidCheck.valid, false);
+
+  const summary = computeOfflineWorkspaceSummary({
+    screens: [{ elements: [1, 2, 3, 4] }, { elements: [5, 6] }],
+    checkpointCount: 2,
+    swRegistered: true,
+  });
+  assert.equal(summary.screenCount, 2);
+  assert.equal(summary.layerCount, 6);
+  assert.equal(summary.checkpointCount, 2);
+  assert.equal(summary.isOfflineReady, true);
+  assert.ok(summary.formattedSize.endsWith('KB'));
+
+  const now = 1773157500000;
+  assert.equal(formatLastSavedLabel(null, now), 'Not saved yet');
+  assert.equal(formatLastSavedLabel(now - 2000, now), 'Just now');
+  assert.equal(formatLastSavedLabel(now - 25000, now), '25s ago');
+  assert.equal(formatLastSavedLabel(now - 180000, now), '3m ago');
+});
 

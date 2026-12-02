@@ -28,6 +28,7 @@ import {
   GitCommitHorizontal,
   Hand,
   Hexagon,
+  History,
   Image as ImageIcon,
   Keyboard,
   Layout,
@@ -68,6 +69,7 @@ import type {
   TemplateId,
 } from '@/lib/studio/types';
 import { STARTER_TEMPLATES } from '@/lib/studio/uiKitFactory';
+import { PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 
 interface StudioTopBarProps {
   projectTitle: string;
@@ -99,6 +101,12 @@ interface StudioTopBarProps {
   onOpenShortcuts: () => void;
   onOpenTutorial: () => void;
   onOpenOnboardingTour: () => void;
+  versionCount?: number;
+  artboardCount?: number;
+  layerCount?: number;
+  lastSavedAt?: number | null;
+  onForceSave?: () => void;
+  onOpenVersionHistory?: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -190,6 +198,12 @@ export default function StudioTopBar({
   onOpenShortcuts,
   onOpenTutorial,
   onOpenOnboardingTour,
+  versionCount = 0,
+  artboardCount = 2,
+  layerCount = 0,
+  lastSavedAt = null,
+  onForceSave,
+  onOpenVersionHistory,
   canUndo,
   canRedo,
   onUndo,
@@ -419,6 +433,23 @@ export default function StudioTopBar({
                 </button>
               )}
 
+              {onOpenVersionHistory && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onOpenVersionHistory();
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3 py-2 text-left text-[13px] flex items-center justify-between text-[#1D1D1F] dark:text-white hover:bg-[#007AFF] hover:text-white transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <History className="w-3.5 h-3.5" /> Version Checkpoints
+                  </span>
+                  <span className="text-[11px] font-mono opacity-60">⇧S</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 role="menuitem"
@@ -573,6 +604,7 @@ export default function StudioTopBar({
         {/* Primary Navigation Tools: Move (V) + Hand (H) + All Tools Menu */}
         <button
           type="button"
+          data-guide-tool="select"
           onClick={() => onSelectTool('select')}
           aria-label="Move / Select Tool (V)"
           title="Move / Select (V)"
@@ -583,6 +615,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="pan"
           onClick={() => onSelectTool('pan')}
           aria-label="Hand Pan Tool (H)"
           title="Hand Tool — Pan Canvas (H or hold Space)"
@@ -596,6 +629,7 @@ export default function StudioTopBar({
           <button
             type="button"
             data-testid="all-tools-menu-btn"
+            data-guide-tool="all-tools"
             onClick={() => {
               setToolsOpen((prev) => !prev);
               setShapesOpen(false);
@@ -660,6 +694,7 @@ export default function StudioTopBar({
         {/* Direct Quick Tools on Desktop (xl+) */}
         <button
           type="button"
+          data-guide-tool="pen"
           onClick={() => onSelectTool('pen')}
           aria-label="Vector Pen Tool (B)"
           title="Vector Pen Tool (B)"
@@ -670,6 +705,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="draw"
           onClick={() => onSelectTool('draw')}
           aria-label="Freehand Pencil Tool (P)"
           title="Freehand Pencil (P)"
@@ -680,6 +716,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="eyedropper"
           onClick={() => onSelectTool('eyedropper')}
           aria-label="Color Eyedropper Tool (D)"
           title="Color Eyedropper (D)"
@@ -690,6 +727,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="eraser"
           onClick={() => onSelectTool('eraser')}
           aria-label="Layer Eraser Tool (E)"
           title="Eraser Tool (E)"
@@ -700,6 +738,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="zoom"
           onClick={() => onSelectTool('zoom')}
           aria-label="Zoom Tool (Z)"
           title="Zoom Tool (Z — Click / ⌥Click)"
@@ -710,6 +749,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="proto"
           onClick={() => onSelectTool('proto')}
           aria-label="Prototype Link Mode (K)"
           title="Prototype Links (K)"
@@ -722,6 +762,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="artboard"
           onClick={onAddArtboard}
           aria-label="Add Screen Frame (F)"
           title="Add Screen Frame (F)"
@@ -732,6 +773,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="rect"
           onClick={() => onAddShape('rect')}
           aria-label="Add Rectangle (R)"
           title="Rectangle (R)"
@@ -742,6 +784,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="circle"
           onClick={() => onAddShape('circle')}
           aria-label="Add Circle (C)"
           title="Circle (C)"
@@ -754,6 +797,7 @@ export default function StudioTopBar({
         <div className="relative hidden sm:block" ref={shapesRef}>
           <button
             type="button"
+            data-guide-tool="more-shapes"
             onClick={() => {
               setShapesOpen((prev) => !prev);
               setToolsOpen(false);
@@ -790,6 +834,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="text"
           onClick={onAddText}
           aria-label="Add Text (T)"
           title="Text (T)"
@@ -800,6 +845,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="image"
           onClick={onTriggerImageUpload}
           aria-label="Import Image (I)"
           title="Import Image (I)"
@@ -814,6 +860,7 @@ export default function StudioTopBar({
         <div className="relative hidden sm:block" ref={alignRef}>
           <button
             type="button"
+            data-guide-tool="align"
             onClick={() => {
               setAlignOpen((prev) => !prev);
               setMaskOpen(false);
@@ -1033,6 +1080,7 @@ export default function StudioTopBar({
         <div className="relative hidden sm:block" ref={maskRef}>
           <button
             type="button"
+            data-guide-tool="mask"
             onClick={() => {
               setMaskOpen((prev) => !prev);
               setAlignOpen(false);
@@ -1187,6 +1235,7 @@ export default function StudioTopBar({
           type="button"
           onClick={onOpenChromaStudio}
           data-testid="open-chroma-btn"
+          data-guide-tool="chroma"
           aria-label="Open Chroma Gradient Studio (⇧C)"
           aria-pressed={chromaOpen}
           title="Chroma Gradient Studio (⇧C)"
@@ -1205,6 +1254,7 @@ export default function StudioTopBar({
             type="button"
             onClick={onOpenDesignTokens}
             data-testid="open-design-tokens-btn"
+            data-guide-tool="tokens"
             aria-label="Open Design Tokens & WCAG Studio (⇧T)"
             aria-pressed={tokensOpen}
             title="Apple HIG Design Tokens, Theme Remapper & WCAG Contrast Audit (⇧T)"
@@ -1221,6 +1271,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="styles"
           onClick={onToggleStylesWindow}
           aria-label="Toggle Floating Styles Window (S)"
           aria-pressed={stylesWindowOpen}
@@ -1238,6 +1289,7 @@ export default function StudioTopBar({
         <div className="hidden lg:flex items-center gap-0.5">
           <button
             type="button"
+            data-guide-tool="undo"
             onClick={onUndo}
             disabled={!canUndo}
             aria-label="Undo"
@@ -1248,6 +1300,7 @@ export default function StudioTopBar({
           </button>
           <button
             type="button"
+            data-guide-tool="redo"
             onClick={onRedo}
             disabled={!canRedo}
             aria-label="Redo"
@@ -1256,6 +1309,24 @@ export default function StudioTopBar({
           >
             <Redo2 className="w-4 h-4" />
           </button>
+          {onOpenVersionHistory && (
+            <button
+              type="button"
+              data-testid="open-version-history-btn"
+              data-guide-tool="version-history"
+              onClick={onOpenVersionHistory}
+              aria-label="Workspace Version Checkpoints (⇧S)"
+              title="Workspace Version Checkpoints (⇧S)"
+              className="h-8 px-2 rounded-lg flex items-center gap-1 text-[#6E6E73] dark:text-[#98989D] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] hover:text-[#1D1D1F] dark:hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              <History className="w-3.5 h-3.5" />
+              {versionCount > 0 && (
+                <span className="text-[10px] font-mono tabular-nums font-semibold text-[#007AFF] dark:text-[#0A84FF]">
+                  {versionCount}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         <button
@@ -1263,15 +1334,29 @@ export default function StudioTopBar({
           onClick={onOpenOnboardingTour}
           data-testid="header-help-tour-btn"
           aria-label="Help & Onboarding Tour"
-          title="Help — Launch Interactive Workspace Onboarding Tour"
+          title="Help — Toggle Live Hover Guide Tour & Walkthrough"
           className="h-8 px-2 xl:px-2.5 rounded-lg bg-[#007AFF]/10 dark:bg-[#0A84FF]/18 hover:bg-[#007AFF]/18 dark:hover:bg-[#0A84FF]/28 text-[#007AFF] dark:text-[#0A84FF] text-[12px] font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
         >
           <CircleHelp className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden md:inline">Help</span>
         </button>
 
+        <PWAInstallButton
+          screens={Array.from({ length: Math.max(1, artboardCount) }, (_, idx) => ({
+            elements:
+              idx === 0
+                ? Array.from({ length: Math.max(0, layerCount) })
+                : [],
+          }))}
+          checkpointCount={versionCount}
+          lastSavedAt={lastSavedAt}
+          onForceSave={onForceSave}
+          onExportBackup={onExportProject}
+        />
+
         <button
           type="button"
+          data-guide-tool="theme"
           onClick={onToggleTheme}
           aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           title={isDark ? 'Light Mode' : 'Dark Mode'}
@@ -1282,6 +1367,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="export"
           onClick={onOpenExportModal}
           aria-label="Export Assets"
           title="Export PNG, SVG, JSON, or .oscln (⇧⌘E)"
@@ -1293,6 +1379,7 @@ export default function StudioTopBar({
 
         <button
           type="button"
+          data-guide-tool="play"
           onClick={onLaunchPrototype}
           aria-label="Play Prototype"
           className="hidden sm:flex h-8 px-2.5 sm:px-3 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] dark:bg-[#0A84FF] dark:hover:bg-[#0071E3] text-white text-[12px] sm:text-[13px] font-semibold items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"

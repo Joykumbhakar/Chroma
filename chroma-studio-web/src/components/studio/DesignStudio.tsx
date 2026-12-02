@@ -39,6 +39,34 @@ import TutorialModal from './TutorialModal';
 import OnboardingTourModal from './OnboardingTourModal';
 import MobileToolsSheet from './MobileToolsSheet';
 import DesignTokensModal from './DesignTokensModal';
+import CanvasMinimap from './CanvasMinimap';
+import VersionHistoryModal from './VersionHistoryModal';
+import HoverGuideTourOverlay from './HoverGuideTourOverlay';
+import { OfflineIndicator } from '@/components/pwa/PWAInstallButton';
+import {
+  computeBaselineGridLines,
+  computeColumnGridRects,
+  computeIosSafeAreaZones,
+  DEFAULT_LAYOUT_GRID_CONFIG,
+  type LayoutGridConfig,
+  type MinimapViewportWorld,
+  type MinimapWorldItem,
+} from '@/lib/studio/layoutGrid';
+import {
+  extractLayerStyleSnapshot,
+  matchesSameFill,
+  summarizeCopiedStyle,
+  type CopiedLayerStyle,
+} from '@/lib/studio/styleClipboard';
+import {
+  addVersionSnapshot,
+  createVersionSnapshot,
+  deleteVersionSnapshot,
+  parseStoredSnapshots,
+  VERSION_SNAPSHOTS_STORAGE_KEY,
+  type WorkspaceVersionSnapshot,
+} from '@/lib/studio/versionHistory';
+import { HOVER_GUIDE_STORAGE_KEY } from '@/lib/studio/hoverGuideTour';
 import {
   auditCanvasTextContrast,
   remapColorToTheme,
@@ -429,6 +457,9 @@ export default function DesignStudio() {
   const shortcutsOpenRef = useRef<boolean>(false);
   const tutorialOpenRef = useRef<boolean>(false);
   const onboardingOpenRef = useRef<boolean>(false);
+  const versionHistoryOpenRef = useRef<boolean>(false);
+  const layoutGridConfigRef = useRef<LayoutGridConfig>(DEFAULT_LAYOUT_GRID_CONFIG);
+  const minimapOpenRef = useRef<boolean>(false);
   const finishPenPathRef = useRef<() => void>(() => {});
 
   // React UI state
@@ -461,6 +492,23 @@ export default function DesignStudio() {
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [onboardingTourOpen, setOnboardingTourOpen] = useState(false);
   const [showWelcomeBanner, setShowWelcomeBanner] = useState(false);
+  const [hoverGuideEnabled, setHoverGuideEnabled] = useState(true);
+  const [tourHudOpen, setTourHudOpen] = useState(false);
+  const [layoutGridConfig, setLayoutGridConfig] = useState<LayoutGridConfig>(
+    DEFAULT_LAYOUT_GRID_CONFIG
+  );
+  const [minimapOpen, setMinimapOpen] = useState(false);
+  const [minimapData, setMinimapData] = useState<{
+    items: MinimapWorldItem[];
+    viewport: MinimapViewportWorld;
+  }>({
+    items: [],
+    viewport: { left: 0, top: 0, width: 1200, height: 800 },
+  });
+  const [copiedStyle, setCopiedStyle] = useState<CopiedLayerStyle | null>(null);
+  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
+  const [versionSnapshots, setVersionSnapshots] = useState<WorkspaceVersionSnapshot[]>([]);
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const [shortcutsScope, setShortcutsScope] = useState<'all' | 'design' | 'chroma'>('all');
   const [cropActive, setCropActive] = useState(false);
   const [hasClipboard, setHasClipboard] = useState(false);
@@ -518,6 +566,14 @@ export default function DesignStudio() {
     const raf = requestAnimationFrame(() => {
       if (stored === 'light') setIsDark(false);
       if (savedTitle) setProjectTitle(savedTitle);
+      setLastSavedAt(Date.now());
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const action = params.get('action');
+        if (action === 'chroma') setChromaOpen(true);
+        else if (action === 'tokens') setTokensOpen(true);
+        else if (action === 'new') setNewProjectOpen(true);
+      }
     });
     return () => cancelAnimationFrame(raf);
   }, []);
@@ -597,6 +653,115 @@ export default function DesignStudio() {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // 1b. Non-destructive Artboard Layout Grids (Columns, 8pt Baseline Rhythm & iOS Safe Areas)
+    const gridCfg = layoutGridConfigRef.current;
+    if (gridCfg.enabled) {
+      for (const ab of screenFrames) {
+        const abW = ab.width || 393;
+        const abH = ab.height || 852;
+        const sx = (ab.left || 0) * zoom + vpt[4];
+        const sy = (ab.top || 0) * zoom + vpt[5];
+        const sw = abW * zoom;
+        const sh = abH * zoom;
+        const r = Math.min((ab.rx || 0) * zoom, sw / 2, sh / 2);
+
+        ctx.save();
+        ctx.beginPath();
+        if (ctx.roundRect) {
+          ctx.roundRect(sx, sy, sw, sh, r);
+        } else {
+          ctx.rect(sx, sy, sw, sh);
+        }
+        ctx.clip();
+
+        if (gridCfg.showColumns) {
+          const colRects = computeColumnGridRects(abW, abH, gridCfg);
+          ctx.fillStyle = hexToRgba(gridCfg.color, Math.round(gridCfg.opacity * 100));
+          for (const col of colRects) {
+            ctx.fillRect(
+              sx + col.x * zoom,
+              sy + col.y * zoom,
+              col.width * zoom,
+              col.height * zoom
+            );
+          }
+        }
+
+        if (gridCfg.showBaseline) {
+          const lines = computeBaselineGridLines(abH, gridCfg.baselineStep);
+          ctx.strokeStyle = hexToRgba('#30D158', Math.round(Math.min(0.45, gridCfg.opacity * 1.4) * 100));
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          for (const ly of lines) {
+            const py = Math.round(sy + ly * zoom) + 0.5;
+            ctx.moveTo(sx, py);
+            ctx.lineTo(sx + sw, py);
+          }
+          ctx.stroke();
+        }
+
+        if (gridCfg.showSafeAreas) {
+          const safe = computeIosSafeAreaZones(abW, abH);
+          const topH = safe.topInset * zoom;
+          const botH = safe.bottomInset * zoom;
+          ctx.fillStyle = 'rgba(255, 159, 10, 0.10)';
+          ctx.fillRect(sx, sy, sw, topH);
+          ctx.fillRect(sx, sy + sh - botH, sw, botH);
+
+          ctx.strokeStyle = 'rgba(255, 159, 10, 0.72)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + topH);
+          ctx.lineTo(sx + sw, sy + topH);
+          ctx.moveTo(sx, sy + sh - botH);
+          ctx.lineTo(sx + sw, sy + sh - botH);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (safe.islandRect) {
+            const ir = safe.islandRect;
+            ctx.strokeStyle = 'rgba(255, 159, 10, 0.65)';
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            const irRadius = (ir.height * zoom) / 2;
+            if (ctx.roundRect) {
+              ctx.roundRect(
+                sx + ir.x * zoom,
+                sy + ir.y * zoom,
+                ir.width * zoom,
+                ir.height * zoom,
+                irRadius
+              );
+            } else {
+              ctx.rect(sx + ir.x * zoom, sy + ir.y * zoom, ir.width * zoom, ir.height * zoom);
+            }
+            ctx.stroke();
+          }
+          if (safe.homeBarRect) {
+            const hb = safe.homeBarRect;
+            ctx.fillStyle = 'rgba(255, 159, 10, 0.65)';
+            ctx.beginPath();
+            const hbRadius = (hb.height * zoom) / 2;
+            if (ctx.roundRect) {
+              ctx.roundRect(
+                sx + hb.x * zoom,
+                sy + hb.y * zoom,
+                hb.width * zoom,
+                hb.height * zoom,
+                hbRadius
+              );
+            } else {
+              ctx.rect(sx + hb.x * zoom, sy + hb.y * zoom, hb.width * zoom, hb.height * zoom);
+            }
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
     }
 
     // 2. Smart Alignment Guides
@@ -972,10 +1137,61 @@ export default function DesignStudio() {
     }
   }, []);
 
-  // Re-render overlay when theme switches
+  // Re-render overlay when theme or layout grid config switches
   useEffect(() => {
+    layoutGridConfigRef.current = layoutGridConfig;
     renderOverlay();
-  }, [isDark, renderOverlay]);
+  }, [isDark, layoutGridConfig, renderOverlay]);
+
+  const syncMinimapSnapshot = useCallback(() => {
+    const canvas = fabricRef.current;
+    if (!canvas || !minimapOpenRef.current) return;
+    const allObjs = canvas.getObjects() as StudioFabricObject[];
+    const vpt = canvas.viewportTransform || [1, 0, 0, 1, 0, 0];
+    const z = Math.max(0.05, canvas.getZoom());
+    const items: MinimapWorldItem[] = [];
+
+    for (const o of allObjs) {
+      if (o.excludeFromExport || o.visible === false) continue;
+      const isAB = isArtboardObject(o);
+      const b = isAB
+        ? {
+            left: o.left || 0,
+            top: o.top || 0,
+            width: o.width || 393,
+            height: o.height || 852,
+          }
+        : o.getBoundingRect();
+      items.push({
+        id: o.id || `item_${items.length}`,
+        name: o.name || (isAB ? 'Screen' : o.type || 'Layer'),
+        left: b.left,
+        top: b.top,
+        width: b.width,
+        height: b.height,
+        fill: typeof o.fill === 'string' && o.fill !== 'transparent' ? o.fill : isAB ? '#1C1C1E' : '#0A84FF',
+        isArtboard: isAB,
+        isActive: isAB && o.id === activeArtboardIdRef.current,
+      });
+    }
+
+    setMinimapData({
+      items,
+      viewport: {
+        left: -vpt[4] / z,
+        top: -vpt[5] / z,
+        width: canvas.getWidth() / z,
+        height: canvas.getHeight() / z,
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    minimapOpenRef.current = minimapOpen;
+    if (minimapOpen) {
+      syncMinimapSnapshot();
+    }
+  }, [minimapOpen, syncMinimapSnapshot]);
 
   // Sync React inspector, layers, and artboard summaries from Fabric canvas
   const syncCanvasUI = useCallback(() => {
@@ -1036,7 +1252,8 @@ export default function DesignStudio() {
     setLayers(layerItems);
     setSelected(extractSelectedState(active));
     renderOverlay();
-  }, [renderOverlay]);
+    syncMinimapSnapshot();
+  }, [renderOverlay, syncMinimapSnapshot]);
 
   // History persistence
   const updateHistoryFlags = useCallback(() => {
@@ -1164,7 +1381,50 @@ export default function DesignStudio() {
     syncGridBackground();
     setZoomPercent(100);
     renderOverlay();
-  }, [renderOverlay, syncGridBackground]);
+    syncMinimapSnapshot();
+  }, [renderOverlay, syncGridBackground, syncMinimapSnapshot]);
+
+  const handlePanToWorldPoint = useCallback(
+    (worldX: number, worldY: number) => {
+      const canvas = fabricRef.current;
+      if (!canvas) return;
+      const z = canvas.getZoom();
+      const vpt = canvas.viewportTransform.slice() as [
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+      ];
+      vpt[4] = canvas.getWidth() / 2 - worldX * z;
+      vpt[5] = canvas.getHeight() / 2 - worldY * z;
+      canvas.setViewportTransform(vpt);
+      syncGridBackground();
+      canvas.requestRenderAll();
+      renderOverlay();
+      syncMinimapSnapshot();
+    },
+    [renderOverlay, syncGridBackground, syncMinimapSnapshot]
+  );
+
+  const handleFocusArtboard = useCallback(
+    (artboardId: string) => {
+      const canvas = fabricRef.current;
+      if (!canvas) return;
+      const ab = (canvas.getObjects() as StudioFabricObject[]).find(
+        (o) => isArtboardObject(o) && o.id === artboardId
+      );
+      if (!ab) return;
+      activeArtboardIdRef.current = artboardId;
+      canvas.discardActiveObject();
+      const cx = (ab.left || 0) + (ab.width || 393) / 2;
+      const cy = (ab.top || 0) + (ab.height || 852) / 2;
+      handlePanToWorldPoint(cx, cy);
+      syncCanvasUI();
+    },
+    [handlePanToWorldPoint, syncCanvasUI]
+  );
 
   // Active Screen Frame center helper for inserting shapes/UI kit cleanly inside the frame
   const getInsertPoint = useCallback(() => {
@@ -1492,10 +1752,24 @@ export default function DesignStudio() {
   }, [onboardingTourOpen]);
 
   useEffect(() => {
+    versionHistoryOpenRef.current = versionHistoryOpen;
+  }, [versionHistoryOpen]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
     const seen = Boolean(localStorage.getItem(ONBOARDING_TOUR_STORAGE_KEY));
+    const storedHover = localStorage.getItem(HOVER_GUIDE_STORAGE_KEY);
+    const storedSnapshots = parseStoredSnapshots(
+      localStorage.getItem(VERSION_SNAPSHOTS_STORAGE_KEY)
+    );
     const search = window.location.search;
     const raf = window.requestAnimationFrame(() => {
+      if (storedHover === '0') {
+        setHoverGuideEnabled(false);
+      }
+      if (storedSnapshots.length > 0) {
+        setVersionSnapshots(storedSnapshots);
+      }
       if (search.includes('tour=1')) {
         setOnboardingTourOpen(true);
       } else if (shouldAutoShowOnboardingTour({ hasSeenTour: seen, searchQuery: search })) {
@@ -1505,13 +1779,31 @@ export default function DesignStudio() {
     return () => window.cancelAnimationFrame(raf);
   }, []);
 
+  const toggleHoverGuideEnabled = useCallback(() => {
+    setHoverGuideEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(HOVER_GUIDE_STORAGE_KEY, next ? '1' : '0');
+      } catch {}
+      showToast(
+        next
+          ? 'Live Hover Guide Tour enabled — hover any tool to inspect'
+          : 'Hover Guide overlays paused'
+      );
+      return next;
+    });
+  }, [showToast]);
+
   const openOnboardingTour = useCallback(() => {
     if (typeof window !== 'undefined') {
       localStorage.setItem(ONBOARDING_TOUR_STORAGE_KEY, '1');
+      localStorage.setItem(HOVER_GUIDE_STORAGE_KEY, '1');
     }
     setShowWelcomeBanner(false);
-    setOnboardingTourOpen(true);
-  }, []);
+    setHoverGuideEnabled(true);
+    setTourHudOpen(true);
+    showToast('Interactive Guide Tour active — hover any tool on screen to inspect', 'info');
+  }, [showToast]);
 
   const closeOnboardingTour = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -1520,6 +1812,80 @@ export default function DesignStudio() {
     setShowWelcomeBanner(false);
     setOnboardingTourOpen(false);
   }, []);
+
+  const handleToggleLayoutGrid = useCallback(() => {
+    setLayoutGridConfig((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      showToast(
+        next.enabled
+          ? `Layout Grid enabled (${next.columns}-col + Safe Areas)`
+          : 'Layout Grid hidden'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const handleSaveVersionSnapshot = useCallback(
+    (name: string, note: string) => {
+      const canvas = fabricRef.current;
+      if (!canvas) return;
+      const allObjs = canvas.getObjects() as StudioFabricObject[];
+      const abCount = allObjs.filter((o) => isArtboardObject(o)).length;
+      const layerCount = allObjs.filter((o) => !isArtboardObject(o) && !o.excludeFromExport).length;
+      const snap = createVersionSnapshot({
+        name,
+        note,
+        projectTitle,
+        artboardCount: abCount,
+        layerCount,
+        canvasJson: JSON.stringify(canvas.toJSON()),
+      });
+      setVersionSnapshots((prev) => {
+        const next = addVersionSnapshot(prev, snap);
+        try {
+          localStorage.setItem(VERSION_SNAPSHOTS_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      showToast(`Saved checkpoint "${snap.name}"`, 'success');
+    },
+    [projectTitle, showToast]
+  );
+
+  const handleRestoreVersionSnapshot = useCallback(
+    async (snap: WorkspaceVersionSnapshot) => {
+      saveHistory();
+      await loadHistorySnapshot(snap.canvasJson);
+      saveHistory();
+      setVersionHistoryOpen(false);
+      showToast(`Restored checkpoint "${snap.name}"`, 'success');
+    },
+    [loadHistorySnapshot, saveHistory, showToast]
+  );
+
+  const handleDownloadVersionSnapshot = useCallback((snap: WorkspaceVersionSnapshot) => {
+    const blob = new Blob([snap.canvasJson], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${snap.name.toLowerCase().replace(/[^a-z0-9-_]+/g, '_')}.oscln`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleDeleteVersionSnapshot = useCallback(
+    (id: string) => {
+      setVersionSnapshots((prev) => {
+        const next = deleteVersionSnapshot(prev, id);
+        try {
+          localStorage.setItem(VERSION_SNAPSHOTS_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      showToast('Checkpoint deleted');
+    },
+    [showToast]
+  );
 
   // Sync Pencil Brush changes
   useEffect(() => {
@@ -4797,6 +5163,172 @@ export default function DesignStudio() {
     [saveHistoryDebounced, syncCanvasUI]
   );
 
+  const handleCopyStyle = useCallback(() => {
+    const canvas = fabricRef.current;
+    const active = canvas?.getActiveObject();
+    const state = extractSelectedState(active);
+    if (!state) {
+      showToast('Select a layer first to copy its style', 'error');
+      return;
+    }
+    const snap = extractLayerStyleSnapshot(state);
+    setCopiedStyle(snap);
+    const summary = summarizeCopiedStyle(snap).slice(0, 3).join(' · ');
+    showToast(`Copied style from ${snap.sourceName} (${summary})`, 'success');
+  }, [showToast]);
+
+  const handlePasteStyle = useCallback(() => {
+    const canvas = fabricRef.current;
+    const active = canvas?.getActiveObject() as StudioFabricObject | undefined;
+    if (!canvas || !active) {
+      showToast('Select one or more target layers to paste style', 'error');
+      return;
+    }
+    if (!copiedStyle) {
+      showToast('Copy a layer style first (⌥⌘C)', 'error');
+      return;
+    }
+
+    const targets =
+      active.type === 'activeselection' || active.type === 'activeSelection'
+        ? ((active as unknown as ActiveSelection).getObjects() as StudioFabricObject[])
+        : [active];
+
+    targets.forEach((t) => {
+      if (isArtboardObject(t)) return;
+      t.gradientEnabled = copiedStyle.gradientEnabled;
+      t.gradientStart = copiedStyle.gradientStart;
+      t.gradientEnd = copiedStyle.gradientEnd;
+      t.gradientAngle = copiedStyle.gradientAngle;
+      const fillVal = copiedStyle.gradientEnabled
+        ? createLinearGradientFill(
+            copiedStyle.gradientStart,
+            copiedStyle.gradientEnd,
+            copiedStyle.gradientAngle
+          )
+        : copiedStyle.fill;
+
+      if (t.customType === 'path') {
+        t.set({ stroke: copiedStyle.fill, fill: 'transparent' });
+      } else {
+        t.set('fill', fillVal);
+      }
+
+      const dash = dashArrayForStyle(copiedStyle.strokeDashStyle, copiedStyle.strokeWidth);
+      t.strokeDashStyle = copiedStyle.strokeDashStyle;
+      t.set({
+        stroke: copiedStyle.stroke,
+        strokeWidth: copiedStyle.strokeWidth,
+        strokeDashArray: dash,
+        opacity: percentToOpacity(copiedStyle.opacity),
+        globalCompositeOperation: copiedStyle.blendMode as GlobalCompositeOperation,
+      });
+
+      t.independentBorders = copiedStyle.independentBorders;
+      t.borderSides = { ...copiedStyle.borderSides };
+      t.backdropBlur = copiedStyle.backdropBlur;
+      t.layerBlur = copiedStyle.layerBlur;
+
+      if (supportsCornerRadiusObject(t)) {
+        t.independentCorners = copiedStyle.independentCorners;
+        t.cornerRadii = { ...copiedStyle.cornerRadii };
+        t.set({ rx: copiedStyle.rx, ry: copiedStyle.rx });
+      }
+
+      if (!copiedStyle.shadowEnabled) {
+        t.set('shadow', null);
+      } else {
+        t.set(
+          'shadow',
+          new Shadow({
+            color: hexToRgba(copiedStyle.shadowColor, copiedStyle.shadowOpacity),
+            offsetX: copiedStyle.shadowX,
+            offsetY: copiedStyle.shadowY,
+            blur: copiedStyle.shadowBlur,
+          })
+        );
+      }
+
+      t.insetShadowEnabled = copiedStyle.insetShadowEnabled;
+      t.insetShadowX = copiedStyle.insetShadowX;
+      t.insetShadowY = copiedStyle.insetShadowY;
+      t.insetShadowBlur = copiedStyle.insetShadowBlur;
+      t.insetShadowColor = copiedStyle.insetShadowColor;
+      t.insetShadowOpacity = copiedStyle.insetShadowOpacity;
+
+      t.bevelEnabled = copiedStyle.bevelEnabled;
+      t.bevelSize = copiedStyle.bevelSize;
+      t.bevelAngle = copiedStyle.bevelAngle;
+      t.bevelStrength = copiedStyle.bevelStrength;
+      t.bevelHighlightColor = copiedStyle.bevelHighlightColor;
+      t.bevelShadowColor = copiedStyle.bevelShadowColor;
+
+      if ((t.type === 'i-text' || t.type === 'text') && copiedStyle.hasTypography) {
+        const textTarget = t as unknown as IText;
+        textTarget.set({
+          fontFamily: copiedStyle.fontFamily,
+          fontSize: copiedStyle.fontSize,
+          fontWeight: copiedStyle.fontWeight,
+          textAlign: copiedStyle.textAlign,
+          charSpacing: copiedStyle.charSpacing,
+          lineHeight: copiedStyle.lineHeight,
+          underline: copiedStyle.underline,
+          linethrough: copiedStyle.linethrough,
+        });
+      }
+
+      t.set('dirty', true);
+    });
+
+    active.set('dirty', true);
+    canvas.requestRenderAll();
+    syncCanvasUI();
+    saveHistory();
+    showToast(
+      `Pasted style from ${copiedStyle.sourceName} onto ${targets.length} ${
+        targets.length === 1 ? 'layer' : 'layers'
+      }`,
+      'success'
+    );
+  }, [copiedStyle, saveHistory, showToast, syncCanvasUI]);
+
+  const handleSelectSameFill = useCallback(() => {
+    const canvas = fabricRef.current;
+    const active = canvas?.getActiveObject() as StudioFabricObject | undefined;
+    if (!canvas || !active) return;
+    const refObj =
+      active.type === 'activeselection' || active.type === 'activeSelection'
+        ? ((active as unknown as ActiveSelection).getObjects()[0] as StudioFabricObject | undefined)
+        : active;
+    if (!refObj || typeof refObj.fill !== 'string') {
+      showToast('Select a layer with a solid fill color first', 'error');
+      return;
+    }
+    const refFill = refObj.fill;
+    const matches = (canvas.getObjects() as StudioFabricObject[]).filter(
+      (o) =>
+        !isArtboardObject(o) &&
+        !o.excludeFromExport &&
+        o.visible !== false &&
+        o.selectable !== false &&
+        matchesSameFill(o.fill, refFill)
+    );
+    if (matches.length === 0) return;
+    canvas.discardActiveObject();
+    if (matches.length === 1) {
+      canvas.setActiveObject(matches[0]);
+    } else {
+      const sel = new ActiveSelection(matches, { canvas });
+      canvas.setActiveObject(sel);
+    }
+    canvas.requestRenderAll();
+    syncCanvasUI();
+    showToast(
+      `Selected ${matches.length} ${matches.length === 1 ? 'layer' : 'layers'} matching ${refFill.toUpperCase()}`,
+      'success'
+    );
+  }, [showToast, syncCanvasUI]);
+
   const handleUpdateBevel = useCallback(
     (
       enabled: boolean,
@@ -5508,6 +6040,7 @@ export default function DesignStudio() {
       }
       syncGridBackground();
       renderOverlay();
+      syncMinimapSnapshot();
     });
 
     // Moving with 8pt grid snap + Smart alignment guides
@@ -5726,13 +6259,14 @@ export default function DesignStudio() {
         return;
       }
 
-      // Yield to open Chroma Studio, Design Tokens, Shortcuts, Tutorial, or Onboarding modals so canvas shortcuts don't fire behind them
+      // Yield to open Chroma Studio, Design Tokens, Shortcuts, Tutorial, Version History, or Onboarding modals so canvas shortcuts don't fire behind them
       if (
         chromaOpenRef.current ||
         tokensOpenRef.current ||
         shortcutsOpenRef.current ||
         tutorialOpenRef.current ||
-        onboardingOpenRef.current
+        onboardingOpenRef.current ||
+        versionHistoryOpenRef.current
       ) {
         return;
       }
@@ -5854,6 +6388,12 @@ export default function DesignStudio() {
         } else if (key === 'y') {
           e.preventDefault();
           handleRedo();
+        } else if (e.altKey && e.code === 'KeyC') {
+          e.preventDefault();
+          handleCopyStyle();
+        } else if (e.altKey && e.code === 'KeyV') {
+          e.preventDefault();
+          handlePasteStyle();
         } else if (key === 'c') {
           e.preventDefault();
           void cmdCopy();
@@ -5956,6 +6496,21 @@ export default function DesignStudio() {
             });
             return;
           }
+          if (k === 'l') {
+            e.preventDefault();
+            handleToggleLayoutGrid();
+            return;
+          }
+          if (k === 'm') {
+            e.preventDefault();
+            setMinimapOpen((prev) => !prev);
+            return;
+          }
+          if (k === 's') {
+            e.preventDefault();
+            setVersionHistoryOpen((prev) => !prev);
+            return;
+          }
           return;
         }
 
@@ -6032,12 +6587,15 @@ export default function DesignStudio() {
     cmdUngroup,
     finishPenPath,
     handleAlign,
+    handleCopyStyle,
     handleExportHtml,
     handleExportProject,
     handleFlipObject,
     handleLaunchPrototype,
+    handlePasteStyle,
     handleRedo,
     handleResetZoom100,
+    handleToggleLayoutGrid,
     handleUndo,
     handleZoomBy,
     handleZoomToFit,
@@ -6210,6 +6768,13 @@ export default function DesignStudio() {
       { id: 'new-project-studio', label: 'New Project (Presets, Sizes & Templates)...', section: 'File', shortcut: '⌘N', action: () => setNewProjectOpen(true) },
       { id: 'save-file', label: 'Save Project (.oscln)', section: 'File', shortcut: '⌘S', action: handleExportProject },
       { id: 'export-html', label: 'Export Interactive App (.html)', section: 'File', shortcut: '⌘E', action: handleExportHtml },
+      { id: 'copy-style', label: 'Copy Selected Layer Style', section: 'Edit', shortcut: '⌥⌘C', action: handleCopyStyle },
+      { id: 'paste-style', label: 'Paste Copied Layer Style', section: 'Edit', shortcut: '⌥⌘V', action: handlePasteStyle },
+      { id: 'select-same-fill', label: 'Select All Layers with Same Fill Color', section: 'Edit', action: handleSelectSameFill },
+      { id: 'toggle-layout-grid', label: 'Toggle Artboard Layout Grid & iOS Safe Areas', section: 'View', shortcut: '⇧L', action: handleToggleLayoutGrid },
+      { id: 'toggle-minimap', label: 'Toggle Infinite Canvas Navigator Minimap', section: 'View', shortcut: '⇧M', action: () => setMinimapOpen((prev) => !prev) },
+      { id: 'open-version-history', label: 'Open Workspace Version Checkpoints', section: 'File', shortcut: '⇧S', action: () => setVersionHistoryOpen(true) },
+      { id: 'toggle-hover-guide', label: 'Toggle Direct On-Screen Hover Guide Tour', section: 'Studio', action: toggleHoverGuideEnabled },
       { id: 'clear-ws', label: 'Clear Workspace', section: 'File', destructive: true, action: () => loadTemplate('blank-mobile', true) },
     ],
     [
@@ -6222,22 +6787,28 @@ export default function DesignStudio() {
       cmdShapeMask,
       cmdToggleInvertMask,
       handleAlign,
+      handleCopyStyle,
       handleExportAsset,
       handleExportHtml,
       handleExportProject,
       handleLaunchPrototype,
+      handlePasteStyle,
+      handleSelectSameFill,
+      handleToggleLayoutGrid,
       handleZoomToFit,
       isDark,
       loadTemplate,
       openExportModal,
       openOnboardingTour,
       selectTool,
+      toggleHoverGuideEnabled,
       toggleTheme,
     ]
   );
 
   return (
     <div
+      suppressHydrationWarning
       className="h-screen w-screen overflow-hidden flex flex-col bg-[#F5F5F7] dark:bg-[#141416] text-[#1D1D1F] dark:text-[#F5F5F7]"
       data-testid="design-studio"
       data-theme={isDark ? 'dark' : 'light'}
@@ -6301,6 +6872,16 @@ export default function DesignStudio() {
         }}
         onOpenTutorial={() => setTutorialOpen(true)}
         onOpenOnboardingTour={openOnboardingTour}
+        versionCount={versionSnapshots.length}
+        artboardCount={artboards.length}
+        layerCount={layers.filter((l) => !l.isArtboard).length}
+        lastSavedAt={lastSavedAt}
+        onForceSave={() => {
+          saveHistory();
+          setLastSavedAt(Date.now());
+          showToast('Offline workspace copy synced to device', 'success');
+        }}
+        onOpenVersionHistory={() => setVersionHistoryOpen(true)}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={handleUndo}
@@ -6447,11 +7028,25 @@ export default function DesignStudio() {
             </div>
           )}
 
+          {/* Interactive Infinite Canvas Navigator Minimap */}
+          <CanvasMinimap
+            open={minimapOpen}
+            items={minimapData.items}
+            viewport={minimapData.viewport}
+            zoomPercent={zoomPercent}
+            onPanToWorldPoint={handlePanToWorldPoint}
+            onFocusArtboard={handleFocusArtboard}
+            onZoomToFit={handleZoomToFit}
+            onClose={() => setMinimapOpen(false)}
+          />
+
           {/* Bottom Floating Controls & Mobile Nav */}
           <BottomCanvasBar
             zoomPercent={zoomPercent}
             snapToGrid={snapToGrid}
             smartGuidesEnabled={smartGuidesEnabled}
+            layoutGridEnabled={layoutGridConfig.enabled}
+            minimapOpen={minimapOpen}
             canUndo={canUndo}
             canRedo={canRedo}
             onUndo={handleUndo}
@@ -6474,6 +7069,8 @@ export default function DesignStudio() {
                 return !prev;
               });
             }}
+            onToggleLayoutGrid={handleToggleLayoutGrid}
+            onToggleMinimap={() => setMinimapOpen((prev) => !prev)}
             onZoomIn={() => handleZoomBy(1.15)}
             onZoomOut={() => handleZoomBy(0.87)}
             onZoomToFit={handleZoomToFit}
@@ -6514,6 +7111,13 @@ export default function DesignStudio() {
           onOpenStylesWindow={() => setStylesWindowOpen(true)}
           onOpenChromaStudio={() => setChromaOpen(true)}
           onOpenDesignTokens={() => setTokensOpen(true)}
+          layoutGridConfig={layoutGridConfig}
+          onChangeLayoutGrid={setLayoutGridConfig}
+          hasCopiedStyle={Boolean(copiedStyle)}
+          copiedStyleSourceName={copiedStyle?.sourceName}
+          onCopyStyle={handleCopyStyle}
+          onPasteStyle={handlePasteStyle}
+          onSelectSameFill={handleSelectSameFill}
           onAutoLayout={handleAutoLayout}
           onEqualizeDimensions={handleEqualizeDimensions}
           onRepeatGrid={(preset, gapPx) => void handleRepeatGrid(preset, gapPx)}
@@ -6658,10 +7262,14 @@ export default function DesignStudio() {
       <ContextMenu
         menu={contextMenu}
         hasClipboard={hasClipboard}
+        hasCopiedStyle={Boolean(copiedStyle)}
         artboards={artboards}
         onClose={() => setContextMenu((prev) => ({ ...prev, visible: false }))}
         onCopy={() => void cmdCopy()}
         onPaste={(x, y) => void cmdPaste(x, y)}
+        onCopyStyle={handleCopyStyle}
+        onPasteStyle={handlePasteStyle}
+        onSelectSameFill={handleSelectSameFill}
         onDuplicate={() => void cmdDuplicate()}
         onBringForward={cmdBringForward}
         onBringToFront={cmdBringToFront}
@@ -6843,6 +7451,47 @@ export default function DesignStudio() {
         }}
       />
 
+      {/* Named Workspace Version Checkpoints Modal */}
+      <VersionHistoryModal
+        open={versionHistoryOpen}
+        projectTitle={projectTitle}
+        artboardCount={artboards.length}
+        layerCount={layers.filter((l) => !l.isArtboard).length}
+        snapshots={versionSnapshots}
+        onClose={() => setVersionHistoryOpen(false)}
+        onSaveSnapshot={handleSaveVersionSnapshot}
+        onRestoreSnapshot={(snap) => void handleRestoreVersionSnapshot(snap)}
+        onDownloadSnapshot={handleDownloadVersionSnapshot}
+        onDeleteSnapshot={handleDeleteVersionSnapshot}
+      />
+
+      {/* Direct On-Screen Hover Guide Tour Spotlight & Popover Overlay */}
+      <HoverGuideTourOverlay
+        enabled={hoverGuideEnabled}
+        isDark={isDark}
+        suppressed={
+          cmdOpen ||
+          chromaOpen ||
+          tokensOpen ||
+          cinematicArcOpen ||
+          newProjectOpen ||
+          shortcutsOpen ||
+          tutorialOpen ||
+          onboardingTourOpen ||
+          versionHistoryOpen ||
+          exportModalState.open ||
+          playerState.open ||
+          contextMenu.visible
+        }
+        tourHudOpen={tourHudOpen}
+        onToggleEnabled={toggleHoverGuideEnabled}
+        onCloseTourHud={() => setTourHudOpen(false)}
+        onOpenFullWalkthrough={() => {
+          setTourHudOpen(false);
+          setOnboardingTourOpen(true);
+        }}
+      />
+
       {/* Toast Notifications */}
       <div
         aria-live="polite"
@@ -6862,6 +7511,8 @@ export default function DesignStudio() {
           </div>
         ))}
       </div>
+      {/* PWA Offline Connectivity Indicator */}
+      <OfflineIndicator />
     </div>
   );
 }

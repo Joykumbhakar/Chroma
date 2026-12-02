@@ -14,7 +14,9 @@ import {
   AlignStartVertical,
   AlignVerticalSpaceAround,
   Ban,
+  ClipboardPaste,
   Code2,
+  Columns3,
   Combine,
   Copy,
   Crop,
@@ -31,8 +33,10 @@ import {
   Minimize2,
   Minus,
   Package,
+  Paintbrush,
   Palette,
   PenTool,
+  Pipette,
   Plus,
   RotateCw,
   SlidersHorizontal,
@@ -60,6 +64,11 @@ import type {
   StudioTool,
 } from '@/lib/studio/types';
 import { computePolygonSegments, isValidHexColor, normalizeHex } from '@/lib/studio/math';
+import {
+  applyLayoutGridPreset,
+  LAYOUT_GRID_PRESETS,
+  type LayoutGridConfig,
+} from '@/lib/studio/layoutGrid';
 import NumericOpacitySlider from './NumericOpacitySlider';
 import StudioSlider from './StudioSlider';
 
@@ -100,6 +109,13 @@ interface RightInspectorProps {
   onOpenStylesWindow: () => void;
   onOpenChromaStudio?: () => void;
   onOpenDesignTokens?: () => void;
+  layoutGridConfig?: LayoutGridConfig;
+  onChangeLayoutGrid?: (next: LayoutGridConfig) => void;
+  hasCopiedStyle?: boolean;
+  copiedStyleSourceName?: string;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  onSelectSameFill?: () => void;
   onAutoLayout?: (mode: 'row' | 'column' | 'grid-2' | 'grid-3', gapPx: number) => void;
   onEqualizeDimensions?: (mode: 'width' | 'height' | 'both') => void;
   onRepeatGrid?: (preset: '2x1' | '1x3' | '2x2' | '3x2', gapPx: number) => void;
@@ -195,6 +211,13 @@ export default function RightInspector({
   onOpenStylesWindow,
   onOpenChromaStudio,
   onOpenDesignTokens,
+  layoutGridConfig,
+  onChangeLayoutGrid,
+  hasCopiedStyle = false,
+  copiedStyleSourceName,
+  onCopyStyle,
+  onPasteStyle,
+  onSelectSameFill,
   onAutoLayout,
   onEqualizeDimensions,
   onRepeatGrid,
@@ -560,6 +583,176 @@ export default function RightInspector({
                 className="flex-1 bg-transparent text-[12px] font-mono uppercase text-[#1D1D1F] dark:text-white focus:outline-none"
               />
             </div>
+
+            {layoutGridConfig && onChangeLayoutGrid && (
+              <div data-testid="artboard-layout-grid-panel" className="space-y-2">
+                <div className={sectionHeading}>
+                  <span className="flex items-center gap-1.5">
+                    <Columns3 className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#0A84FF]" />
+                    <span>Layout Grid &amp; Safe Areas</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="inspector-layout-grid-toggle"
+                    onClick={() =>
+                      onChangeLayoutGrid({
+                        ...layoutGridConfig,
+                        enabled: !layoutGridConfig.enabled,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors ${
+                      layoutGridConfig.enabled
+                        ? 'bg-[#007AFF] text-white'
+                        : 'bg-[#F5F5F7] dark:bg-[#2C2C2E] text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white'
+                    }`}
+                  >
+                    {layoutGridConfig.enabled ? 'On' : 'Off'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1">
+                  {LAYOUT_GRID_PRESETS.map((preset) => {
+                    const active =
+                      layoutGridConfig.enabled && layoutGridConfig.preset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`layout-grid-preset-${preset.id}`}
+                        onClick={() =>
+                          onChangeLayoutGrid(applyLayoutGridPreset(layoutGridConfig, preset.id))
+                        }
+                        title={preset.description}
+                        className={`h-7 px-1.5 rounded-lg text-[10px] font-medium truncate transition-colors ${
+                          active
+                            ? 'bg-[#007AFF] text-white'
+                            : 'bg-[#F5F5F7] dark:bg-[#2C2C2E] text-[#1D1D1F] dark:text-white hover:bg-[#EDEDF0] dark:hover:bg-[#3A3A3C]'
+                        }`}
+                      >
+                        {preset.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {layoutGridConfig.enabled && (
+                  <div className="space-y-2 pt-1">
+                    {layoutGridConfig.showColumns && (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <label className="bg-[#F5F5F7] dark:bg-[#2C2C2E] border border-[#D2D2D7]/80 dark:border-[#38383A] rounded-lg px-2 py-1 flex flex-col">
+                          <span className="text-[9px] uppercase tracking-wider text-[#86868B]">
+                            Cols
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={24}
+                            aria-label="Grid Columns"
+                            value={layoutGridConfig.columns}
+                            onChange={(e) =>
+                              onChangeLayoutGrid({
+                                ...layoutGridConfig,
+                                columns: Math.max(1, Math.min(24, Number(e.target.value) || 4)),
+                              })
+                            }
+                            className="w-full bg-transparent text-[11px] font-mono tabular-nums text-[#1D1D1F] dark:text-white focus:outline-none"
+                          />
+                        </label>
+                        <label className="bg-[#F5F5F7] dark:bg-[#2C2C2E] border border-[#D2D2D7]/80 dark:border-[#38383A] rounded-lg px-2 py-1 flex flex-col">
+                          <span className="text-[9px] uppercase tracking-wider text-[#86868B]">
+                            Margin
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={120}
+                            aria-label="Grid Margin"
+                            value={layoutGridConfig.margin}
+                            onChange={(e) =>
+                              onChangeLayoutGrid({
+                                ...layoutGridConfig,
+                                margin: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full bg-transparent text-[11px] font-mono tabular-nums text-[#1D1D1F] dark:text-white focus:outline-none"
+                          />
+                        </label>
+                        <label className="bg-[#F5F5F7] dark:bg-[#2C2C2E] border border-[#D2D2D7]/80 dark:border-[#38383A] rounded-lg px-2 py-1 flex flex-col">
+                          <span className="text-[9px] uppercase tracking-wider text-[#86868B]">
+                            Gutter
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={64}
+                            aria-label="Grid Gutter"
+                            value={layoutGridConfig.gutter}
+                            onChange={(e) =>
+                              onChangeLayoutGrid({
+                                ...layoutGridConfig,
+                                gutter: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-full bg-transparent text-[11px] font-mono tabular-nums text-[#1D1D1F] dark:text-white focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-[11px] text-[#6E6E73] dark:text-[#98989D] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={layoutGridConfig.showSafeAreas}
+                          onChange={(e) =>
+                            onChangeLayoutGrid({
+                              ...layoutGridConfig,
+                              showSafeAreas: e.target.checked,
+                            })
+                          }
+                          className="accent-[#007AFF]"
+                        />
+                        <span>iOS Safe Areas</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[11px] text-[#6E6E73] dark:text-[#98989D] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={layoutGridConfig.showBaseline}
+                          onChange={(e) =>
+                            onChangeLayoutGrid({
+                              ...layoutGridConfig,
+                              showBaseline: e.target.checked,
+                            })
+                          }
+                          className="accent-[#007AFF]"
+                        />
+                        <span>8pt Baseline</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-[#86868B] w-12 shrink-0">Opacity</span>
+                      <StudioSlider
+                        min={5}
+                        max={35}
+                        value={Math.round(layoutGridConfig.opacity * 100)}
+                        ariaLabel="Layout Grid Opacity"
+                        onChange={(val) =>
+                          onChangeLayoutGrid({
+                            ...layoutGridConfig,
+                            opacity: Math.max(0.05, Math.min(0.35, val / 100)),
+                          })
+                        }
+                        className="flex-1"
+                      />
+                      <span className="w-8 text-right text-[10px] font-mono tabular-nums text-[#86868B]">
+                        {Math.round(layoutGridConfig.opacity * 100)}%
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {onOpenDesignTokens && (
               <>
@@ -1017,6 +1210,55 @@ export default function RightInspector({
             <div className={sectionHeading}>
               <span>Appearance</span>
             </div>
+            {(onCopyStyle || onPasteStyle || onSelectSameFill) && (
+              <div className="grid grid-cols-3 gap-1">
+                {onCopyStyle && (
+                  <button
+                    type="button"
+                    data-testid="inspector-copy-style-btn"
+                    onClick={onCopyStyle}
+                    title="Copy visual style of selected layer (⌥⌘C)"
+                    className="h-7 px-1.5 rounded-lg bg-[#F5F5F7] dark:bg-[#2C2C2E] hover:bg-[#EDEDF0] dark:hover:bg-[#3A3A3C] border border-[#D2D2D7]/70 dark:border-[#38383A] text-[10px] font-medium text-[#1D1D1F] dark:text-white flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                  >
+                    <Paintbrush className="w-3 h-3 text-[#007AFF] dark:text-[#0A84FF] shrink-0" />
+                    <span>Copy Style</span>
+                  </button>
+                )}
+                {onPasteStyle && (
+                  <button
+                    type="button"
+                    data-testid="inspector-paste-style-btn"
+                    onClick={onPasteStyle}
+                    disabled={!hasCopiedStyle}
+                    title={
+                      hasCopiedStyle
+                        ? `Paste style from ${copiedStyleSourceName || 'clipboard'} (⌥⌘V)`
+                        : 'Copy a layer style first (⌥⌘C)'
+                    }
+                    className={`h-7 px-1.5 rounded-lg border text-[10px] font-medium flex items-center justify-center gap-1 whitespace-nowrap transition-colors disabled:opacity-40 disabled:pointer-events-none ${
+                      hasCopiedStyle
+                        ? 'bg-[#007AFF]/12 dark:bg-[#0A84FF]/20 border-[#007AFF]/30 text-[#007AFF] dark:text-[#0A84FF] hover:bg-[#007AFF] hover:text-white'
+                        : 'bg-[#F5F5F7] dark:bg-[#2C2C2E] border-[#D2D2D7]/70 dark:border-[#38383A] text-[#86868B]'
+                    }`}
+                  >
+                    <ClipboardPaste className="w-3 h-3 shrink-0" />
+                    <span>Paste Style</span>
+                  </button>
+                )}
+                {onSelectSameFill && (
+                  <button
+                    type="button"
+                    data-testid="inspector-select-same-fill-btn"
+                    onClick={onSelectSameFill}
+                    title="Select all layers with the same fill color"
+                    className="h-7 px-1.5 rounded-lg bg-[#F5F5F7] dark:bg-[#2C2C2E] hover:bg-[#EDEDF0] dark:hover:bg-[#3A3A3C] border border-[#D2D2D7]/70 dark:border-[#38383A] text-[10px] font-medium text-[#1D1D1F] dark:text-white flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                  >
+                    <Pipette className="w-3 h-3 text-[#5856D6] dark:text-[#5E5CE6] shrink-0" />
+                    <span>Same Fill</span>
+                  </button>
+                )}
+              </div>
+            )}
             <div className="space-y-2.5">
               <NumericOpacitySlider
                 value={selected.opacity}

@@ -53,6 +53,11 @@ cursors/
 *.svg
 *.html
 *.js
+!chroma-studio-web/public/*.svg
+!chroma-studio-web/public/*.js
+!chroma-studio-web/public/assets/aistudio/*.html
+!chroma-studio-web/src/**/*.svg
+!chroma-studio-web/src/**/*.txt
 *.ps1
 extracted_*.png
 Notification sound pack/

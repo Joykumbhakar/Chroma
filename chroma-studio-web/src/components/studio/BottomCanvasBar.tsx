@@ -4,12 +4,14 @@ import React from 'react';
 import Link from 'next/link';
 import {
   BookOpen,
+  Columns3,
   Command,
   Compass,
   GraduationCap,
   Grid,
   Keyboard,
   Layers,
+  Map as MapIcon,
   Maximize2,
   Minus,
   PenTool,
@@ -26,12 +28,16 @@ interface BottomCanvasBarProps {
   zoomPercent: number;
   snapToGrid: boolean;
   smartGuidesEnabled: boolean;
+  layoutGridEnabled?: boolean;
+  minimapOpen?: boolean;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
   onToggleGridSnap: () => void;
   onToggleSmartGuides: () => void;
+  onToggleLayoutGrid?: () => void;
+  onToggleMinimap?: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomToFit: () => void;
@@ -49,12 +55,16 @@ export default function BottomCanvasBar({
   zoomPercent,
   snapToGrid,
   smartGuidesEnabled,
+  layoutGridEnabled = false,
+  minimapOpen = false,
   canUndo,
   canRedo,
   onUndo,
   onRedo,
   onToggleGridSnap,
   onToggleSmartGuides,
+  onToggleLayoutGrid,
+  onToggleMinimap,
   onZoomIn,
   onZoomOut,
   onZoomToFit,
@@ -73,6 +83,7 @@ export default function BottomCanvasBar({
         <div className="pointer-events-auto flex items-center gap-1.5">
           <button
             type="button"
+            data-guide-tool="commands"
             onClick={onOpenCommandPalette}
             aria-label="Open Command Palette"
             title="Command Palette (⌘K)"
@@ -85,6 +96,7 @@ export default function BottomCanvasBar({
 
           <button
             type="button"
+            data-guide-tool="shortcuts"
             onClick={onOpenShortcuts}
             data-testid="open-shortcuts-btn"
             aria-label="Open Keyboard Shortcuts Guide"
@@ -134,6 +146,7 @@ export default function BottomCanvasBar({
         <div className="pointer-events-auto h-9 px-1.5 rounded-xl mac-glass-menu flex items-center gap-0.5">
           <button
             type="button"
+            data-guide-tool="smart-guides"
             onClick={onToggleSmartGuides}
             aria-label="Toggle Smart Guides"
             aria-pressed={smartGuidesEnabled}
@@ -150,10 +163,11 @@ export default function BottomCanvasBar({
 
           <button
             type="button"
+            data-guide-tool="grid-snap"
             onClick={onToggleGridSnap}
             aria-label="Toggle 8pt Grid Snapping"
             aria-pressed={snapToGrid}
-            title="8pt Grid Snap"
+            title="8pt Grid Snap (⇧G)"
             className={`h-7 px-2 rounded-lg flex items-center gap-1.5 text-[12px] font-medium transition-colors ${
               snapToGrid
                 ? 'bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]'
@@ -163,6 +177,46 @@ export default function BottomCanvasBar({
             <Grid className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">8pt Grid</span>
           </button>
+
+          {onToggleLayoutGrid && (
+            <button
+              type="button"
+              data-testid="toggle-layout-grid-btn"
+              data-guide-tool="layout-grid"
+              onClick={onToggleLayoutGrid}
+              aria-label="Toggle Artboard Layout Grid and Safe Areas"
+              aria-pressed={layoutGridEnabled}
+              title="Artboard Layout Grid & Safe Areas (⇧L)"
+              className={`h-7 px-2 rounded-lg flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                layoutGridEnabled
+                  ? 'bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]'
+                  : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white'
+              }`}
+            >
+              <Columns3 className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Layout</span>
+            </button>
+          )}
+
+          {onToggleMinimap && (
+            <button
+              type="button"
+              data-testid="toggle-minimap-btn"
+              data-guide-tool="minimap"
+              onClick={onToggleMinimap}
+              aria-label="Toggle Canvas Navigator Minimap"
+              aria-pressed={minimapOpen}
+              title="Canvas Navigator Minimap (⇧M)"
+              className={`h-7 px-2 rounded-lg flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                minimapOpen
+                  ? 'bg-[#007AFF]/12 text-[#007AFF] dark:bg-[#0A84FF]/20 dark:text-[#0A84FF]'
+                  : 'text-[#86868B] hover:text-[#1D1D1F] dark:hover:text-white'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Map</span>
+            </button>
+          )}
 
           <div className="w-px h-4 bg-[#D2D2D7] dark:bg-[#38383A] mx-1" />
 
@@ -178,6 +232,7 @@ export default function BottomCanvasBar({
 
           <button
             type="button"
+            data-guide-tool="zoom-fit"
             onClick={onZoomToFit}
             aria-label="Zoom to Fit"
             title="Zoom to Fit (⇧1)"

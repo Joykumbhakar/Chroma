@@ -35,6 +35,8 @@ import {
   Lock,
   MousePointerClick,
   Package,
+  Paintbrush,
+  Pipette,
   RectangleHorizontal,
   RotateCcw,
   Scissors,
@@ -61,10 +63,14 @@ import type {
 interface ContextMenuProps {
   menu: ContextMenuState;
   hasClipboard: boolean;
+  hasCopiedStyle?: boolean;
   artboards: ArtboardSummary[];
   onClose: () => void;
   onCopy: () => void;
   onPaste: (canvasX: number, canvasY: number) => void;
+  onCopyStyle?: () => void;
+  onPasteStyle?: () => void;
+  onSelectSameFill?: () => void;
   onDuplicate: () => void;
   onBringForward: () => void;
   onBringToFront: () => void;
@@ -95,10 +101,14 @@ type SubmenuId = 'mask' | 'connect' | 'arrange' | 'transform' | 'export' | null;
 export default function ContextMenu({
   menu,
   hasClipboard,
+  hasCopiedStyle = false,
   artboards,
   onClose,
   onCopy,
   onPaste,
+  onCopyStyle,
+  onPasteStyle,
+  onSelectSameFill,
   onDuplicate,
   onBringForward,
   onBringToFront,
@@ -371,6 +381,53 @@ export default function ContextMenu({
           </span>
           <span className="text-[10px] font-mono opacity-55">⌘D</span>
         </button>
+
+        {onCopyStyle && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!menu.hasSelection}
+            onClick={() => run(onCopyStyle)}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Paintbrush className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              <span>Copy Style</span>
+            </span>
+            <span className="text-[10px] font-mono opacity-55">⌥⌘C</span>
+          </button>
+        )}
+
+        {onPasteStyle && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!menu.hasSelection || !hasCopiedStyle}
+            onClick={() => run(onPasteStyle)}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Clipboard className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              <span>Paste Style</span>
+            </span>
+            <span className="text-[10px] font-mono opacity-55">⌥⌘V</span>
+          </button>
+        )}
+
+        {onSelectSameFill && (
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!menu.hasSelection}
+            onClick={() => run(onSelectSameFill)}
+            className={itemClass}
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <Pipette className="w-3.5 h-3.5 shrink-0 opacity-80" />
+              <span>Select Same Fill</span>
+            </span>
+          </button>
+        )}
       </div>
 
       <div className="h-px bg-[#D2D2D7]/80 dark:bg-[#38383A] my-1.5 mx-1" />

@@ -42,6 +42,7 @@ import {
   AlignMaskProtoDemo,
   CommandExportDemo,
 } from '@/components/help/StudioStageshowDemos';
+import { OfflineIndicator, PWAInstallButton } from '@/components/pwa/PWAInstallButton';
 
 const THEME_STORAGE_KEY = 'nexgen_studio_theme_v1';
 
@@ -116,6 +117,7 @@ export default function HelpGuidePage() {
 
   return (
     <div
+      suppressHydrationWarning
       data-testid="help-guide-page"
       className="h-screen w-screen overflow-y-auto overflow-x-hidden bg-[#FFFFFF] dark:bg-[#0D0D0F] text-[#1D1D1F] dark:text-[#F5F5F7] transition-colors"
     >
@@ -142,6 +144,7 @@ export default function HelpGuidePage() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton compact />
           <button
             type="button"
             onClick={() => setIsDark((prev) => !prev)}
@@ -505,6 +508,7 @@ export default function HelpGuidePage() {
           </section>
         </main>
       </div>
+      <OfflineIndicator />
     </div>
   );
 }
