@@ -184,6 +184,7 @@ private fun DraftCardItem(
                         val work = remember(workId) {
                             if (workId != null) workRepository.loadActiveWorks().firstOrNull { it.id == workId } else null
                         }
+                        val firstUri = draft.imageUris.firstOrNull()
                         if (work != null) {
                             val layers = remember(work.layersJson) { workRepository.deserializeLayers(work.layersJson) }
                             CanvasPreview(
@@ -192,8 +193,44 @@ private fun DraftCardItem(
                                 borderColor = Color.Transparent,
                                 modifier = Modifier.fillMaxSize()
                             )
+                        } else if (!firstUri.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context).data(Uri.parse(firstUri)).crossfade(true).build(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
                         } else {
                             Icon(Lucide.Palette, contentDescription = null, tint = colors.primary, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                    "story" -> {
+                        val firstUri = draft.imageUris.firstOrNull()
+                        if (draft.useGradientCanvas || firstUri.isNullOrBlank()) {
+                            val theme = StoryGradientThemes.getOrElse(draft.storyGradientIndex) { StoryGradientThemes.first() }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(theme.colors)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = draft.storyHeadline.ifBlank { draft.title.ifBlank { "Story" } },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(6.dp)
+                                )
+                            }
+                        } else {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context).data(Uri.parse(firstUri)).crossfade(true).build(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
                         }
                     }
                     "flash" -> {

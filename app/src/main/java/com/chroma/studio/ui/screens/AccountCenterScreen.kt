@@ -66,6 +66,7 @@ fun AccountCenterScreen(
     onNavigateToPrivacyTerms: () -> Unit = {},
     onNavigateToSwitchLab: (() -> Unit)? = null,
     onNavigateToUpgradeToPro: () -> Unit = {},
+    onReplayAppTour: (() -> Unit)? = null,
     onBack: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -77,8 +78,12 @@ fun AccountCenterScreen(
     val currentUserId = FirebaseAuth.getInstance().currentUser?.uid
     var profile by remember { mutableStateOf<UserProfile?>(null) }
     var isLoading by remember { mutableStateOf(true) }
+    var isExportingData by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    val isDebugBuild = remember(context) {
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
 
     // One UI Theme Synchronization
     val prefs = remember { context.getSharedPreferences("chat_ui_preferences", Context.MODE_PRIVATE) }
@@ -564,7 +569,7 @@ fun AccountCenterScreen(
                         val showArchivesRow = matchesSearch("Archived", "Creatives", "restore")
                         val showActivityRow = matchesSearch("Activity", "Liked", "saved", "shared", "history")
                         val showAppearanceRow = matchesSearch("Appearance", "Themes", "Dark mode", "chat bubbles", "accent", "wallpaper")
-                        val showSwitchLabRow = onNavigateToSwitchLab != null && matchesSearch("Switch", "Toggle", "Lab", "Spring", "Physics")
+                        val showSwitchLabRow = isDebugBuild && onNavigateToSwitchLab != null && matchesSearch("Switch", "Toggle", "Lab", "Spring", "Physics")
 
                         if (showProfileRow || showSecurityRow || showPrivacyRow || showNotifRow || showArchivesRow || showActivityRow || showAppearanceRow || showSwitchLabRow) {
                             OneUiSettingsCardGroup(
@@ -712,23 +717,68 @@ fun AccountCenterScreen(
 
                             OneUiSettingsRow(
                                 title = "Download My Information",
-                                subtitle = "Export personal JSON archive",
+                                subtitle = if (isExportingData) "Preparing full archive..." else "Export profile, works, flashes, stories & drafts",
                                 icon = LucideFilled.Download,
                                 iconTint = Color(0xFF0055FF),
                                 textDark = textDark,
                                 textMuted = textMuted,
                                 onClick = {
-                                    profile?.let {
-                                        val json = GsonBuilder().setPrettyPrinting().create().toJson(it)
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_SUBJECT, "My Oscellion Profile Data")
-                                            putExtra(Intent.EXTRA_TEXT, json)
+                                    val p = profile ?: return@OneUiSettingsRow
+                                    if (isExportingData) return@OneUiSettingsRow
+                                    isExportingData = true
+                                    coroutineScope.launch {
+                                        try {
+                                            val shareUri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                val works = try { com.chroma.studio.data.DiscoverRepository.getInstance().getWorksByUser(p.uid) } catch (_: Exception) { emptyList() }
+                                                val flashes = try { com.chroma.studio.data.FlashRepository().getFlashesByUser(p.uid) } catch (_: Exception) { emptyList() }
+                                                val stories = try { com.chroma.studio.data.StoryRepository().fetchUserStoryArchive(p.uid) } catch (_: Exception) { emptyList() }
+                                                val localProjects = try { com.chroma.studio.data.WorkRepository(context).loadActiveWorks() } catch (_: Exception) { emptyList() }
+                                                val localDrafts = try { com.chroma.studio.data.DraftPostRepository(context).draftsFlow.value } catch (_: Exception) { emptyList() }
+                                                val bundle = mapOf(
+                                                    "exportedAt" to System.currentTimeMillis(),
+                                                    "profile" to p,
+                                                    "publishedWorks" to works,
+                                                    "publishedFlashes" to flashes,
+                                                    "storyArchive" to stories,
+                                                    "localStudioProjects" to localProjects.map { mapOf("id" to it.id, "name" to it.name, "description" to it.description, "createdAt" to it.createdAt) },
+                                                    "savedDrafts" to localDrafts
+                                                )
+                                                val json = GsonBuilder().setPrettyPrinting().create().toJson(bundle)
+                                                val exportDir = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+                                                val safeHandle = p.username.ifBlank { p.uid.take(8) }.replace(Regex("[^A-Za-z0-9_-]"), "")
+                                                val outFile = java.io.File(exportDir, "oscellion_data_export_$safeHandle.json")
+                                                outFile.writeText(json)
+                                                androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.provider", outFile)
+                                            }
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/json"
+                                                putExtra(Intent.EXTRA_SUBJECT, "My Oscellion Complete Data Archive")
+                                                putExtra(Intent.EXTRA_STREAM, shareUri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            context.startActivity(Intent.createChooser(intent, "Download My Information"))
+                                        } catch (e: Exception) {
+                                            ToastManager.showToast("Export failed: ${e.localizedMessage ?: "Try again"}")
+                                        } finally {
+                                            isExportingData = false
                                         }
-                                        context.startActivity(Intent.createChooser(intent, "Download Data"))
                                     }
                                 }
                             )
+
+                            if (onReplayAppTour != null) {
+                                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+                                OneUiSettingsRow(
+                                    title = "Interactive App Tour",
+                                    subtitle = "Pointed walkthrough of Studio, Explore, Community & Profile",
+                                    icon = Lucide.Compass,
+                                    iconTint = Color(0xFF0A84FF),
+                                    textDark = textDark,
+                                    textMuted = textMuted,
+                                    onClick = { onReplayAppTour.invoke() }
+                                )
+                            }
 
                             HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 

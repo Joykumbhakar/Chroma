@@ -118,11 +118,22 @@ fun NotificationsSettingsScreen(
             putBoolean("notif_haptics", notifHaptics)
             apply()
         }
-        // Mirror core push/quiet flags to oscellion_notif_prefs so ChromaMessagingService enforces them live
+        // Mirror all push/quiet/granular flags to oscellion_notif_prefs so ChromaMessagingService and HomeActivity enforce them live
         context.getSharedPreferences("oscellion_notif_prefs", Context.MODE_PRIVATE).edit().apply {
             putBoolean("push_notifications_enabled", pushEnabled)
             putBoolean("push_notifications_dm", pushEnabled)
             putBoolean("quiet_mode_enabled", quietMode)
+            putBoolean("notif_project_exports", notifProjectExports)
+            putBoolean("notif_project_collab", notifProjectCollab)
+            putBoolean("notif_timeline_render", notifTimelineRender)
+            putBoolean("notif_likes", notifLikes)
+            putBoolean("notif_comments", notifComments)
+            putBoolean("notif_follows", notifFollows)
+            putBoolean("notif_mentions", notifMentions)
+            putBoolean("notif_remixes", notifRemixes)
+            putBoolean("notif_drops", notifDrops)
+            putBoolean("notif_sounds", notifSounds)
+            putBoolean("notif_haptics", notifHaptics)
             apply()
         }
         ToastManager.showToast("Notification preferences updated")

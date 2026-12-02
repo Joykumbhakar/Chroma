@@ -495,6 +495,11 @@ object NotificationDispatcher {
 
         targetUids.map { uid ->
             async {
+                val allowTagging = try {
+                    val uDoc = db.collection("users").document(uid).get().await()
+                    uDoc.getBoolean("allowTagging") ?: true
+                } catch (_: Exception) { true }
+                if (!allowTagging) return@async false
                 sendNotification(
                     targetUserId = uid,
                     type = NotificationActionType.MENTION,

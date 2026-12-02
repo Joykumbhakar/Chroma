@@ -215,6 +215,7 @@ fun PostCreationFlowScreen(
     initialTrimStartMs: Long = 0L,
     initialTrimEndMs: Long = 60000L,
     initialDraftId: String? = null,
+    initialWorkId: String? = null,
     openAtDetails: Boolean = false,
     remixedFromPostId: String? = null,
     remixedFromAuthorUsername: String? = null,
@@ -279,10 +280,11 @@ fun PostCreationFlowScreen(
     var currentStep by remember {
         mutableStateOf(
             when {
-                openAtDetails && (effectiveInitialUris.isNotEmpty() || loadedDraft?.workIds?.isNotEmpty() == true) ->
+                openAtDetails && (effectiveInitialUris.isNotEmpty() || !initialWorkId.isNullOrBlank() || loadedDraft?.workIds?.isNotEmpty() == true || loadedDraft?.useGradientCanvas == true) ->
                     PostCreationStep.POST_DETAILS
+                !initialWorkId.isNullOrBlank() -> PostCreationStep.IMAGE_EDITOR
                 effectiveInitialUris.isNotEmpty() -> PostCreationStep.IMAGE_EDITOR
-                loadedDraft != null && loadedDraft.workIds.isNotEmpty() -> PostCreationStep.POST_DETAILS
+                loadedDraft != null && (loadedDraft.workIds.isNotEmpty() || loadedDraft.useGradientCanvas) -> PostCreationStep.POST_DETAILS
                 else -> PostCreationStep.MEDIA_PICKER
             }
         )
@@ -304,16 +306,16 @@ fun PostCreationFlowScreen(
     // Work-specific Project selection state
     var selectedLocalWork by remember { mutableStateOf<ChromaWork?>(null) }
     var userSavedWorks by remember { mutableStateOf<List<ChromaWork>>(emptyList()) }
-    LaunchedEffect(currentPostType, loadedDraft) {
+    LaunchedEffect(currentPostType, loadedDraft, initialWorkId) {
         if (currentPostType == PostType.WORK) {
             withContext(Dispatchers.IO) {
                 try {
                     val loaded = workRepo.loadActiveWorks()
                     withContext(Dispatchers.Main) {
                         userSavedWorks = loaded
-                        val draftWorkId = loadedDraft?.workIds?.firstOrNull()
-                        if (selectedLocalWork == null && !draftWorkId.isNullOrBlank()) {
-                            selectedLocalWork = loaded.firstOrNull { it.id == draftWorkId }
+                        val targetWorkId = initialWorkId?.takeIf { it.isNotBlank() } ?: loadedDraft?.workIds?.firstOrNull()
+                        if (selectedLocalWork == null && !targetWorkId.isNullOrBlank()) {
+                            selectedLocalWork = loaded.firstOrNull { it.id == targetWorkId }
                         }
                     }
                 } catch (_: Exception) {}
@@ -322,10 +324,10 @@ fun PostCreationFlowScreen(
     }
 
     // Story-specific states
-    var useGradientCanvas by remember { mutableStateOf(false) }
-    var storyGradientIndex by remember { mutableIntStateOf(0) }
-    var storyHeadline by remember { mutableStateOf("") }
-    var storyBody by remember { mutableStateOf("") }
+    var useGradientCanvas by remember { mutableStateOf(loadedDraft?.useGradientCanvas ?: false) }
+    var storyGradientIndex by remember { mutableIntStateOf(loadedDraft?.storyGradientIndex ?: 0) }
+    var storyHeadline by remember { mutableStateOf(loadedDraft?.storyHeadline.orEmpty()) }
+    var storyBody by remember { mutableStateOf(loadedDraft?.storyBody.orEmpty()) }
 
     // Flash-specific states
     var flashTrimStartMs by remember {
@@ -636,6 +638,10 @@ fun PostCreationFlowScreen(
             location = locationInput.trim(),
             workCategory = workCategory,
             workToolsUsed = workToolsUsed,
+            storyHeadline = storyHeadline,
+            storyBody = storyBody,
+            storyGradientIndex = storyGradientIndex,
+            useGradientCanvas = useGradientCanvas,
             musicTrackId = selectedMusic?.trackId,
             musicTitle = selectedMusic?.title,
             musicArtist = selectedMusic?.artist,
@@ -1102,7 +1108,7 @@ fun PostCreationFlowScreen(
                 }
             }
             PostCreationStep.IMAGE_EDITOR -> {
-                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
+                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty() || !initialWorkId.isNullOrBlank()) requestCloseFlow()
                 else currentStep = PostCreationStep.MEDIA_PICKER
             }
             PostCreationStep.MEDIA_PICKER -> requestCloseFlow()
@@ -1272,7 +1278,7 @@ fun PostCreationFlowScreen(
                                 postType = currentPostType,
                                 currentStep = currentStep,
                                 onBack = {
-                                    if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
+                                    if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty() || !initialWorkId.isNullOrBlank()) requestCloseFlow()
                                     else currentStep = PostCreationStep.MEDIA_PICKER
                                 },
                                 onNext = {

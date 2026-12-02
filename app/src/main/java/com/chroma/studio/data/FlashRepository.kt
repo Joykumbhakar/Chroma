@@ -1153,4 +1153,41 @@ class FlashRepository {
             emptyList()
         }
     }
+
+    suspend fun getArchivedFlashesByUser(userId: String): List<FlashVideo> {
+        if (userId.isBlank()) return emptyList()
+        return try {
+            val ownSnap = collection
+                .whereEqualTo("creatorId", userId)
+                .get().await()
+            ownSnap.documents.mapNotNull { doc ->
+                doc.toObject(FlashVideo::class.java)?.let { fv ->
+                    if (fv.id.isBlank()) fv.copy(id = doc.id) else fv
+                }
+            }.filter { it.isArchived && !it.isTakedown }
+                .sortedByDescending { it.timestamp }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("FlashRepository", "Error fetching archived flashes for $userId", e)
+            emptyList()
+        }
+    }
+
+    suspend fun archiveFlash(videoId: String, archive: Boolean): Boolean {
+        if (videoId.isBlank()) return false
+        return try {
+            collection.document(videoId).update("archived", archive).await()
+            try {
+                val cw = db.collection("community_works").document(videoId).get().await()
+                if (cw.exists()) {
+                    db.collection("community_works").document(videoId).update("archived", archive).await()
+                }
+            } catch (_: Exception) {}
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("FlashRepository", "Error archiving flash $videoId", e)
+            false
+        }
+    }
 }

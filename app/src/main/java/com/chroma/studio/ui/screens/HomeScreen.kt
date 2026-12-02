@@ -3,6 +3,7 @@ package com.chroma.studio.ui.screens
 import android.net.Uri
 
 import com.chroma.studio.ui.components.GlassIconButton
+import com.chroma.studio.ui.components.tourAnchor
 
 import com.chroma.studio.ui.components.HomeNavigationDrawerContent
 
@@ -1026,6 +1027,7 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .scale(menuScale)
+                                        .tourAnchor("home_menu_btn")
                                         .shadow(heroIconShadow, CircleShape, ambientColor = Color.Black.copy(alpha = 0.08f), spotColor = Color.Black.copy(alpha = 0.10f))
                                         .clip(CircleShape)
                                         .background(heroIconBg)
@@ -1340,6 +1342,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .weight(1.5f)
                                 .fillMaxHeight()
+                                .tourAnchor("home_new_work_btn")
                                 .clip(RoundedCornerShape(24.dp))
                                 .background(cardBrush)
                                 .border(1.dp, cardBorderColor, RoundedCornerShape(24.dp))

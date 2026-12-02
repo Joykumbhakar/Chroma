@@ -20,7 +20,14 @@ import androidx.navigation.compose.rememberNavController
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import com.chroma.studio.ui.components.LocalTourAnchorRegistry
+import com.chroma.studio.ui.components.OverlayTourGuideHost
+import com.chroma.studio.ui.components.OverlayTourStep
+import com.chroma.studio.ui.components.TourAnchorRegistry
+import com.chroma.studio.ui.components.tourAnchor
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -173,6 +180,10 @@ private fun AuthenticatedRoute(
 
             OscellionTheme(darkTheme = vm.isDarkMode) {
             com.chroma.studio.ui.components.OscellionBackground {
+                val tourAnchorRegistry = remember { TourAnchorRegistry() }
+                var isOverlayTourActive by remember { mutableStateOf(false) }
+                var overlayTourStepIndex by remember { mutableIntStateOf(0) }
+                CompositionLocalProvider(LocalTourAnchorRegistry provides tourAnchorRegistry) {
 
 
                 // Refresh works list every time this screen is shown
@@ -732,6 +743,73 @@ private fun AuthenticatedRoute(
                     if (!uid.isNullOrBlank()) {
                         chatVm.initializeCallManager(this@HomeActivity)
                         chatVm.callManager?.startListeningForIncomingCalls(uid)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            try {
+                                val secPrefs = getSharedPreferences("oscellion_security_prefs", android.content.Context.MODE_PRIVATE)
+                                val deviceId = secPrefs.getString("device_install_id", null)?.takeIf { it.isNotBlank() }
+                                    ?: java.util.UUID.randomUUID().toString().also {
+                                        secPrefs.edit().putString("device_install_id", it).apply()
+                                    }
+                                val deviceName = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+                                    .map { it.trim() }
+                                    .filter { it.isNotBlank() }
+                                    .distinct()
+                                    .joinToString(" ")
+                                    .ifBlank { "Android Device" }
+                                val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                val devicesCol = db.collection("users").document(uid).collection("trusted_devices")
+                                val existingSnap = devicesCol.get().await()
+                                val knownDevice = existingSnap.documents.any { it.id == deviceId }
+                                if (!knownDevice && existingSnap.size() > 0) {
+                                    val userSnap = db.collection("users").document(uid).get().await()
+                                    val alertsEnabled = userSnap.getBoolean("unrecognizedLoginsEnabled") ?: false
+                                    if (alertsEnabled) {
+                                        val alertId = "login_${deviceId.take(8)}_${System.currentTimeMillis()}"
+                                        db.collection("users").document(uid).collection("notifications").document(alertId)
+                                            .set(
+                                                mapOf(
+                                                    "id" to alertId,
+                                                    "type" to com.chroma.studio.model.NotificationActionType.SYSTEM_DROP.name,
+                                                    "actorUid" to "security_system",
+                                                    "actorName" to "Oscellion Security",
+                                                    "actorHandle" to "@security",
+                                                    "isVerified" to true,
+                                                    "actionText" to "New device login detected",
+                                                    "detailText" to "Signed in from $deviceName. Review in Settings → Security if this wasn't you.",
+                                                    "timestamp" to System.currentTimeMillis(),
+                                                    "isRead" to false
+                                                )
+                                            ).await()
+                                    }
+                                }
+                                devicesCol.document(deviceId).set(
+                                    mapOf(
+                                        "deviceId" to deviceId,
+                                        "deviceName" to deviceName,
+                                        "osVersion" to "Android ${android.os.Build.VERSION.RELEASE}",
+                                        "lastSeenMs" to System.currentTimeMillis()
+                                    ),
+                                    com.google.firebase.firestore.SetOptions.merge()
+                                ).await()
+                                try {
+                                    val rtcDoc = db.collection("app_config").document("webrtc").get().await()
+                                    if (rtcDoc.exists()) {
+                                        val turnUrls = (rtcDoc.get("turnUrls") as? List<*>)
+                                            ?.mapNotNull { it as? String }
+                                            ?.filter { it.isNotBlank() }
+                                            ?.joinToString(",")
+                                            ?: rtcDoc.getString("turnUrl").orEmpty()
+                                        val turnUser = rtcDoc.getString("turnUsername").orEmpty()
+                                        val turnCred = rtcDoc.getString("turnCredential").orEmpty()
+                                        getSharedPreferences("oscellion_webrtc_prefs", android.content.Context.MODE_PRIVATE).edit()
+                                            .putString("turn_urls", turnUrls)
+                                            .putString("turn_username", turnUser)
+                                            .putString("turn_credential", turnCred)
+                                            .apply()
+                                    }
+                                } catch (_: Exception) {}
+                            } catch (_: Exception) {}
+                        }
                     }
                 }
 
@@ -850,14 +928,6 @@ private fun AuthenticatedRoute(
                 }
 
                 // Real-time activity notifications listener (Likes, Comments, Replies, Follows, Remixes, Story Reactions)
-                // Keep CallManager singleton listening whenever authenticated user changes
-                LaunchedEffect(activeUidKey) {
-                    val uid = activeUidKey
-                    if (!uid.isNullOrBlank()) {
-                        chatVm.initializeCallManager(this@HomeActivity)
-                        chatVm.callManager?.startListeningForIncomingCalls(uid)
-                    }
-                }
 
                 LaunchedEffect(activeUidKey) {
                     val uidToListen = activeUidKey ?: return@LaunchedEffect
@@ -895,9 +965,14 @@ private fun AuthenticatedRoute(
 
                                     val isAppForeground = com.chroma.studio.ChatStateManager.isAppInForeground.value
                                     if (!isAppForeground) return@forEach
+                                    if (!com.chroma.studio.services.ChromaMessagingService.isActivityCategoryAllowed(this@HomeActivity, type.name)) {
+                                        return@forEach
+                                    }
 
                                     // Play notification tone only if Dynamic Island overlay is suppressed (otherwise IosDynamicIslandHost chimes once)
-                                    if (com.chroma.studio.ui.components.DynamicIslandManager.isSuppressed) {
+                                    if (com.chroma.studio.ui.components.DynamicIslandManager.isSuppressed &&
+                                        com.chroma.studio.services.ChromaMessagingService.isNotifSoundEnabled(this@HomeActivity)
+                                    ) {
                                         com.chroma.studio.chat.sound.SoundManager.playNotification(this@HomeActivity)
                                     }
 
@@ -1346,6 +1421,7 @@ private fun AuthenticatedRoute(
 
                                                 Box(
                                                     modifier = tabModifier
+                                                        .tourAnchor(tourAnchorRegistry, "nav_tab_$index")
                                                         .clickable(
                                                             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                                                             indication = null
@@ -2281,21 +2357,19 @@ private fun AuthenticatedRoute(
                         )
                     ) { backStackEntry ->
                         val workId = backStackEntry.arguments?.getString("workId") ?: return@composable
-                        val work = vm.works.find { it.id == workId }
-                        if (work != null) {
-                            com.chroma.studio.ui.screens.PostDetailsScreen(
-                                imageUri = android.net.Uri.EMPTY,
-                                selectedTemplate = "None",
-                                aspectRatio = work.canvasShape,
-                                work = work,
-                                onBack = { navController.popBackStack() },
-                                onPostSuccess = {
+                        AuthenticatedRoute(navController, "Publish Work") {
+                            com.chroma.studio.ui.screens.PostCreationFlowScreen(
+                                initialPostType = com.chroma.studio.ui.screens.PostType.WORK,
+                                initialWorkId = workId,
+                                onNavigateToDrafts = { navController.navigate("drafts_list") },
+                                onFinish = {
                                     navController.navigate("main") {
                                         popUpTo("main") { inclusive = false }
                                     }
                                     discoverVm.loadWorks(isRefresh = true)
                                     navigateToTab(2)
-                                }
+                                },
+                                onClose = { navController.popBackStack() }
                             )
                         }
                     }
@@ -2442,6 +2516,12 @@ private fun AuthenticatedRoute(
                                 onNavigateToPrivacyTerms = { navController.navigate("privacy_terms") },
                                 onNavigateToSwitchLab = { navController.navigate("switch_lab") },
                                 onNavigateToUpgradeToPro = { navController.navigate("upgrade_to_pro") },
+                                onReplayAppTour = {
+                                    navController.popBackStack("main", inclusive = false)
+                                    coroutineScope.launch { pagerState.scrollToPage(0) }
+                                    overlayTourStepIndex = 0
+                                    isOverlayTourActive = true
+                                },
                                 onBack = { navController.popBackStack() },
                                 onLogout = handleLogout
                             )
@@ -2687,7 +2767,10 @@ private fun AuthenticatedRoute(
                                     discoverVm = this@HomeActivity.discoverVm,
                                     repository = vm.repository,
                                     onBack = { navController.popBackStack() },
-                                    onRequireLogin = { navController.navigate("login") }
+                                    onRequireLogin = { navController.navigate("login") },
+                                    onOpenProfile = { uid -> navController.navigate("userProfile/$uid") },
+                                    onOpenPost = { postId -> navController.navigate("post_detail/${android.net.Uri.encode(postId)}") },
+                                    onOpenFlash = { flashId -> navController.navigate("flash_feed?videoId=${android.net.Uri.encode(flashId)}") }
                                 )
                             }
                         }
@@ -3667,6 +3750,115 @@ private fun AuthenticatedRoute(
                 onDispose { homeLifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
+            val overlayTourSteps = remember {
+                listOf(
+                    OverlayTourStep(
+                        id = "studio_canvas",
+                        anchorId = "home_new_work_btn",
+                        title = "Studio Canvas",
+                        purpose = "Design interactive gradients, layered artworks, and local projects.",
+                        howToUse = "Tap New gradient to open the live canvas editor anytime.",
+                        icon = Lucide.Plus,
+                        tabIndex = 0,
+                        spotlightCornerRadiusDp = 24f,
+                        spotlightPaddingDp = 8f
+                    ),
+                    OverlayTourStep(
+                        id = "studio_drawer",
+                        anchorId = "home_menu_btn",
+                        title = "Quick Menu",
+                        purpose = "Jump straight to Drafts, Posts, Flashes, Stories, Trash & Settings.",
+                        howToUse = "Tap Menu to switch creation tools or open your vaults.",
+                        icon = Lucide.Menu,
+                        tabIndex = 0,
+                        spotlightCornerRadiusDp = 20f,
+                        spotlightPaddingDp = 8f
+                    ),
+                    OverlayTourStep(
+                        id = "explore_tab",
+                        anchorId = "nav_tab_1",
+                        title = "Explore & Search",
+                        purpose = "Discover featured artworks, #tags, and creators across Oscellion.",
+                        howToUse = "Search handles or tags and switch media filter chips.",
+                        icon = Lucide.Search,
+                        tabIndex = 1,
+                        spotlightCornerRadiusDp = 22f,
+                        spotlightPaddingDp = 6f
+                    ),
+                    OverlayTourStep(
+                        id = "community_tab",
+                        anchorId = "nav_tab_2",
+                        title = "Community & Stories",
+                        purpose = "Watch 24h creator Stories, Flash reels, and remixable Works.",
+                        howToUse = "Double-tap any post to like, save favorites, or remix edits.",
+                        icon = Lucide.Globe,
+                        tabIndex = 2,
+                        spotlightCornerRadiusDp = 22f,
+                        spotlightPaddingDp = 6f
+                    ),
+                    OverlayTourStep(
+                        id = "messages_tab",
+                        anchorId = "nav_tab_3",
+                        title = "Messages & Calls",
+                        purpose = "Send encrypted chats, reply to stories, and launch voice or video calls.",
+                        howToUse = "Swipe any message to reply or long-press for quick reactions.",
+                        icon = Lucide.MessageCircle,
+                        tabIndex = 3,
+                        spotlightCornerRadiusDp = 22f,
+                        spotlightPaddingDp = 6f
+                    ),
+                    OverlayTourStep(
+                        id = "profile_tab",
+                        anchorId = "nav_tab_4",
+                        title = "Profile & Preferences",
+                        purpose = "Showcase your portfolio, story Highlights, archives, and Pro badge.",
+                        howToUse = "Open Profile then tap Settings to manage security or theme.",
+                        icon = Lucide.User,
+                        tabIndex = 4,
+                        spotlightCornerRadiusDp = 22f,
+                        spotlightPaddingDp = 6f
+                    )
+                )
+            }
+
+            LaunchedEffect(isMain, showBottomNav, showComposeSplash, isAppBiometricLockEnabled, isAppBiometricUnlocked) {
+                if (
+                    isMain &&
+                    showBottomNav &&
+                    !showComposeSplash &&
+                    (!isAppBiometricLockEnabled || isAppBiometricUnlocked) &&
+                    !prefs.getBoolean("has_seen_overlay_tour_v1", false) &&
+                    !isOverlayTourActive
+                ) {
+                    kotlinx.coroutines.delay(450)
+                    overlayTourStepIndex = 0
+                    isOverlayTourActive = true
+                }
+            }
+
+            OverlayTourGuideHost(
+                visible = isOverlayTourActive && isMain && showBottomNav && !showComposeSplash,
+                steps = overlayTourSteps,
+                currentStepIndex = overlayTourStepIndex,
+                registry = tourAnchorRegistry,
+                onStepChange = { nextIndex ->
+                    overlayTourStepIndex = nextIndex
+                    val targetTab = overlayTourSteps.getOrNull(nextIndex)?.tabIndex
+                    val isGuest = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
+                    if (targetTab != null && (targetTab < 3 || !isGuest)) {
+                        navigateToTab(targetTab)
+                    }
+                },
+                onDismiss = {
+                    isOverlayTourActive = false
+                    prefs.edit().putBoolean("has_seen_overlay_tour_v1", true).apply()
+                    val isGuest = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
+                    if (!isGuest || pagerState.currentPage >= 3) {
+                        navigateToTab(0)
+                    }
+                }
+            )
+
             if (isAppBiometricLockEnabled && !isAppBiometricUnlocked) {
                 androidx.compose.runtime.key(appBiometricLockGeneration) {
                     com.chroma.studio.ui.components.OscellionLockScreen(
@@ -3688,6 +3880,7 @@ private fun AuthenticatedRoute(
                 )
             }
         }
+        } // End CompositionLocalProvider(LocalTourAnchorRegistry)
         } // End OscellionBackground
     }
 }

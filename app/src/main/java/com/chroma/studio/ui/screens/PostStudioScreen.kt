@@ -2491,23 +2491,33 @@ fun PostStudioScreen(
             val exportedUris = withContext(Dispatchers.IO) {
                 val outDir = File(context.cacheDir, "edited_posts").apply { mkdirs() }
                 snapshot.mapIndexedNotNull { idx, slide ->
-                    try {
-                        val bmp = renderCompositeBitmap(
-                            slide = slide,
-                            bitmaps = bitmapCache,
-                            outW = ratio.outW,
-                            outH = ratio.outH,
-                            stageWdp = stageWdp,
-                            stageHdp = stageHdp
-                        )
-                        val outFile = File(outDir, "post_studio_${System.currentTimeMillis()}_$idx.png")
-                        FileOutputStream(outFile).use { stream ->
-                            bmp.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                    val isUnmodifiedVideo = slide.layout == LayoutType.NONE &&
+                        slide.photo.mediaType == PsMediaType.VIDEO &&
+                        !slide.photo.uriKey.isNullOrBlank() &&
+                        slide.items.isEmpty() &&
+                        slide.strokes.isEmpty() &&
+                        slide.filters == FilterState()
+                    if (isUnmodifiedVideo) {
+                        Uri.parse(slide.photo.uriKey)
+                    } else {
+                        try {
+                            val bmp = renderCompositeBitmap(
+                                slide = slide,
+                                bitmaps = bitmapCache,
+                                outW = ratio.outW,
+                                outH = ratio.outH,
+                                stageWdp = stageWdp,
+                                stageHdp = stageHdp
+                            )
+                            val outFile = File(outDir, "post_studio_${System.currentTimeMillis()}_$idx.png")
+                            FileOutputStream(outFile).use { stream ->
+                                bmp.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                            }
+                            if (!bmp.isRecycled) bmp.recycle()
+                            Uri.fromFile(outFile)
+                        } catch (_: Throwable) {
+                            slide.photo.uriKey?.let { Uri.parse(it) }
                         }
-                        if (!bmp.isRecycled) bmp.recycle()
-                        Uri.fromFile(outFile)
-                    } catch (_: Throwable) {
-                        slide.photo.uriKey?.let { Uri.parse(it) }
                     }
                 }
             }

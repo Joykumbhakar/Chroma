@@ -62,13 +62,33 @@ class WebRTCClient(
             .createPeerConnectionFactory()
     }
 
-    private val iceServers = listOf(
-        PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun4.l.google.com:19302").createIceServer()
-    )
+    private val iceServers: List<PeerConnection.IceServer> by lazy {
+        val list = mutableListOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun4.l.google.com:19302").createIceServer()
+        )
+        try {
+            val prefs = this.context.getSharedPreferences("oscellion_webrtc_prefs", Context.MODE_PRIVATE)
+            val turnUrlsCsv = prefs.getString("turn_urls", "").orEmpty()
+            val turnUser = prefs.getString("turn_username", "").orEmpty()
+            val turnCred = prefs.getString("turn_credential", "").orEmpty()
+            turnUrlsCsv.split(",")
+                .map { it.trim() }
+                .filter { it.startsWith("turn:") || it.startsWith("turns:") }
+                .forEach { url ->
+                    val builder = PeerConnection.IceServer.builder(url)
+                    if (turnUser.isNotBlank()) builder.setUsername(turnUser)
+                    if (turnCred.isNotBlank()) builder.setPassword(turnCred)
+                    list.add(builder.createIceServer())
+                }
+        } catch (e: Exception) {
+            Log.w("WebRTCClient", "Could not read cached TURN config: ${e.message}")
+        }
+        list
+    }
 
     val peerConnection: PeerConnection? by lazy {
         if (isDestroyed.get()) return@lazy null

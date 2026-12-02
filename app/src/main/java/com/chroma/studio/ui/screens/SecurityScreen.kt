@@ -1,17 +1,22 @@
 package com.chroma.studio.ui.screens
 
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chroma.studio.chat.sound.SoundManager
@@ -19,12 +24,25 @@ import com.chroma.studio.chat.util.BiometricHelper
 import com.chroma.studio.chat.util.findActivity
 import com.chroma.studio.model.UserProfile
 import com.chroma.studio.ui.components.*
+import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.composables.icons.lucide.*
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private data class TrustedDeviceEntry(
+    val deviceId: String,
+    val deviceName: String,
+    val osVersion: String,
+    val lastSeenMs: Long
+)
 
 @Composable
 fun SecurityScreen(
@@ -61,6 +79,41 @@ fun SecurityScreen(
     var showAppLockerScreen by remember { mutableStateOf(false) }
     var appLockerCount by remember { mutableIntStateOf(com.chroma.studio.security.applock.AppLockerManager.getLockedCount(context)) }
     var appLockerMasterEnabled by remember { mutableStateOf(com.chroma.studio.security.applock.AppLockerManager.isEnabled(context)) }
+    val colors = LocalOscellionColors.current
+    val currentDeviceId = remember {
+        context.getSharedPreferences("oscellion_security_prefs", Context.MODE_PRIVATE)
+            .getString("device_install_id", "").orEmpty()
+    }
+    var trustedDevices by remember { mutableStateOf<List<TrustedDeviceEntry>>(emptyList()) }
+    var isLoadingDevices by remember { mutableStateOf(true) }
+
+    LaunchedEffect(profile.uid) {
+        if (profile.uid.isBlank()) {
+            isLoadingDevices = false
+            return@LaunchedEffect
+        }
+        isLoadingDevices = true
+        try {
+            val snap = FirebaseFirestore.getInstance()
+                .collection("users")
+                .document(profile.uid)
+                .collection("trusted_devices")
+                .get()
+                .await()
+            trustedDevices = snap.documents.map { doc ->
+                TrustedDeviceEntry(
+                    deviceId = doc.id,
+                    deviceName = doc.getString("deviceName").orEmpty().ifBlank { "Oscellion Device" },
+                    osVersion = doc.getString("osVersion").orEmpty(),
+                    lastSeenMs = doc.getLong("lastSeenMs") ?: 0L
+                )
+            }.sortedByDescending { if (it.deviceId == currentDeviceId) Long.MAX_VALUE else it.lastSeenMs }
+        } catch (_: Exception) {
+            trustedDevices = emptyList()
+        } finally {
+            isLoadingDevices = false
+        }
+    }
 
     if (showAppLockerScreen) {
         AppLockerScreen(
@@ -296,6 +349,123 @@ fun SecurityScreen(
             }
 
             item {
+                val dateFmt = remember { SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()) }
+                AppleSettingsGroup(
+                    header = "Active Devices (${trustedDevices.size})",
+                    footer = "Devices recognized for your account. Remove unfamiliar devices to stay protected."
+                ) {
+                    if (isLoadingDevices) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.primary)
+                            Text("Checking active sessions...", fontSize = 13.sp, color = colors.textMuted)
+                        }
+                    } else if (trustedDevices.isEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Lucide.Smartphone, null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                            Text("Current device active", fontSize = 13.5.sp, color = colors.textMuted)
+                        }
+                    } else {
+                        trustedDevices.forEachIndexed { idx, device ->
+                            if (idx > 0) AppleSettingDivider()
+                            val isCurrentDevice = device.deviceId == currentDeviceId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isCurrentDevice) colors.success.copy(alpha = 0.14f) else colors.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.Smartphone,
+                                        contentDescription = null,
+                                        tint = if (isCurrentDevice) colors.success else colors.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = device.deviceName,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textMain,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isCurrentDevice) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(colors.success.copy(alpha = 0.15f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("This device", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = colors.success)
+                                            }
+                                        }
+                                    }
+                                    val sub = buildString {
+                                        if (device.osVersion.isNotBlank()) append(device.osVersion)
+                                        if (device.lastSeenMs > 0L) {
+                                            if (isNotEmpty()) append(" · ")
+                                            append(dateFmt.format(Date(device.lastSeenMs)))
+                                        }
+                                    }
+                                    if (sub.isNotBlank()) {
+                                        Text(sub, fontSize = 11.5.sp, color = colors.textMuted)
+                                    }
+                                }
+                                if (!isCurrentDevice) {
+                                    Text(
+                                        text = "Remove",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.error,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                val prev = trustedDevices
+                                                trustedDevices = trustedDevices.filterNot { it.deviceId == device.deviceId }
+                                                scope.launch {
+                                                    try {
+                                                        FirebaseFirestore.getInstance()
+                                                            .collection("users")
+                                                            .document(profile.uid)
+                                                            .collection("trusted_devices")
+                                                            .document(device.deviceId)
+                                                            .delete()
+                                                            .await()
+                                                        ToastManager.showToast("Removed ${device.deviceName}")
+                                                    } catch (_: Exception) {
+                                                        trustedDevices = prev
+                                                        ToastManager.showToast("Could not remove device")
+                                                    }
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
                 AppleSettingsGroup(
                     header = "Danger Zone",
                     footer = "Permanently deletes your profile, username reservation, and authentication account. This cannot be undone."
@@ -336,14 +506,41 @@ fun SecurityScreen(
                     scope.launch {
                         try {
                             val db = FirebaseFirestore.getInstance()
-                            if (profile.username.isNotBlank()) {
+                            withContext(Dispatchers.IO) {
+                                // Clean up user's published creations, flashes, stories & subcollections before auth deletion
+                                listOf("community_works" to "creatorId", "flash_videos" to "creatorId", "stories" to "userId").forEach { (colName, field) ->
+                                    try {
+                                        val snap = db.collection(colName).whereEqualTo(field, currentUser.uid).get().await()
+                                        snap.documents.chunked(200).forEach { batchDocs ->
+                                            val b = db.batch()
+                                            batchDocs.forEach { d -> b.delete(d.reference) }
+                                            b.commit().await()
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+                                listOf("notifications", "trusted_devices").forEach { subCol ->
+                                    try {
+                                        val subSnap = db.collection("users").document(currentUser.uid).collection(subCol).get().await()
+                                        subSnap.documents.chunked(200).forEach { batchDocs ->
+                                            val b = db.batch()
+                                            batchDocs.forEach { d -> b.delete(d.reference) }
+                                            b.commit().await()
+                                        }
+                                    } catch (_: Exception) {}
+                                }
+                                if (profile.username.isNotBlank()) {
+                                    try {
+                                        db.collection("usernames").document(profile.username.lowercase()).delete().await()
+                                    } catch (_: Exception) {}
+                                }
                                 try {
-                                    db.collection("usernames").document(profile.username.lowercase()).delete().await()
+                                    db.collection("users").document(currentUser.uid).delete().await()
+                                } catch (_: Exception) {}
+                                try {
+                                    val draftRepo = com.chroma.studio.data.DraftPostRepository(context)
+                                    draftRepo.draftsFlow.value.forEach { draftRepo.deleteDraft(it.id) }
                                 } catch (_: Exception) {}
                             }
-                            try {
-                                db.collection("users").document(currentUser.uid).delete().await()
-                            } catch (_: Exception) {}
                             currentUser.delete().await()
                             showDeleteConfirm = false
                             isDeletingAccount = false

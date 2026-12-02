@@ -38,6 +38,39 @@ open class ChromaMessagingService : FirebaseMessagingService() {
                 Log.e(TAG, "Error syncing FCM token", e)
             }
         }
+
+        fun isActivityCategoryAllowed(context: android.content.Context, typeStr: String): Boolean {
+            val prefs = context.getSharedPreferences("oscellion_notif_prefs", android.content.Context.MODE_PRIVATE)
+            if (prefs.getBoolean("quiet_mode_enabled", false)) return false
+            if (!prefs.getBoolean("push_notifications_enabled", true)) return false
+            val key = when (typeStr.uppercase()) {
+                "LIKE", "LIKE_COMMENT", "STORY_LIKE", "STORY_REACTION" -> "notif_likes"
+                "COMMENT", "REPLY", "STORY_REPLY" -> "notif_comments"
+                "FOLLOW", "FOLLOW_REQUEST" -> "notif_follows"
+                "MENTION" -> "notif_mentions"
+                "REMIX" -> "notif_remixes"
+                "SYSTEM_DROP" -> "notif_drops"
+                "PROJECT_EXPORT" -> "notif_project_exports"
+                "PROJECT_COLLAB" -> "notif_project_collab"
+                else -> return true
+            }
+            return if (prefs.contains(key)) {
+                prefs.getBoolean(key, true)
+            } else {
+                context.getSharedPreferences("chat_ui_preferences", android.content.Context.MODE_PRIVATE)
+                    .getBoolean(key, true)
+            }
+        }
+
+        fun isNotifSoundEnabled(context: android.content.Context): Boolean {
+            val prefs = context.getSharedPreferences("oscellion_notif_prefs", android.content.Context.MODE_PRIVATE)
+            return if (prefs.contains("notif_sounds")) {
+                prefs.getBoolean("notif_sounds", true)
+            } else {
+                context.getSharedPreferences("chat_ui_preferences", android.content.Context.MODE_PRIVATE)
+                    .getBoolean("notif_sounds", true)
+            }
+        }
     }
 
     override fun onNewToken(token: String) {
@@ -131,7 +164,7 @@ open class ChromaMessagingService : FirebaseMessagingService() {
 
         // Route non-chat pushes (Like, Follow, Comment, Remix, Mention, etc.) cleanly away from chat notifications
         if (pushKind == com.chroma.studio.chat.data.FcmPushKind.SOCIAL_ACTIVITY) {
-            if (quietMode || !masterPushEnabled || isForeground) {
+            if (quietMode || !masterPushEnabled || isForeground || !isActivityCategoryAllowed(this, notificationType)) {
                 // In foreground, HomeActivity's real-time notifications listener renders the proper typed Dynamic Island
                 // (Like / Follow / Comment / Remix / StoryReaction), never a Chat bubble.
                 return
