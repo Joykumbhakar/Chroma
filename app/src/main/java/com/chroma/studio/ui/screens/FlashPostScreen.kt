@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.shadow
 
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 
 import androidx.compose.foundation.text.BasicTextField
@@ -86,6 +87,7 @@ import com.chroma.studio.ui.components.LiquidGlassPrimaryButton
 import com.chroma.studio.ui.components.LiquidGlassSecondaryButton
 
 import com.chroma.studio.ui.components.ChromaScreenHeader
+import com.chroma.studio.ui.components.OneUiGlassCard
 
 import com.chroma.studio.ui.theme.LocalOscellionColors
 
@@ -549,98 +551,88 @@ fun FlashPostScreen(
 
 
 
-        Column(
+    val isDark = colors.isDark
+    val screenBg = if (isDark) Color(0xFF080808) else Color(0xFFFAFAFA)
+    val cardBg = if (isDark) Color(0xFF17171A) else Color(0xFFFFFFFF)
+    val textMain = if (isDark) Color(0xFFFAFAFA) else Color(0xFF000000)
+    val textMuted = if (isDark) Color(0xFF8E8E93) else Color(0xFF71717A)
+    val inputBg = if (isDark) Color(0x15FFFFFF) else Color(0x0A000000)
+    val inputBorder = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
+    val cardDivider = if (isDark) Color(0x14FFFFFF) else Color(0x0A000000)
+    val chipUnselectedBg = if (isDark) Color(0x10FFFFFF) else Color(0x06000000)
+    val chipSelectedBg = Color(0xFF0381FE).copy(alpha = if (isDark) 0.22f else 0.12f)
+    val chipSelectedText = if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE)
+    val blueGradient = Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
+            .background(screenBg)
     ) {
-        // ── Samsung One UI Top Navigation Bar ─────────────────────────────────
+        // ── LoginScreen Top Navigation Bar ───────────────────────────────────
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.bg)
-                .padding(top = statusBarTop + 6.dp, bottom = 10.dp, start = 12.dp, end = 16.dp),
+                .background(screenBg)
+                .padding(top = statusBarTop + 8.dp, bottom = 8.dp, start = 16.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            IconButton(
+                onClick = {
+                    SoundManager.playTap(context)
+                    onBack()
+                },
+                modifier = Modifier.size(38.dp)
             ) {
-                IconButton(
-                    onClick = {
-                        SoundManager.playTap(context)
-                        onBack()
-                    },
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        imageVector = Lucide.ArrowLeft,
-                        contentDescription = "Back",
-                        tint = colors.textMain,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column {
-                    Text(
-                        text = "New Flash",
-                        color = colors.textMain,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp
-                    )
-                    Text(
-                        text = "Video & Flashes",
-                        color = colors.textMuted,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                Icon(
+                    imageVector = Lucide.ChevronLeft,
+                    contentDescription = "Back",
+                    tint = textMain,
+                    modifier = Modifier.size(24.dp)
+                )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Draft Capsule
+                // Borderless Draft Pill matching CupertinoSecondaryButton
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (colors.isDark) Color(0xFF1E2028) else Color(0xFFF1F3F7))
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(cardBg)
                         .clickable {
                             SoundManager.playTap(context)
                             saveDraftLocally(showToast = true)
                         }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Draft",
-                        color = colors.textMain,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = textMain,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        fontFamily = InterFontFamily
                     )
                 }
 
-                // Post Capsule
+                // Borderless Post Pill matching CupertinoPrimaryButton
                 Box(
                     modifier = Modifier
-                        .shadow(
-                            elevation = 2.dp,
-                            shape = RoundedCornerShape(999.dp),
-                            spotColor = Color(0xFF0381FE).copy(alpha = 0.35f)
-                        )
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF0072DE), Color(0xFF0381FE))
-                            )
-                        )
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(blueGradient)
                         .clickable {
                             SoundManager.playTap(context)
                             executePostToCommunity()
                         }
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -655,48 +647,71 @@ fun FlashPostScreen(
                         Text(
                             text = "Post",
                             color = Color.White,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                            fontFamily = InterFontFamily
                         )
                     }
                 }
             }
         }
 
-        HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.35f), thickness = 0.5.dp)
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(Modifier.height(14.dp))
-
-            // ── One UI 22.dp Media Preview + Caption Input Card ─────────────────
-            Box(
+            // Centered Header matching LoginScreen
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(if (colors.isDark) Color(0xFF1A1C23) else Color(0xFFF8FAFD))
-                    .border(
-                        width = 0.5.dp,
-                        color = if (colors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
-                        shape = RoundedCornerShape(22.dp)
-                    )
-                    .padding(14.dp)
+                    .padding(top = 4.dp, bottom = 4.dp)
+            ) {
+                Text(
+                    text = "Publish Flash Video",
+                    color = textMain,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.6).sp,
+                    textAlign = TextAlign.Center,
+                    fontFamily = InterFontFamily
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Add a caption, sound, collaborators and share to Flash.",
+                    color = textMuted,
+                    fontSize = 13.5.sp,
+                    textAlign = TextAlign.Center,
+                    letterSpacing = (-0.2).sp,
+                    lineHeight = 18.sp,
+                    fontFamily = InterFontFamily
+                )
+            }
+
+            // ── Hero Media Preview + Caption Input 26dp OneUiGlassCard ─────────
+            OneUiGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 26.dp,
+                backgroundColor = cardBg,
+                contentPadding = PaddingValues(18.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
                     // Thumbnail
                     Box(
                         modifier = Modifier
-                            .size(96.dp, 136.dp)
+                            .size(92.dp, 132.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (colors.isDark) Color(0xFF12141A) else Color(0xFFE8EDF5))
+                            .background(inputBg)
+                            .border(0.5.dp, inputBorder, RoundedCornerShape(16.dp))
                             .clickable { showThumbnailPicker = !showThumbnailPicker }
                     ) {
                         if (currentThumbnail != null) {
@@ -708,7 +723,7 @@ fun FlashPostScreen(
                             )
                         } else {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Icon(Lucide.Film, null, tint = colors.textMuted, modifier = Modifier.size(28.dp))
+                                Icon(Lucide.Film, null, tint = textMuted, modifier = Modifier.size(28.dp))
                             }
                         }
 
@@ -718,9 +733,9 @@ fun FlashPostScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(6.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(Color.Black.copy(alpha = 0.70f))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text("${durSec}s", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
@@ -731,7 +746,7 @@ fun FlashPostScreen(
                                 .align(Alignment.TopEnd)
                                 .padding(6.dp)
                                 .size(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(Color.Black.copy(alpha = 0.60f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -739,11 +754,15 @@ fun FlashPostScreen(
                         }
                     }
 
-                    // Caption Input Area
+                    // Caption Input Area styled matching CupertinoTextField
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .height(136.dp),
+                            .height(132.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(inputBg)
+                            .border(1.dp, inputBorder, RoundedCornerShape(16.dp))
+                            .padding(12.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         BasicTextField(
@@ -753,17 +772,18 @@ fun FlashPostScreen(
                                 .fillMaxWidth()
                                 .weight(1f),
                             textStyle = TextStyle(
-                                color = colors.textMain,
-                                fontSize = 14.sp,
+                                color = textMain,
+                                fontSize = 14.5.sp,
                                 fontFamily = InterFontFamily
                             ),
                             decorationBox = { innerTextField ->
                                 if (caption.isEmpty()) {
                                     Text(
                                         text = "Write a caption, add #hashtags or @mention creators...",
-                                        color = colors.textMuted,
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp
+                                        color = textMuted.copy(alpha = 0.65f),
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 18.sp,
+                                        fontFamily = InterFontFamily
                                     )
                                 }
                                 innerTextField()
@@ -778,32 +798,33 @@ fun FlashPostScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFF0381FE).copy(alpha = 0.12f))
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(chipSelectedBg)
                                         .clickable {
                                             caption = if (caption.endsWith(" ") || caption.isEmpty()) "${caption}#" else "$caption #"
                                         }
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
-                                    Text("#tag", color = Color(0xFF0381FE), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("#tag", color = chipSelectedText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterFontFamily)
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFF0381FE).copy(alpha = 0.12f))
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(chipSelectedBg)
                                         .clickable {
                                             caption = if (caption.endsWith(" ") || caption.isEmpty()) "${caption}@" else "$caption @"
                                         }
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
-                                    Text("@user", color = Color(0xFF0381FE), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("@user", color = chipSelectedText, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterFontFamily)
                                 }
                             }
 
                             Text(
                                 text = "${caption.length}/2200",
-                                color = colors.textMuted,
-                                fontSize = 10.5.sp
+                                color = textMuted,
+                                fontSize = 11.sp,
+                                fontFamily = InterFontFamily
                             )
                         }
                     }
@@ -812,123 +833,115 @@ fun FlashPostScreen(
 
             // ── Mention suggestions ──────────────────────────────────────────
             if (mentionSuggestions.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(mentionSuggestions) { user ->
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (colors.isDark) Color(0xFF1E2028) else Color(0xFFF1F3F7))
-                                .border(
-                                    width = 0.5.dp,
-                                    color = if (colors.isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(999.dp)
-                                )
-                                .clickable {
-                                    val lastAt = caption.lastIndexOf('@')
-                                    if (lastAt >= 0) {
-                                        val before = caption.substring(0, lastAt)
-                                        caption = "$before@${user.username} "
-                                    }
-                                    mentionSuggestions = emptyList()
+                        Surface(
+                            onClick = {
+                                val lastAt = caption.lastIndexOf('@')
+                                if (lastAt >= 0) {
+                                    val before = caption.substring(0, lastAt)
+                                    caption = "$before@${user.username} "
                                 }
-                                .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                mentionSuggestions = emptyList()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = chipUnselectedBg
                         ) {
-                            Box(modifier = Modifier.size(24.dp).clip(CircleShape).background(Color(0xFF0381FE))) {
-                                if (user.avatarUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = user.avatarUrl,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
+                            Row(
+                                modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(modifier = Modifier.size(22.dp).clip(CircleShape).background(Color(0xFF0381FE))) {
+                                    if (user.avatarUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = user.avatarUrl,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                                Text("@${user.username}", color = textMain, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterFontFamily)
+                                if (user.verified) {
+                                    VerifiedBadge(
+                                        size = 12.dp,
+                                        tone = user.verifiedTone
                                     )
                                 }
                             }
-                            Text("@${user.username}", color = colors.textMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            if (user.verified) {
-                                VerifiedBadge(
-                                    size = 12.dp,
-                                    tone = user.verifiedTone
-                                )
-                            }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
-            // ── Parsed tags preview ──────────────────────────────────────────
+            // ── Parsed tags preview inside 26dp OneUiGlassCard ───────────────
             if (hashtags.isNotEmpty() || mentions.isNotEmpty()) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                    if (hashtags.isNotEmpty()) {
-                        Text("Hashtags", color = colors.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            hashtags.forEach { tag ->
-                                Text(
-                                    "#$tag",
-                                    color = Color(0xFF0381FE),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFF0381FE).copy(alpha = 0.12f))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                OneUiGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 26.dp,
+                    backgroundColor = cardBg,
+                    contentPadding = PaddingValues(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (hashtags.isNotEmpty()) {
+                            Text("Hashtags", color = textMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterFontFamily)
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                hashtags.forEach { tag ->
+                                    Text(
+                                        "#$tag",
+                                        color = chipSelectedText,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = InterFontFamily,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(chipSelectedBg)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
-                    }
 
-                    if (mentions.isNotEmpty()) {
-                        Text("Tagged People", color = colors.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            mentions.forEach { username ->
-                                Text(
-                                    "@$username",
-                                    color = Color(0xFF0381FE),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFF0381FE).copy(alpha = 0.12f))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                        if (mentions.isNotEmpty()) {
+                            if (hashtags.isNotEmpty()) {
+                                HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
+                            }
+                            Text("Tagged People", color = textMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = InterFontFamily)
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                mentions.forEach { username ->
+                                    Text(
+                                        "@$username",
+                                        color = chipSelectedText,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = InterFontFamily,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(chipSelectedBg)
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
             }
 
-            // ── One UI 22.dp Settings Group Card ────────────────────────────────
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(if (colors.isDark) Color(0xFF1A1C23) else Color(0xFFF8FAFD))
-                    .border(
-                        width = 0.5.dp,
-                        color = if (colors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
-                        shape = RoundedCornerShape(22.dp)
-                    )
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            // ── 26dp OneUiGlassCard Settings Group ───────────────────────────
+            OneUiGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 26.dp,
+                backgroundColor = cardBg,
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     InfoRow(icon = Lucide.Film, title = "Flash Video", subtitle = "Visible on Community & Flash Feed", badge = "Shorts")
-                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.35f), thickness = 0.5.dp)
+                    HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
                     InfoRow(icon = Lucide.Clock, title = "Duration", subtitle = "Video playtime", badge = "${((trimEndMs - trimStartMs) / 1000L).coerceAtLeast(1L)}s")
-                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.35f), thickness = 0.5.dp)
+                    HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
                     InfoRow(icon = Lucide.Globe, title = "Audience", subtitle = "Visible to everyone", badge = "Public")
-                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.35f), thickness = 0.5.dp)
+                    HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -944,9 +957,9 @@ fun FlashPostScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFFFA2D48).copy(alpha = 0.14f)),
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFFFA2D48).copy(alpha = if (isDark) 0.18f else 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 val musicCover = selectedMusic?.coverUrl
@@ -962,24 +975,27 @@ fun FlashPostScreen(
                                         imageVector = Lucide.Music,
                                         contentDescription = "Music",
                                         tint = Color(0xFFFA2D48),
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = selectedMusic?.title ?: "Add Music",
-                                    color = colors.textMain,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    color = textMain,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-0.2).sp,
+                                    fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = selectedMusic?.let { "${it.artist} · ${it.durationSec}s clip" }
                                         ?: "Pick track from Music Library",
-                                    color = colors.textMuted,
-                                    fontSize = 12.sp,
+                                    color = textMuted,
+                                    fontSize = 12.5.sp,
+                                    fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -993,7 +1009,7 @@ fun FlashPostScreen(
                                 Icon(
                                     imageVector = Lucide.X,
                                     contentDescription = "Clear music",
-                                    tint = colors.textMuted,
+                                    tint = textMuted,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
@@ -1001,15 +1017,16 @@ fun FlashPostScreen(
                             Icon(
                                 imageVector = Lucide.ChevronRight,
                                 contentDescription = null,
-                                tint = colors.textMuted,
+                                tint = textMuted,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                     }
-                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.35f), thickness = 0.5.dp)
+                    HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
                     com.chroma.studio.ui.components.CollabInviteActionRow(
                         selectedCollaborators = invitedCollaborators,
-                        onClick = { showCollabPickerSheet = true }
+                        onClick = { showCollabPickerSheet = true },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -1040,50 +1057,61 @@ fun FlashPostScreen(
                 )
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(4.dp))
 
-            // One UI Signature Action Capsule
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+            // Primary & Secondary Pill Actions matching LoginScreen
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
+                CupertinoPrimaryButton(
                     onClick = {
                         SoundManager.playTap(context)
                         executePostToCommunity()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF0381FE),
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .shadow(
-                            elevation = 3.dp,
-                            shape = RoundedCornerShape(999.dp),
-                            spotColor = Color(0xFF0381FE).copy(alpha = 0.35f)
-                        )
+                    }
                 ) {
                     Icon(
                         imageVector = Lucide.Send,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Post Flash Video",
                         color = Color.White,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3).sp,
+                        fontFamily = InterFontFamily
+                    )
+                }
+
+                CupertinoSecondaryButton(
+                    onClick = {
+                        SoundManager.playTap(context)
+                        saveDraftLocally(showToast = true)
+                    }
+                ) {
+                    Icon(
+                        imageVector = Lucide.Save,
+                        contentDescription = null,
+                        tint = textMain,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Save as Draft",
+                        color = textMain,
                         fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        fontFamily = InterFontFamily
                     )
                 }
             }
 
-            Spacer(Modifier.height(40.dp))
+            Spacer(Modifier.height(28.dp))
         }
     }
 }
@@ -1096,6 +1124,9 @@ private fun InfoRow(
     badge: String? = null
 ) {
     val colors = LocalOscellionColors.current
+    val isDark = colors.isDark
+    val textMain = if (isDark) Color(0xFFFAFAFA) else Color(0xFF000000)
+    val textMuted = if (isDark) Color(0xFF8E8E93) else Color(0xFF71717A)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1108,31 +1139,44 @@ private fun InfoRow(
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0381FE).copy(alpha = 0.12f)),
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0381FE).copy(alpha = if (isDark) 0.18f else 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, null, tint = Color(0xFF0381FE), modifier = Modifier.size(18.dp))
             }
             Column {
-                Text(title, color = colors.textMain, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text(subtitle, color = colors.textMuted, fontSize = 12.sp)
+                Text(
+                    title,
+                    color = textMain,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    letterSpacing = (-0.2).sp,
+                    fontFamily = InterFontFamily
+                )
+                Text(
+                    subtitle,
+                    color = textMuted,
+                    fontSize = 12.5.sp,
+                    fontFamily = InterFontFamily
+                )
             }
         }
 
         if (badge != null) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (colors.isDark) Color(0xFF22242C) else Color(0xFFE8EDF5))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isDark) Color(0x10FFFFFF) else Color(0x06000000))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = badge,
-                    color = colors.textMain,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium
+                    color = textMain,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontFamily = InterFontFamily
                 )
             }
         }

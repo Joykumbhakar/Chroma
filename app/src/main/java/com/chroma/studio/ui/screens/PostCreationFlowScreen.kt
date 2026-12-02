@@ -84,6 +84,7 @@ import com.chroma.studio.ui.components.CanvasPreview
 import com.chroma.studio.ui.components.GalleryMediaTypeFilter
 import com.chroma.studio.ui.components.IosAlertDialog
 import com.chroma.studio.ui.components.IosAvatarView
+import com.chroma.studio.ui.components.OneUiGlassCard
 import com.chroma.studio.ui.components.OneUiIconBadge
 import com.chroma.studio.ui.components.OneUiSettingsGroup
 import com.chroma.studio.ui.components.OscellionGalleryLayout
@@ -1375,8 +1376,9 @@ fun PostCreationFlowScreen(
     }
 
     if (!handledByStage2) {
+        val flowScreenBg = if (colors.isDark) Color(0xFF080808) else Color(0xFFFAFAFA)
         Scaffold(
-        containerColor = colors.bg,
+        containerColor = if (currentStep == PostCreationStep.POST_DETAILS) flowScreenBg else colors.bg,
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             OneUiPostCreationTopBar(
@@ -1820,39 +1822,53 @@ private fun OneUiPostCreationTopBar(
     isPublishing: Boolean
 ) {
     val colors = LocalOscellionColors.current
+    val isDark = colors.isDark
+    val barBg = if (currentStep == PostCreationStep.POST_DETAILS) {
+        if (isDark) Color(0xFF080808) else Color(0xFFFAFAFA)
+    } else {
+        colors.bg
+    }
+    val textPrimary = if (isDark) Color(0xFFFAFAFA) else Color(0xFF000000)
+    val textMuted = if (isDark) Color(0xFF8E8E93) else Color(0xFF71717A)
+    val draftBg = if (isDark) Color(0xFF17171A) else Color(0xFFF2F4F7)
+    val postGradient = if (isNextEnabled) {
+        Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
+    } else {
+        Brush.horizontalGradient(
+            listOf(
+                Color(0xFF0381FE).copy(alpha = 0.38f),
+                Color(0xFF0072DE).copy(alpha = 0.38f)
+            )
+        )
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.bg)
+            .background(barBg)
             .statusBarsPadding()
             .height(56.dp)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Back / Close Icon Button (Official Fixed Rounded-Edge Button)
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(colors.buttonCornerRadius))
-                .background(colors.cardSurface)
-                .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(colors.buttonCornerRadius))
-                .clickable {
-                    SoundManager.playReaction()
-                    onBack()
-                },
-            contentAlignment = Alignment.Center
+        // Clean borderless Back / Close IconButton matching LoginScreen
+        IconButton(
+            onClick = {
+                SoundManager.playReaction()
+                onBack()
+            },
+            modifier = Modifier.size(38.dp)
         ) {
             Icon(
                 imageVector = if (currentStep == PostCreationStep.MEDIA_PICKER) Lucide.X else Lucide.ChevronLeft,
                 contentDescription = "Back",
-                tint = colors.textMain,
-                modifier = Modifier.size(19.dp)
+                tint = textPrimary,
+                modifier = Modifier.size(if (currentStep == PostCreationStep.MEDIA_PICKER) 20.dp else 24.dp)
             )
         }
 
-        // Center Step Indicator (One UI Segmented Pills)
+        // Center Step Indicator matching LoginScreen progress pills (20dp / 6dp / 4dp)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1864,23 +1880,20 @@ private fun OneUiPostCreationTopBar(
             }
             repeat(3) { index ->
                 val isActive = index == stepIndex
-                val isDone = index < stepIndex
+                val isDone = index <= stepIndex
                 val pillWidth by animateFloatAsState(
-                    targetValue = if (isActive) 24f else 8f,
+                    targetValue = if (isActive) 20f else 6f,
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                     label = "stepPillWidth"
                 )
                 Box(
                     modifier = Modifier
-                        .height(5.dp)
+                        .height(4.dp)
                         .width(pillWidth.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(2.dp))
                         .background(
-                            when {
-                                isActive -> colors.primary
-                                isDone -> colors.primary.copy(alpha = 0.5f)
-                                else -> colors.cardBorder
-                            }
+                            if (isDone) Color(0xFF0381FE)
+                            else textMuted.copy(alpha = 0.25f)
                         )
                 )
             }
@@ -1891,33 +1904,34 @@ private fun OneUiPostCreationTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (onSaveDraft != null && !isPublishing) {
+                // Borderless pill matching CupertinoSecondaryButton
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
-                        .clip(RoundedCornerShape(colors.buttonCornerRadius))
-                        .background(colors.cardSurface)
-                        .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(colors.buttonCornerRadius))
+                        .height(36.dp)
+                        .clip(CircleShape)
+                        .background(draftBg)
                         .clickable { onSaveDraft() }
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(Lucide.Save, contentDescription = "Save Draft", tint = colors.textMain, modifier = Modifier.size(14.dp))
+                        Icon(Lucide.Save, contentDescription = "Save Draft", tint = textPrimary, modifier = Modifier.size(14.dp))
                         Text(
                             text = "Draft",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colors.textMain,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp,
+                            color = textPrimary,
                             fontFamily = InterFontFamily
                         )
                     }
                 }
             }
 
-            // Action Button: Compact Rounded-Edge "Post" / "Next"
+            // Borderless primary pill matching CupertinoPrimaryButton
             val buttonLabel = when (currentStep) {
                 PostCreationStep.POST_DETAILS -> "Post"
                 else -> "Next"
@@ -1925,17 +1939,9 @@ private fun OneUiPostCreationTopBar(
 
             Box(
                 modifier = Modifier
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(colors.buttonCornerRadius))
-                    .background(
-                        if (isNextEnabled) colors.primary
-                        else colors.cardSurfaceElevated
-                    )
-                    .border(
-                        width = 0.5.dp,
-                        color = if (isNextEnabled) Color.Transparent else colors.cardBorderSubtle,
-                        shape = RoundedCornerShape(colors.buttonCornerRadius)
-                    )
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(postGradient)
                     .clickable(enabled = isNextEnabled) {
                         onNext()
                     }
@@ -1944,7 +1950,7 @@ private fun OneUiPostCreationTopBar(
             ) {
                 if (isPublishing) {
                     CircularProgressIndicator(
-                        color = colors.onPrimary,
+                        color = Color.White,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(16.dp)
                     )
@@ -1953,7 +1959,8 @@ private fun OneUiPostCreationTopBar(
                         text = buttonLabel,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isNextEnabled) colors.onPrimary else colors.textMuted,
+                        letterSpacing = (-0.2).sp,
+                        color = if (isNextEnabled) Color.White else Color.White.copy(alpha = 0.72f),
                         fontFamily = InterFontFamily
                     )
                 }
@@ -2765,17 +2772,26 @@ private fun UniversalPostDetailsInputView(
     onSaveDraft: () -> Unit = {}
 ) {
     val colors = LocalOscellionColors.current
+    val isDark = colors.isDark
+    val screenBg = if (isDark) Color(0xFF080808) else Color(0xFFFAFAFA)
+    val cardBg = if (isDark) Color(0xFF17171A) else Color(0xFFFFFFFF)
+    val textMain = if (isDark) Color(0xFFFAFAFA) else Color(0xFF000000)
+    val textMuted = if (isDark) Color(0xFF8E8E93) else Color(0xFF71717A)
+    val inputBg = if (isDark) Color(0x15FFFFFF) else Color(0x0A000000)
+    val inputBorder = if (isDark) Color(0x22FFFFFF) else Color(0x18000000)
+    val cardDivider = if (isDark) Color(0x14FFFFFF) else Color(0x0A000000)
+    val chipUnselectedBg = if (isDark) Color(0x10FFFFFF) else Color(0x06000000)
+    val chipSelectedBg = Color(0xFF0381FE).copy(alpha = if (isDark) 0.22f else 0.12f)
+    val chipSelectedText = if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE)
+    val blueAccent = Color(0xFF0381FE)
+    val blueGradient = Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
     val scrollState = rememberScrollState()
-    val textMain = colors.textMain
-    val textMuted = colors.textMuted
     val focusManager = LocalFocusManager.current
-    val btnR = colors.buttonCornerRadius
-    val chipR = colors.chipCornerRadius
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
+            .background(screenBg)
             .imePadding()
             .navigationBarsPadding(),
         contentAlignment = Alignment.TopCenter
@@ -2785,69 +2801,93 @@ private fun UniversalPostDetailsInputView(
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Clean Compact Header matching Official Fixed Design System
-            Text(
-                text = when (postType) {
-                    PostType.PHOTO -> "New Photo Post"
-                    PostType.FLASH -> "Publish Flash Video"
-                    PostType.WORK -> "Publish Creative Work"
-                    PostType.STORY -> "Share 24h Story"
-                },
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.3).sp,
-                color = textMain,
-                fontFamily = InterFontFamily,
-                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-            )
+            // 1. LoginScreen-style Centered Title & Subtitle Header
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 4.dp)
+            ) {
+                Text(
+                    text = when (postType) {
+                        PostType.PHOTO -> "New Photo Post"
+                        PostType.FLASH -> "Publish Flash Video"
+                        PostType.WORK -> "Publish Creative Work"
+                        PostType.STORY -> "Share 24h Story"
+                    },
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.6).sp,
+                    color = textMain,
+                    textAlign = TextAlign.Center,
+                    fontFamily = InterFontFamily
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = when (postType) {
+                        PostType.PHOTO -> "Add a caption, tags, music and sharing preferences."
+                        PostType.FLASH -> "Choose a cover frame, sound and audience settings."
+                        PostType.WORK -> "Finalize showcase details before publishing."
+                        PostType.STORY -> "Share a fleeting moment with your circle."
+                    },
+                    fontSize = 13.5.sp,
+                    color = textMuted,
+                    textAlign = TextAlign.Center,
+                    letterSpacing = (-0.2).sp,
+                    lineHeight = 18.sp,
+                    fontFamily = InterFontFamily
+                )
+            }
 
             // Validation Banner
             if (!validationError.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(colors.cardCornerRadius))
-                        .background(colors.error.copy(alpha = 0.12f))
-                        .border(0.5.dp, colors.error.copy(alpha = 0.4f), RoundedCornerShape(colors.cardCornerRadius))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                OneUiGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp,
+                    backgroundColor = Color(0xFFEF4444).copy(alpha = if (isDark) 0.16f else 0.10f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Icon(Lucide.TriangleAlert, null, tint = colors.error, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = validationError,
-                        color = colors.error,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = InterFontFamily
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Lucide.TriangleAlert, null, tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                        Text(
+                            text = validationError,
+                            color = Color(0xFFEF4444),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = InterFontFamily
+                        )
+                    }
                 }
             }
 
-            // 2. Hero Preview & Caption Group
-            OneUiSettingsGroup(title = "", useDoubleEdgeGlassBorder = false) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp)
-                ) {
+            // 2. Hero Preview & Caption Focus Card (LoginScreen 26dp OneUiGlassCard)
+            OneUiGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 26.dp,
+                backgroundColor = cardBg,
+                contentPadding = PaddingValues(18.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         // Portrait / Aspect-aware Interactive Thumbnail
-                        val thumbWidth = if (postType == PostType.FLASH || postType == PostType.STORY) 72.dp else 76.dp
-                        val thumbHeight = if (postType == PostType.FLASH || postType == PostType.STORY) 100.dp else 76.dp
+                        val thumbWidth = if (postType == PostType.FLASH || postType == PostType.STORY) 78.dp else 82.dp
+                        val thumbHeight = if (postType == PostType.FLASH || postType == PostType.STORY) 108.dp else 82.dp
                         Box(
                             modifier = Modifier
                                 .size(width = thumbWidth, height = thumbHeight)
-                                .clip(RoundedCornerShape(btnR))
-                                .background(colors.cardSurfaceElevated)
-                                .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(btnR))
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(inputBg)
+                                .border(0.5.dp, inputBorder, RoundedCornerShape(16.dp))
                                 .clickable { onEditMediaClick() }
                         ) {
                             if (useGradientCanvas && postType == PostType.STORY) {
@@ -2898,10 +2938,10 @@ private fun UniversalPostDetailsInputView(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .background(colors.primary),
+                                        .background(blueGradient),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(postType.icon, null, tint = colors.onPrimary, modifier = Modifier.size(22.dp))
+                                    Icon(postType.icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
                                 }
                             }
 
@@ -2928,29 +2968,18 @@ private fun UniversalPostDetailsInputView(
                             }
                         }
 
-                        // Title (Work) + Multiline Caption Input
+                        // Title (Work) + Multiline Caption Input styled like CupertinoTextField
                         Column(modifier = Modifier.weight(1f)) {
                             if (postType == PostType.WORK) {
-                                TextField(
+                                CupertinoTextField(
                                     value = workTitle,
                                     onValueChange = { if (it.length <= 120) onWorkTitleChange(it) },
-                                    placeholder = { Text("Work Title (required)", color = textMuted, fontSize = 13.5.sp, fontWeight = FontWeight.Medium) },
-                                    singleLine = true,
-                                    colors = TextFieldDefaults.colors(
-                                        focusedContainerColor = colors.inputBg,
-                                        unfocusedContainerColor = colors.inputBg,
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                        focusedTextColor = textMain,
-                                        unfocusedTextColor = textMain
-                                    ),
-                                    shape = RoundedCornerShape(btnR),
-                                    modifier = Modifier.fillMaxWidth()
+                                    placeholder = "Work Title (required)"
                                 )
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(8.dp))
                             }
 
-                            TextField(
+                            OutlinedTextField(
                                 value = caption,
                                 onValueChange = { if (it.length <= 1000) onCaptionChange(it) },
                                 placeholder = {
@@ -2961,24 +2990,33 @@ private fun UniversalPostDetailsInputView(
                                             PostType.WORK -> "Describe concept, process & inspiration..."
                                             PostType.STORY -> "Story subtext (optional)..."
                                         },
-                                        color = textMuted,
-                                        fontSize = 14.sp
+                                        color = textMuted.copy(alpha = 0.65f),
+                                        fontSize = 14.5.sp,
+                                        fontFamily = InterFontFamily
                                     )
                                 },
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    disabledContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = blueAccent,
+                                    unfocusedBorderColor = inputBorder,
                                     focusedTextColor = textMain,
-                                    unfocusedTextColor = textMain
+                                    unfocusedTextColor = textMain,
+                                    cursorColor = blueAccent,
+                                    focusedContainerColor = inputBg,
+                                    unfocusedContainerColor = inputBg
+                                ),
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    fontSize = 15.sp,
+                                    color = textMain,
+                                    fontWeight = FontWeight.Normal,
+                                    fontFamily = InterFontFamily
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 68.dp, max = 136.dp)
+                                    .heightIn(min = 84.dp, max = 140.dp)
                             )
 
+                            Spacer(Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2986,13 +3024,15 @@ private fun UniversalPostDetailsInputView(
                             ) {
                                 Text(
                                     text = if (postType == PostType.FLASH) "Tap preview to pick cover" else "",
-                                    fontSize = 10.5.sp,
-                                    color = textMuted
+                                    fontSize = 11.sp,
+                                    color = textMuted,
+                                    fontFamily = InterFontFamily
                                 )
                                 Text(
                                     text = "${caption.length}/1000",
-                                    fontSize = 11.sp,
-                                    color = if (caption.length > 920) colors.warning else textMuted
+                                    fontSize = 11.5.sp,
+                                    color = if (caption.length > 920) colors.warning else textMuted,
+                                    fontFamily = InterFontFamily
                                 )
                             }
                         }
@@ -3000,130 +3040,158 @@ private fun UniversalPostDetailsInputView(
 
                     // Inline @mention autocomplete from caption
                     if (captionMentionSuggestions.isNotEmpty()) {
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(thickness = 0.5.dp, color = cardDivider)
                         Spacer(Modifier.height(10.dp))
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.cardBorderSubtle)
-                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = "Mention creator",
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = textMuted,
                             fontFamily = InterFontFamily
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(captionMentionSuggestions, key = { it.uid.ifBlank { it.username } }) { user ->
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(chipR))
-                                        .background(colors.cardSurfaceElevated)
-                                        .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(chipR))
-                                        .clickable { onSelectCaptionMention(user) }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Surface(
+                                    onClick = { onSelectCaptionMention(user) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = chipUnselectedBg
                                 ) {
-                                    IosAvatarView(
-                                        name = user.displayName.ifBlank { user.username },
-                                        avatarUrl = user.avatarUrl,
-                                        size = 20.dp
-                                    )
-                                    Text(
-                                        text = "@${user.username}",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.primary
-                                    )
-                                    if (user.verified) {
-                                        VerifiedBadge(size = 12.dp, tone = user.verifiedTone)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        IosAvatarView(
+                                            name = user.displayName.ifBlank { user.username },
+                                            avatarUrl = user.avatarUrl,
+                                            size = 20.dp
+                                        )
+                                        Text(
+                                            text = "@${user.username}",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = chipSelectedText,
+                                            fontFamily = InterFontFamily
+                                        )
+                                        if (user.verified) {
+                                            VerifiedBadge(size = 12.dp, tone = user.verifiedTone)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Quick Edit Actions Row
-                    Spacer(Modifier.height(10.dp))
+                    // Quick Edit Actions Row (LoginScreen-style tiles)
+                    Spacer(Modifier.height(14.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (postType == PostType.FLASH) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(chipR))
-                                    .background(colors.cardSurfaceElevated)
-                                    .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(chipR))
-                                    .clickable { onEditMediaClick() }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            Surface(
+                                onClick = { onEditMediaClick() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = chipUnselectedBg
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Icon(Lucide.Image, null, tint = colors.primary, modifier = Modifier.size(13.dp))
-                                    Text("Choose Cover", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = textMain)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Lucide.Image, null, tint = blueAccent, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        "Choose Cover",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = textMain,
+                                        fontFamily = InterFontFamily
+                                    )
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(chipR))
-                                    .background(colors.cardSurfaceElevated)
-                                    .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(chipR))
-                                    .clickable { onReopenEditorClick() }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            Surface(
+                                onClick = { onReopenEditorClick() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = chipUnselectedBg
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Icon(Lucide.Scissors, null, tint = textMuted, modifier = Modifier.size(13.dp))
-                                    Text("Re-edit Video", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = textMain)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Lucide.Scissors, null, tint = textMuted, modifier = Modifier.size(14.dp))
+                                    Text(
+                                        "Re-edit Video",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = textMain,
+                                        fontFamily = InterFontFamily
+                                    )
                                 }
                             }
                         } else {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(chipR))
-                                    .background(colors.cardSurfaceElevated)
-                                    .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(chipR))
-                                    .clickable {
-                                        if (postType == PostType.WORK && selectedWork == null && selectedPhotoUris.isNotEmpty()) {
-                                            onReopenEditorClick()
-                                        } else {
-                                            onEditMediaClick()
-                                        }
+                            Surface(
+                                onClick = {
+                                    if (postType == PostType.WORK && selectedWork == null && selectedPhotoUris.isNotEmpty()) {
+                                        onReopenEditorClick()
+                                    } else {
+                                        onEditMediaClick()
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = chipUnselectedBg
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    Icon(Lucide.SlidersHorizontal, null, tint = colors.primary, modifier = Modifier.size(13.dp))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Lucide.SlidersHorizontal, null, tint = blueAccent, modifier = Modifier.size(14.dp))
                                     Text(
                                         text = when {
                                             postType == PostType.STORY -> "Edit Story"
                                             postType == PostType.WORK && selectedWork == null -> "Edit Visuals"
                                             else -> "Edit Media"
                                         },
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = textMain
+                                        color = textMain,
+                                        fontFamily = InterFontFamily
                                     )
                                 }
                             }
                         }
 
                         if (postType == PostType.WORK) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(chipR))
-                                    .background(colors.primary.copy(alpha = 0.12f))
-                                    .clickable { onEditMediaClick() }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            Surface(
+                                onClick = { onEditMediaClick() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = chipSelectedBg
                             ) {
-                                Text("$workCategory · Edit", color = colors.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "$workCategory · Edit",
+                                    color = chipSelectedText,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = InterFontFamily,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
                             }
                             if (selectedWork != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(chipR))
-                                        .background(colors.success.copy(alpha = 0.14f))
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = colors.success.copy(alpha = 0.14f)
                                 ) {
-                                    Text("Chroma Project", color = colors.success, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Chroma Project",
+                                        color = colors.success,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = InterFontFamily,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
                                 }
                             }
                         }
@@ -3135,41 +3203,44 @@ private fun UniversalPostDetailsInputView(
                         val ratioOptions = if (postType == PostType.WORK) listOf("4:3", "16:9", "1:1", "4:5") else listOf("4:5", "1:1", "3:4", "16:9")
                         val maxCount = if (postType == PostType.WORK) 4 else 10
                         val stripTitle = if (postType == PostType.WORK) "Showcase Visuals (${selectedPhotoUris.size}/$maxCount)" else "Selected Photos (${selectedPhotoUris.size}/$maxCount)"
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(thickness = 0.5.dp, color = cardDivider)
+                        Spacer(Modifier.height(12.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Ratio:", fontSize = 11.5.sp, color = textMuted, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Ratio",
+                                fontSize = 12.5.sp,
+                                color = textMuted,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = InterFontFamily
+                            )
                             ratioOptions.forEach { ratio ->
                                 val selected = aspectRatio == ratio
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(chipR))
-                                        .background(if (selected) colors.primary else colors.cardSurfaceElevated)
-                                        .border(
-                                            0.5.dp,
-                                            if (selected) Color.Transparent else colors.cardBorderSubtle,
-                                            RoundedCornerShape(chipR)
-                                        )
-                                        .clickable {
-                                            SoundManager.playReaction()
-                                            onAspectRatioChange(ratio)
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                Surface(
+                                    onClick = {
+                                        SoundManager.playReaction()
+                                        onAspectRatioChange(ratio)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) chipSelectedBg else chipUnselectedBg
                                 ) {
                                     Text(
                                         text = ratio,
-                                        fontSize = 11.sp,
+                                        fontSize = 12.5.sp,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (selected) colors.onPrimary else textMuted
+                                        color = if (selected) chipSelectedText else textMuted,
+                                        fontFamily = InterFontFamily,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                     )
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(14.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -3177,20 +3248,20 @@ private fun UniversalPostDetailsInputView(
                         ) {
                             Text(
                                 text = stripTitle,
-                                fontSize = 11.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = colors.primary,
+                                color = chipSelectedText,
                                 fontFamily = InterFontFamily
                             )
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsIndexed(selectedPhotoUris) { idx, uri ->
                                 Box(
                                     modifier = Modifier
-                                        .size(58.dp)
-                                        .clip(RoundedCornerShape(btnR))
-                                        .background(colors.cardSurfaceElevated)
+                                        .size(62.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(inputBg)
                                 ) {
                                     AsyncImage(
                                         model = uri,
@@ -3201,22 +3272,22 @@ private fun UniversalPostDetailsInputView(
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopStart)
-                                            .padding(3.dp)
+                                            .padding(4.dp)
                                             .clip(CircleShape)
                                             .background(Color.Black.copy(alpha = 0.65f))
-                                            .size(16.dp),
+                                            .size(17.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("${idx + 1}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                        Text("${idx + 1}", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     }
                                     if (selectedPhotoUris.size > 1) {
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
-                                                .padding(3.dp)
+                                                .padding(4.dp)
                                                 .clip(CircleShape)
                                                 .background(Color.Black.copy(alpha = 0.72f))
-                                                .size(16.dp)
+                                                .size(17.dp)
                                                 .clickable { onRemovePhotoAt(idx) },
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -3229,14 +3300,14 @@ private fun UniversalPostDetailsInputView(
                                 item {
                                     Box(
                                         modifier = Modifier
-                                            .size(58.dp)
-                                            .clip(RoundedCornerShape(btnR))
-                                            .background(colors.inputBg)
-                                            .border(1.dp, colors.cardBorderSubtle, RoundedCornerShape(btnR))
+                                            .size(62.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(inputBg)
+                                            .border(1.dp, inputBorder, RoundedCornerShape(14.dp))
                                             .clickable { onAddMorePhotosClick() },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(Lucide.Plus, contentDescription = "Add Photo", tint = colors.primary, modifier = Modifier.size(18.dp))
+                                        Icon(Lucide.Plus, contentDescription = "Add Photo", tint = blueAccent, modifier = Modifier.size(20.dp))
                                     }
                                 }
                             }
@@ -3245,103 +3316,119 @@ private fun UniversalPostDetailsInputView(
                 }
             }
 
-            // 3. Music & Collaboration (Tidy Consolidated Group)
-            OneUiSettingsGroup(title = "Audio & Collaborators", useDoubleEdgeGlassBorder = false) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenMusicPicker)
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // 3. Music & Collaboration (LoginScreen 26dp Focus Card)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PostDetailsSectionLabel(title = "Audio & Collaborators", color = textMuted)
+                OneUiGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 26.dp,
+                    backgroundColor = cardBg,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(btnR))
-                            .background(Color(0xFFFA2D48).copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val cover = selectedMusic?.coverUrl
-                        if (!cover.isNullOrBlank()) {
-                            AsyncImage(
-                                model = cover,
-                                contentDescription = "Track art",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(Lucide.Music, null, tint = Color(0xFFFA2D48), modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = selectedMusic?.title ?: "Add Music",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = textMain,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = selectedMusic?.let { "${it.artist} · ${it.startSec}s clip" }
-                                ?: "Choose from Music Library",
-                            fontSize = 12.sp,
-                            color = textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (selectedMusic != null) {
-                        IconButton(onClick = onClearMusic, modifier = Modifier.size(28.dp)) {
-                            Icon(Lucide.X, contentDescription = "Clear music", tint = textMuted, modifier = Modifier.size(16.dp))
-                        }
-                    } else {
-                        Icon(Lucide.ChevronRight, null, tint = textMuted, modifier = Modifier.size(16.dp))
-                    }
-                }
-
-                if (postType != PostType.STORY) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = colors.cardBorderSubtle,
-                        modifier = Modifier.padding(horizontal = 14.dp)
-                    )
-                    com.chroma.studio.ui.components.CollabInviteActionRow(
-                        selectedCollaborators = invitedCollaborators,
-                        onClick = onOpenCollabPicker
-                    )
-
-                    if (invitedCollaborators.isNotEmpty()) {
-                        FlowRow(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .clickable(onClick = onOpenMusicPicker)
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            invitedCollaborators.forEach { collab ->
-                                Row(
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFFFA2D48).copy(alpha = if (isDark) 0.18f else 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val cover = selectedMusic?.coverUrl
+                                if (!cover.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = cover,
+                                        contentDescription = "Track art",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(Lucide.Music, null, tint = Color(0xFFFA2D48), modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = selectedMusic?.title ?: "Add Music",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-0.2).sp,
+                                    color = textMain,
+                                    fontFamily = InterFontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = selectedMusic?.let { "${it.artist} · ${it.startSec}s clip" }
+                                        ?: "Choose from Music Library",
+                                    fontSize = 12.5.sp,
+                                    color = textMuted,
+                                    fontFamily = InterFontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selectedMusic != null) {
+                                IconButton(onClick = onClearMusic, modifier = Modifier.size(28.dp)) {
+                                    Icon(Lucide.X, contentDescription = "Clear music", tint = textMuted, modifier = Modifier.size(16.dp))
+                                }
+                            } else {
+                                Icon(Lucide.ChevronRight, null, tint = textMuted, modifier = Modifier.size(16.dp))
+                            }
+                        }
+
+                        if (postType != PostType.STORY) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = cardDivider,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+                            com.chroma.studio.ui.components.CollabInviteActionRow(
+                                selectedCollaborators = invitedCollaborators,
+                                onClick = onOpenCollabPicker
+                            )
+
+                            if (invitedCollaborators.isNotEmpty()) {
+                                FlowRow(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(chipR))
-                                        .background(colors.cardSurfaceElevated)
-                                        .clickable { onRemoveCollaborator(collab.uid) }
-                                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    IosAvatarView(
-                                        name = collab.displayName.ifBlank { collab.username },
-                                        avatarUrl = collab.avatarUrl,
-                                        size = 18.dp
-                                    )
-                                    Text(
-                                        text = "@${collab.username.ifBlank { collab.displayName }}",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = textMain
-                                    )
-                                    Icon(Lucide.X, null, tint = textMuted, modifier = Modifier.size(11.dp))
+                                    invitedCollaborators.forEach { collab ->
+                                        Surface(
+                                            onClick = { onRemoveCollaborator(collab.uid) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = chipSelectedBg
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                IosAvatarView(
+                                                    name = collab.displayName.ifBlank { collab.username },
+                                                    avatarUrl = collab.avatarUrl,
+                                                    size = 18.dp
+                                                )
+                                                Text(
+                                                    text = "@${collab.username.ifBlank { collab.displayName }}",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = chipSelectedText,
+                                                    fontFamily = InterFontFamily
+                                                )
+                                                Icon(Lucide.X, null, tint = chipSelectedText, modifier = Modifier.size(12.dp))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3351,184 +3438,191 @@ private fun UniversalPostDetailsInputView(
 
             // 4. Consolidated Tags & People Group (Except Story)
             if (postType != PostType.STORY) {
-                OneUiSettingsGroup(title = "Tags & Mentions", useDoubleEdgeGlassBorder = false) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PostDetailsSectionLabel(title = "Tags & Mentions", color = textMuted)
+                    OneUiGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 26.dp,
+                        backgroundColor = cardBg,
+                        contentPadding = PaddingValues(18.dp)
                     ) {
-                        val quickTags = remember(postType) {
-                            when (postType) {
-                                PostType.FLASH -> listOf("flash", "motion", "cinematic", "reels", "behindthescenes")
-                                PostType.WORK -> listOf("design", "3dart", "illustration", "branding", "conceptart")
-                                else -> listOf("photography", "digitalart", "studio", "creative", "color")
-                            }
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(quickTags.filter { !tags.contains(it) }) { preset ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(chipR))
-                                        .background(colors.inputBg)
-                                        .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(chipR))
-                                        .clickable { onAddTag(preset) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Text("+$preset", fontSize = 11.5.sp, color = textMuted, fontWeight = FontWeight.Medium)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            val quickTags = remember(postType) {
+                                when (postType) {
+                                    PostType.FLASH -> listOf("flash", "motion", "cinematic", "reels", "behindthescenes")
+                                    PostType.WORK -> listOf("design", "3dart", "illustration", "branding", "conceptart")
+                                    else -> listOf("photography", "digitalart", "studio", "creative", "color")
                                 }
                             }
-                        }
-
-                        if (tags.isNotEmpty()) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                tags.forEach { tag ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(chipR))
-                                            .background(colors.cardSurfaceElevated)
-                                            .clickable { onRemoveTag(tag) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            val availablePresets = quickTags.filter { !tags.contains(it) }
+                            if (availablePresets.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(availablePresets) { preset ->
+                                        Surface(
+                                            onClick = { onAddTag(preset) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = chipUnselectedBg
                                         ) {
                                             Text(
-                                                text = "#$tag",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colors.primary
+                                                "+$preset",
+                                                fontSize = 12.5.sp,
+                                                color = textMuted,
+                                                fontWeight = FontWeight.Medium,
+                                                fontFamily = InterFontFamily,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                             )
-                                            Icon(Lucide.X, null, tint = textMuted, modifier = Modifier.size(12.dp))
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            TextField(
-                                value = tagInput,
-                                onValueChange = onTagInputChange,
-                                placeholder = { Text("Add tag (#cinematic, #motion...)", fontSize = 13.sp, color = textMuted) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = {
-                                    if (tagInput.isNotBlank()) {
-                                        onAddTag(tagInput)
-                                        onTagInputChange("")
+                            if (tags.isNotEmpty()) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    tags.forEach { tag ->
+                                        Surface(
+                                            onClick = { onRemoveTag(tag) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = chipSelectedBg
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = "#$tag",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = chipSelectedText,
+                                                    fontFamily = InterFontFamily
+                                                )
+                                                Icon(Lucide.X, null, tint = chipSelectedText, modifier = Modifier.size(12.dp))
+                                            }
+                                        }
                                     }
-                                    focusManager.clearFocus()
-                                }),
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = colors.inputBg,
-                                    unfocusedContainerColor = colors.inputBg,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                    focusedTextColor = textMain,
-                                    unfocusedTextColor = textMain
-                                ),
-                                shape = RoundedCornerShape(btnR),
-                                modifier = Modifier.weight(1f)
-                            )
+                                }
+                            }
 
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(RoundedCornerShape(btnR))
-                                    .background(colors.primary)
-                                    .clickable {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CupertinoTextField(
+                                    value = tagInput,
+                                    onValueChange = onTagInputChange,
+                                    placeholder = "Add tag (#cinematic, #motion...)",
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = {
                                         if (tagInput.isNotBlank()) {
                                             onAddTag(tagInput)
                                             onTagInputChange("")
-                                            focusManager.clearFocus()
                                         }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Lucide.Plus, contentDescription = "Add", tint = colors.onPrimary, modifier = Modifier.size(18.dp))
+                                        focusManager.clearFocus()
+                                    }),
+                                    modifier = Modifier.weight(1f)
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(blueGradient)
+                                        .clickable {
+                                            if (tagInput.isNotBlank()) {
+                                                onAddTag(tagInput)
+                                                onTagInputChange("")
+                                                focusManager.clearFocus()
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Lucide.Plus, contentDescription = "Add", tint = Color.White, modifier = Modifier.size(20.dp))
+                                }
                             }
-                        }
 
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.cardBorderSubtle)
+                            HorizontalDivider(thickness = 0.5.dp, color = cardDivider)
 
-                        if (mentions.isNotEmpty()) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                mentions.forEach { mention ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(chipR))
-                                            .background(colors.cardSurfaceElevated)
-                                            .clickable { onRemoveMention(mention) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            if (mentions.isNotEmpty()) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    mentions.forEach { mention ->
+                                        Surface(
+                                            onClick = { onRemoveMention(mention) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = chipSelectedBg
                                         ) {
-                                            Text("@$mention", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
-                                            Icon(Lucide.X, null, tint = textMuted, modifier = Modifier.size(12.dp))
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    "@$mention",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = chipSelectedText,
+                                                    fontFamily = InterFontFamily
+                                                )
+                                                Icon(Lucide.X, null, tint = chipSelectedText, modifier = Modifier.size(12.dp))
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        TextField(
-                            value = mentionInput,
-                            onValueChange = onMentionInputChange,
-                            placeholder = { Text("Tag people by @username...", fontSize = 13.sp, color = textMuted) },
-                            singleLine = true,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = colors.inputBg,
-                                unfocusedContainerColor = colors.inputBg,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                focusedTextColor = textMain,
-                                unfocusedTextColor = textMain
-                            ),
-                            shape = RoundedCornerShape(btnR),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                            CupertinoTextField(
+                                value = mentionInput,
+                                onValueChange = onMentionInputChange,
+                                placeholder = "Tag people by @username...",
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
-                        if (suggestedCreators.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(suggestedCreators, key = { it.uid.ifBlank { it.username } }) { creator ->
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(chipR))
-                                            .background(colors.cardSurfaceElevated)
-                                            .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(chipR))
-                                            .clickable {
+                            if (suggestedCreators.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(suggestedCreators, key = { it.uid.ifBlank { it.username } }) { creator ->
+                                        Surface(
+                                            onClick = {
                                                 onAddMention(creator.username)
                                                 onMentionInputChange("")
                                                 focusManager.clearFocus()
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = chipUnselectedBg
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                IosAvatarView(
+                                                    name = creator.displayName.ifBlank { creator.username },
+                                                    avatarUrl = creator.avatarUrl,
+                                                    size = 18.dp
+                                                )
+                                                Text(
+                                                    "@${creator.username}",
+                                                    fontSize = 12.sp,
+                                                    color = textMain,
+                                                    fontWeight = FontWeight.Medium,
+                                                    fontFamily = InterFontFamily
+                                                )
+                                                if (creator.verified) {
+                                                    VerifiedBadge(size = 12.dp, tone = creator.verifiedTone)
+                                                }
                                             }
-                                            .padding(horizontal = 9.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        IosAvatarView(
-                                            name = creator.displayName.ifBlank { creator.username },
-                                            avatarUrl = creator.avatarUrl,
-                                            size = 18.dp
-                                        )
-                                        Text("@${creator.username}", fontSize = 11.5.sp, color = textMain, fontWeight = FontWeight.Medium)
-                                        if (creator.verified) {
-                                            VerifiedBadge(size = 12.dp, tone = creator.verifiedTone)
                                         }
                                     }
                                 }
@@ -3540,34 +3634,34 @@ private fun UniversalPostDetailsInputView(
 
             // 5. Location (Photo, Flash & Work)
             if (postType == PostType.PHOTO || postType == PostType.FLASH || postType == PostType.WORK) {
-                OneUiSettingsGroup(title = "Location", useDoubleEdgeGlassBorder = false) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PostDetailsSectionLabel(title = "Location", color = textMuted)
+                    OneUiGlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 26.dp,
+                        backgroundColor = cardBg,
+                        contentPadding = PaddingValues(18.dp)
                     ) {
-                        TextField(
+                        CupertinoTextField(
                             value = location,
                             onValueChange = { if (it.length <= 80) onLocationChange(it) },
-                            placeholder = { Text("Add location (e.g., Tokyo, Japan)", fontSize = 13.sp, color = textMuted) },
+                            placeholder = "Add location (e.g., Tokyo, Japan)",
                             singleLine = true,
-                            leadingIcon = { Icon(Lucide.MapPin, null, tint = colors.primary, modifier = Modifier.size(16.dp)) },
+                            leadingIcon = {
+                                Icon(
+                                    Lucide.MapPin,
+                                    null,
+                                    tint = if (location.isNotEmpty()) blueAccent else textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
                             trailingIcon = {
                                 if (location.isNotEmpty()) {
                                     IconButton(onClick = { onLocationChange("") }) {
-                                        Icon(Lucide.X, contentDescription = "Clear location", tint = textMuted, modifier = Modifier.size(15.dp))
+                                        Icon(Lucide.X, contentDescription = "Clear location", tint = textMuted, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             },
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = colors.inputBg,
-                                unfocusedContainerColor = colors.inputBg,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                focusedTextColor = textMain,
-                                unfocusedTextColor = textMain
-                            ),
-                            shape = RoundedCornerShape(btnR),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -3575,158 +3669,187 @@ private fun UniversalPostDetailsInputView(
             }
 
             // 6. Responsive Audience & Privacy Controls
-            OneUiSettingsGroup(title = "Audience & Sharing", useDoubleEdgeGlassBorder = false) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PostDetailsSectionLabel(title = "Audience & Sharing", color = textMuted)
+                OneUiGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 26.dp,
+                    backgroundColor = cardBg,
+                    contentPadding = PaddingValues(18.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Who can view", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                        val options = if (postType == PostType.STORY) listOf("Public", "Only Friends") else listOf("Public", "Followers", "Only Friends")
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(btnR))
-                                .background(colors.inputBg)
-                                .padding(4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            options.forEach { opt ->
-                                val isSelected = audience == opt
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(chipR))
-                                        .background(if (isSelected) colors.primary else Color.Transparent)
-                                        .clickable {
-                                            SoundManager.playReaction()
-                                            onAudienceChange(opt)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = opt,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSelected) colors.onPrimary else textMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Who can view",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp,
+                                color = textMain,
+                                fontFamily = InterFontFamily
+                            )
+                            val options = if (postType == PostType.STORY) listOf("Public", "Only Friends") else listOf("Public", "Followers", "Only Friends")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(inputBg)
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                options.forEach { opt ->
+                                    val isSelected = audience == opt
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .then(
+                                                if (isSelected) Modifier.background(blueGradient)
+                                                else Modifier.background(Color.Transparent)
+                                            )
+                                            .clickable {
+                                                SoundManager.playReaction()
+                                                onAudienceChange(opt)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = opt,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            letterSpacing = (-0.2).sp,
+                                            color = if (isSelected) Color.White else textMuted,
+                                            fontFamily = InterFontFamily,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
-                        }
 
-                        if (audience == "Only Friends") {
-                            Text(
-                                text = if (onlyFriendsCount > 0) "$onlyFriendsCount Close Friends in your circle can view this." else "Add Close Friends in Profile to share privately with your inner circle.",
-                                fontSize = 11.5.sp,
-                                color = colors.primary,
-                                fontFamily = InterFontFamily
-                            )
-                        } else if (audience == "Followers") {
-                            Text(
-                                text = "Visible only to creators and members who follow you.",
-                                fontSize = 11.5.sp,
-                                color = textMuted,
-                                fontFamily = InterFontFamily
-                            )
-                        }
-                    }
-
-                    if (postType != PostType.STORY) {
-                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
-
-                        PostToggleSettingRow(
-                            title = "Hide Like Count",
-                            subtitle = "Only you will see the total likes",
-                            checked = hideLikesCount,
-                            onCheckedChange = onHideLikesCountChange,
-                            activeColor = colors.primary,
-                            chipCornerRadius = chipR,
-                            textMain = textMain,
-                            textMuted = textMuted
-                        )
-
-                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
-
-                        PostToggleSettingRow(
-                            title = "Turn Off Comments",
-                            subtitle = "Disable replies and comments on this post",
-                            checked = turnOffComments,
-                            onCheckedChange = onTurnOffCommentsChange,
-                            activeColor = colors.primary,
-                            chipCornerRadius = chipR,
-                            textMain = textMain,
-                            textMuted = textMuted
-                        )
-
-                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
-
-                        PostToggleSettingRow(
-                            title = "Allow Remixing",
-                            subtitle = "Creators can remix this post",
-                            checked = allowRemix,
-                            onCheckedChange = onAllowRemixChange,
-                            activeColor = colors.primary,
-                            chipCornerRadius = chipR,
-                            textMain = textMain,
-                            textMuted = textMuted
-                        )
-                    }
-
-                    if (postType == PostType.WORK || postType == PostType.PHOTO) {
-                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
-
-                        PostToggleSettingRow(
-                            title = "Allow Free Download",
-                            subtitle = if (postType == PostType.WORK) "Enable community asset downloads" else "Allow saving full-res image",
-                            checked = allowDownload,
-                            onCheckedChange = onAllowDownloadChange,
-                            activeColor = colors.success,
-                            chipCornerRadius = chipR,
-                            textMain = textMain,
-                            textMuted = textMuted
-                        )
-
-                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
-
-                        PostToggleSettingRow(
-                            title = "High Quality Upload",
-                            subtitle = "Upload crisp 2048px resolution",
-                            checked = highQuality,
-                            onCheckedChange = onHighQualityChange,
-                            activeColor = colors.primary,
-                            chipCornerRadius = chipR,
-                            textMain = textMain,
-                            textMuted = textMuted
-                        )
-                    }
-
-                    if (postType == PostType.STORY) {
-                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(btnR))
-                                    .background(colors.warning.copy(alpha = 0.15f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Lucide.Clock, null, tint = colors.warning, modifier = Modifier.size(16.dp))
+                            if (audience == "Only Friends") {
+                                Text(
+                                    text = if (onlyFriendsCount > 0) "$onlyFriendsCount Close Friends in your circle can view this." else "Add Close Friends in Profile to share privately with your inner circle.",
+                                    fontSize = 12.sp,
+                                    color = blueAccent,
+                                    fontFamily = InterFontFamily
+                                )
+                            } else if (audience == "Followers") {
+                                Text(
+                                    text = "Visible only to creators and members who follow you.",
+                                    fontSize = 12.sp,
+                                    color = textMuted,
+                                    fontFamily = InterFontFamily
+                                )
                             }
-                            Column {
-                                Text("24h Fleeting Moment", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                                Text("Disappears from profile after 24 hours.", fontSize = 11.sp, color = textMuted)
+                        }
+
+                        if (postType != PostType.STORY) {
+                            HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
+
+                            PostToggleSettingRow(
+                                title = "Hide Like Count",
+                                subtitle = "Only you will see the total likes",
+                                checked = hideLikesCount,
+                                onCheckedChange = onHideLikesCountChange,
+                                activeColor = blueAccent,
+                                chipCornerRadius = 12.dp,
+                                textMain = textMain,
+                                textMuted = textMuted
+                            )
+
+                            HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
+
+                            PostToggleSettingRow(
+                                title = "Turn Off Comments",
+                                subtitle = "Disable replies and comments on this post",
+                                checked = turnOffComments,
+                                onCheckedChange = onTurnOffCommentsChange,
+                                activeColor = blueAccent,
+                                chipCornerRadius = 12.dp,
+                                textMain = textMain,
+                                textMuted = textMuted
+                            )
+
+                            HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
+
+                            PostToggleSettingRow(
+                                title = "Allow Remixing",
+                                subtitle = "Creators can remix this post",
+                                checked = allowRemix,
+                                onCheckedChange = onAllowRemixChange,
+                                activeColor = blueAccent,
+                                chipCornerRadius = 12.dp,
+                                textMain = textMain,
+                                textMuted = textMuted
+                            )
+                        }
+
+                        if (postType == PostType.WORK || postType == PostType.PHOTO) {
+                            HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
+
+                            PostToggleSettingRow(
+                                title = "Allow Free Download",
+                                subtitle = if (postType == PostType.WORK) "Enable community asset downloads" else "Allow saving full-res image",
+                                checked = allowDownload,
+                                onCheckedChange = onAllowDownloadChange,
+                                activeColor = colors.success,
+                                chipCornerRadius = 12.dp,
+                                textMain = textMain,
+                                textMuted = textMuted
+                            )
+
+                            HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
+
+                            PostToggleSettingRow(
+                                title = "High Quality Upload",
+                                subtitle = "Upload crisp 2048px resolution",
+                                checked = highQuality,
+                                onCheckedChange = onHighQualityChange,
+                                activeColor = blueAccent,
+                                chipCornerRadius = 12.dp,
+                                textMain = textMain,
+                                textMuted = textMuted
+                            )
+                        }
+
+                        if (postType == PostType.STORY) {
+                            HorizontalDivider(color = cardDivider, thickness = 0.5.dp)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.warning.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Lucide.Clock, null, tint = colors.warning, modifier = Modifier.size(18.dp))
+                                }
+                                Column {
+                                    Text(
+                                        "24h Fleeting Moment",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = textMain,
+                                        fontFamily = InterFontFamily
+                                    )
+                                    Text(
+                                        "Disappears from profile after 24 hours.",
+                                        fontSize = 12.sp,
+                                        color = textMuted,
+                                        fontFamily = InterFontFamily
+                                    )
+                                }
                             }
                         }
                     }
@@ -3735,7 +3858,7 @@ private fun UniversalPostDetailsInputView(
 
             Spacer(Modifier.height(4.dp))
 
-            // 7. Bottom Primary Rounded-Edge Action Buttons (Official Fixed Design System)
+            // 7. Bottom Primary & Secondary Action Pills matching LoginScreen (Borderless Cupertino Buttons)
             val mainActionText = when (postType) {
                 PostType.PHOTO -> "Share Post"
                 PostType.FLASH -> "Post Flash"
@@ -3743,60 +3866,84 @@ private fun UniversalPostDetailsInputView(
                 PostType.STORY -> "Share to Story"
             }
 
-            Button(
-                onClick = onPublish,
-                enabled = !isPublishing,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(btnR),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = colors.onPrimary,
-                    disabledContainerColor = colors.primary.copy(alpha = 0.45f)
-                )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isPublishing) {
-                    CircularProgressIndicator(
-                        color = colors.onPrimary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    val progressText = if (postType == PostType.FLASH && uploadProgress > 0f) {
-                        "Publishing ${(uploadProgress * 100).toInt()}%..."
+                CupertinoPrimaryButton(
+                    onClick = onPublish,
+                    enabled = !isPublishing
+                ) {
+                    if (isPublishing) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        val progressText = if (postType == PostType.FLASH && uploadProgress > 0f) {
+                            "Publishing ${(uploadProgress * 100).toInt()}%..."
+                        } else {
+                            "Publishing..."
+                        }
+                        Text(
+                            progressText,
+                            color = Color.White,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                            fontFamily = InterFontFamily
+                        )
                     } else {
-                        "Publishing..."
+                        Icon(postType.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            mainActionText,
+                            color = Color.White,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                            fontFamily = InterFontFamily
+                        )
                     }
-                    Text(progressText, color = colors.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                } else {
-                    Icon(postType.icon, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(18.dp))
+                }
+
+                CupertinoSecondaryButton(
+                    onClick = onSaveDraft,
+                    enabled = !isPublishing
+                ) {
+                    Icon(Lucide.Save, contentDescription = null, tint = textMain, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(mainActionText, color = colors.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Save as Draft",
+                        color = textMain,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        fontFamily = InterFontFamily
+                    )
                 }
             }
 
-            OutlinedButton(
-                onClick = onSaveDraft,
-                enabled = !isPublishing,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                shape = RoundedCornerShape(btnR),
-                border = BorderStroke(0.5.dp, colors.cardBorderSubtle),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = colors.cardSurface,
-                    contentColor = textMain
-                )
-            ) {
-                Icon(Lucide.Save, contentDescription = null, tint = textMain, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Save as Draft", color = textMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(28.dp))
         }
     }
+}
+
+@Composable
+private fun PostDetailsSectionLabel(
+    title: String,
+    color: Color
+) {
+    Text(
+        text = title,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
+        color = color,
+        fontFamily = InterFontFamily,
+        modifier = Modifier.padding(horizontal = 6.dp)
+    )
 }
 
 @Composable
@@ -3819,9 +3966,23 @@ private fun PostToggleSettingRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textMain)
-            Text(subtitle, fontSize = 11.5.sp, color = textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.2).sp,
+                color = textMain,
+                fontFamily = InterFontFamily
+            )
+            Text(
+                subtitle,
+                fontSize = 12.sp,
+                color = textMuted,
+                fontFamily = InterFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         AppleSwitch(
             checked = checked,

@@ -1260,11 +1260,11 @@ private fun AuthenticatedRoute(
                                     val primaryTint = if (vm.isDarkMode) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black
 
                                     val items = listOf(
-                                        Triple(Lucide.House, ChromaIcons.HouseFilled, "Home"),
-                                        Triple(Lucide.Search, ChromaIcons.SearchFilled, "Explore"),
-                                        Triple(Lucide.Globe, ChromaIcons.GlobeFilled, "Community"),
-                                        Triple(Lucide.MessageCircle, LucideFilled.MessageCircle, "Messages"),
-                                        Triple(Lucide.User, LucideFilled.User, "Profile")
+                                        Triple(Lucide.House, com.chroma.studio.ui.components.MainNavFilledIcons.Home, "Home"),
+                                        Triple(Lucide.Search, com.chroma.studio.ui.components.MainNavFilledIcons.Search, "Explore"),
+                                        Triple(Lucide.Globe, com.chroma.studio.ui.components.MainNavFilledIcons.Globe, "Community"),
+                                        Triple(Lucide.MessageCircle, com.chroma.studio.ui.components.MainNavFilledIcons.MessageCircle, "Messages"),
+                                        Triple(Lucide.User, com.chroma.studio.ui.components.MainNavFilledIcons.User, "Profile")
                                     )
 
                                     val tabPositions = remember { Array(5) { androidx.compose.runtime.mutableStateOf(0f to 0f) } } // Array of (xOffset, width) states
@@ -1443,12 +1443,20 @@ private fun AuthenticatedRoute(
                                                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.Center
                                                     ) {
-                                                        Icon(
-                                                            if (isSelected) activeIcon else inactiveIcon,
-                                                            contentDescription = label,
-                                                            tint = if (isSelected) primaryTint else mutedTint,
-                                                            modifier = Modifier.size(22.dp)
-                                                        )
+                                                        if (isSelected) {
+                                                            androidx.compose.foundation.Image(
+                                                                imageVector = activeIcon,
+                                                                contentDescription = label,
+                                                                modifier = Modifier.size(22.dp)
+                                                            )
+                                                        } else {
+                                                            Icon(
+                                                                inactiveIcon,
+                                                                contentDescription = label,
+                                                                tint = mutedTint,
+                                                                modifier = Modifier.size(22.dp)
+                                                            )
+                                                        }
 
                                                         androidx.compose.animation.AnimatedVisibility(
                                                             visible = isSelected,
@@ -3627,6 +3635,7 @@ private fun AuthenticatedRoute(
             val pendingUpdateRelease by com.chroma.studio.data.AppUpdateManager.availableRelease.collectAsState()
             val showAppUpdateSheet by com.chroma.studio.data.AppUpdateManager.isUpdateSheetVisible.collectAsState()
             val updateInstallStage by com.chroma.studio.data.AppUpdateManager.installStage.collectAsState()
+            val scheduledUpdateInstallAtMs by com.chroma.studio.data.AppUpdateManager.scheduledInstallAtMs.collectAsState()
 
             val unknownSourcesLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
                 contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
@@ -3670,7 +3679,22 @@ private fun AuthenticatedRoute(
                             versionCode = activeRelease.latestVersionCode
                         )
                     },
-                    isDarkMode = vm.isDarkMode
+                    isDarkMode = vm.isDarkMode,
+                    onInstallLaterClick = {
+                        com.chroma.studio.data.AppUpdateManager.installLater(
+                            context = this@HomeActivity,
+                            release = activeRelease
+                        )
+                    },
+                    onScheduleInstallClick = { triggerAtMs ->
+                        com.chroma.studio.data.AppUpdateManager.scheduleUpdateInstall(
+                            context = this@HomeActivity,
+                            release = activeRelease,
+                            triggerAtMs = triggerAtMs,
+                            downloadNowIfMissing = true
+                        )
+                    },
+                    scheduledInstallAtMs = scheduledUpdateInstallAtMs
                 )
             }
 

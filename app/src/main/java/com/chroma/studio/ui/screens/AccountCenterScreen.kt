@@ -2,6 +2,8 @@ package com.chroma.studio.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -40,8 +42,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chroma.studio.BuildConfig
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.chat.ui.components.OneUiGradientStyle
+import com.chroma.studio.data.AppUpdateCheckerLogic
+import com.chroma.studio.data.AppUpdateInstallStage
+import com.chroma.studio.data.AppUpdateManager
+import com.chroma.studio.data.AppUpdateRelease
 import com.chroma.studio.model.UserProfile
 import com.chroma.studio.ui.components.*
 import com.chroma.studio.ui.components.ChromaOneUiHeaderBackdrop
@@ -81,8 +88,25 @@ fun AccountCenterScreen(
     var isExportingData by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var showScheduleUpdateSheet by remember { mutableStateOf(false) }
     val isDebugBuild = remember(context) {
         (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
+
+    val availableUpdateRelease by AppUpdateManager.availableRelease.collectAsState()
+    val isCheckingUpdate by AppUpdateManager.isChecking.collectAsState()
+    val updateInstallStage by AppUpdateManager.installStage.collectAsState()
+    val lastCheckedAtMs by AppUpdateManager.lastCheckedAtMs.collectAsState()
+    val scheduledInstallAtMs by AppUpdateManager.scheduledInstallAtMs.collectAsState()
+
+    val unknownSourcesSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        AppUpdateManager.onUnknownSourcesPermissionReturned(context)
+    }
+
+    LaunchedEffect(Unit) {
+        AppUpdateManager.startObserving(context)
     }
 
     // One UI Theme Synchronization
@@ -807,6 +831,63 @@ fun AccountCenterScreen(
                         }
                     }
 
+                    // Section 3: Software Updates (Placed at the very end of Settings)
+                    item {
+                        val q = searchQuery.trim().lowercase()
+                        val showUpdatesSection = q.isEmpty() || listOf(
+                            "update", "updates", "software", "version", "download",
+                            "install", "schedule", "upgrade", "check"
+                        ).any { it.contains(q) || q.contains(it) }
+
+                        if (showUpdatesSection) {
+                            SettingsSoftwareUpdatesSection(
+                                release = availableUpdateRelease,
+                                installStage = updateInstallStage,
+                                isChecking = isCheckingUpdate,
+                                lastCheckedAtMs = lastCheckedAtMs,
+                                scheduledInstallAtMs = scheduledInstallAtMs,
+                                activeAccent = activeAccent,
+                                isDark = isDark,
+                                cardBgColor = cardBgColor,
+                                cardBorderColor = cardBorderColor,
+                                dividerColor = dividerColor,
+                                textDark = textDark,
+                                textMuted = textMuted,
+                                onCheckNow = {
+                                    AppUpdateManager.checkForUpdates(
+                                        context = context,
+                                        forceCheck = true,
+                                        openSheetOnResult = false
+                                    )
+                                },
+                                onDownload = { rel ->
+                                    AppUpdateManager.startInAppDownload(context, rel)
+                                },
+                                onCancelDownload = {
+                                    AppUpdateManager.cancelDownload()
+                                },
+                                onInstallNow = { apkPath ->
+                                    AppUpdateManager.commitInAppPackageInstall(context, apkPath)
+                                },
+                                onInstallLater = { rel ->
+                                    AppUpdateManager.installLater(context, rel)
+                                },
+                                onOpenScheduleSheet = {
+                                    showScheduleUpdateSheet = true
+                                },
+                                onCancelSchedule = {
+                                    AppUpdateManager.cancelScheduledInstall(context)
+                                    ToastManager.showToast("Scheduled install cancelled")
+                                },
+                                onAllowInstallPermission = {
+                                    unknownSourcesSettingsLauncher.launch(
+                                        AppUpdateManager.buildUnknownSourcesPermissionIntent(context)
+                                    )
+                                }
+                            )
+                        }
+                    }
+
                     item {
                         Spacer(Modifier.height(32.dp))
                     }
@@ -828,6 +909,546 @@ fun AccountCenterScreen(
             onDismiss = { showSignOutConfirm = false },
             isDestructive = true
         )
+    }
+
+    if (showScheduleUpdateSheet && availableUpdateRelease != null) {
+        val targetRelease = availableUpdateRelease!!
+        ScheduleUpdateBottomSheet(
+            release = targetRelease,
+            isApkCached = AppUpdateManager.isCachedApkReady(context, targetRelease),
+            scheduledInstallAtMs = scheduledInstallAtMs,
+            isDarkMode = isDark,
+            onDismiss = { showScheduleUpdateSheet = false },
+            onConfirmSchedule = { triggerAtMs ->
+                showScheduleUpdateSheet = false
+                AppUpdateManager.scheduleUpdateInstall(
+                    context = context,
+                    release = targetRelease,
+                    triggerAtMs = triggerAtMs,
+                    downloadNowIfMissing = true
+                )
+            },
+            onCancelExistingSchedule = {
+                AppUpdateManager.cancelScheduledInstall(context)
+                showScheduleUpdateSheet = false
+                ToastManager.showToast("Scheduled install cancelled")
+            }
+        )
+    }
+}
+
+// ── Software Updates Section inside Settings ──────────────────────────────────
+@Composable
+private fun SettingsSoftwareUpdatesSection(
+    release: AppUpdateRelease?,
+    installStage: AppUpdateInstallStage,
+    isChecking: Boolean,
+    lastCheckedAtMs: Long,
+    scheduledInstallAtMs: Long?,
+    activeAccent: Color,
+    isDark: Boolean,
+    cardBgColor: Color,
+    cardBorderColor: Color,
+    dividerColor: Color,
+    textDark: Color,
+    textMuted: Color,
+    onCheckNow: () -> Unit,
+    onDownload: (AppUpdateRelease) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallNow: (String) -> Unit,
+    onInstallLater: (AppUpdateRelease) -> Unit,
+    onOpenScheduleSheet: () -> Unit,
+    onCancelSchedule: () -> Unit,
+    onAllowInstallPermission: () -> Unit
+) {
+    val context = LocalContext.current
+    val nowMs = remember(lastCheckedAtMs, scheduledInstallAtMs, release) { System.currentTimeMillis() }
+    val cachedApkPath = remember(release, installStage) {
+        release?.let { AppUpdateManager.getCachedApkPathForRelease(context, it) }
+    }
+    val downloadingState = installStage as? AppUpdateInstallStage.Downloading
+    val installingState = installStage as? AppUpdateInstallStage.Installing
+    val permissionState = installStage as? AppUpdateInstallStage.PermissionRequired
+    val errorState = installStage as? AppUpdateInstallStage.Error
+    var showReleaseNotes by remember { mutableStateOf(false) }
+
+    OneUiSettingsCardGroup(
+        title = "Software Updates",
+        cardBgColor = cardBgColor,
+        cardBorderColor = cardBorderColor,
+        dividerColor = dividerColor,
+        textMuted = textMuted
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Top Status Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    OneUiIconBadge(
+                        icon = if (release != null) Lucide.Rocket else Lucide.ShieldCheck,
+                        iconColor = if (release != null) activeAccent else Color(0xFF10B981)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (release != null) {
+                                    "v${release.latestVersion} Available"
+                                } else {
+                                    "Oscellion v${BuildConfig.VERSION_NAME}"
+                                },
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textDark,
+                                fontFamily = InterFontFamily
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (release != null) activeAccent.copy(alpha = 0.16f)
+                                        else Color(0xFF10B981).copy(alpha = 0.16f)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        isChecking -> "CHECKING"
+                                        cachedApkPath != null -> "READY"
+                                        release != null -> "NEW"
+                                        else -> "UP TO DATE"
+                                    },
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (release != null) activeAccent else Color(0xFF10B981),
+                                    fontFamily = InterFontFamily
+                                )
+                            }
+                        }
+                        Text(
+                            text = when {
+                                isChecking -> "Checking release channel…"
+                                release != null && cachedApkPath != null ->
+                                    "Verified package (${release.sizeLabel.ifBlank { "APK" }}) downloaded & ready to install"
+                                release != null ->
+                                    "Installed v${BuildConfig.VERSION_NAME} → v${release.latestVersion} • ${release.sizeLabel.ifBlank { "APK" }}"
+                                else ->
+                                    "Latest version installed • ${AppUpdateCheckerLogic.formatRelativeCheckTime(lastCheckedAtMs, nowMs)}"
+                            },
+                            fontSize = 12.sp,
+                            color = textMuted,
+                            fontFamily = InterFontFamily,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+                        .clickable(enabled = !isChecking) {
+                            SoundManager.playReaction()
+                            onCheckNow()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isChecking) {
+                        CircularProgressIndicator(
+                            color = activeAccent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Lucide.RefreshCw,
+                            contentDescription = "Check for updates",
+                            tint = textDark,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+
+            if (release == null) {
+                // Up to date Check CTA
+                Button(
+                    onClick = {
+                        SoundManager.playReaction()
+                        onCheckNow()
+                    },
+                    enabled = !isChecking,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFE9EDF5),
+                        contentColor = textDark
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Icon(Lucide.RefreshCw, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isChecking) "Checking for Updates…" else "Check for Updates",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = InterFontFamily
+                    )
+                }
+            } else {
+                // Summary & Expandable Release Highlights
+                if (release.summary.isNotBlank() || release.highlights.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isDark) Color.White.copy(alpha = 0.04f) else Color(0xFFF6F8FC))
+                            .clickable(enabled = release.highlights.isNotEmpty()) {
+                                showReleaseNotes = !showReleaseNotes
+                            }
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (release.summary.isNotBlank()) {
+                            Text(
+                                text = release.summary,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                color = textDark.copy(alpha = 0.9f),
+                                fontFamily = InterFontFamily
+                            )
+                        }
+                        if (release.highlights.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (showReleaseNotes) "Hide release notes" else "View ${release.highlights.size} release highlights",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = activeAccent,
+                                    fontFamily = InterFontFamily
+                                )
+                                Icon(
+                                    imageVector = if (showReleaseNotes) Lucide.ChevronUp else Lucide.ChevronDown,
+                                    contentDescription = null,
+                                    tint = activeAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = showReleaseNotes) {
+                                Column(
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    release.highlights.forEach { item ->
+                                        Row(
+                                            verticalAlignment = Alignment.Top,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(top = 6.dp)
+                                                    .size(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(activeAccent)
+                                            )
+                                            Text(
+                                                text = item,
+                                                fontSize = 12.sp,
+                                                lineHeight = 16.sp,
+                                                color = textMuted,
+                                                fontFamily = InterFontFamily
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Scheduled Status Banner
+                if (scheduledInstallAtMs != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(activeAccent.copy(alpha = 0.12f))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Lucide.CalendarClock, null, tint = activeAccent, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Scheduled: ${AppUpdateCheckerLogic.formatScheduledTimeLabel(scheduledInstallAtMs, nowMs)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = activeAccent,
+                                fontFamily = InterFontFamily
+                            )
+                        }
+                        Text(
+                            text = "Cancel",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFEF4444),
+                            fontFamily = InterFontFamily,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onCancelSchedule() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                // Download / Install Progress or Permission / Error States
+                if (downloadingState != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = { downloadingState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(CircleShape),
+                            color = activeAccent,
+                            trackColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE2E8F0)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val downloaded = AppUpdateCheckerLogic.formatBytesMb(downloadingState.bytesDownloaded)
+                            val total = if (downloadingState.totalBytes > 0L) {
+                                AppUpdateCheckerLogic.formatBytesMb(downloadingState.totalBytes)
+                            } else release.sizeLabel
+                            Text(
+                                text = "$downloaded / $total (${(downloadingState.progress * 100).toInt()}%)",
+                                fontSize = 11.5.sp,
+                                color = textMuted,
+                                fontFamily = InterFontFamily
+                            )
+                            Text(
+                                text = "Cancel",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFEF4444),
+                                fontFamily = InterFontFamily,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onCancelDownload() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                } else if (installingState != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(activeAccent.copy(alpha = 0.12f))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = activeAccent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = installingState.statusText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textDark,
+                            fontFamily = InterFontFamily
+                        )
+                    }
+                } else {
+                    if (permissionState != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFFF9F0A).copy(alpha = 0.14f))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Allow app installs to update directly in Oscellion",
+                                fontSize = 12.sp,
+                                color = textDark,
+                                fontFamily = InterFontFamily,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            Text(
+                                text = "Allow",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFFF9F0A),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onAllowInstallPermission() }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (errorState != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFFEF4444).copy(alpha = 0.12f))
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Lucide.ShieldAlert, null, tint = Color(0xFFEF4444), modifier = Modifier.size(15.dp))
+                            Text(
+                                text = errorState.message,
+                                fontSize = 12.sp,
+                                color = Color(0xFFEF4444),
+                                fontFamily = InterFontFamily
+                            )
+                        }
+                    }
+
+                    // Primary Action Pill: Install Now (when cached) OR Download (when remote)
+                    val targetApkPath = cachedApkPath ?: errorState?.downloadedApkPath
+                    Button(
+                        onClick = {
+                            SoundManager.playReaction()
+                            if (permissionState != null) {
+                                onAllowInstallPermission()
+                            } else if (!targetApkPath.isNullOrBlank()) {
+                                onInstallNow(targetApkPath)
+                            } else {
+                                onDownload(release)
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (!targetApkPath.isNullOrBlank() && permissionState == null) {
+                                Color(0xFF10B981)
+                            } else {
+                                activeAccent
+                            },
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                permissionState != null -> Lucide.ShieldCheck
+                                !targetApkPath.isNullOrBlank() -> Lucide.PackageCheck
+                                else -> Lucide.Download
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                permissionState != null -> "Allow Permission & Install"
+                                !targetApkPath.isNullOrBlank() -> "Install v${release.latestVersion} Now"
+                                errorState != null -> "Retry Download v${release.latestVersion}"
+                                else -> "Download v${release.latestVersion}"
+                            },
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = InterFontFamily
+                        )
+                    }
+
+                    // Secondary Actions: Install Later | Schedule Install
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE9EDF5))
+                                .clickable {
+                                    SoundManager.playReaction()
+                                    onInstallLater(release)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Install Later",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textDark,
+                                fontFamily = InterFontFamily
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(CircleShape)
+                                .background(activeAccent.copy(alpha = if (isDark) 0.20f else 0.12f))
+                                .clickable {
+                                    SoundManager.playReaction()
+                                    onOpenScheduleSheet()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.CalendarClock,
+                                    contentDescription = null,
+                                    tint = activeAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (scheduledInstallAtMs != null) "Reschedule" else "Schedule",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = activeAccent,
+                                    fontFamily = InterFontFamily
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

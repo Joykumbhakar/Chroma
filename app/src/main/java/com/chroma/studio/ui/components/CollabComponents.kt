@@ -259,17 +259,25 @@ fun CollabInviteActionRow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 10.dp)
             ) {
-                Icon(
-                    imageVector = Lucide.Users,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(18.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0381FE).copy(alpha = if (colors.isDark) 0.18f else 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.Users,
+                        contentDescription = null,
+                        tint = if (colors.isDark) Color(0xFF3E91FF) else Color(0xFF0381FE),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Invite collaborators",

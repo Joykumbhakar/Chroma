@@ -182,4 +182,40 @@ class AppUpdateManagerTest {
         assertEquals("https://example.com/app.apk", parsed.directDownloadUrl)
         assertEquals(listOf("Item 1", "Item 2"), parsed.highlights)
     }
+
+    @Test
+    fun `computeNextNightTwoAmMillis schedules next 2 AM cleanly and formatScheduledTimeLabel formats Today vs Tomorrow`() {
+        val tz = java.util.TimeZone.getTimeZone("UTC")
+        // 01:00 AM UTC -> same day at 02:00 AM UTC
+        val oneAmCal = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 3, 1, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val twoAmSameDay = AppUpdateCheckerLogic.computeNextNightTwoAmMillis(oneAmCal.timeInMillis, tz)
+        val resCalSame = java.util.Calendar.getInstance(tz).apply { timeInMillis = twoAmSameDay }
+        assertEquals(3, resCalSame.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(2, resCalSame.get(java.util.Calendar.HOUR_OF_DAY))
+        assertTrue(AppUpdateCheckerLogic.formatScheduledTimeLabel(twoAmSameDay, oneAmCal.timeInMillis, tz).startsWith("Today at"))
+
+        // 03:30 AM UTC -> tomorrow at 02:00 AM UTC
+        val threeThirtyAmCal = java.util.Calendar.getInstance(tz).apply {
+            set(2026, java.util.Calendar.DECEMBER, 3, 3, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val twoAmNextDay = AppUpdateCheckerLogic.computeNextNightTwoAmMillis(threeThirtyAmCal.timeInMillis, tz)
+        val resCalNext = java.util.Calendar.getInstance(tz).apply { timeInMillis = twoAmNextDay }
+        assertEquals(4, resCalNext.get(java.util.Calendar.DAY_OF_MONTH))
+        assertEquals(2, resCalNext.get(java.util.Calendar.HOUR_OF_DAY))
+        assertTrue(AppUpdateCheckerLogic.formatScheduledTimeLabel(twoAmNextDay, threeThirtyAmCal.timeInMillis, tz).startsWith("Tomorrow at"))
+    }
+
+    @Test
+    fun `formatRelativeCheckTime handles zero, minutes, hours, and days`() {
+        val base = 1_700_000_000_000L
+        assertEquals("Not checked yet", AppUpdateCheckerLogic.formatRelativeCheckTime(0L, base))
+        assertEquals("Checked just now", AppUpdateCheckerLogic.formatRelativeCheckTime(base - 20_000L, base))
+        assertEquals("Checked 5m ago", AppUpdateCheckerLogic.formatRelativeCheckTime(base - 5 * 60_000L, base))
+        assertEquals("Checked 3h ago", AppUpdateCheckerLogic.formatRelativeCheckTime(base - 3 * 3_600_000L, base))
+        assertEquals("Checked 2d ago", AppUpdateCheckerLogic.formatRelativeCheckTime(base - 2 * 86_400_000L, base))
+    }
 }

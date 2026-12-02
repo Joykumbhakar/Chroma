@@ -1066,7 +1066,7 @@ private fun UpgradeToProLuxuryBadge(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            FluentDiamondGemIcon(modifier = Modifier.size(18.dp))
+            ProCrownBadgeIcon(modifier = Modifier.size(18.dp))
             Text(
                 text = "Upgrade to Pro",
                 fontSize = 12.5.sp,

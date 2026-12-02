@@ -13,23 +13,31 @@ import android.util.Log
  */
 class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action != AppUpdateManager.ACTION_INSTALL_STATUS) return
-        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+        when (intent?.action) {
+            AppUpdateManager.ACTION_SCHEDULED_UPDATE_TRIGGER -> {
+                Log.d("UpdateInstallReceiver", "Scheduled update install alarm triggered")
+                AppUpdateManager.onScheduledInstallTriggered(context.applicationContext)
+            }
 
-        val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_INTENT)
+            AppUpdateManager.ACTION_INSTALL_STATUS -> {
+                val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+
+                val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                }
+
+                Log.d("UpdateInstallReceiver", "PackageInstaller status=$status msg=$statusMessage")
+                AppUpdateManager.handlePackageInstallerStatus(
+                    context = context.applicationContext,
+                    status = status,
+                    statusMessage = statusMessage,
+                    confirmIntent = confirmIntent
+                )
+            }
         }
-
-        Log.d("UpdateInstallReceiver", "PackageInstaller status=$status msg=$statusMessage")
-        AppUpdateManager.handlePackageInstallerStatus(
-            context = context.applicationContext,
-            status = status,
-            statusMessage = statusMessage,
-            confirmIntent = confirmIntent
-        )
     }
 }

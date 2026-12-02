@@ -84,6 +84,7 @@ fun ProfileSettingsScreen(
     val settingsManager = remember { SettingsManager.getInstance(context) }
     val pendingAppUpdate by com.chroma.studio.data.AppUpdateManager.availableRelease.collectAsState()
     val isCheckingAppUpdate by com.chroma.studio.data.AppUpdateManager.isChecking.collectAsState()
+    val scheduledUpdateAtMs by com.chroma.studio.data.AppUpdateManager.scheduledInstallAtMs.collectAsState()
 
     var isEditProfileModalOpen by remember { mutableStateOf(false) }
     var isBlockedUsersModalOpen by remember { mutableStateOf(false) }
@@ -558,6 +559,8 @@ fun ProfileSettingsScreen(
                         title = "App Updates",
                         value = when {
                             isCheckingAppUpdate -> "Checking…"
+                            scheduledUpdateAtMs != null && pendingAppUpdate != null ->
+                                "Scheduled (${com.chroma.studio.data.AppUpdateCheckerLogic.formatScheduledTimeLabel(scheduledUpdateAtMs!!, System.currentTimeMillis())})"
                             pendingAppUpdate != null -> "v${pendingAppUpdate!!.latestVersion} Available"
                             else -> "Check Now"
                         },

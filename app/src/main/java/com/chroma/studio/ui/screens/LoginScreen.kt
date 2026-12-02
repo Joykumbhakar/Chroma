@@ -128,7 +128,9 @@ fun CupertinoTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     singleLine: Boolean = true,
     isError: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default
 ) {
     val colors = LocalOscellionColors.current
     val isDark = colors.isDark
@@ -169,6 +171,8 @@ fun CupertinoTextField(
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         textStyle = TextStyle(
             fontSize = 15.5.sp,
             color = textPrimary,

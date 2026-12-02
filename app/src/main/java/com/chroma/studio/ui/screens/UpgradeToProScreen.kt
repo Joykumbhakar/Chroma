@@ -9,10 +9,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -21,7 +24,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -52,8 +55,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,18 +79,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -119,7 +123,7 @@ import kotlin.math.exp
 import kotlin.math.pow
 
 // ============================================================================
-// 1. DESIGN TOKENS & OSCELLION PRO PLAN MODELS
+// 1. PIXEL-PERFECT DESIGN TOKENS & OSCELLION PRO FLOW MODELS
 // ============================================================================
 
 private object PricingPalette {
@@ -129,6 +133,9 @@ private object PricingPalette {
     val OuterBezelBorder = Color(0x21FFFFFF)
     val BulletTrayBg = Color(0xFF111016)
     val PriceCardBg = Color(0xFF050508)
+    val InputBg = Color(0xAD0C0A15)
+    val InputBorder = Color(0x2EFFFFFF)
+
     val SheetBgTop = Color(0xFF131020)
     val SheetBgBottom = Color(0xFF09080F)
     val SheetCardBg = Color(0xFF161325)
@@ -144,6 +151,14 @@ private object PricingPalette {
     val TextMuted = Color(0xFF9692A8)
     val TextCardLabel = Color(0xFFA6A2B5)
     val TextSubtle = Color(0xFFBAB6CB)
+}
+
+private enum class ProFlowScreen {
+    BADGE_PLANS,
+    REQUEST_FORM,
+    PAYMENT,
+    STATUS_TRACKING,
+    NEW_REQUEST
 }
 
 private enum class ProPlanTier(
@@ -178,7 +193,7 @@ private enum class ProPlanTier(
         deliveryNote = "Activates in 7 days",
         features = listOf(
             "Distinctive creator & studio specialty badge palette",
-            "Includes Emerald, Amethyst, Deep Purple VIP, Sapphire & Bronze",
+            "Emerald, Amethyst, Deep Purple VIP, Sapphire & Bronze tones",
             "Priority discovery & elevated Pro identity highlight",
             "Full badge activation within 7 days of payment confirmation"
         )
@@ -192,7 +207,7 @@ private enum class ProPlanTier(
         deliveryNote = "Activates in 7 days",
         features = listOf(
             "Radiant 24K shimmer & metallic executive crest finishes",
-            "Includes Gold Premium, Rose Gold, Chroma Prism, Silver & Ruby",
+            "Gold Premium, Rose Gold, Chroma Prism, Silver & Ruby",
             "Highest prestige verified glow across all Oscellion surfaces",
             "Full badge activation within 7 days of payment confirmation"
         )
@@ -207,23 +222,26 @@ private enum class ProPlanTier(
     }
 }
 
-private enum class ProQuickActionType(val label: String) {
-    BADGES("Badges"),
-    BENEFITS("Benefits"),
-    TIMELINE("Timeline")
+private enum class ProProfileCategory(val label: String) {
+    CREATOR("Creator"),
+    BRAND("Brand"),
+    PUBLIC("Public")
 }
 
-private enum class ActiveProSheet {
-    NONE,
-    BADGES,
-    BENEFITS,
-    TIMELINE,
-    CHECKOUT,
-    CUSTOM_REQUEST
+private enum class ProPaymentMethod(val label: String, val hint: String) {
+    UPI("UPI / QR", "Preferred UPI or Transaction Note (Optional)"),
+    CARD("Card", "Billing Name or Invoice Note (Optional)"),
+    WALLET("Wallet", "Wallet App or Note for Admin (Optional)")
+}
+
+private enum class ProManageMode(val label: String) {
+    UPGRADE("Upgrade"),
+    SWITCH_SEAL("Switch Seal"),
+    REFUND("Refund")
 }
 
 // ============================================================================
-// 2. MAIN OSCELLION PRO SCREEN
+// 2. MAIN OSCELLION PRO VERIFICATION BADGE FLOW SCREEN
 // ============================================================================
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -248,21 +266,29 @@ fun UpgradeToProScreen(
         ProRepository.observeUserProRequests(activeUid)
     }.collectAsState(initial = emptyList())
 
-    var forceFormMode by remember { mutableStateOf(false) }
     val latestRequest = requests.firstOrNull()
-    val showTracker = !forceFormMode && latestRequest != null
 
-    // Plan & Badge State
+    // Unified 5-screen navigation state
+    var currentScreen by remember { mutableStateOf(ProFlowScreen.BADGE_PLANS) }
+    var hasAutoRoutedToTracker by remember { mutableStateOf(false) }
+
+    // Automatically surface Status Tracking on first load if user already has an active request
+    LaunchedEffect(latestRequest?.id) {
+        if (!hasAutoRoutedToTracker && latestRequest != null) {
+            hasAutoRoutedToTracker = true
+            currentScreen = ProFlowScreen.STATUS_TRACKING
+        }
+    }
+
+    // Badge & Pricing State
     var selectedTone by remember { mutableStateOf("gold") }
     var selectedPlan by remember { mutableStateOf(ProPlanTier.LUXURY) }
     val selectedPricing = remember(selectedTone) { resolveProBadgePricing(selectedTone) }
     var useInrDisplay by remember { mutableStateOf(false) }
+    var showBadgeCatalogSheet by remember { mutableStateOf(false) }
 
-    var activeSheet by remember { mutableStateOf(ActiveProSheet.NONE) }
-    var selectedQuickAction by remember { mutableStateOf<ProQuickActionType?>(null) }
-    var glassToastMessage by remember { mutableStateOf<String?>(null) }
-
-    // Pre-populated Verification Form State (lives here so Checkout & Custom sheets share state cleanly)
+    // Request Form State (pre-filled from live UserProfile)
+    var profileCategory by remember { mutableStateOf(ProProfileCategory.CREATOR) }
     var fullName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
     var contactEmail by remember(profile?.email, profile?.customEmail, currentUser?.email) {
         mutableStateOf(
@@ -271,19 +297,25 @@ fun UpgradeToProScreen(
                 .orEmpty()
         )
     }
-    var category by remember(profile?.role) {
-        mutableStateOf(profile?.role?.ifBlank { "Creator" } ?: "Creator")
-    }
     var portfolioUrl by remember(profile?.socialLinks) {
-        mutableStateOf(
-            profile?.socialLinks?.values?.firstOrNull { it.isNotBlank() }.orEmpty()
-        )
+        mutableStateOf(profile?.socialLinks?.values?.firstOrNull { it.isNotBlank() }.orEmpty())
     }
-    var reason by remember { mutableStateOf("") }
-    var isSubmitting by remember { mutableStateOf(false) }
-    var submitError by remember { mutableStateOf<String?>(null) }
 
-    // Tick every 30s so 7-day SLA countdown stays fresh
+    // Payment State
+    var paymentMethod by remember { mutableStateOf(ProPaymentMethod.UPI) }
+    var paymentNote by remember { mutableStateOf("") }
+
+    // New Request (Upgrade / Switch Seal / Cancel & Refund) State
+    var manageMode by remember { mutableStateOf(ProManageMode.UPGRADE) }
+    var pickedSwitchTone by remember(selectedTone) { mutableStateOf(selectedTone) }
+    var refundReasonIdx by remember { mutableIntStateOf(0) }
+    var localRefundSubmitted by remember(latestRequest?.id) { mutableStateOf(false) }
+
+    // Async Submission & Toast State
+    var isSubmitting by remember { mutableStateOf(false) }
+    var glassToastMessage by remember { mutableStateOf<String?>(null) }
+
+    // Live 30s ticker for 7-day SLA countdown
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -309,13 +341,68 @@ fun UpgradeToProScreen(
     val selectBadge: (ProBadgePriceTier) -> Unit = { badge ->
         selectedTone = badge.key
         selectedPlan = ProPlanTier.fromBadgeTier(badge.tier)
+        pickedSwitchTone = badge.key
     }
 
-    val activeProfilePlan = remember(profile?.verified, profile?.verifiedTone) {
-        if (profile?.verified == true) {
-            ProPlanTier.fromBadgeTier(resolveProBadgePricing(profile?.verifiedTone).tier)
-        } else {
-            null
+    val activeProfileTone = profile?.verifiedTone
+    val isCurrentVerifiedBadge = profile?.verified == true &&
+        activeProfileTone.equals(selectedPricing.key, ignoreCase = true)
+
+    val copyToClipboard: (String, String) -> Unit = { label, text ->
+        try {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+            glassToastMessage = "$label copied"
+            ToastManager.showToast("$label copied")
+        } catch (_: Exception) {
+            glassToastMessage = "Unable to copy $label"
+        }
+    }
+
+    val openPaymentUrl: (String) -> Unit = { url ->
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            glassToastMessage = "Could not open app; copy link instead"
+        }
+    }
+
+    val submitApplication: (ProBadgePriceTier, String, String) -> Unit = { badgeTier, catLabel, noteText ->
+        val cleanName = fullName.trim().ifBlank { profile?.displayName?.trim().orEmpty() }
+        val cleanEmail = contactEmail.trim()
+        when {
+            activeUid.isBlank() -> {
+                glassToastMessage = "Please sign in first."
+            }
+            cleanName.length < 2 -> {
+                glassToastMessage = "Enter your full name or brand name."
+            }
+            !cleanEmail.contains("@") || !cleanEmail.contains(".") -> {
+                glassToastMessage = "Enter a valid email to receive Payment QR."
+            }
+            else -> {
+                isSubmitting = true
+                scope.launch {
+                    val res = ProRepository.submitProRequest(
+                        uid = activeUid,
+                        profile = profile,
+                        badgeTier = badgeTier,
+                        fullName = cleanName,
+                        contactEmail = cleanEmail,
+                        category = catLabel,
+                        portfolioUrl = portfolioUrl.trim(),
+                        reason = noteText.trim()
+                    )
+                    isSubmitting = false
+                    res.onSuccess {
+                        currentScreen = ProFlowScreen.STATUS_TRACKING
+                        glassToastMessage = "Request submitted! Track progress live."
+                        ToastManager.showToast("Pro application submitted! Track progress live.")
+                    }.onFailure { err ->
+                        glassToastMessage = err.message ?: "Could not submit request. Try again."
+                    }
+                }
+            }
         }
     }
 
@@ -324,289 +411,189 @@ fun UpgradeToProScreen(
             .fillMaxSize()
             .background(PricingPalette.ScreenBase)
     ) {
-        // Layer 0: Multi-layered top-right white-to-violet ambient lighting
+        // Layer 0: Exact 4-layer top-right pure-white-to-violet ambient lighting
         AmbientCornerLighting(modifier = Modifier.fillMaxSize())
 
-        // Layer 1: Foreground Screen Content
-        Column(
+        // Layer 1: Unified 5-Screen Content
+        AnimatedContent(
+            targetState = currentScreen,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInHorizontally { it / 10 }) togetherWith
+                    (fadeOut(tween(150)) + slideOutHorizontally { -it / 12 })
+            },
+            label = "OscellionProFlowScreen",
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp)
-        ) {
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Top Meta Row: Back Pill + "Oscellion Pro" badge + Optional Status switch + 3-dash indicator
-            Row(
+        ) { screen ->
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(PricingPalette.PillDark)
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.08f),
-                                shape = CircleShape
-                            )
-                            .clickable {
-                                if (forceFormMode && latestRequest != null) {
-                                    forceFormMode = false
-                                } else {
-                                    onBack()
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Lucide.ArrowLeft,
-                            contentDescription = "Back",
-                            tint = Color(0xFFD6D2E8),
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
+                Spacer(modifier = Modifier.height(6.dp))
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(PricingPalette.PillDark)
-                            .border(
-                                width = 1.dp,
-                                color = Color.White.copy(alpha = 0.08f),
-                                shape = RoundedCornerShape(50)
-                            )
-                            .padding(horizontal = 13.dp, vertical = 6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Oscellion Pro",
-                                color = Color(0xFFADA8C2),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Normal,
-                                fontFamily = fontFamily
-                            )
-                            VerifiedBadge(
-                                size = 12.dp,
-                                tone = selectedPricing.key,
-                                animated = true
-                            )
-                        }
-                    }
-
-                    if (latestRequest != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (showTracker) Color(0x336D45FF) else PricingPalette.PillDark
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (showTracker) Color(0x738D6BFF) else Color.White.copy(alpha = 0.08f),
-                                    shape = RoundedCornerShape(50)
-                                )
-                                .clickable { forceFormMode = !forceFormMode }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = if (showTracker) "Plans" else "Status",
-                                color = if (showTracker) Color(0xFFD7CBFF) else PricingPalette.VioletAccentText,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                fontFamily = fontFamily
-                            )
-                        }
-                    }
-                }
-
-                // 3-Dash Plan Step Indicator
-                val activeStepIndex = if (showTracker && latestRequest != null) {
-                    when (latestRequest.status) {
-                        "submitted", "under_review" -> 0
-                        "payment_sent", "payment_submitted" -> 1
-                        "activated" -> 2
-                        else -> 0
-                    }
-                } else {
-                    selectedPlan.index
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ProPlanTier.entries.forEach { tier ->
-                        val isActive = tier.index == activeStepIndex
-                        Box(
-                            modifier = Modifier
-                                .width(19.dp)
-                                .height(2.5.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (isActive) PricingPalette.StepActive
-                                    else PricingPalette.StepInactive
-                                )
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // Main Display Headline
-            Text(
-                text = if (showTracker) {
-                    "Track Your Pro\nVerification Status"
-                } else {
-                    "Access Verified\nIdentity on Every Plan"
-                },
-                color = PricingPalette.TextPrimary,
-                fontSize = 21.sp,
-                lineHeight = 26.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.3).sp,
-                fontFamily = fontFamily,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Top 3 Curved Superellipse (Squircle) Glass Cards
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(11.dp)
-            ) {
-                ProQuickActionType.entries.forEachIndexed { idx, action ->
-                    val label = if (action == ProQuickActionType.TIMELINE && latestRequest != null) {
-                        if (showTracker) "Plans" else "Status"
-                    } else {
-                        action.label
-                    }
-                    SquircleGlassCard(
-                        action = action,
-                        label = label,
-                        positionIndex = idx,
-                        isSelected = selectedQuickAction == action ||
-                            (action == ProQuickActionType.TIMELINE && showTracker),
+                when (screen) {
+                    ProFlowScreen.BADGE_PLANS -> BadgePlansScreenContent(
+                        selectedPlan = selectedPlan,
+                        selectedBadge = selectedPricing,
+                        useInrDisplay = useInrDisplay,
+                        isCurrentVerifiedBadge = isCurrentVerifiedBadge,
+                        hasExistingRequest = latestRequest != null,
                         fontFamily = fontFamily,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            if (action == ProQuickActionType.TIMELINE && latestRequest != null) {
-                                forceFormMode = !forceFormMode
-                                selectedQuickAction = null
-                            } else {
-                                selectedQuickAction = action
-                                activeSheet = when (action) {
-                                    ProQuickActionType.BADGES -> ActiveProSheet.BADGES
-                                    ProQuickActionType.BENEFITS -> ActiveProSheet.BENEFITS
-                                    ProQuickActionType.TIMELINE -> ActiveProSheet.TIMELINE
-                                }
+                        onBack = onBack,
+                        onSelectPlan = selectPlanTier,
+                        onToggleCurrency = { useInrDisplay = !useInrDisplay },
+                        onOpenCatalog = { showBadgeCatalogSheet = true },
+                        onApplyClick = { currentScreen = ProFlowScreen.REQUEST_FORM },
+                        onTrackStatusClick = { currentScreen = ProFlowScreen.STATUS_TRACKING }
+                    )
+
+                    ProFlowScreen.REQUEST_FORM -> RequestFormScreenContent(
+                        profile = profile,
+                        selectedBadge = selectedPricing,
+                        useInrDisplay = useInrDisplay,
+                        category = profileCategory,
+                        fullName = fullName,
+                        contactEmail = contactEmail,
+                        portfolioUrl = portfolioUrl,
+                        fontFamily = fontFamily,
+                        onBack = { currentScreen = ProFlowScreen.BADGE_PLANS },
+                        onCategoryChange = { profileCategory = it },
+                        onFullNameChange = { fullName = it },
+                        onContactEmailChange = { contactEmail = it },
+                        onPortfolioUrlChange = { portfolioUrl = it },
+                        onOpenCatalog = { showBadgeCatalogSheet = true },
+                        onContinue = {
+                            val cleanName = fullName.trim()
+                            val cleanEmail = contactEmail.trim()
+                            when {
+                                cleanName.length < 2 -> glassToastMessage = "Enter your full name or brand name"
+                                !cleanEmail.contains("@") || !cleanEmail.contains(".") ->
+                                    glassToastMessage = "Enter a valid email for your Payment QR"
+                                else -> currentScreen = ProFlowScreen.PAYMENT
                             }
                         }
                     )
-                }
-            }
 
-            Spacer(modifier = Modifier.height(22.dp))
+                    ProFlowScreen.PAYMENT -> PaymentPageScreenContent(
+                        selectedBadge = selectedPricing,
+                        useInrDisplay = useInrDisplay,
+                        fullName = fullName.ifBlank { profile?.displayName ?: "Your Profile" },
+                        contactEmail = contactEmail,
+                        category = profileCategory,
+                        paymentMethod = paymentMethod,
+                        paymentNote = paymentNote,
+                        isSubmitting = isSubmitting,
+                        fontFamily = fontFamily,
+                        onBack = { currentScreen = ProFlowScreen.REQUEST_FORM },
+                        onSelectMethod = { paymentMethod = it },
+                        onToggleCurrency = { useInrDisplay = it },
+                        onNoteChange = { paymentNote = it },
+                        onConfirmAndSubmit = {
+                            val composedNote = buildString {
+                                append("Preferred method: ${paymentMethod.label}")
+                                if (paymentNote.isNotBlank()) {
+                                    append(" · ")
+                                    append(paymentNote.trim())
+                                }
+                            }
+                            localRefundSubmitted = false
+                            submitApplication(selectedPricing, profileCategory.label, composedNote)
+                        }
+                    )
 
-            AnimatedContent(
-                targetState = showTracker && latestRequest != null,
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) },
-                label = "OscellionProMainMode"
-            ) { isTracker ->
-                if (isTracker && latestRequest != null) {
-                    ProRequestProgressContent(
+                    ProFlowScreen.STATUS_TRACKING -> StatusTrackingScreenContent(
                         request = latestRequest,
                         allRequests = requests,
                         profile = profile,
+                        fallbackBadge = selectedPricing,
+                        useInrDisplay = useInrDisplay,
                         nowMs = nowMs,
+                        localRefundSubmitted = localRefundSubmitted,
                         fontFamily = fontFamily,
-                        onCopy = { label, text ->
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-                            glassToastMessage = "$label copied"
-                            ToastManager.showToast("$label copied")
-                        },
-                        onOpenPaymentUrl = { url ->
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
-                            } catch (_: Exception) {
-                                glassToastMessage = "Could not open link cleanly; copy payload instead"
-                            }
-                        },
+                        onBackToBadges = { currentScreen = ProFlowScreen.BADGE_PLANS },
+                        onCopy = copyToClipboard,
+                        onOpenPaymentUrl = openPaymentUrl,
                         onSubmitPaymentProof = { requestId, txRef ->
                             scope.launch {
                                 val res = ProRepository.submitPaymentProof(requestId, txRef)
                                 res.onSuccess {
                                     glassToastMessage = "Payment proof sent! Activates within 7 days."
-                                    ToastManager.showToast("Payment confirmation sent! Verification activates within 7 days.")
+                                    ToastManager.showToast("Payment proof sent! Activates within 7 days.")
                                 }.onFailure { err ->
-                                    glassToastMessage = err.message ?: "Failed to submit payment confirmation"
+                                    glassToastMessage = err.message ?: "Failed to submit payment proof"
                                 }
                             }
                         },
-                        onStartNewRequest = { forceFormMode = true },
+                        onOpenNewRequest = {
+                            if (latestRequest != null) {
+                                selectBadge(resolveProBadgePricing(latestRequest.badgeTone))
+                            }
+                            currentScreen = ProFlowScreen.NEW_REQUEST
+                        },
+                        onStartFirstRequest = { currentScreen = ProFlowScreen.REQUEST_FORM },
                         onNavigateToProfile = onNavigateToProfile
                     )
-                } else {
-                    Column {
-                        // Segmented Plan Switcher (Standard | Signature | Luxury)
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            SegmentedPlanSwitcher(
-                                selectedPlan = selectedPlan,
-                                fontFamily = fontFamily,
-                                onPlanSelected = selectPlanTier
+
+                    ProFlowScreen.NEW_REQUEST -> NewRequestScreenContent(
+                        profile = profile,
+                        latestRequest = latestRequest,
+                        currentBadge = if (latestRequest != null) {
+                            resolveProBadgePricing(latestRequest.badgeTone)
+                        } else {
+                            selectedPricing
+                        },
+                        pickedSwitchTone = pickedSwitchTone,
+                        useInrDisplay = useInrDisplay,
+                        manageMode = manageMode,
+                        refundReasonIdx = refundReasonIdx,
+                        isSubmitting = isSubmitting,
+                        fontFamily = fontFamily,
+                        onBackToTracking = { currentScreen = ProFlowScreen.STATUS_TRACKING },
+                        onModeChange = { manageMode = it },
+                        onPickSwitchTone = { pickedSwitchTone = it },
+                        onOpenFullCatalog = { showBadgeCatalogSheet = true },
+                        onRefundReasonChange = { refundReasonIdx = it },
+                        onConfirmUpgrade = { targetBadge ->
+                            selectBadge(targetBadge)
+                            localRefundSubmitted = false
+                            submitApplication(
+                                targetBadge,
+                                latestRequest?.category ?: profileCategory.label,
+                                "UPGRADE REQUEST: Upgrade badge from ${latestRequest?.badgeLabel ?: selectedPricing.label} to ${targetBadge.label}"
                             )
-                        }
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        // Three-Layer Pricing Card Architecture (Swipeable left/right across Standard / Signature / Luxury)
-                        ThreeLayerPricingStack(
-                            plan = selectedPlan,
-                            selectedBadge = selectedPricing,
-                            useInrDisplay = useInrDisplay,
-                            isCurrentVerifiedTier = activeProfilePlan == selectedPlan &&
-                                profile?.verifiedTone.equals(selectedPricing.key, ignoreCase = true),
-                            fontFamily = fontFamily,
-                            onSwipePlan = { direction ->
-                                val nextIndex = (selectedPlan.index + direction)
-                                    .coerceIn(0, ProPlanTier.entries.lastIndex)
-                                selectPlanTier(ProPlanTier.entries[nextIndex])
-                            },
-                            onSelectBadge = selectBadge,
-                            onToggleCurrency = { useInrDisplay = !useInrDisplay },
-                            onGetStartedClick = {
-                                submitError = null
-                                activeSheet = ActiveProSheet.CHECKOUT
-                            },
-                            onCustomRequestClick = {
-                                submitError = null
-                                activeSheet = ActiveProSheet.CUSTOM_REQUEST
+                        },
+                        onConfirmSwitchSeal = { targetBadge ->
+                            selectBadge(targetBadge)
+                            localRefundSubmitted = false
+                            submitApplication(
+                                targetBadge,
+                                latestRequest?.category ?: profileCategory.label,
+                                "SEAL SWITCH REQUEST: Switch profile badge tone to ${targetBadge.label}"
+                            )
+                        },
+                        onConfirmRefund = { reasonLabel ->
+                            val activeBadge = if (latestRequest != null) {
+                                resolveProBadgePricing(latestRequest.badgeTone)
+                            } else {
+                                selectedPricing
                             }
-                        )
-                    }
+                            localRefundSubmitted = true
+                            submitApplication(
+                                activeBadge,
+                                "Cancel / Refund",
+                                "CANCEL & REFUND REQUEST (Ref: ${latestRequest?.id ?: "new"}) · Reason: $reasonLabel"
+                            )
+                        },
+                        onBuyNewBadge = { currentScreen = ProFlowScreen.BADGE_PLANS }
+                    )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(22.dp))
+            }
         }
 
         // Layer 2: Floating Glass Toast Notification
@@ -627,14 +614,11 @@ fun UpgradeToProScreen(
         }
     }
 
-    // Layer 3: Frosted Obsidian-Violet Bottom Sheets
-    if (activeSheet != ActiveProSheet.NONE) {
+    // Compact Frosted Catalog Sheet for picking any of the 21 official Oscellion badge colors
+    if (showBadgeCatalogSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = {
-                activeSheet = ActiveProSheet.NONE
-                selectedQuickAction = null
-            },
+            onDismissRequest = { showBadgeCatalogSheet = false },
             sheetState = sheetState,
             containerColor = PricingPalette.SheetBgTop,
             contentColor = Color.White,
@@ -655,172 +639,1124 @@ fun UpgradeToProScreen(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                PricingPalette.SheetBgTop,
-                                PricingPalette.SheetBgBottom
-                            )
+                            colors = listOf(PricingPalette.SheetBgTop, PricingPalette.SheetBgBottom)
                         )
                     )
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp)
             ) {
-                when (activeSheet) {
-                    ActiveProSheet.BADGES -> BadgesCatalogSheetContent(
-                        profile = profile,
-                        displayName = fullName,
-                        selectedBadge = selectedPricing,
-                        useInrDisplay = useInrDisplay,
-                        fontFamily = fontFamily,
-                        onSelectBadge = { badge ->
-                            selectBadge(badge)
-                            glassToastMessage = "Selected ${badge.label} (${if (useInrDisplay) "₹${badge.priceInr}" else "$${badge.priceUsd}"})"
-                        },
-                        onContinueToCheckout = {
-                            submitError = null
-                            activeSheet = ActiveProSheet.CHECKOUT
-                            selectedQuickAction = null
-                        }
-                    )
+                BadgesCatalogSheetContent(
+                    profile = profile,
+                    displayName = fullName,
+                    selectedBadge = selectedPricing,
+                    useInrDisplay = useInrDisplay,
+                    fontFamily = fontFamily,
+                    onSelectBadge = { badge ->
+                        selectBadge(badge)
+                        glassToastMessage = "Selected ${badge.label} (${formatBadgePrice(badge, useInrDisplay)})"
+                    },
+                    onConfirmSelection = { showBadgeCatalogSheet = false }
+                )
+            }
+        }
+    }
+}
 
-                    ActiveProSheet.BENEFITS -> BenefitsSheetContent(
-                        profile = profile,
-                        displayName = fullName,
-                        selectedBadge = selectedPricing,
-                        useInrDisplay = useInrDisplay,
-                        fontFamily = fontFamily,
-                        onToggleCurrency = { useInrDisplay = it },
-                        onApplyNow = {
-                            submitError = null
-                            activeSheet = ActiveProSheet.CHECKOUT
-                            selectedQuickAction = null
-                        }
-                    )
+// ============================================================================
+// 3. SCREEN 1: VERIFICATION BADGE PLANS (STANDARD | SIGNATURE | LUXURY)
+// ============================================================================
 
-                    ActiveProSheet.TIMELINE -> TimelineOverviewSheetContent(
-                        selectedBadge = selectedPricing,
-                        hasExistingRequest = latestRequest != null,
-                        fontFamily = fontFamily,
-                        onViewTracker = {
-                            activeSheet = ActiveProSheet.NONE
-                            selectedQuickAction = null
-                            forceFormMode = false
-                        },
-                        onStartApplication = {
-                            submitError = null
-                            activeSheet = ActiveProSheet.CHECKOUT
-                            selectedQuickAction = null
-                        }
-                    )
+@Composable
+private fun BadgePlansScreenContent(
+    selectedPlan: ProPlanTier,
+    selectedBadge: ProBadgePriceTier,
+    useInrDisplay: Boolean,
+    isCurrentVerifiedBadge: Boolean,
+    hasExistingRequest: Boolean,
+    fontFamily: FontFamily,
+    onBack: () -> Unit,
+    onSelectPlan: (ProPlanTier) -> Unit,
+    onToggleCurrency: () -> Unit,
+    onOpenCatalog: () -> Unit,
+    onApplyClick: () -> Unit,
+    onTrackStatusClick: () -> Unit
+) {
+    var cumulativeDrag by remember { mutableStateOf(0f) }
 
-                    ActiveProSheet.CHECKOUT -> CheckoutApplicationSheetContent(
-                        selectedBadge = selectedPricing,
-                        useInrDisplay = useInrDisplay,
-                        fullName = fullName,
-                        onFullNameChange = { fullName = it; submitError = null },
-                        contactEmail = contactEmail,
-                        onContactEmailChange = { contactEmail = it; submitError = null },
-                        category = category,
-                        onCategoryChange = { category = it },
-                        portfolioUrl = portfolioUrl,
-                        onPortfolioUrlChange = { portfolioUrl = it },
-                        reason = reason,
-                        onReasonChange = { reason = it },
-                        isSubmitting = isSubmitting,
-                        errorMsg = submitError,
-                        fontFamily = fontFamily,
-                        onToggleCurrency = { useInrDisplay = it },
-                        onSubmit = {
-                            if (activeUid.isBlank()) {
-                                submitError = "Please sign in first."
-                                return@CheckoutApplicationSheetContent
-                            }
-                            if (fullName.trim().length < 2) {
-                                submitError = "Please enter your full name or brand name."
-                                return@CheckoutApplicationSheetContent
-                            }
-                            val emailTrim = contactEmail.trim()
-                            if (!emailTrim.contains("@") || !emailTrim.contains(".")) {
-                                submitError = "Please enter a valid email address so we can email your Payment QR."
-                                return@CheckoutApplicationSheetContent
-                            }
-                            submitError = null
-                            isSubmitting = true
-                            scope.launch {
-                                val res = ProRepository.submitProRequest(
-                                    uid = activeUid,
-                                    profile = profile,
-                                    badgeTier = selectedPricing,
-                                    fullName = fullName.trim(),
-                                    contactEmail = emailTrim,
-                                    category = category,
-                                    portfolioUrl = portfolioUrl.trim(),
-                                    reason = reason.trim()
-                                )
-                                isSubmitting = false
-                                res.onSuccess {
-                                    activeSheet = ActiveProSheet.NONE
-                                    selectedQuickAction = null
-                                    forceFormMode = false
-                                    glassToastMessage = "Pro request submitted! Track progress live."
-                                    ToastManager.showToast("Pro application submitted! Track progress live right here.")
-                                }.onFailure { err ->
-                                    submitError = err.message ?: "Could not submit request. Please try again."
+    // Top Meta Row: Exact single sleek pill left + 3-dash step indicator right
+    ScreenMetaRow(
+        pillText = "Oscellion Pro",
+        showBackArrow = true,
+        activeStep = selectedPlan.index,
+        fontFamily = fontFamily,
+        onPillClick = onBack
+    )
+
+    Spacer(modifier = Modifier.height(18.dp))
+
+    ScreenHeadline(
+        text = "Verify Your Profile\nWith Official Badges",
+        fontFamily = fontFamily
+    )
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Top 3 Curved Superellipse (Squircle) Glass Cards with Live Verified Badges
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        ProPlanTier.entries.forEachIndexed { idx, tier ->
+            val isSelected = tier == selectedPlan
+            val cardTone = if (isSelected) selectedBadge.key else tier.defaultTone
+            SquircleGlassCard(
+                label = tier.title,
+                positionIndex = idx,
+                isSelected = isSelected,
+                showCheckBadge = true,
+                fontFamily = fontFamily,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectPlan(tier) },
+                iconContent = {
+                    VerifiedBadge(
+                        size = 24.dp,
+                        tone = cardTone,
+                        animated = isSelected,
+                        showGlow = isSelected
+                    )
+                }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(22.dp))
+
+    // Exact Sliding Segmented Pill Switcher (Standard | Signature | Luxury)
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        SegmentedPillSwitcher(
+            labels = ProPlanTier.entries.map { it.title },
+            selectedIndex = selectedPlan.index,
+            widthDp = 246,
+            fontFamily = fontFamily,
+            onSelectIndex = { idx -> onSelectPlan(ProPlanTier.entries[idx]) }
+        )
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Exact Three-Layer Fluted-Glass Card Architecture (Swipeable left/right)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(selectedPlan) {
+                detectHorizontalDragGestures(
+                    onDragStart = { cumulativeDrag = 0f },
+                    onHorizontalDrag = { _, dragAmount -> cumulativeDrag += dragAmount },
+                    onDragEnd = {
+                        val dir = when {
+                            cumulativeDrag < -70f -> +1
+                            cumulativeDrag > 70f -> -1
+                            else -> 0
+                        }
+                        if (dir != 0) {
+                            val nextIdx = (selectedPlan.index + dir).coerceIn(0, ProPlanTier.entries.lastIndex)
+                            onSelectPlan(ProPlanTier.entries[nextIdx])
+                        }
+                        cumulativeDrag = 0f
+                    }
+                )
+            }
+    ) {
+        ThreeLayerCardShell(
+            elevatedCardHeight = 228.dp,
+            bullets = selectedPlan.features,
+            leftFooterText = if (hasExistingRequest) "Track Status" else "21 Badge Colors",
+            rightFooterText = "Apply now",
+            fontFamily = fontFamily,
+            onLeftFooterClick = if (hasExistingRequest) onTrackStatusClick else onOpenCatalog,
+            onRightFooterClick = onApplyClick,
+            elevatedCardContent = {
+                AnimatedContent(
+                    targetState = Triple(selectedPlan, selectedBadge, useInrDisplay),
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + slideInVertically { 10 }) togetherWith fadeOut(tween(140))
+                    },
+                    label = "ProPriceCardSwap"
+                ) { (targetPlan, badge, isInr) ->
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = onOpenCatalog)
+                                ) {
+                                    Text(
+                                        text = targetPlan.title,
+                                        color = PricingPalette.TextPrimary,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.2).sp,
+                                        fontFamily = fontFamily
+                                    )
+                                    VerifiedBadge(
+                                        size = 19.dp,
+                                        tone = badge.key,
+                                        animated = true,
+                                        showGlow = true
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isCurrentVerifiedBadge) {
+                                        StatusMicroPill(text = "Active", fontFamily = fontFamily)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                            .clickable(onClick = onToggleCurrency)
+                                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isInr) "INR ₹ ⇄" else "USD $ ⇄",
+                                            color = Color(0xFFD7D2EA),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            fontFamily = fontFamily
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    )
 
-                    ActiveProSheet.CUSTOM_REQUEST -> CustomRequestSheetContent(
-                        selectedBadge = selectedPricing,
-                        defaultEmail = contactEmail,
-                        isSubmitting = isSubmitting,
-                        errorMsg = submitError,
-                        fontFamily = fontFamily,
-                        onSubmit = { teamName, emailInput, notes ->
-                            if (activeUid.isBlank()) {
-                                submitError = "Please sign in first."
-                                return@CustomRequestSheetContent
-                            }
-                            val cleanTeam = teamName.trim()
-                            if (cleanTeam.length < 2) {
-                                submitError = "Please enter your name or studio name."
-                                return@CustomRequestSheetContent
-                            }
-                            val cleanEmail = emailInput.trim()
-                            if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
-                                submitError = "Please enter a valid contact email."
-                                return@CustomRequestSheetContent
-                            }
-                            submitError = null
-                            isSubmitting = true
-                            scope.launch {
-                                val res = ProRepository.submitProRequest(
-                                    uid = activeUid,
-                                    profile = profile,
-                                    badgeTier = selectedPricing,
-                                    fullName = cleanTeam,
-                                    contactEmail = cleanEmail,
-                                    category = "Studio",
-                                    portfolioUrl = portfolioUrl.trim(),
-                                    reason = notes.trim().ifBlank { "Custom Oscellion Pro studio inquiry" }
+                            Spacer(modifier = Modifier.height(5.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.clickable(onClick = onOpenCatalog)
+                            ) {
+                                Text(
+                                    text = "${badge.label} · ${badge.tagline}",
+                                    color = PricingPalette.TextMuted,
+                                    fontSize = 11.sp,
+                                    fontFamily = fontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                isSubmitting = false
-                                res.onSuccess {
-                                    contactEmail = cleanEmail
-                                    fullName = cleanTeam
-                                    activeSheet = ActiveProSheet.NONE
-                                    selectedQuickAction = null
-                                    forceFormMode = false
-                                    glassToastMessage = "Custom request sent for $cleanTeam"
-                                    ToastManager.showToast("Custom request submitted! Track status right here.")
-                                }.onFailure { err ->
-                                    submitError = err.message ?: "Could not submit custom request."
-                                }
+                                Text(
+                                    text = "Change ▾",
+                                    color = PricingPalette.VioletAccentText,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = fontFamily
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(
+                                    text = formatBadgePrice(badge, isInr),
+                                    color = PricingPalette.TextPrimary,
+                                    fontSize = 44.sp,
+                                    lineHeight = 44.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-1.2).sp,
+                                    fontFamily = fontFamily
+                                )
+                                Text(
+                                    text = targetPlan.period,
+                                    color = Color(0xFF9E9AB2),
+                                    fontSize = 15.sp,
+                                    fontFamily = fontFamily,
+                                    modifier = Modifier.padding(start = 5.dp, top = 3.dp)
+                                )
                             }
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            ActionPillButton(
+                                text = "Apply now",
+                                fontFamily = fontFamily,
+                                onClick = onApplyClick
+                            )
+                            Text(
+                                text = targetPlan.deliveryNote,
+                                color = PricingPalette.TextSubtle,
+                                fontSize = 10.sp,
+                                fontFamily = fontFamily,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+}
+
+// ============================================================================
+// 4. SCREEN 2: SMALL REQUEST FORM
+// ============================================================================
+
+@Composable
+private fun RequestFormScreenContent(
+    profile: UserProfile?,
+    selectedBadge: ProBadgePriceTier,
+    useInrDisplay: Boolean,
+    category: ProProfileCategory,
+    fullName: String,
+    contactEmail: String,
+    portfolioUrl: String,
+    fontFamily: FontFamily,
+    onBack: () -> Unit,
+    onCategoryChange: (ProProfileCategory) -> Unit,
+    onFullNameChange: (String) -> Unit,
+    onContactEmailChange: (String) -> Unit,
+    onPortfolioUrlChange: (String) -> Unit,
+    onOpenCatalog: () -> Unit,
+    onContinue: () -> Unit
+) {
+    ScreenMetaRow(
+        pillText = "Badges",
+        showBackArrow = true,
+        activeStep = 0,
+        fontFamily = fontFamily,
+        onPillClick = onBack
+    )
+
+    Spacer(modifier = Modifier.height(18.dp))
+
+    ScreenHeadline(
+        text = "Submit Profile\nVerification Details",
+        fontFamily = fontFamily
+    )
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Top 3 Curved Squircle Glass Cards: Profile Category
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        ProProfileCategory.entries.forEachIndexed { idx, item ->
+            SquircleGlassCard(
+                label = item.label,
+                positionIndex = idx,
+                isSelected = item == category,
+                showCheckBadge = true,
+                fontFamily = fontFamily,
+                modifier = Modifier.weight(1f),
+                onClick = { onCategoryChange(item) },
+                iconContent = {
+                    CategoryStrokeIcon(category = item, modifier = Modifier.size(22.dp))
+                }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Live Profile Identity Preview Pill (Real IosAvatarView + Name + Selected VerifiedBadge)
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        LiveProfileBadgePill(
+            name = fullName.ifBlank { profile?.displayName?.ifBlank { "Your Profile" } ?: "Your Profile" },
+            avatarUrl = profile?.avatarUrl.orEmpty(),
+            badgeTone = selectedBadge.key,
+            trailingTag = formatBadgePrice(selectedBadge, useInrDisplay),
+            fontFamily = fontFamily,
+            onClick = onOpenCatalog
+        )
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    ThreeLayerCardShell(
+        elevatedCardHeight = 248.dp,
+        bullets = listOf(
+            "Selected seal: ${selectedBadge.label} (${selectedBadge.tier.label})",
+            "Profile category: ${category.label} Account",
+            "Payment QR emailed directly after quick review",
+            "Encrypted verification — details never shared publicly"
+        ),
+        leftFooterText = "Change Badge",
+        rightFooterText = "Proceed to Pay",
+        fontFamily = fontFamily,
+        onLeftFooterClick = onOpenCatalog,
+        onRightFooterClick = onContinue,
+        elevatedCardContent = {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Request Form",
+                            color = PricingPalette.TextPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = fontFamily
+                        )
+                        StatusMicroPill(text = selectedBadge.label, fontFamily = fontFamily)
+                    }
+
+                    CompactDarkInput(
+                        value = fullName,
+                        placeholder = "Full Name or Brand Name *",
+                        fontFamily = fontFamily,
+                        onValueChange = onFullNameChange
                     )
 
-                    ActiveProSheet.NONE -> Unit
+                    CompactDarkInput(
+                        value = contactEmail,
+                        placeholder = "Email Address (Payment QR sent here) *",
+                        keyboardType = KeyboardType.Email,
+                        fontFamily = fontFamily,
+                        onValueChange = onContactEmailChange
+                    )
+
+                    CompactDarkInput(
+                        value = portfolioUrl,
+                        placeholder = "Website / Portfolio / Social Link (Optional)",
+                        keyboardType = KeyboardType.Uri,
+                        fontFamily = fontFamily,
+                        onValueChange = onPortfolioUrlChange
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    ActionPillButton(
+                        text = "Continue",
+                        fontFamily = fontFamily,
+                        onClick = onContinue
+                    )
+                    Text(
+                        text = "Step 1 of 3",
+                        color = PricingPalette.TextSubtle,
+                        fontSize = 10.sp,
+                        fontFamily = fontFamily,
+                        modifier = Modifier.padding(bottom = 3.dp)
+                    )
+                }
+            }
+        }
+    )
+}
+
+// ============================================================================
+// 5. SCREEN 3: PAYMENT PAGE SCREEN
+// ============================================================================
+
+@Composable
+private fun PaymentPageScreenContent(
+    selectedBadge: ProBadgePriceTier,
+    useInrDisplay: Boolean,
+    fullName: String,
+    contactEmail: String,
+    category: ProProfileCategory,
+    paymentMethod: ProPaymentMethod,
+    paymentNote: String,
+    isSubmitting: Boolean,
+    fontFamily: FontFamily,
+    onBack: () -> Unit,
+    onSelectMethod: (ProPaymentMethod) -> Unit,
+    onToggleCurrency: (Boolean) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onConfirmAndSubmit: () -> Unit
+) {
+    ScreenMetaRow(
+        pillText = "Request",
+        showBackArrow = true,
+        activeStep = 1,
+        fontFamily = fontFamily,
+        onPillClick = onBack
+    )
+
+    Spacer(modifier = Modifier.height(18.dp))
+
+    ScreenHeadline(
+        text = "Complete Secure\nBadge Checkout",
+        fontFamily = fontFamily
+    )
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Top 3 Curved Squircle Glass Cards: Payment Method
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        ProPaymentMethod.entries.forEachIndexed { idx, method ->
+            SquircleGlassCard(
+                label = method.label,
+                positionIndex = idx,
+                isSelected = method == paymentMethod,
+                showCheckBadge = true,
+                fontFamily = fontFamily,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectMethod(method) },
+                iconContent = {
+                    PaymentStrokeIcon(method = method, modifier = Modifier.size(22.dp))
+                }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Sliding Currency Switcher (USD $ | INR ₹)
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        SegmentedPillSwitcher(
+            labels = listOf("USD ($)", "INR (₹)"),
+            selectedIndex = if (useInrDisplay) 1 else 0,
+            widthDp = 210,
+            fontFamily = fontFamily,
+            onSelectIndex = { onToggleCurrency(it == 1) }
+        )
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    ThreeLayerCardShell(
+        elevatedCardHeight = 236.dp,
+        bullets = listOf(
+            "Badge: ${selectedBadge.label} (${selectedBadge.tier.label} Tier)",
+            "Profile: $fullName (${category.label} Account)",
+            "Payment QR & invoice sent to ${contactEmail.ifBlank { "your email" }}",
+            "Activates within 7 days · 100% refund if not approved"
+        ),
+        leftFooterText = "Edit Details",
+        rightFooterText = if (isSubmitting) "Submitting..." else "Confirm & Pay",
+        fontFamily = fontFamily,
+        onLeftFooterClick = onBack,
+        onRightFooterClick = { if (!isSubmitting) onConfirmAndSubmit() },
+        elevatedCardContent = {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                text = selectedBadge.label,
+                                color = PricingPalette.TextPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = fontFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            VerifiedBadge(
+                                size = 18.dp,
+                                tone = selectedBadge.key,
+                                animated = true,
+                                showGlow = true
+                            )
+                        }
+                        StatusMicroPill(text = paymentMethod.label, fontFamily = fontFamily)
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(
+                            text = formatBadgePrice(selectedBadge, useInrDisplay),
+                            color = PricingPalette.TextPrimary,
+                            fontSize = 38.sp,
+                            lineHeight = 38.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (-1.1).sp,
+                            fontFamily = fontFamily
+                        )
+                        Text(
+                            text = if (useInrDisplay) "/one-time ($${selectedBadge.priceUsd})" else "/one-time (₹${selectedBadge.priceInr})",
+                            color = Color(0xFF9E9AB2),
+                            fontSize = 12.sp,
+                            fontFamily = fontFamily,
+                            modifier = Modifier.padding(start = 5.dp, top = 4.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    CompactDarkInput(
+                        value = paymentNote,
+                        placeholder = paymentMethod.hint,
+                        fontFamily = fontFamily,
+                        onValueChange = onNoteChange
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    ActionPillButton(
+                        text = if (isSubmitting) "Submitting..." else "Pay ${formatBadgePrice(selectedBadge, useInrDisplay)}",
+                        isLoading = isSubmitting,
+                        fontFamily = fontFamily,
+                        onClick = { if (!isSubmitting) onConfirmAndSubmit() }
+                    )
+                    Text(
+                        text = "256-bit SSL",
+                        color = PricingPalette.TextSubtle,
+                        fontSize = 10.sp,
+                        fontFamily = fontFamily,
+                        modifier = Modifier.padding(bottom = 3.dp)
+                    )
+                }
+            }
+        }
+    )
+}
+
+// ============================================================================
+// 6. SCREEN 4: STATUS TRACKING SCREEN (REAL FIRESTORE + PAYMENT QR)
+// ============================================================================
+
+@Composable
+private fun StatusTrackingScreenContent(
+    request: ProVerificationRequest?,
+    allRequests: List<ProVerificationRequest>,
+    profile: UserProfile?,
+    fallbackBadge: ProBadgePriceTier,
+    useInrDisplay: Boolean,
+    nowMs: Long,
+    localRefundSubmitted: Boolean,
+    fontFamily: FontFamily,
+    onBackToBadges: () -> Unit,
+    onCopy: (String, String) -> Unit,
+    onOpenPaymentUrl: (String) -> Unit,
+    onSubmitPaymentProof: (String, String) -> Unit,
+    onOpenNewRequest: () -> Unit,
+    onStartFirstRequest: () -> Unit,
+    onNavigateToProfile: () -> Unit
+) {
+    val context = LocalContext.current
+    var paymentProofInput by remember(request?.id) { mutableStateOf(request?.paymentProofRef.orEmpty()) }
+    var proofError by remember { mutableStateOf<String?>(null) }
+
+    val activeTone = request?.badgeTone ?: fallbackBadge.key
+    val activeLabel = request?.badgeLabel ?: fallbackBadge.label
+    val isRefundFlow = localRefundSubmitted ||
+        request?.category.equals("Cancel / Refund", ignoreCase = true) ||
+        request?.status == "rejected"
+    val isActivated = request?.status == "activated"
+
+    // Map real Firestore statuses cleanly onto the 3 curved tracking cards
+    val reachedStageIndex = when (request?.status) {
+        null -> -1
+        "submitted", "under_review" -> 0
+        "payment_sent", "payment_submitted" -> 1
+        "activated" -> 2
+        else -> 0
+    }
+
+    val rawProgress = when {
+        request == null -> 0.12f
+        isRefundFlow -> 1.0f
+        request.status == "submitted" -> 0.28f
+        request.status == "under_review" -> 0.48f
+        request.status == "payment_sent" -> 0.68f
+        request.status == "payment_submitted" -> 0.86f
+        request.status == "activated" -> 1.0f
+        else -> 0.35f
+    }
+
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(360, easing = FastOutSlowInEasing),
+        label = "ProStatusProgress"
+    )
+
+    val statusPillLabel = when {
+        request == null -> "No Request"
+        isRefundFlow -> if (request.status == "rejected") "Closed" else "Refund Sent"
+        request.status == "submitted" -> "Submitted"
+        request.status == "under_review" -> "In Review"
+        request.status == "payment_sent" -> "QR Ready"
+        request.status == "payment_submitted" -> "7-Day SLA"
+        request.status == "activated" -> "Active Seal"
+        else -> "In Progress"
+    }
+
+    val formatTime = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+
+    val etaRightText = remember(request, nowMs, isRefundFlow) {
+        when {
+            request == null -> "Start in 1 min"
+            isRefundFlow -> "Refund review"
+            request.status == "activated" -> "Badge is live"
+            request.status == "payment_submitted" -> {
+                val targetMs = request.expectedActivationBy
+                    ?: ((request.paymentSubmittedAt ?: nowMs) + 7L * 24L * 60L * 60L * 1000L)
+                val rem = (targetMs - nowMs).coerceAtLeast(0L)
+                val d = (rem / (24L * 60L * 60L * 1000L)).toInt()
+                val h = ((rem % (24L * 60L * 60L * 1000L)) / (60L * 60L * 1000L)).toInt()
+                if (rem > 0L) "${d}d ${h}h left" else "Activating soon"
+            }
+            request.status == "payment_sent" -> "Scan QR below"
+            else -> "Activates in 7d"
+        }
+    }
+
+    ScreenMetaRow(
+        pillText = "Badges",
+        showBackArrow = true,
+        activeStep = 2,
+        fontFamily = fontFamily,
+        onPillClick = onBackToBadges
+    )
+
+    Spacer(modifier = Modifier.height(18.dp))
+
+    ScreenHeadline(
+        text = "Verification Status\n& Live Tracking",
+        fontFamily = fontFamily
+    )
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Top 3 Curved Squircle Glass Cards: Live 3-Stage Tracker
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        val stageLabels = listOf("Submitted", "Payment", "Verified")
+        stageLabels.forEachIndexed { idx, label ->
+            val reached = !isRefundFlow && idx <= reachedStageIndex
+            SquircleGlassCard(
+                label = label,
+                positionIndex = idx,
+                isSelected = reached,
+                showCheckBadge = true,
+                fontFamily = fontFamily,
+                modifier = Modifier.weight(1f),
+                onClick = {},
+                iconContent = {
+                    if (idx == 2) {
+                        VerifiedBadge(
+                            size = 22.dp,
+                            tone = activeTone,
+                            animated = isActivated,
+                            showGlow = isActivated
+                        )
+                    } else {
+                        TrackingStrokeIcon(stageIndex = idx, modifier = Modifier.size(22.dp))
+                    }
+                }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Middle Live Profile Status Pill
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        LiveProfileBadgePill(
+            name = request?.displayName?.ifBlank { request.fullName }
+                ?: profile?.displayName?.ifBlank { "Your Profile" }
+                ?: "Your Profile",
+            avatarUrl = profile?.avatarUrl ?: request?.avatarUrl.orEmpty(),
+            badgeTone = activeTone,
+            trailingTag = statusPillLabel,
+            fontFamily = fontFamily,
+            onClick = if (isActivated) onNavigateToProfile else null
+        )
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    val timelineBullets = if (request == null) {
+        listOf(
+            "No active verification request found on this account",
+            "Choose from 21 official Oscellion badge seals",
+            "Receive scannable Payment QR directly by email",
+            "Tap Apply Now to start your verification in 1 minute"
+        )
+    } else {
+        listOf(
+            if (request.submittedAt > 0L) "Submitted ${formatTime.format(Date(request.submittedAt))} · ${request.contactEmail}"
+            else "Application received for $activeLabel",
+            if (!request.adminNote.isNullOrBlank()) "Admin note: ${request.adminNote}"
+            else if (request.reviewedAt != null && request.reviewedAt > 0L) "Reviewed ${formatTime.format(Date(request.reviewedAt))}"
+            else "Admin reviewing profile & badge tier eligibility",
+            when {
+                request.status == "payment_sent" -> "Payment QR ready below & sent to ${request.emailSentTo ?: request.contactEmail}"
+                !request.paymentProofRef.isNullOrBlank() -> "Payment Ref confirmed: ${request.paymentProofRef}"
+                else -> "Invoice & Payment QR sent after admin verification"
+            },
+            when {
+                isActivated && request.activatedAt != null -> "Activated ${formatTime.format(Date(request.activatedAt))} — badge is live!"
+                isRefundFlow -> "Cancel/refund request logged — team responds within 48h"
+                else -> "Tap New Request to upgrade, switch seal, or refund"
+            }
+        )
+    }
+
+    ThreeLayerCardShell(
+        elevatedCardHeight = 230.dp,
+        bullets = timelineBullets,
+        leftFooterText = if (isActivated) "View Profile" else "All Badges",
+        rightFooterText = if (request == null) "Apply Now" else "New Request",
+        fontFamily = fontFamily,
+        onLeftFooterClick = if (isActivated) onNavigateToProfile else onBackToBadges,
+        onRightFooterClick = if (request == null) onStartFirstRequest else onOpenNewRequest,
+        elevatedCardContent = {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (request != null) {
+                                "Order #${request.id.takeLast(6).uppercase()}"
+                            } else {
+                                "Ready to Verify"
+                            },
+                            color = PricingPalette.TextPrimary,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = fontFamily
+                        )
+                        StatusMicroPill(text = statusPillLabel, fontFamily = fontFamily)
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = if (request != null) {
+                            "$activeLabel · ${request.badgeTier} (${if (useInrDisplay) "₹${request.priceInr}" else "$${request.priceUsd}"})"
+                        } else {
+                            "Select a badge tier to begin verification"
+                        },
+                        color = PricingPalette.TextMuted,
+                        fontSize = 11.sp,
+                        fontFamily = fontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text(
+                                text = when {
+                                    request == null -> "0%"
+                                    isRefundFlow -> "Refund"
+                                    else -> "${(animatedProgress * 100).toInt()}%"
+                                },
+                                color = PricingPalette.TextPrimary,
+                                fontSize = 36.sp,
+                                lineHeight = 36.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-1.0).sp,
+                                fontFamily = fontFamily
+                            )
+                            Text(
+                                text = if (isRefundFlow) "/logged" else "/complete",
+                                color = Color(0xFF9E9AB2),
+                                fontSize = 13.sp,
+                                fontFamily = fontFamily,
+                                modifier = Modifier.padding(start = 5.dp, top = 4.dp)
+                            )
+                        }
+                        VerifiedBadge(
+                            size = 28.dp,
+                            tone = activeTone,
+                            animated = true,
+                            showGlow = isActivated
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animatedProgress)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = if (isRefundFlow) {
+                                            listOf(Color(0xFFF43F5E), Color(0xFFFB7185))
+                                        } else {
+                                            listOf(PricingPalette.VioletBright, Color(0xFFC4B5FD))
+                                        }
+                                    )
+                                )
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    ActionPillButton(
+                        text = if (request == null) "Apply Now" else "New Request",
+                        fontFamily = fontFamily,
+                        onClick = if (request == null) onStartFirstRequest else onOpenNewRequest
+                    )
+                    Text(
+                        text = etaRightText,
+                        color = PricingPalette.TextSubtle,
+                        fontSize = 10.sp,
+                        fontFamily = fontFamily,
+                        modifier = Modifier.padding(bottom = 3.dp)
+                    )
+                }
+            }
+        }
+    )
+
+    // Admin-sent Payment QR & UTR Submission Bezel (shown automatically when status == payment_sent)
+    if (request != null && (request.status == "payment_sent" || (!request.paymentQrImageUrl.isNullOrBlank() && !isActivated && !isRefundFlow))) {
+        Spacer(modifier = Modifier.height(14.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(PricingPalette.OuterBezelBg)
+                .border(1.dp, PricingPalette.VioletBright.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Lucide.QrCode, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(18.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Scan Payment QR & Confirm UTR",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PricingPalette.TextPrimary,
+                        fontFamily = fontFamily
+                    )
+                    Text(
+                        text = "Amount: ${request.paymentAmountLabel ?: "$${request.priceUsd} USD (₹${request.priceInr})"}",
+                        fontSize = 11.sp,
+                        color = PricingPalette.TextMuted,
+                        fontFamily = fontFamily
+                    )
+                }
+            }
+
+            if (!request.paymentQrImageUrl.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    modifier = Modifier.size(188.dp)
+                ) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(request.paymentQrImageUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Pro Payment QR",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(10.dp)
+                    )
+                }
+            }
+
+            if (!request.paymentReference.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(PricingPalette.BulletTrayBg)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Invoice: ${request.paymentReference}",
+                        fontSize = 11.sp,
+                        color = PricingPalette.TextSecondary,
+                        fontFamily = fontFamily
+                    )
+                    TextButton(
+                        onClick = { onCopy("Invoice Ref", request.paymentReference) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Icon(Lucide.Copy, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(12.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Copy", fontSize = 11.sp, color = PricingPalette.VioletAccentText)
+                    }
+                }
+            }
+
+            if (!request.paymentQrPayload.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onCopy("Payment Link", request.paymentQrPayload) },
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Lucide.Copy, null, tint = PricingPalette.TextPrimary, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy Link", fontSize = 11.sp, color = PricingPalette.TextPrimary)
+                    }
+                    if (request.paymentQrPayload.startsWith("http", ignoreCase = true) ||
+                        request.paymentQrPayload.startsWith("upi://", ignoreCase = true)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenPaymentUrl(request.paymentQrPayload) },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, PricingPalette.VioletBright.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Lucide.ExternalLink, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Pay App", fontSize = 11.sp, color = PricingPalette.VioletAccentText)
+                        }
+                    }
+                }
+            }
+
+            if (request.status == "payment_sent") {
+                CompactDarkInput(
+                    value = paymentProofInput,
+                    placeholder = "Enter Transaction ID / UTR Reference *",
+                    fontFamily = fontFamily,
+                    onValueChange = { paymentProofInput = it; proofError = null }
+                )
+                if (!proofError.isNullOrBlank()) {
+                    Text(
+                        text = proofError.orEmpty(),
+                        fontSize = 11.sp,
+                        color = Color(0xFFFCA5A5),
+                        fontFamily = fontFamily,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                PrimarySheetButton(
+                    text = "Confirm Payment Sent",
+                    fontFamily = fontFamily,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        if (paymentProofInput.trim().length < 4) {
+                            proofError = "Enter a valid Transaction ID or UTR."
+                        } else {
+                            onSubmitPaymentProof(request.id, paymentProofInput.trim())
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    // Compact Past Requests History (if user has multiple requests)
+    if (allRequests.size > 1) {
+        Spacer(modifier = Modifier.height(14.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(PricingPalette.OuterBezelBg)
+                .border(1.dp, PricingPalette.OuterBezelBorder, RoundedCornerShape(18.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Previous Requests (${allRequests.size - 1})",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = PricingPalette.TextPrimary,
+                fontFamily = fontFamily
+            )
+            allRequests.drop(1).take(3).forEach { old ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        VerifiedBadge(size = 14.dp, tone = old.badgeTone)
+                        Text(
+                            text = "${old.badgeLabel} (${if (useInrDisplay) "₹${old.priceInr}" else "$${old.priceUsd}"})",
+                            fontSize = 11.sp,
+                            color = PricingPalette.TextSecondary,
+                            fontFamily = fontFamily
+                        )
+                    }
+                    Text(
+                        text = old.status.replace("_", " ").uppercase(),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = PricingPalette.VioletAccentText,
+                        fontFamily = fontFamily
+                    )
                 }
             }
         }
@@ -828,169 +1764,556 @@ fun UpgradeToProScreen(
 }
 
 // ============================================================================
-// 3. TOP-RIGHT AMBIENT CORNER LIGHTING CANVAS
+// 7. SCREEN 5: NEW REQUEST (UPGRADE / SWITCH SEAL / CANCEL & REFUND)
 // ============================================================================
 
 @Composable
-private fun AmbientCornerLighting(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
+private fun NewRequestScreenContent(
+    profile: UserProfile?,
+    latestRequest: ProVerificationRequest?,
+    currentBadge: ProBadgePriceTier,
+    pickedSwitchTone: String,
+    useInrDisplay: Boolean,
+    manageMode: ProManageMode,
+    refundReasonIdx: Int,
+    isSubmitting: Boolean,
+    fontFamily: FontFamily,
+    onBackToTracking: () -> Unit,
+    onModeChange: (ProManageMode) -> Unit,
+    onPickSwitchTone: (String) -> Unit,
+    onOpenFullCatalog: () -> Unit,
+    onRefundReasonChange: (Int) -> Unit,
+    onConfirmUpgrade: (ProBadgePriceTier) -> Unit,
+    onConfirmSwitchSeal: (ProBadgePriceTier) -> Unit,
+    onConfirmRefund: (String) -> Unit,
+    onBuyNewBadge: () -> Unit
+) {
+    val upgradeTarget = remember(currentBadge) {
+        when (currentBadge.tier) {
+            ProBadgeTier.STANDARD -> resolveProBadgePricing("deepPurple")
+            ProBadgeTier.SIGNATURE -> resolveProBadgePricing("gold")
+            ProBadgeTier.LUXURY -> resolveProBadgePricing("gold")
+        }
+    }
+    val featuredSeals = remember {
+        listOf("blue", "gold", "deepPurple", "emerald", "ruby", "silver")
+            .map { resolveProBadgePricing(it) }
+    }
+    val refundReasons = remember { listOf("Switching tier", "Wrong details", "Not needed") }
 
-        // 4. Soft upper-left plum undertone
-        scale(scaleX = 1.25f, scaleY = 0.85f, pivot = Offset(w * 0.18f, h * 0.08f)) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color(0x852A1662),
-                        0.78f to Color.Transparent
-                    ),
-                    center = Offset(w * 0.18f, h * 0.08f),
-                    radius = w * 0.52f
-                ),
-                center = Offset(w * 0.18f, h * 0.08f),
-                radius = w * 0.52f
+    ScreenMetaRow(
+        pillText = "Tracking",
+        showBackArrow = true,
+        activeStep = 2,
+        fontFamily = fontFamily,
+        onPillClick = onBackToTracking
+    )
+
+    Spacer(modifier = Modifier.height(18.dp))
+
+    ScreenHeadline(
+        text = "Upgrade Badge or\nCancel & Refund",
+        fontFamily = fontFamily
+    )
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Top 3 Curved Squircle Glass Cards: Upgrade | Switch Seal | Refund
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(11.dp)
+    ) {
+        ProManageMode.entries.forEachIndexed { idx, mode ->
+            SquircleGlassCard(
+                label = mode.label,
+                positionIndex = idx,
+                isSelected = mode == manageMode,
+                showCheckBadge = true,
+                fontFamily = fontFamily,
+                modifier = Modifier.weight(1f),
+                onClick = { onModeChange(mode) },
+                iconContent = {
+                    ManageModeStrokeIcon(mode = mode, modifier = Modifier.size(22.dp))
+                }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Current Active Badge Context Pill
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        LiveProfileBadgePill(
+            name = "${latestRequest?.id?.takeLast(6)?.uppercase()?.let { "#$it · " } ?: ""}${currentBadge.label}",
+            avatarUrl = profile?.avatarUrl.orEmpty(),
+            badgeTone = currentBadge.key,
+            fontFamily = fontFamily
+        )
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    val bullets = when (manageMode) {
+        ProManageMode.UPGRADE -> listOf(
+            "Pro-rated upgrade from ${currentBadge.label} to ${upgradeTarget.label}",
+            "Keep your existing verification approval with fast-track review",
+            "Unlock ${upgradeTarget.tier.label} shimmer & metallic badge prestige",
+            "Only pay the difference — Payment QR emailed on confirmation"
+        )
+        ProManageMode.SWITCH_SEAL -> listOf(
+            "Swap between any of the 21 Oscellion Verified Badge colors",
+            "Applies seamlessly across Profile, Feed, Flash & Chat",
+            "Zero identity reset — keeps your verified profile active",
+            "Tap All 21 Colors for the complete studio palette"
+        )
+        ProManageMode.REFUND -> listOf(
+            "100% refund eligible within the 7-day protection window",
+            "Refundable amount: ${formatBadgePrice(currentBadge, useInrDisplay)} to original method",
+            "Cancels pending verification & pauses renewal cleanly",
+            "Admin confirmation emailed within 48 business hours"
+        )
+    }
+
+    ThreeLayerCardShell(
+        elevatedCardHeight = 236.dp,
+        bullets = bullets,
+        leftFooterText = "Back to Status",
+        rightFooterText = "Buy New Badge",
+        fontFamily = fontFamily,
+        onLeftFooterClick = onBackToTracking,
+        onRightFooterClick = onBuyNewBadge,
+        elevatedCardContent = {
+            when (manageMode) {
+                ProManageMode.UPGRADE -> {
+                    val usdDiff = (upgradeTarget.priceUsd - currentBadge.priceUsd).coerceAtLeast(0)
+                    val inrDiff = (upgradeTarget.priceInr - currentBadge.priceInr).coerceAtLeast(0)
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (currentBadge.tier == ProBadgeTier.LUXURY) "Top Tier Active" else "Upgrade to ${upgradeTarget.tier.label}",
+                                    color = PricingPalette.TextPrimary,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = fontFamily
+                                )
+                                VerifiedBadge(
+                                    size = 19.dp,
+                                    tone = upgradeTarget.key,
+                                    animated = true,
+                                    showGlow = true
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = "${upgradeTarget.label} · ${upgradeTarget.tagline}",
+                                color = PricingPalette.TextMuted,
+                                fontSize = 11.sp,
+                                fontFamily = fontFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(
+                                    text = if (useInrDisplay) {
+                                        if (inrDiff == 0) "₹0" else "+₹$inrDiff"
+                                    } else {
+                                        if (usdDiff == 0) "$0" else "+$$usdDiff"
+                                    },
+                                    color = PricingPalette.TextPrimary,
+                                    fontSize = 40.sp,
+                                    lineHeight = 40.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-1.1).sp,
+                                    fontFamily = fontFamily
+                                )
+                                Text(
+                                    text = "/upgrade diff",
+                                    color = Color(0xFF9E9AB2),
+                                    fontSize = 13.sp,
+                                    fontFamily = fontFamily,
+                                    modifier = Modifier.padding(start = 5.dp, top = 4.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            ActionPillButton(
+                                text = if (isSubmitting) "Sending..." else "Upgrade Now",
+                                isLoading = isSubmitting,
+                                fontFamily = fontFamily,
+                                onClick = { if (!isSubmitting) onConfirmUpgrade(upgradeTarget) }
+                            )
+                            Text(
+                                text = "Priority switch",
+                                color = PricingPalette.TextSubtle,
+                                fontSize = 10.sp,
+                                fontFamily = fontFamily,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                ProManageMode.SWITCH_SEAL -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Pick Official Seal",
+                                    color = PricingPalette.TextPrimary,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = fontFamily
+                                )
+                                Text(
+                                    text = "All 21 ▾",
+                                    color = PricingPalette.VioletAccentText,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFamily = fontFamily,
+                                    modifier = Modifier.clickable(onClick = onOpenFullCatalog)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                featuredSeals.chunked(3).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowItems.forEach { seal ->
+                                            val active = seal.key.equals(pickedSwitchTone, ignoreCase = true)
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(11.dp))
+                                                    .background(
+                                                        if (active) Color(0x4A7E5BFF)
+                                                        else Color.White.copy(alpha = 0.05f)
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        if (active) Color(0xB3A78BFA) else Color.White.copy(alpha = 0.12f),
+                                                        RoundedCornerShape(11.dp)
+                                                    )
+                                                    .clickable { onPickSwitchTone(seal.key) }
+                                                    .padding(horizontal = 7.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                VerifiedBadge(size = 15.dp, tone = seal.key, animated = active)
+                                                Text(
+                                                    text = seal.label.substringBefore(" "),
+                                                    color = if (active) Color.White else Color(0xFFC4BFE0),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                                    fontFamily = fontFamily,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            ActionPillButton(
+                                text = if (isSubmitting) "Sending..." else "Apply Seal",
+                                isLoading = isSubmitting,
+                                fontFamily = fontFamily,
+                                onClick = {
+                                    if (!isSubmitting) {
+                                        onConfirmSwitchSeal(resolveProBadgePricing(pickedSwitchTone))
+                                    }
+                                }
+                            )
+                            Text(
+                                text = "Seamless swap",
+                                color = PricingPalette.TextSubtle,
+                                fontSize = 10.sp,
+                                fontFamily = fontFamily,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                ProManageMode.REFUND -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Cancel & Refund",
+                                    color = PricingPalette.TextPrimary,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = fontFamily
+                                )
+                                StatusMicroPill(text = "100% Back", fontFamily = fontFamily)
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Row(verticalAlignment = Alignment.Top) {
+                                Text(
+                                    text = formatBadgePrice(currentBadge, useInrDisplay),
+                                    color = PricingPalette.TextPrimary,
+                                    fontSize = 34.sp,
+                                    lineHeight = 34.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-0.8).sp,
+                                    fontFamily = fontFamily
+                                )
+                                Text(
+                                    text = "/refundable",
+                                    color = Color(0xFF9E9AB2),
+                                    fontSize = 12.5.sp,
+                                    fontFamily = fontFamily,
+                                    modifier = Modifier.padding(start = 5.dp, top = 4.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                refundReasons.forEachIndexed { idx, reason ->
+                                    val active = idx == refundReasonIdx
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                if (active) Color(0x52815DFF) else Color.White.copy(alpha = 0.06f)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (active) Color(0xB5A78BFA) else Color.White.copy(alpha = 0.14f),
+                                                RoundedCornerShape(50)
+                                            )
+                                            .clickable { onRefundReasonChange(idx) }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = reason,
+                                            color = if (active) Color.White else Color(0xFFC0BBD6),
+                                            fontSize = 9.5.sp,
+                                            fontFamily = fontFamily
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            ActionPillButton(
+                                text = if (isSubmitting) "Sending..." else "Request Refund",
+                                isLoading = isSubmitting,
+                                fontFamily = fontFamily,
+                                onClick = {
+                                    if (!isSubmitting) {
+                                        onConfirmRefund(refundReasons[refundReasonIdx])
+                                    }
+                                }
+                            )
+                            Text(
+                                text = "3-5 days",
+                                color = PricingPalette.TextSubtle,
+                                fontSize = 10.sp,
+                                fontFamily = fontFamily,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    )
+}
+
+// ============================================================================
+// 8. SHARED PIXEL-PERFECT DESIGN SYSTEM PRIMITIVES
+// ============================================================================
+
+private fun formatBadgePrice(badge: ProBadgePriceTier, useInr: Boolean): String {
+    return if (useInr) {
+        "₹${badge.priceInr}"
+    } else {
+        if (badge.priceUsd < 10) "$0${badge.priceUsd}" else "$${badge.priceUsd}"
+    }
+}
+
+@Composable
+private fun ScreenMetaRow(
+    pillText: String,
+    showBackArrow: Boolean,
+    activeStep: Int,
+    fontFamily: FontFamily,
+    onPillClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(PricingPalette.PillDark)
+                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(50))
+                .clickable(onClick = onPillClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (showBackArrow) {
+                Icon(
+                    imageVector = Lucide.ArrowLeft,
+                    contentDescription = "Back",
+                    tint = Color(0xFFD6D2E8),
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            Text(
+                text = pillText,
+                color = Color(0xFFD4CFE8),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Normal,
+                fontFamily = fontFamily
             )
         }
 
-        // 3. Mid-right deep indigo glow extending down behind plan switcher & card right edge
-        scale(scaleX = 0.88f, scaleY = 1.28f, pivot = Offset(w * 0.96f, h * 0.48f)) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color(0xAD5624E0),
-                        0.54f to Color(0x5C2E1084),
-                        0.88f to Color.Transparent
-                    ),
-                    center = Offset(w * 0.96f, h * 0.48f),
-                    radius = w * 0.65f
-                ),
-                center = Offset(w * 0.96f, h * 0.48f),
-                radius = w * 0.65f
-            )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(3) { idx ->
+                Box(
+                    modifier = Modifier
+                        .width(19.dp)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (idx == activeStep) PricingPalette.StepActive
+                            else PricingPalette.StepInactive
+                        )
+                )
+            }
         }
+    }
+}
 
-        // 2. Diagonal electric-violet bloom sweeping across header & top 3 cards
-        scale(scaleX = 1.05f, scaleY = 1.0f, pivot = Offset(w * 0.84f, h * 0.16f)) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color(0xEB8456FF),
-                        0.38f to Color(0xBD5E2EE0),
-                        0.68f to Color(0x7034128A),
-                        0.96f to Color.Transparent
-                    ),
-                    center = Offset(w * 0.84f, h * 0.16f),
-                    radius = w * 0.90f
-                ),
-                center = Offset(w * 0.84f, h * 0.16f),
-                radius = w * 0.90f
-            )
-        }
+@Composable
+private fun ScreenHeadline(text: String, fontFamily: FontFamily) {
+    Text(
+        text = text,
+        color = PricingPalette.TextPrimary,
+        fontSize = 21.sp,
+        lineHeight = 26.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.3).sp,
+        fontFamily = fontFamily,
+        modifier = Modifier.padding(horizontal = 2.dp)
+    )
+}
 
-        // 1. Pure-white to soft-lavender corner flare at top-right
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to Color(0xFAFFFFFF),
-                    0.24f to Color(0xE6F4EFFF),
-                    0.52f to Color(0x9EBAA2FF),
-                    0.78f to Color(0x2E764CF5),
-                    1.0f to Color.Transparent
-                ),
-                center = Offset(w * 0.96f, h * 0.04f),
-                radius = w * 0.50f
-            ),
-            center = Offset(w * 0.96f, h * 0.04f),
-            radius = w * 0.50f
+@Composable
+private fun StatusMicroPill(text: String, fontFamily: FontFamily) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x406D45FF))
+            .border(1.dp, Color(0x738D6BFF), RoundedCornerShape(50))
+            .padding(horizontal = 9.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = text,
+            color = Color(0xFFD7CBFF),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = fontFamily,
+            maxLines = 1
         )
     }
 }
 
-// ============================================================================
-// 4. CURVED SUPERELLIPSE (SQUIRCLE) GLASS CARDS & CUSTOM VECTOR ICONS
-// ============================================================================
-
 @Composable
-private fun SquircleGlassCard(
-    action: ProQuickActionType,
-    label: String,
-    positionIndex: Int,
-    isSelected: Boolean,
+private fun LiveProfileBadgePill(
+    name: String,
+    avatarUrl: String,
+    badgeTone: String,
     fontFamily: FontFamily,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    trailingTag: String? = null,
+    onClick: (() -> Unit)? = null
 ) {
-    val rimColors = remember(positionIndex, isSelected) {
-        val boost = if (isSelected) 0.35f else 0f
-        when (positionIndex) {
-            0 -> listOf(
-                Color(0xFFDCD4FF).copy(alpha = (0.56f + boost).coerceAtMost(1f)),
-                Color(0xFFA692EC).copy(alpha = (0.30f + boost).coerceAtMost(0.85f)),
-                Color(0xFFCCBEFF).copy(alpha = (0.44f + boost).coerceAtMost(0.95f))
-            )
-            1 -> listOf(
-                Color(0xFFDAD2FF).copy(alpha = (0.52f + boost).coerceAtMost(1f)),
-                Color(0xFFA28EEA).copy(alpha = (0.28f + boost).coerceAtMost(0.85f)),
-                Color(0xFFCABCBF).copy(alpha = (0.42f + boost).coerceAtMost(0.95f))
-            )
-            else -> listOf(
-                Color(0xFFD6CEFC).copy(alpha = (0.46f + boost).coerceAtMost(1f)),
-                Color(0xFFA892EE).copy(alpha = (0.24f + boost).coerceAtMost(0.85f)),
-                Color(0xFFD8CCFF).copy(alpha = (0.36f + boost).coerceAtMost(0.95f))
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .height(92.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0x8F080612))
+            .border(1.dp, Color(0x57C4B8FF), RoundedCornerShape(50))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val path = buildSquirclePath(size)
-
-            drawPath(
-                path = path,
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color(0xFA020106),
-                        0.46f to Color(0xF204020A),
-                        0.72f to Color(0xB80F0924),
-                        0.91f to Color(0x3D4D32A8),
-                        1.0f to Color(0x299E84FF)
-                    ),
-                    center = Offset(size.width * 0.50f, size.height * 0.51f),
-                    radius = size.maxDimension * 0.58f
-                )
-            )
-
-            drawPath(
-                path = path,
-                brush = Brush.linearGradient(
-                    colors = rimColors,
-                    start = Offset(size.width * 0.12f, size.height * 0.04f),
-                    end = Offset(size.width * 0.88f, size.height * 0.96f)
-                ),
-                style = Stroke(width = if (isSelected) 1.5.dp.toPx() else 1.dp.toPx())
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            QuickActionIcon(action = action, modifier = Modifier.size(24.dp))
+        IosAvatarView(
+            name = name,
+            avatarUrl = avatarUrl,
+            size = 18.dp
+        )
+        Text(
+            text = name,
+            color = Color(0xFFECE8FF),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = fontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        VerifiedBadge(size = 15.dp, tone = badgeTone, animated = true)
+        if (trailingTag != null) {
             Text(
-                text = label,
-                color = PricingPalette.TextCardLabel,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Normal,
+                text = "· $trailingTag",
+                color = Color(0xFFB7A6FF),
+                fontSize = 10.sp,
                 fontFamily = fontFamily,
                 maxLines = 1
             )
@@ -998,217 +2321,73 @@ private fun SquircleGlassCard(
     }
 }
 
-private fun buildSquirclePath(size: Size): Path {
-    val w = size.width
-    val h = size.height
-    val inset = 0.8f
-    val left = inset
-    val top = inset
-    val right = w - inset
-    val bottom = h - inset
-    val cx = w * 0.5f
-    val cy = h * 0.5f
-
-    val cRight = w * 0.923f
-    val cLeft = w * 0.077f
-    val cTop = h * 0.080f
-    val cBottom = h * 0.920f
-
-    return Path().apply {
-        moveTo(cx, top)
-        cubicTo(cRight, top, right, cTop, right, cy)
-        cubicTo(right, cBottom, cRight, bottom, cx, bottom)
-        cubicTo(cLeft, bottom, left, cBottom, left, cy)
-        cubicTo(left, cTop, cLeft, top, cx, top)
-        close()
-    }
-}
-
 @Composable
-private fun QuickActionIcon(action: ProQuickActionType, modifier: Modifier = Modifier) {
-    val strokeColor = Color(0xFFF4F2FF)
-    Canvas(modifier = modifier) {
-        val sx = size.width / 24f
-        val sy = size.height / 24f
-        val stroke = Stroke(
-            width = 1.55f * sx,
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round
-        )
-
-        when (action) {
-            ProQuickActionType.BADGES -> {
-                val docPath = Path().apply {
-                    moveTo(11.6f * sx, 4.2f * sy)
-                    lineTo(8.2f * sx, 4.2f * sy)
-                    cubicTo(6.4f * sx, 4.2f * sy, 5.0f * sx, 5.6f * sy, 5.0f * sx, 7.4f * sy)
-                    lineTo(5.0f * sx, 15.4f * sy)
-                    cubicTo(5.0f * sx, 17.8f * sy, 6.9f * sx, 19.6f * sy, 9.3f * sx, 19.6f * sy)
-                    lineTo(13.4f * sx, 19.6f * sy)
-                    cubicTo(15.2f * sx, 19.6f * sy, 16.6f * sx, 18.2f * sy, 16.6f * sx, 16.4f * sy)
-                    lineTo(16.6f * sx, 14.0f * sy)
-                }
-                drawPath(docPath, color = strokeColor, style = stroke)
-
-                val curlPath = Path().apply {
-                    moveTo(5.2f * sx, 14.2f * sy)
-                    cubicTo(5.2f * sx, 15.7f * sy, 6.5f * sx, 16.3f * sy, 7.8f * sx, 16.3f * sy)
-                    cubicTo(8.5f * sx, 16.3f * sy, 9.1f * sx, 16.9f * sy, 9.1f * sx, 17.6f * sy)
-                    cubicTo(9.1f * sx, 18.5f * sy, 9.5f * sx, 19.4f * sy, 10.4f * sx, 19.5f * sy)
-                }
-                drawPath(
-                    curlPath,
-                    color = strokeColor,
-                    style = Stroke(width = 1.45f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-
-                drawCircle(
-                    color = Color(0xFF05040B),
-                    radius = 4.1f * sx,
-                    center = Offset(15.6f * sx, 8.4f * sy)
-                )
-                drawCircle(
-                    color = strokeColor,
-                    radius = 4.1f * sx,
-                    center = Offset(15.6f * sx, 8.4f * sy),
-                    style = Stroke(width = 1.5f * sx)
-                )
-                val checkPath = Path().apply {
-                    moveTo(13.9f * sx, 8.4f * sy)
-                    lineTo(15.1f * sx, 9.6f * sy)
-                    lineTo(17.4f * sx, 7.2f * sy)
-                }
-                drawPath(
-                    checkPath,
-                    color = strokeColor,
-                    style = Stroke(width = 1.45f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-            }
-
-            ProQuickActionType.BENEFITS -> {
-                val framePath = Path().apply {
-                    moveTo(8.8f * sx, 18.8f * sy)
-                    lineTo(8.0f * sx, 18.8f * sy)
-                    cubicTo(5.9f * sx, 18.8f * sy, 4.4f * sx, 17.3f * sy, 4.4f * sx, 15.2f * sy)
-                    lineTo(4.4f * sx, 8.2f * sy)
-                    cubicTo(4.4f * sx, 6.1f * sy, 5.9f * sx, 4.6f * sy, 8.0f * sx, 4.6f * sy)
-                    lineTo(16.0f * sx, 4.6f * sy)
-                    cubicTo(18.1f * sx, 4.6f * sy, 19.6f * sx, 6.1f * sy, 19.6f * sx, 8.2f * sy)
-                    lineTo(19.6f * sx, 15.2f * sy)
-                    cubicTo(19.6f * sx, 17.3f * sy, 18.1f * sx, 18.8f * sy, 16.0f * sx, 18.8f * sy)
-                    lineTo(15.2f * sx, 18.8f * sy)
-                }
-                drawPath(framePath, color = strokeColor, style = stroke)
-
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(9.4f * sx, 8.2f * sy),
-                    end = Offset(13.4f * sx, 8.2f * sy),
-                    strokeWidth = 1.55f * sx,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(8.6f * sx, 11.1f * sy),
-                    end = Offset(15.4f * sx, 11.1f * sy),
-                    strokeWidth = 1.55f * sx,
-                    cap = StrokeCap.Round
-                )
-
-                val ribbonPath = Path().apply {
-                    moveTo(9.4f * sx, 19.8f * sy)
-                    lineTo(9.4f * sx, 14.7f * sy)
-                    cubicTo(9.4f * sx, 13.9f * sy, 10.0f * sx, 13.3f * sy, 10.8f * sx, 13.3f * sy)
-                    lineTo(13.2f * sx, 13.3f * sy)
-                    cubicTo(14.0f * sx, 13.3f * sy, 14.6f * sx, 13.9f * sy, 14.6f * sx, 14.7f * sy)
-                    lineTo(14.6f * sx, 19.8f * sy)
-                    lineTo(12.0f * sx, 18.1f * sy)
-                    close()
-                }
-                drawPath(ribbonPath, color = strokeColor, style = stroke)
-            }
-
-            ProQuickActionType.TIMELINE -> {
-                drawRoundRect(
-                    color = strokeColor,
-                    topLeft = Offset(4.6f * sx, 5.6f * sy),
-                    size = Size(14.8f * sx, 14.0f * sy),
-                    cornerRadius = CornerRadius(4.2f * sx, 4.2f * sy),
-                    style = stroke
-                )
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(8.6f * sx, 3.6f * sy),
-                    end = Offset(8.6f * sx, 6.6f * sy),
-                    strokeWidth = 1.6f * sx,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(15.4f * sx, 3.6f * sy),
-                    end = Offset(15.4f * sx, 6.6f * sy),
-                    strokeWidth = 1.6f * sx,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(5.0f * sx, 10.1f * sy),
-                    end = Offset(19.0f * sx, 10.1f * sy),
-                    strokeWidth = 1.55f * sx,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(strokeColor, radius = 0.95f * sx, center = Offset(8.6f * sx, 13.4f * sy))
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(11.3f * sx, 13.4f * sy),
-                    end = Offset(15.5f * sx, 13.4f * sy),
-                    strokeWidth = 1.55f * sx,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = strokeColor,
-                    start = Offset(8.4f * sx, 16.5f * sy),
-                    end = Offset(12.7f * sx, 16.5f * sy),
-                    strokeWidth = 1.55f * sx,
-                    cap = StrokeCap.Round
-                )
-                drawCircle(strokeColor, radius = 0.95f * sx, center = Offset(15.3f * sx, 16.5f * sy))
-            }
-        }
-    }
-}
-
-// ============================================================================
-// 5. SEGMENTED PLAN SWITCHER (STANDARD | SIGNATURE | LUXURY)
-// ============================================================================
-
-@Composable
-private fun SegmentedPlanSwitcher(
-    selectedPlan: ProPlanTier,
+private fun CompactDarkInput(
+    value: String,
+    placeholder: String,
     fontFamily: FontFamily,
-    onPlanSelected: (ProPlanTier) -> Unit
+    keyboardType: KeyboardType = KeyboardType.Text,
+    onValueChange: (String) -> Unit
 ) {
-    val switcherWidth = 252.dp
-    val innerPadding = 3.dp
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(PricingPalette.InputBg)
+            .border(1.dp, PricingPalette.InputBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 11.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        if (value.isEmpty()) {
+            Text(
+                text = placeholder,
+                color = Color(0xFF7D7894),
+                fontSize = 11.5.sp,
+                fontFamily = fontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            cursorBrush = SolidColor(PricingPalette.VioletBright),
+            textStyle = TextStyle(
+                color = Color.White,
+                fontSize = 11.5.sp,
+                fontFamily = fontFamily
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
 
+@Composable
+private fun SegmentedPillSwitcher(
+    labels: List<String>,
+    selectedIndex: Int,
+    widthDp: Int,
+    fontFamily: FontFamily,
+    onSelectIndex: (Int) -> Unit
+) {
+    val innerPadding = 3.dp
     BoxWithConstraints(
         modifier = Modifier
-            .width(switcherWidth)
+            .width(widthDp.dp)
             .height(34.dp)
             .clip(RoundedCornerShape(50))
             .background(Color(0x8A080612))
-            .border(
-                width = 1.dp,
-                color = Color(0x57C4B8FF),
-                shape = RoundedCornerShape(50)
-            )
+            .border(1.dp, Color(0x57C4B8FF), RoundedCornerShape(50))
             .padding(innerPadding)
     ) {
-        val segmentWidth = maxWidth / 3f
+        val segmentWidth = maxWidth / labels.size.toFloat()
         val thumbOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedPlan.index,
+            targetValue = segmentWidth * selectedIndex,
             animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-            label = "ProPlanThumbOffset"
+            label = "ProSegmentThumbOffset"
         )
 
         Box(
@@ -1238,8 +2417,8 @@ private fun SegmentedPlanSwitcher(
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
-            ProPlanTier.entries.forEach { tier ->
-                val isSelected = tier == selectedPlan
+            labels.forEachIndexed { idx, label ->
+                val isSelected = idx == selectedIndex
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -1248,12 +2427,12 @@ private fun SegmentedPlanSwitcher(
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = { onPlanSelected(tier) }
+                            onClick = { onSelectIndex(idx) }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = tier.title,
+                        text = label,
                         color = if (isSelected) Color.White else Color(0xFFCDC8E2),
                         fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
@@ -1266,60 +2445,39 @@ private fun SegmentedPlanSwitcher(
     }
 }
 
-// ============================================================================
-// 6. THREE-LAYER PRICING CARD ARCHITECTURE
-// ============================================================================
-
+/**
+ * Exact 3-layer card geometry:
+ * Layer 1: Outermost thin-bordered dark bezel (peeking cleanly behind left/right shoulders)
+ * Layer 2: Matte charcoal bullet tray tucked seamlessly beneath the elevated card
+ * Layer 3: Elevated fluted-glass price/action card with top-to-bottom specular border
+ */
 @Composable
-private fun ThreeLayerPricingStack(
-    plan: ProPlanTier,
-    selectedBadge: ProBadgePriceTier,
-    useInrDisplay: Boolean,
-    isCurrentVerifiedTier: Boolean,
+private fun ThreeLayerCardShell(
+    elevatedCardHeight: Dp,
+    bullets: List<String>,
+    leftFooterText: String,
+    rightFooterText: String,
     fontFamily: FontFamily,
-    onSwipePlan: (Int) -> Unit,
-    onSelectBadge: (ProBadgePriceTier) -> Unit,
-    onToggleCurrency: () -> Unit,
-    onGetStartedClick: () -> Unit,
-    onCustomRequestClick: () -> Unit
+    onLeftFooterClick: () -> Unit,
+    onRightFooterClick: () -> Unit,
+    elevatedCardContent: @Composable () -> Unit
 ) {
-    var cumulativeDrag by remember { mutableStateOf(0f) }
-    val tierBadges = remember(plan) {
-        ProBadgeCatalog.filter { it.tier == plan.badgeTier }
-    }
+    val cardShape = RoundedCornerShape(21.dp)
+    val overlapSpacer = (elevatedCardHeight - 72.dp).coerceAtLeast(136.dp)
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .pointerInput(plan) {
-                detectHorizontalDragGestures(
-                    onDragStart = { cumulativeDrag = 0f },
-                    onHorizontalDrag = { _, dragAmount -> cumulativeDrag += dragAmount },
-                    onDragEnd = {
-                        if (cumulativeDrag < -75f) onSwipePlan(+1)
-                        else if (cumulativeDrag > 75f) onSwipePlan(-1)
-                        cumulativeDrag = 0f
-                    }
-                )
-            }
-    ) {
-        // Layer 1 + Layer 2: Outermost dark bezel shell starting below the top of the elevated card
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // Layer 1 + Layer 2
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 64.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(PricingPalette.OuterBezelBg)
-                .border(
-                    width = 1.dp,
-                    color = PricingPalette.OuterBezelBorder,
-                    shape = RoundedCornerShape(22.dp)
-                )
+                .border(1.dp, PricingPalette.OuterBezelBorder, RoundedCornerShape(22.dp))
                 .padding(horizontal = 6.dp)
         ) {
-            Spacer(modifier = Modifier.height(152.dp))
+            Spacer(modifier = Modifier.height(overlapSpacer))
 
-            // Layer 2: Inner matte charcoal bullet tray tucked cleanly beneath the elevated card
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1330,89 +2488,35 @@ private fun ThreeLayerPricingStack(
                         color = Color.White.copy(alpha = 0.04f),
                         shape = RoundedCornerShape(bottomStart = 17.dp, bottomEnd = 17.dp)
                     )
-                    .padding(start = 14.dp, end = 14.dp, top = 24.dp, bottom = 16.dp)
+                    .padding(start = 15.dp, end = 15.dp, top = 24.dp, bottom = 18.dp)
             ) {
-                AnimatedContent(
-                    targetState = plan,
-                    transitionSpec = {
-                        (fadeIn(tween(220)) + slideInVertically { 10 }) togetherWith fadeOut(tween(150))
-                    },
-                    label = "ProBulletListSwap"
-                ) { targetPlan ->
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        // Interactive verified badge swatch strip for this tier
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    bullets.forEach { feature ->
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            tierBadges.forEach { badge ->
-                                val isBadgeSelected = selectedBadge.key.equals(badge.key, ignoreCase = true)
-                                val style = remember(badge.key) { resolveVerifiedBadgeStyle(tone = badge.key) }
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(
-                                            if (isBadgeSelected) Color(0x3D6D45FF) else Color.White.copy(alpha = 0.05f)
-                                        )
-                                        .border(
-                                            width = if (isBadgeSelected) 1.dp else 0.75.dp,
-                                            color = if (isBadgeSelected) PricingPalette.VioletBright else Color.White.copy(alpha = 0.09f),
-                                            shape = RoundedCornerShape(50)
-                                        )
-                                        .clickable { onSelectBadge(badge) }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    VerifiedBadge(
-                                        size = 13.dp,
-                                        tone = badge.key,
-                                        animated = isBadgeSelected || style.autoShimmer,
-                                        showGlow = isBadgeSelected
-                                    )
-                                    Text(
-                                        text = badge.label,
-                                        color = if (isBadgeSelected) Color.White else PricingPalette.TextSecondary,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isBadgeSelected) FontWeight.Medium else FontWeight.Normal,
-                                        fontFamily = fontFamily,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-
-                        targetPlan.features.forEach { feature ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(3.5.dp)
-                                        .clip(CircleShape)
-                                        .background(PricingPalette.TextSecondary)
-                                )
-                                Text(
-                                    text = feature,
-                                    color = PricingPalette.TextSecondary,
-                                    fontSize = 10.5.sp,
-                                    lineHeight = 14.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    fontFamily = fontFamily,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(3.5.dp)
+                                    .clip(CircleShape)
+                                    .background(PricingPalette.TextSecondary)
+                            )
+                            Text(
+                                text = feature,
+                                color = PricingPalette.TextSecondary,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                fontFamily = fontFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
 
-            // Bottom Footer Actions inside Outer Bezel
+            // Bottom Footer inside Outer Bezel
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1423,20 +2527,16 @@ private fun ThreeLayerPricingStack(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onCustomRequestClick)
+                        .clickable(onClick = onLeftFooterClick)
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ArrowUpRightIcon(
-                        color = Color(0xFFB5B0CA),
-                        modifier = Modifier.size(11.dp)
-                    )
+                    ArrowUpRightIcon(color = Color(0xFFB5B0CA), modifier = Modifier.size(11.dp))
                     Text(
-                        text = "For Custom Requests",
+                        text = leftFooterText,
                         color = Color(0xFFD4D0E6),
                         fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Normal,
                         fontFamily = fontFamily
                     )
                 }
@@ -1444,217 +2544,264 @@ private fun ThreeLayerPricingStack(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onGetStartedClick)
+                        .clickable(onClick = onRightFooterClick)
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = "Get started",
+                        text = rightFooterText,
                         color = PricingPalette.VioletAccentText,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         fontFamily = fontFamily
                     )
-                    ArrowUpRightIcon(
-                        color = PricingPalette.VioletAccentText,
-                        modifier = Modifier.size(11.dp)
-                    )
+                    ArrowUpRightIcon(color = PricingPalette.VioletAccentText, modifier = Modifier.size(11.dp))
                 }
             }
         }
 
-        // Layer 3: Elevated Fluted-Glass Price Card floating neatly above the outer bezel
-        ElevatedFlutedPriceCard(
-            plan = plan,
-            selectedBadge = selectedBadge,
-            useInrDisplay = useInrDisplay,
-            isActive = isCurrentVerifiedTier,
-            fontFamily = fontFamily,
-            onToggleCurrency = onToggleCurrency,
-            onGetStartedClick = onGetStartedClick,
+        // Layer 3: Elevated Fluted-Glass Card
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp)
-                .height(228.dp)
+                .height(elevatedCardHeight)
                 .zIndex(3f)
+                .shadow(20.dp, cardShape, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(cardShape)
+                .background(PricingPalette.PriceCardBg)
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.White.copy(alpha = 0.44f),
+                            0.48f to Color(0xFFDCD6F5).copy(alpha = 0.24f),
+                            1.0f to Color.White.copy(alpha = 0.18f)
+                        )
+                    ),
+                    shape = cardShape
+                )
+        ) {
+            FlutedGlassCanvas(modifier = Modifier.fillMaxSize())
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 19.dp, vertical = 18.dp)
+            ) {
+                elevatedCardContent()
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 9. AMBIENT CORNER LIGHTING, SUPERELLIPSE SQUIRCLE CARD & FLUTED CANVAS
+// ============================================================================
+
+@Composable
+private fun AmbientCornerLighting(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        scale(scaleX = 1.25f, scaleY = 0.85f, pivot = Offset(w * 0.18f, h * 0.08f)) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(0.0f to Color(0x852A1662), 0.78f to Color.Transparent),
+                    center = Offset(w * 0.18f, h * 0.08f),
+                    radius = w * 0.52f
+                ),
+                center = Offset(w * 0.18f, h * 0.08f),
+                radius = w * 0.52f
+            )
+        }
+
+        scale(scaleX = 0.88f, scaleY = 1.28f, pivot = Offset(w * 0.96f, h * 0.48f)) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xAD5624E0),
+                        0.54f to Color(0x5C2E1084),
+                        0.88f to Color.Transparent
+                    ),
+                    center = Offset(w * 0.96f, h * 0.48f),
+                    radius = w * 0.65f
+                ),
+                center = Offset(w * 0.96f, h * 0.48f),
+                radius = w * 0.65f
+            )
+        }
+
+        scale(scaleX = 1.05f, scaleY = 1.0f, pivot = Offset(w * 0.84f, h * 0.16f)) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xEB8456FF),
+                        0.38f to Color(0xBD5E2EE0),
+                        0.68f to Color(0x7034128A),
+                        0.96f to Color.Transparent
+                    ),
+                    center = Offset(w * 0.84f, h * 0.16f),
+                    radius = w * 0.90f
+                ),
+                center = Offset(w * 0.84f, h * 0.16f),
+                radius = w * 0.90f
+            )
+        }
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to Color(0xFAFFFFFF),
+                    0.24f to Color(0xE6F4EFFF),
+                    0.52f to Color(0x9EBAA2FF),
+                    0.78f to Color(0x2E764CF5),
+                    1.0f to Color.Transparent
+                ),
+                center = Offset(w * 0.96f, h * 0.04f),
+                radius = w * 0.50f
+            ),
+            center = Offset(w * 0.96f, h * 0.04f),
+            radius = w * 0.50f
         )
     }
 }
 
 @Composable
-private fun ElevatedFlutedPriceCard(
-    plan: ProPlanTier,
-    selectedBadge: ProBadgePriceTier,
-    useInrDisplay: Boolean,
-    isActive: Boolean,
+private fun SquircleGlassCard(
+    label: String,
+    positionIndex: Int,
+    isSelected: Boolean,
+    showCheckBadge: Boolean,
     fontFamily: FontFamily,
-    onToggleCurrency: () -> Unit,
-    onGetStartedClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit
 ) {
-    val cardShape = RoundedCornerShape(21.dp)
+    val rimColors = remember(positionIndex, isSelected) {
+        val boost = if (isSelected) 0.36f else 0f
+        when (positionIndex) {
+            0 -> listOf(
+                Color(0xFFDCD4FF).copy(alpha = (0.56f + boost).coerceAtMost(1f)),
+                Color(0xFFA692EC).copy(alpha = (0.30f + boost).coerceAtMost(0.85f)),
+                Color(0xFFCCBEFF).copy(alpha = (0.44f + boost).coerceAtMost(0.95f))
+            )
+            1 -> listOf(
+                Color(0xFFDAD2FF).copy(alpha = (0.52f + boost).coerceAtMost(1f)),
+                Color(0xFFA28EEA).copy(alpha = (0.28f + boost).coerceAtMost(0.85f)),
+                Color(0xFFCABCEF).copy(alpha = (0.42f + boost).coerceAtMost(0.95f))
+            )
+            else -> listOf(
+                Color(0xFFD6CEFC).copy(alpha = (0.46f + boost).coerceAtMost(1f)),
+                Color(0xFFA892EE).copy(alpha = (0.24f + boost).coerceAtMost(0.85f)),
+                Color(0xFFD8CCFF).copy(alpha = (0.36f + boost).coerceAtMost(0.95f))
+            )
+        }
+    }
 
     Box(
         modifier = modifier
-            .shadow(
-                elevation = 20.dp,
-                shape = cardShape,
-                ambientColor = Color.Black,
-                spotColor = Color.Black
-            )
-            .clip(cardShape)
-            .background(PricingPalette.PriceCardBg)
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = 0.44f),
-                        0.48f to Color(0xFFDCD6F5).copy(alpha = 0.24f),
-                        1.0f to Color.White.copy(alpha = 0.18f)
-                    )
-                ),
-                shape = cardShape
-            )
+            .height(92.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        FlutedGlassCanvas(modifier = Modifier.fillMaxSize())
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val path = buildSquirclePath(size)
+            drawPath(
+                path = path,
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFA020106),
+                        0.46f to Color(0xF204020A),
+                        0.72f to Color(0xB80F0924),
+                        0.91f to Color(0x3D4D32A8),
+                        1.0f to Color(0x299E84FF)
+                    ),
+                    center = Offset(size.width * 0.50f, size.height * 0.51f),
+                    radius = size.maxDimension * 0.58f
+                )
+            )
+            drawPath(
+                path = path,
+                brush = Brush.linearGradient(
+                    colors = rimColors,
+                    start = Offset(size.width * 0.12f, size.height * 0.04f),
+                    end = Offset(size.width * 0.88f, size.height * 0.96f)
+                ),
+                style = Stroke(width = if (isSelected) 1.5.dp.toPx() else 1.dp.toPx())
+            )
+        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 19.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            AnimatedContent(
-                targetState = Triple(plan, selectedBadge, useInrDisplay),
-                transitionSpec = {
-                    (fadeIn(tween(220)) + slideInVertically { 10 }) togetherWith fadeOut(tween(150))
-                },
-                label = "ProPriceCardSwap"
-            ) { (targetPlan, badge, isInr) ->
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = targetPlan.title,
-                                color = PricingPalette.TextPrimary,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.2).sp,
-                                fontFamily = fontFamily
-                            )
-                            VerifiedBadge(
-                                size = 18.dp,
-                                tone = badge.key,
-                                animated = true,
-                                showGlow = true
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (isActive) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0x406D45FF))
-                                        .border(1.dp, Color(0x738D6BFF), RoundedCornerShape(50))
-                                        .padding(horizontal = 9.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "Active",
-                                        color = Color(0xFFD7CBFF),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        fontFamily = fontFamily
-                                    )
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color.White.copy(alpha = 0.08f))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
-                                    .clickable(onClick = onToggleCurrency)
-                                    .padding(horizontal = 9.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = if (isInr) "INR ₹ ⇄" else "USD $ ⇄",
-                                    color = Color(0xFFD7D2EA),
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    fontFamily = fontFamily
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(5.dp))
-
-                    Text(
-                        text = "${badge.label} · ${badge.tagline}",
-                        color = PricingPalette.TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Normal,
-                        fontFamily = fontFamily,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+        if (showCheckBadge) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 9.dp, end = 10.dp)
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) Brush.linearGradient(listOf(Color(0xFF8B6AFF), Color(0xFF5C31F4)))
+                        else SolidColor(Color.White.copy(alpha = 0.08f))
                     )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(verticalAlignment = Alignment.Top) {
-                        Text(
-                            text = if (isInr) "₹${badge.priceInr}" else "$${badge.priceUsd}",
-                            color = PricingPalette.TextPrimary,
-                            fontSize = 44.sp,
-                            lineHeight = 44.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = (-1.2).sp,
-                            fontFamily = fontFamily
-                        )
-                        Text(
-                            text = targetPlan.period,
-                            color = Color(0xFF9E9AB2),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Normal,
-                            fontFamily = fontFamily,
-                            modifier = Modifier.padding(start = 5.dp, top = 3.dp)
+                    .border(
+                        0.8.dp,
+                        if (isSelected) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.18f),
+                        CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Canvas(modifier = Modifier.size(8.dp)) {
+                        val p = Path().apply {
+                            moveTo(size.width * 0.18f, size.height * 0.54f)
+                            lineTo(size.width * 0.42f, size.height * 0.78f)
+                            lineTo(size.width * 0.84f, size.height * 0.28f)
+                        }
+                        drawPath(
+                            p,
+                            Color.White,
+                            style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom
-            ) {
-                GetStartedPillButton(
-                    fontFamily = fontFamily,
-                    onClick = onGetStartedClick
-                )
-
-                Text(
-                    text = plan.deliveryNote,
-                    color = PricingPalette.TextSubtle,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Normal,
-                    fontFamily = fontFamily,
-                    modifier = Modifier.padding(bottom = 3.dp)
-                )
-            }
         }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            iconContent()
+            Text(
+                text = label,
+                color = if (isSelected) Color.White else PricingPalette.TextCardLabel,
+                fontSize = 10.5.sp,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                fontFamily = fontFamily,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private fun buildSquirclePath(size: Size): Path {
+    val w = size.width
+    val h = size.height
+    val inset = 0.8f
+    val cx = w * 0.5f
+    val cy = h * 0.5f
+    return Path().apply {
+        moveTo(cx, inset)
+        cubicTo(w * 0.923f, inset, w - inset, h * 0.080f, w - inset, cy)
+        cubicTo(w - inset, h * 0.920f, w * 0.923f, h - inset, cx, h - inset)
+        cubicTo(w * 0.077f, h - inset, inset, h * 0.920f, inset, cy)
+        cubicTo(inset, h * 0.080f, w * 0.077f, inset, cx, inset)
+        close()
     }
 }
 
@@ -1688,10 +2835,9 @@ private fun FlutedGlassCanvas(modifier: Modifier = Modifier) {
         var x = 0f
         while (x < w) {
             val dx = (x - centerX) / sigmaX
-            val horizontalWeight = exp(-0.5f * dx.pow(2)).coerceIn(0f, 1f)
-
-            if (horizontalWeight > 0.04f) {
-                val peakAlpha = 0.095f * horizontalWeight
+            val weight = exp(-0.5f * dx.pow(2)).coerceIn(0f, 1f)
+            if (weight > 0.04f) {
+                val peakAlpha = 0.095f * weight
                 drawRect(
                     brush = Brush.verticalGradient(
                         colorStops = arrayOf(
@@ -1711,8 +2857,10 @@ private fun FlutedGlassCanvas(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun GetStartedPillButton(
+private fun ActionPillButton(
+    text: String,
     fontFamily: FontFamily,
+    isLoading: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
@@ -1737,19 +2885,18 @@ private fun GetStartedPillButton(
                 ),
                 shape = RoundedCornerShape(50)
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = !isLoading, onClick = onClick)
             .padding(start = 15.dp, end = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Text(
-            text = "Get started",
+            text = text,
             color = Color.White,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
             fontFamily = fontFamily
         )
-
         Box(
             modifier = Modifier
                 .size(25.dp)
@@ -1757,10 +2904,160 @@ private fun GetStartedPillButton(
                 .background(Color.White),
             contentAlignment = Alignment.Center
         ) {
-            ArrowUpRightIcon(
-                color = Color(0xFF18122B),
-                modifier = Modifier.size(12.dp)
-            )
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = PricingPalette.VioletCore,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(13.dp)
+                )
+            } else {
+                ArrowUpRightIcon(color = Color(0xFF18122B), modifier = Modifier.size(12.dp))
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 10. MINIMALIST STROKE ICONS, TOAST & 21-BADGE CATALOG SHEET
+// ============================================================================
+
+@Composable
+private fun CategoryStrokeIcon(category: ProProfileCategory, modifier: Modifier = Modifier) {
+    val c = Color(0xFFF4F2FF)
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val st = Stroke(width = 1.55f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (category) {
+            ProProfileCategory.CREATOR -> {
+                drawCircle(c, radius = 3.4f * sx, center = Offset(12f * sx, 8.2f * sy), style = st)
+                val p = Path().apply {
+                    moveTo(5.8f * sx, 18.8f * sy)
+                    cubicTo(6.6f * sx, 15.8f * sy, 9.0f * sx, 14.3f * sy, 12f * sx, 14.3f * sy)
+                    cubicTo(15f * sx, 14.3f * sy, 17.4f * sx, 15.8f * sy, 18.2f * sx, 18.8f * sy)
+                }
+                drawPath(p, c, style = st)
+            }
+            ProProfileCategory.BRAND -> {
+                drawRoundRect(c, Offset(4.8f * sx, 7.2f * sy), Size(14.4f * sx, 11.6f * sy), CornerRadius(3.2f * sx, 3.2f * sy), style = st)
+                val p = Path().apply {
+                    moveTo(9.2f * sx, 7.2f * sy)
+                    lineTo(9.2f * sx, 5.4f * sy)
+                    cubicTo(9.2f * sx, 4.6f * sy, 9.8f * sx, 4.0f * sy, 10.6f * sx, 4.0f * sy)
+                    lineTo(13.4f * sx, 4.0f * sy)
+                    cubicTo(14.2f * sx, 4.0f * sy, 14.8f * sx, 4.6f * sy, 14.8f * sx, 5.4f * sy)
+                    lineTo(14.8f * sx, 7.2f * sy)
+                }
+                drawPath(p, c, style = st)
+            }
+            ProProfileCategory.PUBLIC -> {
+                drawCircle(c, radius = 7.4f * sx, center = Offset(12f * sx, 12f * sy), style = st)
+                drawLine(c, Offset(4.8f * sx, 12f * sy), Offset(19.2f * sx, 12f * sy), strokeWidth = 1.4f * sx)
+                drawOval(c, Offset(8.4f * sx, 4.8f * sy), Size(7.2f * sx, 14.4f * sy), style = Stroke(width = 1.4f * sx))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentStrokeIcon(method: ProPaymentMethod, modifier: Modifier = Modifier) {
+    val c = Color(0xFFF4F2FF)
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val st = Stroke(width = 1.55f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (method) {
+            ProPaymentMethod.UPI -> {
+                val p = Path().apply {
+                    moveTo(13.2f * sx, 4.2f * sy)
+                    lineTo(6.8f * sx, 13.0f * sy)
+                    lineTo(12.0f * sx, 13.0f * sy)
+                    lineTo(10.8f * sx, 19.8f * sy)
+                    lineTo(17.2f * sx, 11.0f * sy)
+                    lineTo(12.0f * sx, 11.0f * sy)
+                    close()
+                }
+                drawPath(p, c, style = st)
+            }
+            ProPaymentMethod.CARD -> {
+                drawRoundRect(c, Offset(4.2f * sx, 6.2f * sy), Size(15.6f * sx, 11.6f * sy), CornerRadius(3.2f * sx, 3.2f * sy), style = st)
+                drawLine(c, Offset(4.4f * sx, 10.4f * sy), Offset(19.6f * sx, 10.4f * sy), strokeWidth = 1.5f * sx)
+                drawLine(c, Offset(7.4f * sx, 14.4f * sy), Offset(11.4f * sx, 14.4f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
+            }
+            ProPaymentMethod.WALLET -> {
+                drawRoundRect(c, Offset(4.4f * sx, 5.8f * sy), Size(15.2f * sx, 12.6f * sy), CornerRadius(3.4f * sx, 3.4f * sy), style = st)
+                drawRoundRect(c, Offset(13.8f * sx, 10.2f * sy), Size(5.8f * sx, 4.0f * sy), CornerRadius(1.5f * sx, 1.5f * sy), style = st)
+                drawCircle(c, radius = 0.85f * sx, center = Offset(16.1f * sx, 12.2f * sy))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackingStrokeIcon(stageIndex: Int, modifier: Modifier = Modifier) {
+    val c = Color(0xFFF4F2FF)
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val st = Stroke(width = 1.55f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        if (stageIndex == 0) {
+            drawRoundRect(c, Offset(5.2f * sx, 4.4f * sy), Size(13.6f * sx, 15.2f * sy), CornerRadius(3.4f * sx, 3.4f * sy), style = st)
+            drawLine(c, Offset(8.6f * sx, 9.6f * sy), Offset(15.4f * sx, 9.6f * sy), strokeWidth = 1.5f * sx, cap = StrokeCap.Round)
+            drawLine(c, Offset(8.6f * sx, 13.4f * sy), Offset(13.2f * sx, 13.4f * sy), strokeWidth = 1.5f * sx, cap = StrokeCap.Round)
+        } else {
+            drawCircle(c, radius = 7.4f * sx, center = Offset(12f * sx, 12f * sy), style = st)
+            drawLine(c, Offset(12f * sx, 8.0f * sy), Offset(12f * sx, 12.2f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
+            drawLine(c, Offset(12f * sx, 12.2f * sy), Offset(15.0f * sx, 14.0f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun ManageModeStrokeIcon(mode: ProManageMode, modifier: Modifier = Modifier) {
+    val c = Color(0xFFF4F2FF)
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val st = Stroke(width = 1.55f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (mode) {
+            ProManageMode.UPGRADE -> {
+                val p = Path().apply {
+                    moveTo(12f * sx, 5.2f * sy)
+                    lineTo(12f * sx, 18.8f * sy)
+                    moveTo(7.2f * sx, 10.0f * sy)
+                    lineTo(12f * sx, 5.2f * sy)
+                    lineTo(16.8f * sx, 10.0f * sy)
+                }
+                drawPath(p, c, style = st)
+            }
+            ProManageMode.SWITCH_SEAL -> {
+                val p = Path().apply {
+                    moveTo(6.2f * sx, 9.2f * sy)
+                    lineTo(17.8f * sx, 9.2f * sy)
+                    moveTo(14.8f * sx, 6.2f * sy)
+                    lineTo(17.8f * sx, 9.2f * sy)
+                    lineTo(14.8f * sx, 12.2f * sy)
+                    moveTo(17.8f * sx, 15.2f * sy)
+                    lineTo(6.2f * sx, 15.2f * sy)
+                    moveTo(9.2f * sx, 12.2f * sy)
+                    lineTo(6.2f * sx, 15.2f * sy)
+                    lineTo(9.2f * sx, 18.2f * sy)
+                }
+                drawPath(p, c, style = st)
+            }
+            ProManageMode.REFUND -> {
+                val p = Path().apply {
+                    moveTo(6.4f * sx, 9.4f * sy)
+                    lineTo(14.6f * sx, 9.4f * sy)
+                    cubicTo(17.2f * sx, 9.4f * sy, 18.8f * sx, 11.2f * sy, 18.8f * sx, 13.6f * sy)
+                    cubicTo(18.8f * sx, 16.0f * sy, 17.2f * sx, 17.8f * sy, 14.6f * sx, 17.8f * sy)
+                    lineTo(8.8f * sx, 17.8f * sy)
+                    moveTo(9.6f * sx, 6.2f * sy)
+                    lineTo(6.4f * sx, 9.4f * sy)
+                    lineTo(9.6f * sx, 12.6f * sy)
+                }
+                drawPath(p, c, style = st)
+            }
         }
     }
 }
@@ -1784,653 +3081,6 @@ private fun ArrowUpRightIcon(color: Color, modifier: Modifier = Modifier) {
         )
     }
 }
-
-// ============================================================================
-// 7. VERIFICATION PROGRESS TRACKER (MATCHING OBSIDIAN-VIOLET GLASS DESIGN)
-// ============================================================================
-
-@Composable
-private fun ProRequestProgressContent(
-    request: ProVerificationRequest,
-    allRequests: List<ProVerificationRequest>,
-    profile: UserProfile?,
-    nowMs: Long,
-    fontFamily: FontFamily,
-    onCopy: (String, String) -> Unit,
-    onOpenPaymentUrl: (String) -> Unit,
-    onSubmitPaymentProof: (String, String) -> Unit,
-    onStartNewRequest: () -> Unit,
-    onNavigateToProfile: () -> Unit
-) {
-    val context = LocalContext.current
-    var paymentProofInput by remember(request.id) { mutableStateOf(request.paymentProofRef.orEmpty()) }
-    var proofError by remember { mutableStateOf<String?>(null) }
-
-    val statusIndex = when (request.status) {
-        "submitted" -> 0
-        "under_review" -> 1
-        "payment_sent" -> 2
-        "payment_submitted" -> 3
-        "activated" -> 4
-        else -> 1
-    }
-    val isRejected = request.status == "rejected"
-    val isActivated = request.status == "activated"
-
-    val formatTime = remember {
-        SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
-    }
-
-    val statusColor = when (request.status) {
-        "submitted" -> Color(0xFF7E5BFF)
-        "under_review" -> Color(0xFFF59E0B)
-        "payment_sent" -> Color(0xFFA78BFA)
-        "payment_submitted" -> Color(0xFF22D3EE)
-        "activated" -> Color(0xFF10B981)
-        "rejected" -> Color(0xFFEF4444)
-        else -> PricingPalette.VioletBright
-    }
-
-    val statusHeadline = when (request.status) {
-        "submitted" -> "Application Received — Queued for Review"
-        "under_review" -> "Admin is Reviewing Your Request"
-        "payment_sent" -> "Payment Email & QR Code Ready!"
-        "payment_submitted" -> "Payment Received — Activating Within 7 Days"
-        "activated" -> "Pro & Verified Badge Activated!"
-        "rejected" -> "Request Needs Attention / Closed"
-        else -> "Oscellion Pro Application"
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // 1. Elevated Fluted Status Hero Card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .shadow(20.dp, RoundedCornerShape(21.dp))
-                .clip(RoundedCornerShape(21.dp))
-                .background(PricingPalette.PriceCardBg)
-                .border(
-                    width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.White.copy(alpha = 0.42f),
-                            0.5f to statusColor.copy(alpha = 0.35f),
-                            1.0f to Color.White.copy(alpha = 0.16f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(21.dp)
-                )
-        ) {
-            FlutedGlassCanvas(modifier = Modifier.matchParentSize())
-
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        IosAvatarView(
-                            name = request.displayName.ifBlank { request.fullName },
-                            avatarUrl = profile?.avatarUrl ?: request.avatarUrl.orEmpty(),
-                            size = 44.dp
-                        )
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = request.badgeLabel,
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = PricingPalette.TextPrimary,
-                                    fontFamily = fontFamily
-                                )
-                                VerifiedBadge(
-                                    size = 17.dp,
-                                    tone = request.badgeTone,
-                                    animated = true,
-                                    showGlow = isActivated
-                                )
-                            }
-                            Text(
-                                text = "${request.badgeTier} Tier · $${request.priceUsd} (₹${request.priceInr})",
-                                fontSize = 11.5.sp,
-                                color = PricingPalette.TextMuted,
-                                fontFamily = fontFamily
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(statusColor.copy(alpha = 0.18f))
-                            .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(50))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = request.status.replace("_", " ").uppercase(),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusColor,
-                            fontFamily = fontFamily
-                        )
-                    }
-                }
-
-                Text(
-                    text = statusHeadline,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PricingPalette.TextPrimary,
-                    fontFamily = fontFamily
-                )
-
-                if (!request.adminNote.isNullOrBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.05f))
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                            .padding(10.dp)
-                    ) {
-                        Text(
-                            text = "Admin Note: ${request.adminNote}",
-                            fontSize = 11.5.sp,
-                            color = PricingPalette.TextSecondary,
-                            fontFamily = fontFamily
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Payment QR Card & Confirmation Form
-        if (request.status == "payment_sent" || (!request.paymentQrImageUrl.isNullOrBlank() && !isActivated && !isRejected)) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(PricingPalette.OuterBezelBg)
-                    .border(1.dp, PricingPalette.VioletBright.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Lucide.QrCode, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(19.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Scan Payment QR & Complete Checkout",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PricingPalette.TextPrimary,
-                            fontFamily = fontFamily
-                        )
-                        Text(
-                            text = "Also sent to ${request.emailSentTo ?: request.contactEmail}",
-                            fontSize = 11.sp,
-                            color = PricingPalette.TextMuted,
-                            fontFamily = fontFamily
-                        )
-                    }
-                }
-
-                if (!request.paymentQrImageUrl.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                        modifier = Modifier.size(204.dp)
-                    ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(request.paymentQrImageUrl)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "Pro Upgrade Payment QR",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(12.dp)
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(PricingPalette.BulletTrayBg)
-                        .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Amount: ${request.paymentAmountLabel ?: "$${request.priceUsd} USD (₹${request.priceInr})"}",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PricingPalette.TextPrimary,
-                        fontFamily = fontFamily
-                    )
-                    if (!request.paymentReference.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Invoice Ref: ${request.paymentReference}",
-                                fontSize = 11.5.sp,
-                                color = PricingPalette.TextSecondary,
-                                fontFamily = fontFamily
-                            )
-                            TextButton(
-                                onClick = { onCopy("Invoice Reference", request.paymentReference) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
-                            ) {
-                                Icon(Lucide.Copy, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Copy", fontSize = 11.sp, color = PricingPalette.VioletAccentText)
-                            }
-                        }
-                    }
-                    if (!request.paymentInstructions.isNullOrBlank()) {
-                        Text(
-                            text = request.paymentInstructions,
-                            fontSize = 11.5.sp,
-                            color = PricingPalette.TextSecondary,
-                            lineHeight = 16.sp,
-                            fontFamily = fontFamily
-                        )
-                    }
-                    if (!request.paymentQrPayload.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { onCopy("Payment QR / UPI Link", request.paymentQrPayload) },
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Lucide.Copy, null, tint = PricingPalette.TextPrimary, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Copy Link", fontSize = 11.5.sp, color = PricingPalette.TextPrimary)
-                            }
-                            if (request.paymentQrPayload.startsWith("http", ignoreCase = true) ||
-                                request.paymentQrPayload.startsWith("upi://", ignoreCase = true)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { onOpenPaymentUrl(request.paymentQrPayload) },
-                                    shape = RoundedCornerShape(50),
-                                    border = BorderStroke(1.dp, PricingPalette.VioletBright.copy(alpha = 0.5f)),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Lucide.ExternalLink, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(13.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Pay App", fontSize = 11.5.sp, color = PricingPalette.VioletAccentText)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (request.status == "payment_sent") {
-                    Text(
-                        text = "Completed payment? Enter your Transaction ID / UTR below to start 7-day activation:",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = PricingPalette.TextSecondary,
-                        fontFamily = fontFamily,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = paymentProofInput,
-                        onValueChange = { paymentProofInput = it; proofError = null },
-                        placeholder = { Text("Transaction ID / UTR / Payment Reference *", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-                        singleLine = true,
-                        colors = darkSheetTextFieldColors(),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (!proofError.isNullOrBlank()) {
-                        Text(
-                            text = proofError.orEmpty(),
-                            fontSize = 11.5.sp,
-                            color = Color(0xFFEF4444),
-                            fontFamily = fontFamily,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    PrimarySheetButton(
-                        text = "Confirm Payment Sent",
-                        fontFamily = fontFamily,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            if (paymentProofInput.trim().length < 4) {
-                                proofError = "Enter a valid Transaction ID, UTR, or payment reference."
-                                return@PrimarySheetButton
-                            }
-                            onSubmitPaymentProof(request.id, paymentProofInput.trim())
-                        }
-                    )
-                }
-            }
-        }
-
-        // 3. Payment Submitted 7-Day SLA Countdown Card
-        if (request.status == "payment_submitted") {
-            val targetMs = request.expectedActivationBy
-                ?: ((request.paymentSubmittedAt ?: nowMs) + 7L * 24L * 60L * 60L * 1000L)
-            val remainingMs = (targetMs - nowMs).coerceAtLeast(0L)
-            val daysLeft = (remainingMs / (24L * 60L * 60L * 1000L)).toInt()
-            val hoursLeft = ((remainingMs % (24L * 60L * 60L * 1000L)) / (60L * 60L * 1000L)).toInt()
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0x2206B6D4))
-                    .border(1.dp, Color(0x6606B6D4), RoundedCornerShape(20.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Lucide.Clock, null, tint = Color(0xFF22D3EE), modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "7-Day Activation Window Active",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = PricingPalette.TextPrimary,
-                        fontFamily = fontFamily
-                    )
-                }
-                Text(
-                    text = "Transaction Ref submitted: ${request.paymentProofRef ?: "Pending"}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFF67E8F9),
-                    fontFamily = fontFamily
-                )
-                Text(
-                    text = if (remainingMs > 0L) {
-                        "Estimated time remaining: $daysLeft day(s), $hoursLeft hour(s). Admin is verifying your payment and will activate your ${request.badgeLabel} badge shortly."
-                    } else {
-                        "SLA window reached — final admin activation is queued."
-                    },
-                    fontSize = 11.5.sp,
-                    color = PricingPalette.TextSecondary,
-                    lineHeight = 16.sp,
-                    fontFamily = fontFamily
-                )
-            }
-        }
-
-        // 4. Celebratory Activated Card
-        if (isActivated) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0x2410B981))
-                    .border(1.dp, Color(0x6610B981), RoundedCornerShape(22.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    VerifiedBadge(size = 22.dp, tone = request.badgeTone, animated = true, showGlow = true)
-                    Column {
-                        Text(
-                            text = "Welcome to Oscellion Pro!",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PricingPalette.TextPrimary,
-                            fontFamily = fontFamily
-                        )
-                        Text(
-                            text = "Your ${request.badgeLabel} badge and Pro benefits are now live.",
-                            fontSize = 11.5.sp,
-                            color = PricingPalette.TextSecondary,
-                            fontFamily = fontFamily
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrimarySheetButton(
-                        text = "View My Profile",
-                        fontFamily = fontFamily,
-                        modifier = Modifier.weight(1f),
-                        onClick = onNavigateToProfile
-                    )
-                    OutlinedButton(
-                        onClick = onStartNewRequest,
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                    ) {
-                        Text("Change Badge", fontSize = 12.sp, color = Color.White, fontFamily = fontFamily)
-                    }
-                }
-            }
-        }
-
-        // 5. Visual 4-Stage Workflow Timeline (in OuterBezel + BulletTray aesthetic)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(PricingPalette.OuterBezelBg)
-                .border(1.dp, PricingPalette.OuterBezelBorder, RoundedCornerShape(22.dp))
-                .padding(6.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(PricingPalette.BulletTrayBg)
-                    .border(1.dp, Color.White.copy(alpha = 0.04f), RoundedCornerShape(17.dp))
-                    .padding(15.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = "Verification Progress Timeline",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PricingPalette.TextPrimary,
-                    fontFamily = fontFamily
-                )
-
-                ProgressStepRow(
-                    stepNumber = 1,
-                    title = "Form Submitted",
-                    detail = if (request.submittedAt > 0L) "Submitted on ${formatTime.format(Date(request.submittedAt))} · ${request.contactEmail}" else "Form received",
-                    done = statusIndex >= 0 && !isRejected,
-                    active = statusIndex == 0 && !isRejected,
-                    icon = Lucide.Send,
-                    fontFamily = fontFamily
-                )
-                ProgressStepRow(
-                    stepNumber = 2,
-                    title = "Admin Review",
-                    detail = if (request.reviewedAt != null && request.reviewedAt > 0L) "Reviewed on ${formatTime.format(Date(request.reviewedAt))}" else "Admin verifies profile & badge tier eligibility",
-                    done = statusIndex >= 2 && !isRejected,
-                    active = statusIndex == 1 && !isRejected,
-                    icon = Lucide.ShieldCheck,
-                    fontFamily = fontFamily
-                )
-                ProgressStepRow(
-                    stepNumber = 3,
-                    title = "Email & Payment QR Sent",
-                    detail = when {
-                        request.status == "payment_sent" -> "Check ${request.emailSentTo ?: request.contactEmail} or scan the QR above and confirm your Transaction ID"
-                        request.paymentSentAt != null && request.paymentSentAt > 0L -> "Payment QR emailed on ${formatTime.format(Date(request.paymentSentAt))}"
-                        else -> "Admin will send invoice details + scannable QR to ${request.contactEmail}"
-                    },
-                    done = statusIndex >= 3 && !isRejected,
-                    active = statusIndex == 2 && !isRejected,
-                    icon = Lucide.Mail,
-                    fontFamily = fontFamily
-                )
-                ProgressStepRow(
-                    stepNumber = 4,
-                    title = "Badge & Pro Benefits Activated (Within 7 Days)",
-                    detail = when {
-                        isActivated && request.activatedAt != null -> "Activated on ${formatTime.format(Date(request.activatedAt))}"
-                        request.status == "payment_submitted" -> "Payment proof submitted (${request.paymentProofRef}). Verification completes within 7 days."
-                        else -> "After payment confirmation, your custom badge activates within 7 days"
-                    },
-                    done = statusIndex >= 4,
-                    active = statusIndex == 3,
-                    icon = Lucide.Sparkles,
-                    fontFamily = fontFamily
-                )
-
-                if (isRejected) {
-                    PrimarySheetButton(
-                        text = "Start New Pro Application",
-                        fontFamily = fontFamily,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = onStartNewRequest
-                    )
-                }
-            }
-        }
-
-        // 6. Request History Summary
-        if (allRequests.size > 1) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(PricingPalette.SheetCardBg)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Application History (${allRequests.size})",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = PricingPalette.TextPrimary,
-                    fontFamily = fontFamily
-                )
-                allRequests.drop(1).take(4).forEach { old ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            VerifiedBadge(size = 15.dp, tone = old.badgeTone)
-                            Text(
-                                text = "${old.badgeLabel} ($${old.priceUsd})",
-                                fontSize = 12.sp,
-                                color = PricingPalette.TextSecondary,
-                                fontFamily = fontFamily
-                            )
-                        }
-                        Text(
-                            text = old.status.replace("_", " ").uppercase(),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = PricingPalette.VioletAccentText,
-                            fontFamily = fontFamily
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProgressStepRow(
-    stepNumber: Int,
-    title: String,
-    detail: String,
-    done: Boolean,
-    active: Boolean,
-    icon: ImageVector,
-    fontFamily: FontFamily
-) {
-    val accent = when {
-        done -> Color(0xFF10B981)
-        active -> PricingPalette.VioletBright
-        else -> Color.White.copy(alpha = 0.22f)
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = if (done || active) 0.18f else 0.06f))
-                .border(1.2.dp, accent, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (done) {
-                Icon(Lucide.Check, null, tint = accent, modifier = Modifier.size(15.dp))
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (active) accent else PricingPalette.TextMuted,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "$stepNumber. $title",
-                fontSize = 12.5.sp,
-                fontWeight = if (active || done) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (active || done) PricingPalette.TextPrimary else PricingPalette.TextSecondary,
-                fontFamily = fontFamily
-            )
-            Text(
-                text = detail,
-                fontSize = 11.sp,
-                color = PricingPalette.TextMuted,
-                lineHeight = 15.sp,
-                fontFamily = fontFamily
-            )
-        }
-    }
-}
-
-// ============================================================================
-// 8. FLOATING GLASS TOAST & FROSTED OBSIDIAN-VIOLET BOTTOM SHEETS
-// ============================================================================
 
 @Composable
 private fun GlassToast(
@@ -2488,7 +3138,7 @@ private fun BadgesCatalogSheetContent(
     useInrDisplay: Boolean,
     fontFamily: FontFamily,
     onSelectBadge: (ProBadgePriceTier) -> Unit,
-    onContinueToCheckout: () -> Unit
+    onConfirmSelection: () -> Unit
 ) {
     val luxuryBadges = remember { ProBadgeCatalog.filter { it.tier == ProBadgeTier.LUXURY } }
     val signatureBadges = remember { ProBadgeCatalog.filter { it.tier == ProBadgeTier.SIGNATURE } }
@@ -2500,13 +3150,25 @@ private fun BadgesCatalogSheetContent(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        SheetHeader(
-            eyebrow = "21 VERIFIED EDITION COLORS",
-            title = "Choose Your Verified Badge",
-            fontFamily = fontFamily
-        )
+        Column {
+            Text(
+                text = "21 VERIFIED EDITION COLORS",
+                color = PricingPalette.VioletAccentText,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.8.sp,
+                fontFamily = fontFamily
+            )
+            Text(
+                text = "Choose Your Official Seal",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = fontFamily
+            )
+        }
 
-        // Live Identity Preview inside Sheet
+        // Live Profile Preview inside Sheet
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2520,7 +3182,7 @@ private fun BadgesCatalogSheetContent(
             IosAvatarView(
                 name = displayName.ifBlank { profile?.displayName ?: "Creator" },
                 avatarUrl = profile?.avatarUrl.orEmpty(),
-                size = 46.dp
+                size = 44.dp
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -2536,12 +3198,7 @@ private fun BadgesCatalogSheetContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    VerifiedBadge(
-                        size = 17.dp,
-                        tone = selectedBadge.key,
-                        animated = true,
-                        showGlow = true
-                    )
+                    VerifiedBadge(size = 17.dp, tone = selectedBadge.key, animated = true, showGlow = true)
                 }
                 Text(
                     text = "${selectedBadge.label} · ${selectedBadge.tier.label}",
@@ -2551,7 +3208,7 @@ private fun BadgesCatalogSheetContent(
                 )
             }
             Text(
-                text = if (useInrDisplay) "₹${selectedBadge.priceInr}" else "$${selectedBadge.priceUsd}",
+                text = formatBadgePrice(selectedBadge, useInrDisplay),
                 color = PricingPalette.VioletAccentText,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -2559,42 +3216,50 @@ private fun BadgesCatalogSheetContent(
             )
         }
 
-        BadgeSheetGroup(
-            title = "Luxury & Metallic ($24 – $29)",
-            badges = luxuryBadges,
-            selectedTone = selectedBadge.key,
-            useInrDisplay = useInrDisplay,
-            fontFamily = fontFamily,
-            onSelect = onSelectBadge
-        )
-        BadgeSheetGroup(
-            title = "Signature Studio Palette ($15)",
-            badges = signatureBadges,
-            selectedTone = selectedBadge.key,
-            useInrDisplay = useInrDisplay,
-            fontFamily = fontFamily,
-            onSelect = onSelectBadge
-        )
-        BadgeSheetGroup(
-            title = "Standard Verified ($9)",
-            badges = standardBadges,
-            selectedTone = selectedBadge.key,
-            useInrDisplay = useInrDisplay,
-            fontFamily = fontFamily,
-            onSelect = onSelectBadge
-        )
+        BadgeCatalogGroup("Luxury & Metallic", luxuryBadges, selectedBadge.key, useInrDisplay, fontFamily, onSelectBadge)
+        BadgeCatalogGroup("Signature Studio Palette", signatureBadges, selectedBadge.key, useInrDisplay, fontFamily, onSelectBadge)
+        BadgeCatalogGroup("Standard Verified", standardBadges, selectedBadge.key, useInrDisplay, fontFamily, onSelectBadge)
+
+        if (ProBenefitsList.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(PricingPalette.BulletTrayBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Included with Every Badge",
+                    color = Color.White,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = fontFamily
+                )
+                ProBenefitsList.take(4).forEach { benefit ->
+                    Text(
+                        text = "• $benefit",
+                        color = PricingPalette.TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontFamily = fontFamily
+                    )
+                }
+            }
+        }
 
         PrimarySheetButton(
-            text = "Continue with ${selectedBadge.label}",
+            text = "Use ${selectedBadge.label}",
             fontFamily = fontFamily,
             modifier = Modifier.fillMaxWidth(),
-            onClick = onContinueToCheckout
+            onClick = onConfirmSelection
         )
     }
 }
 
 @Composable
-private fun BadgeSheetGroup(
+private fun BadgeCatalogGroup(
     title: String,
     badges: List<ProBadgePriceTier>,
     selectedTone: String,
@@ -2622,9 +3287,7 @@ private fun BadgeSheetGroup(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (isSelected) Color(0x336D45FF) else PricingPalette.SheetCardBg
-                            )
+                            .background(if (isSelected) Color(0x336D45FF) else PricingPalette.SheetCardBg)
                             .border(
                                 width = if (isSelected) 1.2.dp else 1.dp,
                                 color = if (isSelected) PricingPalette.VioletBright else Color.White.copy(alpha = 0.07f),
@@ -2652,7 +3315,7 @@ private fun BadgeSheetGroup(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (useInrDisplay) "₹${badge.priceInr}" else "$${badge.priceUsd}",
+                                text = formatBadgePrice(badge, useInrDisplay),
                                 color = PricingPalette.VioletAccentText,
                                 fontSize = 10.5.sp,
                                 fontFamily = fontFamily
@@ -2663,498 +3326,6 @@ private fun BadgeSheetGroup(
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-    }
-}
-
-@Composable
-private fun BenefitsSheetContent(
-    profile: UserProfile?,
-    displayName: String,
-    selectedBadge: ProBadgePriceTier,
-    useInrDisplay: Boolean,
-    fontFamily: FontFamily,
-    onToggleCurrency: (Boolean) -> Unit,
-    onApplyNow: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SheetHeader(
-            eyebrow = "OSCELLION PRO PASS",
-            title = "Included Benefits & Pricing",
-            fontFamily = fontFamily
-        )
-
-        // Currency Switcher Pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(50))
-                .background(Color.Black.copy(alpha = 0.45f))
-                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(50))
-                .padding(4.dp)
-        ) {
-            listOf(false to "USD ($)", true to "INR (₹)").forEach { (isInr, label) ->
-                val selected = useInrDisplay == isInr
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) Color(0xFF6D45FF) else Color.Transparent)
-                        .clickable { onToggleCurrency(isInr) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = if (selected) Color.White else Color(0xFFB8B3CC),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = fontFamily
-                    )
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(PricingPalette.SheetCardBg)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            ProBenefitsList.forEach { benefit ->
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 5.dp)
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(PricingPalette.VioletAccentText)
-                    )
-                    Text(
-                        text = benefit,
-                        color = PricingPalette.TextSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        fontFamily = fontFamily
-                    )
-                }
-            }
-        }
-
-        if (profile?.verified == true) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x2210B981))
-                    .border(1.dp, Color(0x4D10B981), RoundedCornerShape(12.dp))
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VerifiedBadge(size = 15.dp, tone = profile.verifiedTone ?: "blue")
-                Text(
-                    text = "${displayName.ifBlank { "Your account" }} already holds (${profile.verifiedTone ?: "blue"}). You can upgrade badge colors anytime.",
-                    color = Color(0xFF6EE7B7),
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    fontFamily = fontFamily
-                )
-            }
-        }
-
-        PrimarySheetButton(
-            text = "Apply with ${selectedBadge.label}",
-            fontFamily = fontFamily,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onApplyNow
-        )
-    }
-}
-
-@Composable
-private fun TimelineOverviewSheetContent(
-    selectedBadge: ProBadgePriceTier,
-    hasExistingRequest: Boolean,
-    fontFamily: FontFamily,
-    onViewTracker: () -> Unit,
-    onStartApplication: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SheetHeader(
-            eyebrow = "7-DAY ACTIVATION WORKFLOW",
-            title = "How Verification Works",
-            fontFamily = fontFamily
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(PricingPalette.SheetCardBg)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ProgressStepRow(
-                stepNumber = 1,
-                title = "Submit Verification Form",
-                detail = "Pick any of the 21 verified badge colors and provide your creator details.",
-                done = false,
-                active = true,
-                icon = Lucide.Send,
-                fontFamily = fontFamily
-            )
-            ProgressStepRow(
-                stepNumber = 2,
-                title = "Admin Review & Email QR",
-                detail = "Admin reviews your request and emails an invoice & scannable Payment QR.",
-                done = false,
-                active = false,
-                icon = Lucide.Mail,
-                fontFamily = fontFamily
-            )
-            ProgressStepRow(
-                stepNumber = 3,
-                title = "Activated Within 7 Days",
-                detail = "Confirm your Transaction ID right inside Oscellion and go live within 7 days.",
-                done = false,
-                active = false,
-                icon = Lucide.Sparkles,
-                fontFamily = fontFamily
-            )
-        }
-
-        if (hasExistingRequest) {
-            PrimarySheetButton(
-                text = "Open Live Application Tracker",
-                fontFamily = fontFamily,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onViewTracker
-            )
-        } else {
-            PrimarySheetButton(
-                text = "Apply for ${selectedBadge.label}",
-                fontFamily = fontFamily,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onStartApplication
-            )
-        }
-    }
-}
-
-@Composable
-private fun CheckoutApplicationSheetContent(
-    selectedBadge: ProBadgePriceTier,
-    useInrDisplay: Boolean,
-    fullName: String,
-    onFullNameChange: (String) -> Unit,
-    contactEmail: String,
-    onContactEmailChange: (String) -> Unit,
-    category: String,
-    onCategoryChange: (String) -> Unit,
-    portfolioUrl: String,
-    onPortfolioUrlChange: (String) -> Unit,
-    reason: String,
-    onReasonChange: (String) -> Unit,
-    isSubmitting: Boolean,
-    errorMsg: String?,
-    fontFamily: FontFamily,
-    onToggleCurrency: (Boolean) -> Unit,
-    onSubmit: () -> Unit
-) {
-    val quickCategories = remember {
-        listOf("Creator", "Designer", "Developer", "Artist", "Studio", "Public Figure", "Educator")
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
-    ) {
-        SheetHeader(
-            eyebrow = "OSCELLION PRO APPLICATION",
-            title = "Request ${selectedBadge.label}",
-            fontFamily = fontFamily
-        )
-
-        // Currency Toggle Pill
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(50))
-                .background(Color.Black.copy(alpha = 0.45f))
-                .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(50))
-                .padding(4.dp)
-        ) {
-            listOf(false to "USD ($)", true to "INR (₹)").forEach { (isInr, label) ->
-                val selected = useInrDisplay == isInr
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) Color(0xFF6D45FF) else Color.Transparent)
-                        .clickable { onToggleCurrency(isInr) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = if (selected) Color.White else Color(0xFFB8B3CC),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = fontFamily
-                    )
-                }
-            }
-        }
-
-        // Checkout Summary Card
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(PricingPalette.SheetCardBg)
-                .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(16.dp))
-                .padding(13.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                VerifiedBadge(size = 20.dp, tone = selectedBadge.key, animated = true, showGlow = true)
-                Column {
-                    Text(
-                        text = "${selectedBadge.label} (${selectedBadge.tier.label})",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = fontFamily
-                    )
-                    Text(
-                        text = "Payment QR emailed after admin review",
-                        color = Color(0xFF9D98B3),
-                        fontSize = 10.5.sp,
-                        fontFamily = fontFamily
-                    )
-                }
-            }
-            Text(
-                text = if (useInrDisplay) "₹${selectedBadge.priceInr}" else "$${selectedBadge.priceUsd}",
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = fontFamily
-            )
-        }
-
-        OutlinedTextField(
-            value = fullName,
-            onValueChange = onFullNameChange,
-            placeholder = { Text("Full Name / Brand Name *", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-            singleLine = true,
-            colors = darkSheetTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = contactEmail,
-            onValueChange = onContactEmailChange,
-            placeholder = { Text("Email Address (Payment QR sent here) *", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            colors = darkSheetTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            quickCategories.forEach { cat ->
-                val active = category.equals(cat, ignoreCase = true)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (active) PricingPalette.VioletCore else Color.White.copy(alpha = 0.07f))
-                        .border(
-                            width = 0.8.dp,
-                            color = if (active) PricingPalette.VioletBright else Color.White.copy(alpha = 0.1f),
-                            shape = RoundedCornerShape(50)
-                        )
-                        .clickable { onCategoryChange(cat) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = cat,
-                        color = if (active) Color.White else Color(0xFFBDB8D2),
-                        fontSize = 11.sp,
-                        fontFamily = fontFamily
-                    )
-                }
-            }
-        }
-
-        OutlinedTextField(
-            value = portfolioUrl,
-            onValueChange = onPortfolioUrlChange,
-            placeholder = { Text("Website / Portfolio / Social Link (Optional)", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            colors = darkSheetTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = reason,
-            onValueChange = onReasonChange,
-            placeholder = { Text("Note for Admin Reviewer (Optional)", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-            minLines = 2,
-            maxLines = 3,
-            colors = darkSheetTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (!errorMsg.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x26EF4444))
-                    .padding(10.dp)
-            ) {
-                Text(
-                    text = errorMsg,
-                    color = Color(0xFFFCA5A5),
-                    fontSize = 11.5.sp,
-                    fontFamily = fontFamily
-                )
-            }
-        }
-
-        PrimarySheetButton(
-            text = if (isSubmitting) "Submitting..." else "Submit Pro Request · ${if (useInrDisplay) "₹${selectedBadge.priceInr}" else "$${selectedBadge.priceUsd}"}",
-            fontFamily = fontFamily,
-            enabled = !isSubmitting,
-            isLoading = isSubmitting,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = onSubmit
-        )
-    }
-}
-
-@Composable
-private fun CustomRequestSheetContent(
-    selectedBadge: ProBadgePriceTier,
-    defaultEmail: String,
-    isSubmitting: Boolean,
-    errorMsg: String?,
-    fontFamily: FontFamily,
-    onSubmit: (String, String, String) -> Unit
-) {
-    var teamName by remember { mutableStateOf("") }
-    var email by remember(defaultEmail) { mutableStateOf(defaultEmail) }
-    var notes by remember { mutableStateOf("") }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SheetHeader(
-            eyebrow = "TAILORED STUDIO",
-            title = "Custom Request",
-            fontFamily = fontFamily
-        )
-
-        OutlinedTextField(
-            value = teamName,
-            onValueChange = { teamName = it },
-            placeholder = { Text("Company, creator, or studio name *", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-            singleLine = true,
-            colors = darkSheetTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = email,
-            onValueChange = { email = it },
-            placeholder = { Text("Contact email address *", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            colors = darkSheetTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            placeholder = { Text("Describe your studio badge or custom team verification needs...", fontSize = 12.sp, color = Color(0xFF7D7894)) },
-            minLines = 3,
-            colors = darkSheetTextFieldColors(),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (!errorMsg.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x26EF4444))
-                    .padding(10.dp)
-            ) {
-                Text(
-                    text = errorMsg,
-                    color = Color(0xFFFCA5A5),
-                    fontSize = 11.5.sp,
-                    fontFamily = fontFamily
-                )
-            }
-        }
-
-        PrimarySheetButton(
-            text = if (isSubmitting) "Sending..." else "Send Custom Request (${selectedBadge.label})",
-            fontFamily = fontFamily,
-            enabled = !isSubmitting,
-            isLoading = isSubmitting,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = { onSubmit(teamName, email, notes) }
-        )
-    }
-}
-
-@Composable
-private fun SheetHeader(eyebrow: String, title: String, fontFamily: FontFamily) {
-    Column {
-        Text(
-            text = eyebrow,
-            color = PricingPalette.VioletAccentText,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.8.sp,
-            fontFamily = fontFamily
-        )
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = fontFamily
-        )
     }
 }
 
@@ -3207,14 +3378,3 @@ private fun PrimarySheetButton(
         }
     }
 }
-
-@Composable
-private fun darkSheetTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
-    focusedContainerColor = Color.Black.copy(alpha = 0.45f),
-    unfocusedContainerColor = Color.Black.copy(alpha = 0.45f),
-    focusedBorderColor = PricingPalette.VioletBright,
-    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-    cursorColor = PricingPalette.VioletBright
-)

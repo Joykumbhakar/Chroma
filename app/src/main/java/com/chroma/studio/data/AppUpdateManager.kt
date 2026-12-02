@@ -3,6 +3,7 @@ package com.chroma.studio.data
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -141,6 +142,90 @@ object AppUpdateCheckerLogic {
         return String.format(java.util.Locale.US, "%.1f MB", mb)
     }
 
+    fun computeNextNightTwoAmMillis(
+        nowMs: Long,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Long {
+        val cal = java.util.Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, 2)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        if (cal.timeInMillis <= nowMs + 5 * 60 * 1000L) {
+            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }
+        return cal.timeInMillis
+    }
+
+    fun computeCustomTimeMillis(
+        hour24: Int,
+        minute: Int,
+        nowMs: Long,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Long {
+        val cal = java.util.Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            set(java.util.Calendar.HOUR_OF_DAY, hour24.coerceIn(0, 23))
+            set(java.util.Calendar.MINUTE, minute.coerceIn(0, 59))
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        if (cal.timeInMillis <= nowMs + 60 * 1000L) {
+            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }
+        return cal.timeInMillis
+    }
+
+    fun formatScheduledTimeLabel(
+        scheduledAtMs: Long,
+        nowMs: Long,
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): String {
+        val targetCal = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = scheduledAtMs }
+        val nowCal = java.util.Calendar.getInstance(timeZone).apply { timeInMillis = nowMs }
+        val tomorrowCal = java.util.Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            add(java.util.Calendar.DAY_OF_YEAR, 1)
+        }
+
+        val timeFmt = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).apply {
+            this.timeZone = timeZone
+        }
+        val timeText = timeFmt.format(java.util.Date(scheduledAtMs))
+
+        val isSameDay = targetCal.get(java.util.Calendar.YEAR) == nowCal.get(java.util.Calendar.YEAR) &&
+            targetCal.get(java.util.Calendar.DAY_OF_YEAR) == nowCal.get(java.util.Calendar.DAY_OF_YEAR)
+        val isTomorrow = targetCal.get(java.util.Calendar.YEAR) == tomorrowCal.get(java.util.Calendar.YEAR) &&
+            targetCal.get(java.util.Calendar.DAY_OF_YEAR) == tomorrowCal.get(java.util.Calendar.DAY_OF_YEAR)
+
+        return when {
+            isSameDay -> "Today at $timeText"
+            isTomorrow -> "Tomorrow at $timeText"
+            else -> {
+                val dateFmt = java.text.SimpleDateFormat("MMM d 'at' h:mm a", java.util.Locale.getDefault()).apply {
+                    this.timeZone = timeZone
+                }
+                dateFmt.format(java.util.Date(scheduledAtMs))
+            }
+        }
+    }
+
+    fun formatRelativeCheckTime(lastCheckedMs: Long, nowMs: Long): String {
+        if (lastCheckedMs <= 0L) return "Not checked yet"
+        val diff = (nowMs - lastCheckedMs).coerceAtLeast(0L)
+        val minutes = diff / 60_000L
+        val hours = diff / 3_600_000L
+        val days = diff / 86_400_000L
+        return when {
+            minutes < 1L -> "Checked just now"
+            minutes < 60L -> "Checked ${minutes}m ago"
+            hours < 24L -> "Checked ${hours}h ago"
+            else -> "Checked ${days}d ago"
+        }
+    }
+
     fun parseReleaseFromJson(rawJson: String): AppUpdateRelease? {
         return try {
             val root = json.parseToJsonElement(rawJson) as? JsonObject ?: return null
@@ -261,12 +346,16 @@ object AppUpdateManager {
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val KEY_PENDING_APK_PATH = "pending_apk_path"
     private const val KEY_PENDING_APK_CODE = "pending_apk_code"
+    private const val KEY_SCHEDULED_INSTALL_AT_MS = "scheduled_install_at_ms"
+    private const val KEY_SCHEDULED_VERSION_CODE = "scheduled_version_code"
     private const val AUTO_CHECK_INTERVAL_MS = 5 * 60 * 1000L
 
     const val UPDATE_CHANNEL_ID = "oscellion_updates_v1"
     private const val UPDATE_NOTIFICATION_ID = 0x7501
+    private const val SCHEDULED_NOTIFICATION_ID = 0x7502
     const val EXTRA_OPEN_APP_UPDATE = "extra_open_app_update"
     const val ACTION_INSTALL_STATUS = "com.chroma.studio.action.APP_UPDATE_INSTALL_STATUS"
+    const val ACTION_SCHEDULED_UPDATE_TRIGGER = "com.chroma.studio.action.APP_UPDATE_SCHEDULED_TRIGGER"
     private const val UPDATE_API_URL = "https://oscellion.vercel.app/api/app-update"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -305,15 +394,42 @@ object AppUpdateManager {
     private val _isChecking = MutableStateFlow(false)
     val isChecking: StateFlow<Boolean> = _isChecking.asStateFlow()
 
+    private val _lastCheckedAtMs = MutableStateFlow(0L)
+    val lastCheckedAtMs: StateFlow<Long> = _lastCheckedAtMs.asStateFlow()
+
+    private val _scheduledInstallAtMs = MutableStateFlow<Long?>(null)
+    val scheduledInstallAtMs: StateFlow<Long?> = _scheduledInstallAtMs.asStateFlow()
+
+    private var installImmediatelyOnScheduledTrigger: Boolean = false
+
     fun startObserving(context: Context) {
         val appContext = context.applicationContext
         cleanupObsoleteDownloads(appContext)
+        syncScheduledStateFromPrefs(appContext)
         attachRealtimeReleaseListener(appContext)
 
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastCheckMs = prefs.getLong(KEY_LAST_CHECK_MS, 0L)
+        _lastCheckedAtMs.value = lastCheckMs
         if (System.currentTimeMillis() - lastCheckMs >= AUTO_CHECK_INTERVAL_MS) {
             checkForUpdates(appContext, forceCheck = false)
+        }
+    }
+
+    private fun syncScheduledStateFromPrefs(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val scheduledAt = prefs.getLong(KEY_SCHEDULED_INSTALL_AT_MS, 0L)
+        val scheduledCode = prefs.getInt(KEY_SCHEDULED_VERSION_CODE, 0)
+        if (scheduledAt > System.currentTimeMillis() && scheduledCode > BuildConfig.VERSION_CODE) {
+            _scheduledInstallAtMs.value = scheduledAt
+        } else {
+            if (scheduledAt != 0L) {
+                prefs.edit()
+                    .remove(KEY_SCHEDULED_INSTALL_AT_MS)
+                    .remove(KEY_SCHEDULED_VERSION_CODE)
+                    .apply()
+            }
+            _scheduledInstallAtMs.value = null
         }
     }
 
@@ -343,17 +459,23 @@ object AppUpdateManager {
         }
     }
 
-    fun checkForUpdates(context: Context, forceCheck: Boolean = false) {
+    fun checkForUpdates(
+        context: Context,
+        forceCheck: Boolean = false,
+        openSheetOnResult: Boolean = true
+    ) {
         val appContext = context.applicationContext
         if (_isChecking.value) return
 
         scope.launch {
             _isChecking.value = true
             try {
+                val nowMs = System.currentTimeMillis()
                 appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
-                    .putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis())
+                    .putLong(KEY_LAST_CHECK_MS, nowMs)
                     .apply()
+                _lastCheckedAtMs.value = nowMs
 
                 val firestoreRelease = runCatching {
                     val snap = FirebaseFirestore.getInstance()
@@ -376,10 +498,17 @@ object AppUpdateManager {
                         context = appContext,
                         release = bestRelease,
                         forceCheck = forceCheck,
-                        showSystemNotification = true
+                        showSystemNotification = openSheetOnResult,
+                        openSheetOnNotify = openSheetOnResult
                     )
+                    if (forceCheck && !openSheetOnResult) {
+                        withContext(Dispatchers.Main) {
+                            ToastManager.showToast("Update v${bestRelease.latestVersion} is available!")
+                        }
+                    }
                 } else {
                     _availableRelease.value = null
+                    cancelScheduledInstall(appContext)
                     if (forceCheck) {
                         withContext(Dispatchers.Main) {
                             ToastManager.showToast("You're on the latest version (v${BuildConfig.VERSION_NAME})")
@@ -427,7 +556,10 @@ object AppUpdateManager {
 
     fun dismissForVersion(context: Context, versionCode: Int) {
         _isUpdateSheetVisible.value = false
-        if (_installStage.value !is AppUpdateInstallStage.Downloading &&
+        val release = _availableRelease.value
+        if (release != null && release.latestVersionCode == versionCode) {
+            syncStageWithCachedApk(context.applicationContext, release)
+        } else if (_installStage.value !is AppUpdateInstallStage.Downloading &&
             _installStage.value !is AppUpdateInstallStage.Installing
         ) {
             _installStage.value = AppUpdateInstallStage.Available
@@ -437,6 +569,184 @@ object AppUpdateManager {
             .edit()
             .putInt(KEY_DISMISSED_CODE, versionCode)
             .apply()
+    }
+
+    /**
+     * Postpones installation while preserving any already downloaded & verified APK in internal storage
+     * so users can tap Install anytime from Settings → Software Updates.
+     */
+    fun installLater(context: Context, release: AppUpdateRelease) {
+        val appContext = context.applicationContext
+        _isUpdateSheetVisible.value = false
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_DISMISSED_CODE, release.latestVersionCode)
+            .apply()
+        syncStageWithCachedApk(appContext, release)
+        val cached = findCachedVerifiedApk(appContext, release)
+        scope.launch(Dispatchers.Main) {
+            ToastManager.showToast(
+                if (cached != null) {
+                    "Update saved — install v${release.latestVersion} anytime in Settings"
+                } else {
+                    "Reminder dismissed — download v${release.latestVersion} anytime in Settings"
+                }
+            )
+        }
+    }
+
+    fun isCachedApkReady(context: Context, release: AppUpdateRelease): Boolean {
+        return findCachedVerifiedApk(context.applicationContext, release) != null
+    }
+
+    fun getCachedApkPathForRelease(context: Context, release: AppUpdateRelease): String? {
+        return findCachedVerifiedApk(context.applicationContext, release)?.absolutePath
+    }
+
+    fun scheduleUpdateInstall(
+        context: Context,
+        release: AppUpdateRelease,
+        triggerAtMs: Long,
+        downloadNowIfMissing: Boolean = true
+    ) {
+        val appContext = context.applicationContext
+        val safeTriggerAtMs = maxOf(triggerAtMs, System.currentTimeMillis() + 60_000L)
+
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_SCHEDULED_INSTALL_AT_MS, safeTriggerAtMs)
+            .putInt(KEY_SCHEDULED_VERSION_CODE, release.latestVersionCode)
+            .putInt(KEY_DISMISSED_CODE, release.latestVersionCode)
+            .apply()
+        _scheduledInstallAtMs.value = safeTriggerAtMs
+        _isUpdateSheetVisible.value = false
+
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val triggerIntent = Intent(appContext, UpdateInstallReceiver::class.java).apply {
+            action = ACTION_SCHEDULED_UPDATE_TRIGGER
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val pendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            SCHEDULED_NOTIFICATION_ID,
+            triggerIntent,
+            piFlags
+        )
+
+        try {
+            if (alarmManager != null) {
+                val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    alarmManager.canScheduleExactAlarms()
+                } else {
+                    true
+                }
+                if (canExact) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTriggerAtMs, pendingIntent)
+                } else {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTriggerAtMs, pendingIntent)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to schedule update alarm: ${e.message}")
+        }
+
+        if (downloadNowIfMissing && !isCachedApkReady(appContext, release) &&
+            _installStage.value !is AppUpdateInstallStage.Downloading
+        ) {
+            installImmediatelyOnScheduledTrigger = false
+            startInAppDownload(appContext, release)
+        } else {
+            syncStageWithCachedApk(appContext, release)
+        }
+
+        val label = AppUpdateCheckerLogic.formatScheduledTimeLabel(safeTriggerAtMs, System.currentTimeMillis())
+        scope.launch(Dispatchers.Main) {
+            ToastManager.showToast("Install scheduled for $label")
+        }
+    }
+
+    fun cancelScheduledInstall(context: Context) {
+        val appContext = context.applicationContext
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val triggerIntent = Intent(appContext, UpdateInstallReceiver::class.java).apply {
+            action = ACTION_SCHEDULED_UPDATE_TRIGGER
+        }
+        val piFlags = PendingIntent.FLAG_NO_CREATE or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val existing = PendingIntent.getBroadcast(appContext, SCHEDULED_NOTIFICATION_ID, triggerIntent, piFlags)
+        if (existing != null) {
+            alarmManager?.cancel(existing)
+            existing.cancel()
+        }
+
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SCHEDULED_INSTALL_AT_MS)
+            .remove(KEY_SCHEDULED_VERSION_CODE)
+            .apply()
+        _scheduledInstallAtMs.value = null
+        installImmediatelyOnScheduledTrigger = false
+    }
+
+    fun onScheduledInstallTriggered(context: Context) {
+        val appContext = context.applicationContext
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_SCHEDULED_INSTALL_AT_MS)
+            .remove(KEY_SCHEDULED_VERSION_CODE)
+            .apply()
+        _scheduledInstallAtMs.value = null
+
+        scope.launch {
+            val release = _availableRelease.value ?: run {
+                val firestoreRelease = runCatching {
+                    val snap = FirebaseFirestore.getInstance()
+                        .collection("app_config")
+                        .document("app_release")
+                        .get()
+                        .await()
+                    AppUpdateCheckerLogic.parseReleaseFromMap(snap.data)
+                }.getOrNull()
+                val apiRelease = fetchReleaseFromApi()
+                listOfNotNull(firestoreRelease, apiRelease).maxByOrNull { it.latestVersionCode }
+            }
+
+            if (release == null || !AppUpdateCheckerLogic.isUpdateAvailable(release, BuildConfig.VERSION_CODE)) {
+                return@launch
+            }
+            _availableRelease.value = release
+
+            val cached = findCachedVerifiedApk(appContext, release)
+            if (cached != null) {
+                if (canRequestPackageInstalls(appContext)) {
+                    postSystemUpdateNotification(
+                        context = appContext,
+                        release = release,
+                        customTitle = "Installing Scheduled Update • v${release.latestVersion}",
+                        customText = "Tap to view or confirm installation of Oscellion v${release.latestVersion}."
+                    )
+                    commitInAppPackageInstall(appContext, cached.absolutePath)
+                } else {
+                    _installStage.value = AppUpdateInstallStage.PermissionRequired(cached.absolutePath)
+                    postSystemUpdateNotification(
+                        context = appContext,
+                        release = release,
+                        customTitle = "Scheduled Update Ready • v${release.latestVersion}",
+                        customText = "Allow app installs in Oscellion to finish your scheduled update."
+                    )
+                }
+            } else {
+                installImmediatelyOnScheduledTrigger = true
+                postSystemUpdateNotification(
+                    context = appContext,
+                    release = release,
+                    customTitle = "Downloading Scheduled Update • v${release.latestVersion}",
+                    customText = "Downloading verified package for installation…"
+                )
+                startInAppDownload(appContext, release)
+            }
+        }
     }
 
     fun cancelDownload() {
@@ -616,7 +926,11 @@ object AppUpdateManager {
         apkFile: File
     ) {
         if (!canRequestPackageInstalls(context)) {
+            installImmediatelyOnScheduledTrigger = false
             _installStage.value = AppUpdateInstallStage.PermissionRequired(apkFile.absolutePath)
+        } else if (installImmediatelyOnScheduledTrigger) {
+            installImmediatelyOnScheduledTrigger = false
+            commitInAppPackageInstall(context, apkFile.absolutePath)
         } else {
             _installStage.value = AppUpdateInstallStage.ReadyToInstallPopup(apkFile.absolutePath)
         }
@@ -718,6 +1032,15 @@ object AppUpdateManager {
                     try {
                         context.startActivity(confirmIntent)
                     } catch (e: Exception) {
+                        val release = _availableRelease.value
+                        if (release != null) {
+                            postSystemUpdateNotification(
+                                context = context,
+                                release = release,
+                                customTitle = "Tap to Install Oscellion v${release.latestVersion}",
+                                customText = "Your scheduled update is ready for final installation confirmation."
+                            )
+                        }
                         _installStage.value = AppUpdateInstallStage.Error(
                             message = e.message ?: "Could not open install confirmation.",
                             downloadedApkPath = getCachedApkPath(context)
@@ -727,6 +1050,7 @@ object AppUpdateManager {
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
+                cancelScheduledInstall(context)
                 cleanupObsoleteDownloads(context, forceCleanAll = true)
                 _installStage.value = AppUpdateInstallStage.Available
                 _isUpdateSheetVisible.value = false
@@ -766,7 +1090,8 @@ object AppUpdateManager {
         context: Context,
         release: AppUpdateRelease,
         forceCheck: Boolean,
-        showSystemNotification: Boolean
+        showSystemNotification: Boolean,
+        openSheetOnNotify: Boolean = true
     ) {
         if (!AppUpdateCheckerLogic.isUpdateAvailable(release, BuildConfig.VERSION_CODE)) {
             if (_availableRelease.value?.latestVersionCode == release.latestVersionCode) {
@@ -776,6 +1101,7 @@ object AppUpdateManager {
         }
 
         _availableRelease.value = release
+        syncStageWithCachedApk(context, release)
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastNotified = prefs.getInt(KEY_LAST_NOTIFIED_CODE, 0)
@@ -798,6 +1124,8 @@ object AppUpdateManager {
         if (showSystemNotification && !forceCheck) {
             postSystemUpdateNotification(context, release)
         }
+
+        if (!openSheetOnNotify) return
 
         scope.launch(Dispatchers.Main) {
             syncStageWithCachedApk(context, release)
@@ -910,7 +1238,12 @@ object AppUpdateManager {
     }
 
     @SuppressLint("MissingPermission")
-    fun postSystemUpdateNotification(context: Context, release: AppUpdateRelease) {
+    fun postSystemUpdateNotification(
+        context: Context,
+        release: AppUpdateRelease,
+        customTitle: String? = null,
+        customText: String? = null
+    ) {
         try {
             ensureUpdateNotificationChannel(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -934,7 +1267,7 @@ object AppUpdateManager {
                 pendingFlags
             )
 
-            val contentText = release.summary.ifBlank {
+            val contentText = customText ?: release.summary.ifBlank {
                 "Version ${release.latestVersion} (${release.sizeLabel.ifBlank { "APK" }}) is ready to download."
             }
 
@@ -951,13 +1284,13 @@ object AppUpdateManager {
 
             val builder = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
                 .setSmallIcon(smallIconRes)
-                .setContentTitle(release.title.ifBlank { "New Version v${release.latestVersion} Available" })
+                .setContentTitle(customTitle ?: release.title.ifBlank { "New Version v${release.latestVersion} Available" })
                 .setContentText(contentText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
-                .addAction(0, "Download Update", pendingIntent)
+                .addAction(0, "Open Update", pendingIntent)
 
             NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, builder.build())
         } catch (e: Exception) {
