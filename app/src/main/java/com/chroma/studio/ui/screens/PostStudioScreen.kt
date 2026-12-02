@@ -129,6 +129,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -2221,6 +2223,7 @@ fun PostStudioScreen(
 
     // Fullscreen Interactive Feed Post Preview Modal & Compare State
     var showPreviewPlayer by remember { mutableStateOf(false) }
+    var showHeaderOverflow by remember { mutableStateOf(false) }
     var isComparingOriginal by remember { mutableStateOf(false) }
     var showMusicPickerModal by remember { mutableStateOf(false) }
     var selectedOscellionTrackId by remember { mutableStateOf<String?>(null) }
@@ -2717,17 +2720,20 @@ fun PostStudioScreen(
                     .navigationBarsPadding()
             ) {
                 // --------------------------------------------------------------
-                // TOP NAVIGATION BAR (Fades out while scrubbing any slider knob)
+                // TOP NAVIGATION BAR (Clean & spacious; fades out while scrubbing)
                 // --------------------------------------------------------------
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .alpha(chromeAlpha)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         HigPressable(
                             onClick = {
                                 SoundManager.playReaction()
@@ -2735,36 +2741,34 @@ fun PostStudioScreen(
                             },
                             enabled = !isScrubbing && !isExporting,
                             modifier = Modifier
-                                .size(34.dp, 38.dp)
+                                .size(36.dp)
                                 .clip(RoundedCornerShape(appColors.buttonCornerRadius))
                         ) {
                             Icon3D(Icon3DName.CHEVRON_LEFT, size = 20.dp)
                         }
 
                         HigPressable(
-                            onClick = {
-                                appendToMultiMediaQueue = false
-                                mediaMultiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                            },
-                            enabled = !isScrubbing && !isExporting,
-                            modifier = Modifier.height(38.dp).padding(horizontal = 3.dp)
+                            onClick = ::undo,
+                            enabled = canUndo && !isScrubbing,
+                            modifier = Modifier.size(32.dp, 36.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon3D(Icon3DName.IMAGE_PLUS, size = 19.dp)
-                                Text("Media", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                            }
+                            Icon3D(Icon3DName.UNDO, size = 18.dp, alpha = if (canUndo) 1f else 0.35f)
                         }
 
-                        HigPressable(onClick = ::undo, enabled = canUndo && !isScrubbing, modifier = Modifier.size(30.dp, 38.dp)) {
-                            Icon3D(Icon3DName.UNDO, size = 18.dp)
-                        }
-                        HigPressable(onClick = ::redo, enabled = canRedo && !isScrubbing, modifier = Modifier.size(30.dp, 38.dp)) {
-                            Icon3D(Icon3DName.REDO, size = 18.dp)
+                        HigPressable(
+                            onClick = ::redo,
+                            enabled = canRedo && !isScrubbing,
+                            modifier = Modifier.size(32.dp, 36.dp)
+                        ) {
+                            Icon3D(Icon3DName.REDO, size = 18.dp, alpha = if (canRedo) 1f else 0.35f)
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        // Post Aspect Ratio Pill
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // Aspect Ratio Pill
                         HigPressable(
                             onClick = {
                                 closeAllSheets()
@@ -2773,18 +2777,19 @@ fun PostStudioScreen(
                             },
                             enabled = !isScrubbing,
                             modifier = Modifier
-                                .padding(end = 2.dp)
+                                .height(30.dp)
                                 .clip(RoundedCornerShape(appColors.chipCornerRadius))
+                                .background(colors.bgSurface.copy(alpha = 0.65f))
                                 .border(0.75.dp, colors.separator, RoundedCornerShape(appColors.chipCornerRadius))
-                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                                .padding(horizontal = 8.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Icon3D(Icon3DName.ASPECT_RATIO, size = 13.dp)
-                                Text(postMeta.aspectRatio.label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = colors.textPrimary, maxLines = 1, softWrap = false)
+                                Text(postMeta.aspectRatio.label, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = colors.textPrimary, maxLines = 1, softWrap = false)
                             }
                         }
 
-                        // Background Options Orb (Blur / Solid / Dropper / Gradient)
+                        // Background Swatch Orb
                         val backdrop = getSlideBackdrop(currentSlide)
                         HigPressable(
                             onClick = {
@@ -2793,11 +2798,11 @@ fun PostStudioScreen(
                                 activeSheet = ActiveSheet.BACKGROUND
                             },
                             enabled = !isScrubbing,
-                            modifier = Modifier.size(28.dp, 38.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(17.dp)
+                                    .size(19.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (currentSlide.bgBlur.enabled) {
@@ -2810,14 +2815,7 @@ fun PostStudioScreen(
                             )
                         }
 
-                        HigPressable(onClick = { startEyedropper(EyedropperTarget.TOAST) }, enabled = !isScrubbing, modifier = Modifier.size(28.dp, 38.dp)) {
-                            Icon3D(Icon3DName.PIPETTE, size = 18.dp)
-                        }
-
-                        HigPressable(onClick = { isDark = !isDark }, enabled = !isScrubbing, modifier = Modifier.size(28.dp, 38.dp)) {
-                            Icon3D(if (isDark) Icon3DName.SUN else Icon3DName.MOON, size = 18.dp)
-                        }
-
+                        // Live Preview
                         HigPressable(
                             onClick = {
                                 selectedItemId = null
@@ -2825,11 +2823,82 @@ fun PostStudioScreen(
                                 showPreviewPlayer = true
                             },
                             enabled = !isScrubbing,
-                            modifier = Modifier.size(28.dp, 38.dp)
+                            modifier = Modifier.size(32.dp)
                         ) {
                             Icon3D(Icon3DName.PLAY, size = 18.dp)
                         }
 
+                        // Overflow Tools Menu (Add Media, Save PNG, Eyedropper, Theme, Reset)
+                        Box {
+                            HigPressable(
+                                onClick = { showHeaderOverflow = true },
+                                enabled = !isScrubbing && !isExporting,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(appColors.buttonCornerRadius))
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    repeat(3) {
+                                        Box(Modifier.size(3.5.dp).clip(CircleShape).background(colors.textPrimary))
+                                    }
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = showHeaderOverflow,
+                                onDismissRequest = { showHeaderOverflow = false },
+                                modifier = Modifier.background(colors.bgSurface)
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Add Photo / Video", color = colors.textPrimary, fontSize = 14.sp) },
+                                    leadingIcon = { Icon3D(Icon3DName.IMAGE_PLUS, size = 18.dp) },
+                                    onClick = {
+                                        showHeaderOverflow = false
+                                        appendToMultiMediaQueue = false
+                                        mediaMultiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Save PNG / Share", color = colors.textPrimary, fontSize = 14.sp) },
+                                    leadingIcon = { Icon3D(Icon3DName.DOWNLOAD, size = 18.dp) },
+                                    onClick = {
+                                        showHeaderOverflow = false
+                                        closeAllSheets()
+                                        selectedItemId = null
+                                        activeSheet = ActiveSheet.SHARE
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Color Eyedropper", color = colors.textPrimary, fontSize = 14.sp) },
+                                    leadingIcon = { Icon3D(Icon3DName.PIPETTE, size = 18.dp) },
+                                    onClick = {
+                                        showHeaderOverflow = false
+                                        startEyedropper(EyedropperTarget.TOAST)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isDark) "Light Canvas" else "Dark Canvas", color = colors.textPrimary, fontSize = 14.sp) },
+                                    leadingIcon = { Icon3D(if (isDark) Icon3DName.SUN else Icon3DName.MOON, size = 18.dp) },
+                                    onClick = {
+                                        showHeaderOverflow = false
+                                        isDark = !isDark
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Reset Slide", color = colors.semanticRed, fontSize = 14.sp) },
+                                    leadingIcon = { Icon3D(Icon3DName.ROTATE_CCW, size = 18.dp) },
+                                    onClick = {
+                                        showHeaderOverflow = false
+                                        updateCurrentSlide { s -> StorySlide(id = s.id) }
+                                        selectedItemId = null
+                                        selectedCollageCell = null
+                                        showToast("Slide reset · Tap Undo to restore", Icon3DName.ROTATE_CCW)
+                                    }
+                                )
+                            }
+                        }
+
+                        // Primary Continue / Export Action
                         HigPressable(
                             onClick = {
                                 selectedItemId = null
@@ -2842,11 +2911,10 @@ fun PostStudioScreen(
                             },
                             enabled = !isScrubbing && !isExporting,
                             modifier = Modifier
-                                .padding(start = 3.dp)
-                                .height(32.dp)
+                                .height(34.dp)
                                 .clip(RoundedCornerShape(appColors.buttonCornerRadius))
                                 .background(colors.accent)
-                                .padding(horizontal = 10.dp)
+                                .padding(horizontal = 14.dp)
                         ) {
                             if (isExporting) {
                                 CircularProgressIndicator(
@@ -2855,16 +2923,14 @@ fun PostStudioScreen(
                                     strokeWidth = 2.dp
                                 )
                             } else {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = if (onExportAllSuccess != null || onExportSuccess != null) exportButtonLabel else "Post",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
+                                Text(
+                                    text = if (onExportAllSuccess != null || onExportSuccess != null) exportButtonLabel else "Post",
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -2981,33 +3047,6 @@ fun PostStudioScreen(
                                     }
                                 }
                             }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            HigPressable(
-                                onClick = {
-                                    isSlideMultiSelect = !isSlideMultiSelect
-                                    selectedSlideIds.clear()
-                                    if (isSlideMultiSelect) selectedSlideIds.add(currentSlide.id)
-                                },
-                                enabled = !isScrubbing,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (isSlideMultiSelect) colors.bgSurface else Color.Transparent)
-                                    .border(0.75.dp, if (isSlideMultiSelect) colors.accent else colors.separator, CircleShape)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon3D(Icon3DName.CHECK_SQUARE, size = 13.dp)
-                                    Text(
-                                        text = if (isSlideMultiSelect) "Done" else "Select",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isSlideMultiSelect) colors.accent else colors.textSecondary
-                                    )
-                                }
-                            }
-
                             HigPressable(
                                 onClick = {
                                     if (slides.size >= MAX_POST_SLIDES) {
@@ -3023,34 +3062,43 @@ fun PostStudioScreen(
                                     }
                                 },
                                 enabled = !isScrubbing,
-                                modifier = Modifier.padding(horizontal = 2.dp)
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .border(0.75.dp, colors.separator, CircleShape)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Icon3D(Icon3DName.PLUS, size = 14.dp)
-                                    Text("Slide", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Icon3D(Icon3DName.PLUS, size = 13.dp)
+                                    Text("Slide", color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
+                        }
 
+                        if (slides.size > 1 || isSlideMultiSelect) {
                             HigPressable(
                                 onClick = {
-                                    closeAllSheets()
-                                    selectedItemId = null
-                                    activeSheet = ActiveSheet.SHARE
+                                    isSlideMultiSelect = !isSlideMultiSelect
+                                    selectedSlideIds.clear()
+                                    if (isSlideMultiSelect) selectedSlideIds.add(currentSlide.id)
                                 },
                                 enabled = !isScrubbing,
-                                modifier = Modifier.size(26.dp)
-                            ) { Icon3D(Icon3DName.DOWNLOAD, size = 15.dp) }
-
-                            HigPressable(
-                                onClick = {
-                                    updateCurrentSlide { s -> StorySlide(id = s.id) }
-                                    selectedItemId = null
-                                    selectedCollageCell = null
-                                    showToast("Slide reset · Tap Undo to restore", Icon3DName.ROTATE_CCW)
-                                },
-                                enabled = !isScrubbing,
-                                modifier = Modifier.size(26.dp)
-                            ) { Icon3D(Icon3DName.ROTATE_CCW, size = 15.dp) }
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSlideMultiSelect) colors.bgSurface else Color.Transparent)
+                                    .border(0.75.dp, if (isSlideMultiSelect) colors.accent else colors.separator, CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon3D(Icon3DName.CHECK_SQUARE, size = 13.dp)
+                                    Text(
+                                        text = if (isSlideMultiSelect) "Done" else "Select",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isSlideMultiSelect) colors.accent else colors.textSecondary
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -7310,8 +7358,8 @@ private fun PostPreviewModal(
                 val scaleFactor = maxWidth.value / stageWdp.coerceAtLeast(180f)
                 val previewImageBmp = remember(renderedBmp) { renderedBmp?.asImageBitmap() }
 
-                val videoUriStr = slide.photo.uriKey
-                if (isLiveVideo && videoUriStr != null) {
+                val videoUriStr = slide.photo.uriKey.orEmpty()
+                if (isLiveVideo) {
                     AndroidView(
                         factory = { ctx ->
                             VideoView(ctx).apply {
