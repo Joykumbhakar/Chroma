@@ -291,8 +291,16 @@ internal fun CapCutTopBar(
                         Text(
                             text = selectedRes,
                             color = CapCutColors.TextPrimary,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = selectedFps.replace(" FPS", ""),
+                            color = CapCutColors.CyanAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -465,6 +473,7 @@ internal fun CapCutPlayerControlBar(
     hasNextKeyframe: Boolean = false,
     onPrevKeyframe: () -> Unit = {},
     onNextKeyframe: () -> Unit = {},
+    onStepFrame: (forward: Boolean) -> Unit = {},
     onPlayToggle: () -> Unit,
     onAutoReplayToggle: () -> Unit,
     onToggleKeyframe: () -> Unit = {},
@@ -610,21 +619,54 @@ internal fun CapCutPlayerControlBar(
             }
         }
 
-        // Center-pinned Play/Pause button matching 0x7f0c1106 ivPlay
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(36.dp)
-                .clip(CircleShape)
-                .clickable { onPlayToggle() },
-            contentAlignment = Alignment.Center
+        // Center-pinned Frame-Step (-1f) + Play/Pause + Frame-Step (+1f) cluster
+        Row(
+            modifier = Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = CapCutColors.TextPrimary,
-                modifier = Modifier.size(19.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable { onStepFrame(false) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Lucide.SkipBack,
+                    contentDescription = "Previous frame",
+                    tint = CapCutColors.TextSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { onPlayToggle() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = CapCutColors.TextPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable { onStepFrame(true) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Lucide.SkipForward,
+                    contentDescription = "Next frame",
+                    tint = CapCutColors.TextSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
         }
 
         HorizontalDivider(
@@ -1440,7 +1482,7 @@ internal fun CapCutMultiTrackTimeline(
         ) {
             Text(
                 text = capCutShortTime(currentTimeSecProvider()),
-                color = CapCutColors.TextPrimary,
+                color = if (state.isUserScrubbing) CapCutColors.CyanAccent else CapCutColors.TextPrimary,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace
@@ -1452,6 +1494,35 @@ internal fun CapCutMultiTrackTimeline(
                 fontWeight = FontWeight.Medium,
                 fontFamily = FontFamily.Monospace
             )
+        }
+
+        // Precision Scrub HUD Pill centered beside playhead while actively scrubbing
+        AnimatedVisibility(
+            visible = state.isUserScrubbing,
+            enter = fadeIn(tween(110)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 2.dp)
+                .zIndex(95f)
+        ) {
+            val curS = currentTimeSecProvider().coerceAtLeast(0f)
+            val mins = (curS / 60f).toInt()
+            val secs = curS % 60f
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CapCutColors.CyanAccent)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = String.format("%02d:%05.2f", mins, secs),
+                    color = CapCutColors.OnCyanDark,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
         }
 
         // ── Fixed Centered White Playhead (clean CapCut thin white cursor) ──────
@@ -1466,15 +1537,15 @@ internal fun CapCutMultiTrackTimeline(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(width = 4.dp, height = 5.dp)
+                        .size(width = if (state.isUserScrubbing) 6.dp else 4.dp, height = 5.dp)
                         .clip(RoundedCornerShape(1.dp))
-                        .background(Color.White)
+                        .background(if (state.isUserScrubbing) CapCutColors.CyanAccent else Color.White)
                 )
                 Box(
                     modifier = Modifier
                         .width(1.75.dp)
                         .fillMaxHeight()
-                        .background(Color.White)
+                        .background(if (state.isUserScrubbing) CapCutColors.CyanAccent else Color.White)
                 )
             }
         }

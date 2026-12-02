@@ -1280,6 +1280,16 @@ fun FinalCutProVideoEditorScreen(
     var selectedExportFps by remember { mutableStateOf("30 FPS") }
     var isComparingOriginal by remember { mutableStateOf(false) }
     var colorFocusSection by remember { mutableStateOf(FcpColorFocusSection.ADJUSTMENTS) }
+    var showSnapCenterV by remember { mutableStateOf(false) }
+    var showSnapCenterH by remember { mutableStateOf(false) }
+    var showSafeGrid by remember { mutableStateOf(false) }
+    LaunchedEffect(showSnapCenterV, showSnapCenterH) {
+        if (showSnapCenterV || showSnapCenterH) {
+            delay(750L)
+            showSnapCenterV = false
+            showSnapCenterH = false
+        }
+    }
     // ── Canvas Background & Blank Gap Fill State ──────────────────────────
     var canvasBackground by remember { mutableStateOf(FcpCanvasBackground()) }
     var blurBackgroundBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -3256,7 +3266,88 @@ fun FinalCutProVideoEditorScreen(
                                 )
                         )
                     }
-                    // Live Multi-Layer Text / Title Overlays (with Timeline In/Out Range)
+                    // Optional Pro Rule-of-Thirds & Title-Safe Grid Overlay
+                    if (showSafeGrid) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(24f)
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val lineCol = Color.White.copy(alpha = 0.28f)
+                            val safeCol = Color(0xFF00CAE0).copy(alpha = 0.24f)
+                            drawLine(lineCol, Offset(w / 3f, 0f), Offset(w / 3f, h), strokeWidth = 1f)
+                            drawLine(lineCol, Offset(w * 2f / 3f, 0f), Offset(w * 2f / 3f, h), strokeWidth = 1f)
+                            drawLine(lineCol, Offset(0f, h / 3f), Offset(w, h / 3f), strokeWidth = 1f)
+                            drawLine(lineCol, Offset(0f, h * 2f / 3f), Offset(w, h * 2f / 3f), strokeWidth = 1f)
+                            val padX = w * 0.08f
+                            val padY = h * 0.08f
+                            drawRect(
+                                color = safeCol,
+                                topLeft = Offset(padX, padY),
+                                size = androidx.compose.ui.geometry.Size(w - 2f * padX, h - 2f * padY),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f)
+                            )
+                        }
+                    }
+                    // Magnetic Center Snap Guide Hairlines when aligning text layers
+                    if (showSnapCenterV) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .width(1.2.dp)
+                                .fillMaxHeight()
+                                .background(CapCutColors.CyanAccent.copy(alpha = 0.85f))
+                                .zIndex(28f)
+                        )
+                    }
+                    if (showSnapCenterH) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .fillMaxWidth()
+                                .height(1.2.dp)
+                                .background(CapCutColors.CyanAccent.copy(alpha = 0.85f))
+                                .zIndex(28f)
+                        )
+                    }
+                    // Safe Grid toggle pill visible in Text / Canvas workspaces
+                    if (activeTab == FcpWorkspaceTab.TITLES || activeTab == FcpWorkspaceTab.CANVAS) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .zIndex(46f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (showSafeGrid) CapCutColors.CyanAccent else Color.Black.copy(alpha = 0.56f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    showSafeGrid = !showSafeGrid
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.LayoutGrid,
+                                    contentDescription = "Toggle safe grid",
+                                    tint = if (showSafeGrid) CapCutColors.OnCyanDark else Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Grid",
+                                    color = if (showSafeGrid) CapCutColors.OnCyanDark else Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    // Live Multi-Layer Text / Title Overlays (with Timeline In/Out Range & Magnetic Center Snap)
                     textLayers.forEach { layer ->
                         val isWithinTimeline = layer.isVisible &&
                             (layer.timelineEndSec <= 0f || (currentTimeSec >= layer.timelineStartSec && currentTimeSec <= layer.timelineEndSec))
@@ -3287,9 +3378,19 @@ fun FinalCutProVideoEditorScreen(
                                                 val snappedRot = if (abs(newRot % 90f) < 4f) {
                                                     round(newRot / 90f) * 90f
                                                 } else if (abs(newRot) < 4f) 0f else newRot
+                                                val rawX = it.offsetX + dxDp
+                                                val rawY = it.offsetY + dyDp
+                                                val isMoving = abs(dxDp) > 0.05f || abs(dyDp) > 0.05f
+                                                val snapV = isMoving && abs(rawX) < 5f
+                                                val snapH = isMoving && abs(rawY) < 5f
+                                                if ((snapV && !showSnapCenterV) || (snapH && !showSnapCenterH)) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                showSnapCenterV = snapV || abs(rawX) < 1.2f && isMoving
+                                                showSnapCenterH = snapH || abs(rawY) < 1.2f && isMoving
                                                 it.copy(
-                                                    offsetX = it.offsetX + dxDp,
-                                                    offsetY = it.offsetY + dyDp,
+                                                    offsetX = if (snapV) 0f else rawX,
+                                                    offsetY = if (snapH) 0f else rawY,
                                                     fontSizeSp = newSize,
                                                     rotationDeg = snappedRot
                                                 )
@@ -3887,6 +3988,7 @@ fun FinalCutProVideoEditorScreen(
                                 seekToGlobalTime((span.timelineStartSec + kf.timeOffsetSec).coerceIn(0f, totalDurationSec), autoPlay = false)
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             },
+                            onStepFrame = sharedTimelineActions.onStepFrame,
                             onPlayToggle = sharedTimelineActions.onPlayToggle,
                             onAutoReplayToggle = sharedTimelineActions.onAutoReplayToggle,
                             onToggleKeyframe = {
@@ -6650,10 +6752,7 @@ internal fun ColorTabContent(
 ) {
     val colors = LocalOscellionColors.current
     val haptic = LocalHapticFeedback.current
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(focusSection) {
-        listState.animateScrollToItem(if (focusSection == FcpColorFocusSection.FILTERS) 1 else 0)
-    }
+    var activeColorSubTab by remember(focusSection) { mutableStateOf(focusSection) }
     if (selectedClip == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Select a clip to grade color", color = colors.textMuted, fontSize = 12.sp)
@@ -6668,80 +6767,208 @@ internal fun ColorTabContent(
             selectedClip.vignette > 0.05f ||
             selectedClip.sharpen > 0.05f
     LazyColumn(
-        state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Sliders Section
+        // Segmented Filters / Adjust Header + Reset & Apply All
         item {
-            WorkspaceSectionCard(
-                title = "Color Correction",
-                icon = Lucide.Palette,
-                trailingContent = {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isAnyModified) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(colors.primary.copy(alpha = 0.12f))
-                                    .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onUpdateClip(
-                                            selectedClip.copy(
-                                                exposure = 0f,
-                                                contrast = 100f,
-                                                saturation = 100f,
-                                                temperature = 0f,
-                                                tint = 0f,
-                                                vignette = 0f,
-                                                sharpen = 0f
-                                            )
-                                        )
-                                        onCommitClipChange()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                            ) {
-                                Text(
-                                    text = "Reset",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.primary
-                                )
-                            }
-                        }
-                        // Apply To All Clips Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(colors.inputBg)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    listOf(
+                        FcpColorFocusSection.FILTERS to "Filters",
+                        FcpColorFocusSection.ADJUSTMENTS to "Adjust"
+                    ).forEach { (sec, label) ->
+                        val active = activeColorSubTab == sec
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.primary)
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (active) colors.cardSurfaceElevated else Color.Transparent)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onApplyToAllClips()
+                                    activeColorSubTab = sec
                                 }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(Lucide.CheckCheck, contentDescription = "Apply to all clips", tint = Color.White, modifier = Modifier.size(11.dp))
-                                Text(
-                                    text = "Apply All",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) colors.textMain else colors.textMuted
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isAnyModified || selectedClip.lut != FcpLutPreset.NONE) {
+                        Box(
+                            modifier = Modifier
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(colors.inputBg)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onUpdateClip(
+                                        selectedClip.copy(
+                                            exposure = 0f,
+                                            contrast = 100f,
+                                            saturation = 100f,
+                                            temperature = 0f,
+                                            tint = 0f,
+                                            vignette = 0f,
+                                            sharpen = 0f,
+                                            lut = FcpLutPreset.NONE
+                                        )
+                                    )
+                                    onCommitClipChange()
+                                }
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Reset", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textMuted)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(colors.primary)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onApplyToAllClips()
+                            }
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Lucide.CheckCheck, contentDescription = "Apply to all clips", tint = colors.onPrimary, modifier = Modifier.size(12.dp))
+                            Text("Apply All", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.onPrimary)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (activeColorSubTab == FcpColorFocusSection.FILTERS) {
+            item {
+                val allLuts = FcpLutPreset.entries.toList()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    allLuts.chunked(3).forEach { rowLuts ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowLuts.forEach { preset ->
+                                val isSelected = selectedClip.lut == preset
+                                val presetMatrix = remember(preset) {
+                                    val gm = buildFcpColorMatrix(0f, 100f, 100f, 0f, 0f, preset)
+                                    androidx.compose.ui.graphics.ColorMatrix(gm.array)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(66.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .border(
+                                            width = if (isSelected) 2.dp else 0.75.dp,
+                                            color = if (isSelected) colors.primary else colors.glassBorder,
+                                            shape = RoundedCornerShape(9.dp)
+                                        )
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onUpdateClip(selectedClip.copy(lut = preset))
+                                            onCommitClipChange()
+                                            ToastManager.showToast("Filter: ${preset.label}")
+                                        }
+                                ) {
+                                    if (previewBitmap != null) {
+                                        Image(
+                                            bitmap = previewBitmap.asImageBitmap(),
+                                            contentDescription = preset.label,
+                                            contentScale = ContentScale.Crop,
+                                            colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(presetMatrix),
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else if (selectedClip.uri != Uri.EMPTY) {
+                                        coil.compose.AsyncImage(
+                                            model = selectedClip.uri,
+                                            contentDescription = preset.label,
+                                            contentScale = ContentScale.Crop,
+                                            colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(presetMatrix),
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Brush.linearGradient(preset.colors))
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color.Transparent, Color(0xCC000000))
+                                                )
+                                            )
+                                    )
+                                    Text(
+                                        text = preset.label,
+                                        color = if (isSelected) colors.primary else Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(horizontal = 6.dp, vertical = 5.dp)
+                                    )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.primary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Lucide.Check, contentDescription = "Selected", tint = colors.onPrimary, modifier = Modifier.size(10.dp))
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(3 - rowLuts.size) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                 }
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            }
+        } else {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // Exposure (Sunlight Lux Multi-stop Gradient)
                     FcpColorSliderRow(
                         title = "Exposure",
@@ -6842,134 +7069,6 @@ internal fun ColorTabContent(
                         onValueChangeFinished = onCommitClipChange,
                         gradientColors = listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFF93C5FD))
                     )
-                }
-            }
-        }
-        // Apple LUT Presets Grid with Real Video Frame Previews
-        item {
-            WorkspaceSectionCard(
-                title = "Color Presets",
-                icon = Lucide.Sparkles,
-                modifier = Modifier.editorChromeFadeOnScrub()
-            ) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.height(176.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(FcpLutPreset.entries) { preset ->
-                        val isSelected = selectedClip.lut == preset
-                        val presetMatrix = remember(preset) {
-                            val gm = buildFcpColorMatrix(0f, 100f, 100f, 0f, 0f, preset)
-                            androidx.compose.ui.graphics.ColorMatrix(gm.array)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(68.dp)
-                                .shadow(if (isSelected) 4.dp else 1.dp, RoundedCornerShape(10.dp))
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) colors.primary else colors.glassBorder,
-                                    shape = RoundedCornerShape(10.dp)
-                                )
-                                .clickable {
-                                    onUpdateClip(selectedClip.copy(lut = preset))
-                                    onCommitClipChange()
-                                    ToastManager.showToast("LUT: ${preset.label}")
-                                }
-                        ) {
-                            if (previewBitmap != null) {
-                                Image(
-                                    bitmap = previewBitmap.asImageBitmap(),
-                                    contentDescription = preset.label,
-                                    contentScale = ContentScale.Crop,
-                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(presetMatrix),
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                // Gradient scrim for high legibility
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(
-                                                    Color.Transparent,
-                                                    Color(0x44000000),
-                                                    Color(0xCC000000)
-                                                )
-                                            )
-                                        )
-                                )
-                            } else if (selectedClip.uri != Uri.EMPTY) {
-                                coil.compose.AsyncImage(
-                                    model = selectedClip.uri,
-                                    contentDescription = preset.label,
-                                    contentScale = ContentScale.Crop,
-                                    colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(presetMatrix),
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(
-                                                    Color.Transparent,
-                                                    Color(0x44000000),
-                                                    Color(0xCC000000)
-                                                )
-                                            )
-                                        )
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Brush.linearGradient(preset.colors))
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = preset.label,
-                                    color = Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    style = TextStyle(
-                                        shadow = androidx.compose.ui.graphics.Shadow(
-                                            color = Color.Black.copy(alpha = 0.85f),
-                                            blurRadius = 4f
-                                        )
-                                    )
-                                )
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(colors.primary),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.Check,
-                                            contentDescription = "Selected",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -7914,193 +8013,193 @@ internal fun EffectsTabContent(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 0. DEDICATED CLIP ANIMATION & MOTION EFFECTS (SHAKE, PULSE, ZOOM, JITTER)
+        // 0. CLIP MOTION EFFECTS (SHAKE, PULSE, ZOOM, JITTER)
         item {
-            WorkspaceSectionCard(title = "Clip Motion", icon = Lucide.Activity) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FieldLabel("Clip Motion", value = if (selectedAnimation != FcpClipAnimation.NONE) selectedAnimation.label else "None")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .editorChromeFadeOnScrub()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FcpClipAnimation.entries.forEach { anim ->
+                        val isSelected = selectedAnimation == anim
+                        FcpAnimationThumbnailCard(
+                            animation = anim,
+                            isSelected = isSelected,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectAnimation(anim)
+                            }
+                        )
+                    }
+                }
+                if (selectedAnimation != FcpClipAnimation.NONE) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .editorChromeFadeOnScrub()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FcpClipAnimation.entries.forEach { anim ->
-                            val isSelected = selectedAnimation == anim
-                            FcpAnimationThumbnailCard(
-                                animation = anim,
-                                isSelected = isSelected,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectAnimation(anim)
-                                }
-                            )
-                        }
-                    }
-                    // Intensity Slider for Animation
-                    if (selectedAnimation != FcpClipAnimation.NONE) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusSliderContainer(
-                                    sliderId = "FcpAnimIntensity",
-                                    isDark = colors.isDark,
-                                    cornerRadius = 14.dp,
-                                    horizontalPadding = 8.dp,
-                                    verticalPadding = 5.dp
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${selectedAnimation.label} Amount",
-                                    fontSize = 11.5.sp,
-                                    color = colors.textMuted,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "${(animationIntensity * 100).toInt()}%",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color(0xFFE11D48)
-                                )
-                            }
-                            AppleSlider(
-                                value = animationIntensity,
+                            .focusSliderContainer(
                                 sliderId = "FcpAnimIntensity",
-                                onValueChange = onAnimationIntensityChange,
-                                valueRange = 0.1f..1.0f,
-                                gradientColors = listOf(Color(0xFFE11D48), Color(0xFFFB7185)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(32.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        // 1. VISUAL EFFECTS CATALOG (Real Video Frame Previews, Capsule/Pill free)
-        item {
-            WorkspaceSectionCard(title = "Visual Effects", icon = Lucide.Sparkles) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Effects Horizontal Scroll Row with Real Video Frame Previews
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .editorChromeFadeOnScrub()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                isDark = colors.isDark,
+                                cornerRadius = 14.dp,
+                                horizontalPadding = 8.dp,
+                                verticalPadding = 5.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        FcpVisualEffect.entries.forEach { eff ->
-                            val isSelected = selectedEffect == eff
-                            FcpEffectThumbnailCard(
-                                effect = eff,
-                                isSelected = isSelected,
-                                previewBitmap = previewBitmap,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectEffect(eff)
-                                }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${selectedAnimation.label} Amount",
+                                fontSize = 11.5.sp,
+                                color = colors.textMuted,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "${(animationIntensity * 100).toInt()}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFE11D48)
                             )
                         }
-                    }
-                    // Intensity Slider (When an active effect is chosen)
-                    if (selectedEffect != FcpVisualEffect.NONE) {
-                        Column(
+                        AppleSlider(
+                            value = animationIntensity,
+                            sliderId = "FcpAnimIntensity",
+                            onValueChange = onAnimationIntensityChange,
+                            valueRange = 0.1f..1.0f,
+                            gradientColors = listOf(Color(0xFFE11D48), Color(0xFFFB7185)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusSliderContainer(
-                                    sliderId = "FcpEffectIntensity",
-                                    isDark = colors.isDark,
-                                    cornerRadius = 14.dp,
-                                    horizontalPadding = 8.dp,
-                                    verticalPadding = 5.dp
-                                ),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Effect Amount",
-                                    fontSize = 11.5.sp,
-                                    color = colors.textMuted,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "${(effectIntensity * 100).toInt()}%",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = colors.primary
-                                )
-                            }
-                            AppleSlider(
-                                value = effectIntensity,
-                                sliderId = "FcpEffectIntensity",
-                                onValueChange = onIntensityChange,
-                                valueRange = 0.1f..1.0f,
-                                gradientColors = listOf(Color(0xFF0381FE), Color(0xFF38BDF8)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(32.dp)
-                            )
-                        }
+                                .height(32.dp)
+                        )
                     }
                 }
             }
         }
-        // 2. Aurora Subject Mask & Bokeh Depth
+        // 1. VISUAL EFFECTS CATALOG
         item {
-            WorkspaceSectionCard(title = "Depth & Bokeh", icon = Lucide.Zap) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FieldLabel("Visual Effects", value = if (selectedEffect != FcpVisualEffect.NONE) selectedEffect.label else "None")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .editorChromeFadeOnScrub()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FcpVisualEffect.entries.forEach { eff ->
+                        val isSelected = selectedEffect == eff
+                        FcpEffectThumbnailCard(
+                            effect = eff,
+                            isSelected = isSelected,
+                            previewBitmap = previewBitmap,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectEffect(eff)
+                            }
+                        )
+                    }
+                }
+                if (selectedEffect != FcpVisualEffect.NONE) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .editorChromeFadeOnScrub(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .focusSliderContainer(
+                                sliderId = "FcpEffectIntensity",
+                                isDark = colors.isDark,
+                                cornerRadius = 14.dp,
+                                horizontalPadding = 8.dp,
+                                verticalPadding = 5.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column {
-                            Text("Smart Subject Isolation", fontSize = 12.sp, color = colors.textMain, fontWeight = FontWeight.SemiBold)
-                            Text("Segment foreground subject", fontSize = 10.sp, color = colors.textMuted)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Effect Amount",
+                                fontSize = 11.5.sp,
+                                color = colors.textMuted,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "${(effectIntensity * 100).toInt()}%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace,
+                                color = colors.primary
+                            )
                         }
-                        SmallSwitch(
-                            checked = aiMaskEnabled,
-                            onCheckedChange = {
-                                onAiMaskToggle(it)
-                                ToastManager.showToast(if (it) "Subject Mask Active" else "Subject Mask Disabled")
-                            }
-                        )
-                    }
-                    if (aiMaskEnabled) {
-                        FcpColorSliderRow(
-                            title = "Aperture Depth Blur",
-                            icon = Lucide.Camera,
-                            value = bokehAperture,
-                            defaultValue = 2.8f,
-                            valueRange = 1.4f..16f,
-                            isBipolar = false,
-                            formatValue = { "f/${String.format("%.1f", it)}" },
-                            onValueChange = onBokehChange,
-                            gradientColors = listOf(Color(0xFF0381FE), Color(0xFF0072DE), Color(0xFF06B6D4))
+                        AppleSlider(
+                            value = effectIntensity,
+                            sliderId = "FcpEffectIntensity",
+                            onValueChange = onIntensityChange,
+                            valueRange = 0.1f..1.0f,
+                            gradientColors = listOf(Color(0xFF00CAE0), Color(0xFF38BDF8)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
                         )
                     }
                 }
             }
         }
-        // 3. Ergonomic Speed Ramping & Precision Control (Professional Beveled Chips & Continuous Slider)
+        // 2. Depth & Bokeh Subject Mask
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.inputBg)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .editorChromeFadeOnScrub(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Smart Subject Isolation", fontSize = 12.sp, color = colors.textMain, fontWeight = FontWeight.SemiBold)
+                        Text("Segment foreground subject depth", fontSize = 10.sp, color = colors.textMuted)
+                    }
+                    SmallSwitch(
+                        checked = aiMaskEnabled,
+                        onCheckedChange = {
+                            onAiMaskToggle(it)
+                            ToastManager.showToast(if (it) "Subject Mask Active" else "Subject Mask Disabled")
+                        }
+                    )
+                }
+                if (aiMaskEnabled) {
+                    FcpColorSliderRow(
+                        title = "Aperture Depth Blur",
+                        icon = Lucide.Camera,
+                        value = bokehAperture,
+                        defaultValue = 2.8f,
+                        valueRange = 1.4f..16f,
+                        isBipolar = false,
+                        formatValue = { "f/${String.format("%.1f", it)}" },
+                        onValueChange = onBokehChange,
+                        gradientColors = listOf(Color(0xFF00CAE0), Color(0xFF38BDF8), Color(0xFFA855F7))
+                    )
+                }
+            }
+        }
+        // 3. Ergonomic Speed Ramping & Precision Control
         item {
             FcpErgonomicSpeedSelector(
                 currentSpeed = speed,
