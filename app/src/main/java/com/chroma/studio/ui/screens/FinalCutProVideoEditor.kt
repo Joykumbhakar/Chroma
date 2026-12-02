@@ -188,7 +188,7 @@ enum class FcpWorkspaceTab(val label: String, val icon: ImageVector) {
     COLOR("Color", Lucide.Palette),
     AUDIO("Audio", Lucide.Volume2),
     EFFECTS("Effects", Lucide.Zap),
-    TITLES("Titles", Lucide.Type)
+    TITLES("Text", Lucide.Type)
 }
 enum class FcpLutPreset(val label: String, val colors: List<Color>) {
     NONE("Rec.709", listOf(Color(0xFF64748B), Color(0xFF94A3B8))),
@@ -1283,6 +1283,7 @@ fun FinalCutProVideoEditorScreen(
     var showSnapCenterV by remember { mutableStateOf(false) }
     var showSnapCenterH by remember { mutableStateOf(false) }
     var showSafeGrid by remember { mutableStateOf(false) }
+    var showToolFinder by remember { mutableStateOf(false) }
     LaunchedEffect(showSnapCenterV, showSnapCenterH) {
         if (showSnapCenterV || showSnapCenterH) {
             delay(750L)
@@ -2794,6 +2795,54 @@ fun FinalCutProVideoEditorScreen(
             ToastManager.showToast(if (nextMute) "Clip audio muted" else "Clip audio unmuted")
         }
     }
+    val performSplitClip: () -> Unit = {
+        if (isPlaying) {
+            isPlaying = false
+            try { exoPlayer.pause() } catch (_: Throwable) {}
+            try { if (customAudioPlayer.isPlaying) customAudioPlayer.pause() } catch (_: Throwable) {}
+        }
+        val threshold = 0.08f
+        val activeSpan = if (selectedId != null) {
+            timelineSpans.find { it.clip.id == selectedId && currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
+        } else null
+        val span = activeSpan ?: timelineSpans.find { currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
+        if (span != null) {
+            saveStateForUndo()
+            val active = span.clip
+            val splitMediaSec = getMediaTimeForGlobal(span, currentTimeSec)
+            val splitClipElapsed = ((splitMediaSec - active.trimStartSec) / active.speed.coerceAtLeast(0.1f)).coerceAtLeast(0.05f)
+            val firstKfs = active.keyframes.filter { it.timeOffsetSec <= splitClipElapsed + 0.04f }
+                .map { it.copy(timeOffsetSec = it.timeOffsetSec.coerceAtMost(splitClipElapsed)) }
+            val secondKfs = active.keyframes.filter { it.timeOffsetSec >= splitClipElapsed - 0.04f }
+                .map { it.copy(timeOffsetSec = (it.timeOffsetSec - splitClipElapsed).coerceAtLeast(0f)) }
+            val firstHalf = active.copy(
+                trimEndSec = splitMediaSec,
+                transitionToNext = FcpTransitionType.NONE,
+                keyframes = firstKfs
+            )
+            val secondHalf = active.copy(
+                id = UUID.randomUUID().toString(),
+                name = "${active.name}_b",
+                trimStartSec = splitMediaSec,
+                transitionToNext = active.transitionToNext,
+                transitionDurationSec = active.transitionDurationSec,
+                transitionEasing = active.transitionEasing,
+                keyframes = secondKfs
+            )
+            val idx = clips.indexOfFirst { it.id == active.id }
+            if (idx >= 0) {
+                clips = clips.toMutableList().apply {
+                    set(idx, firstHalf)
+                    add(idx + 1, secondHalf)
+                }
+                selectedId = secondHalf.id
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                ToastManager.showToast("Clip split at ${formatTimecode(currentTimeSec)}")
+            }
+        } else {
+            ToastManager.showToast("Position playhead inside a clip to split")
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2835,6 +2884,10 @@ fun FinalCutProVideoEditorScreen(
                         },
                         onDurationWarningClick = {
                             showDurationWarningDialog = true
+                        },
+                        onOpenToolFinder = {
+                            SoundManager.playTap(context)
+                            showToolFinder = !showToolFinder
                         },
                         onBackClick = {
                             SoundManager.playTap(context)
@@ -3074,11 +3127,11 @@ fun FinalCutProVideoEditorScreen(
                             contentScale = ContentScale.Fit
                         )
                     }
-                    // Live Visual Effects Layer (bypassed while holding Compare Original)
+                    // Live Visual Effects Layer (isolated time provider avoids full-preview recomposition when idle)
                     FcpVisualEffectsOverlay(
                         effect = if (isComparingOriginal) FcpVisualEffect.NONE else (activeClip?.effect ?: FcpVisualEffect.NONE),
                         intensity = activeClip?.effectIntensity ?: 0.8f,
-                        currentTimeSec = currentTimeSec,
+                        currentTimeSecProvider = { currentTimeSec },
                         modifier = Modifier.fillMaxSize().zIndex(15f)
                     )
                     // Live Flash Strobe Scrim
@@ -3803,54 +3856,7 @@ fun FinalCutProVideoEditorScreen(
                 onScrubStart = { onScrubStart() },
                 onScrubSec = { sec -> onScrubSec(sec) },
                 onScrubEnd = { sec -> onScrubEnd(sec) },
-                onSplitClip = {
-                    if (isPlaying) {
-                        isPlaying = false
-                        try { exoPlayer.pause() } catch (_: Throwable) {}
-                        try { if (customAudioPlayer.isPlaying) customAudioPlayer.pause() } catch (_: Throwable) {}
-                    }
-                    val threshold = 0.08f
-                    val activeSpan = if (selectedId != null) {
-                        timelineSpans.find { it.clip.id == selectedId && currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
-                    } else null
-                    val span = activeSpan ?: timelineSpans.find { currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
-                    if (span != null) {
-                        saveStateForUndo()
-                        val active = span.clip
-                        val splitMediaSec = getMediaTimeForGlobal(span, currentTimeSec)
-                        val splitClipElapsed = ((splitMediaSec - active.trimStartSec) / active.speed.coerceAtLeast(0.1f)).coerceAtLeast(0.05f)
-                        val firstKfs = active.keyframes.filter { it.timeOffsetSec <= splitClipElapsed + 0.04f }
-                            .map { it.copy(timeOffsetSec = it.timeOffsetSec.coerceAtMost(splitClipElapsed)) }
-                        val secondKfs = active.keyframes.filter { it.timeOffsetSec >= splitClipElapsed - 0.04f }
-                            .map { it.copy(timeOffsetSec = (it.timeOffsetSec - splitClipElapsed).coerceAtLeast(0f)) }
-                        val firstHalf = active.copy(
-                            trimEndSec = splitMediaSec,
-                            transitionToNext = FcpTransitionType.NONE,
-                            keyframes = firstKfs
-                        )
-                        val secondHalf = active.copy(
-                            id = UUID.randomUUID().toString(),
-                            name = "${active.name}_b",
-                            trimStartSec = splitMediaSec,
-                            transitionToNext = active.transitionToNext,
-                            transitionDurationSec = active.transitionDurationSec,
-                            transitionEasing = active.transitionEasing,
-                            keyframes = secondKfs
-                        )
-                        val idx = clips.indexOfFirst { it.id == active.id }
-                        if (idx >= 0) {
-                            clips = clips.toMutableList().apply {
-                                set(idx, firstHalf)
-                                add(idx + 1, secondHalf)
-                            }
-                            selectedId = secondHalf.id
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            ToastManager.showToast("Clip split at ${formatTimecode(currentTimeSec)}")
-                        }
-                    } else {
-                        ToastManager.showToast("Position playhead inside a clip to split")
-                    }
-                },
+                onSplitClip = performSplitClip,
                 onDuplicateClip = {
                     val active = selectedClip
                     if (active != null) {
@@ -4578,6 +4584,98 @@ fun FinalCutProVideoEditorScreen(
                 }
             }
         }
+        if (!isFullscreenPreview && showToolFinder) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 48.dp)
+                    .zIndex(120f)
+            ) {
+                CapCutQuickToolFinderBar(
+                    visible = showToolFinder,
+                    hasMultipleClips = clips.size > 1,
+                    showSafeGrid = showSafeGrid,
+                    onDismiss = { showToolFinder = false },
+                    onSelectAction = { actionId ->
+                        when (actionId) {
+                            "split" -> performSplitClip()
+                            "speed" -> {
+                                activeTab = FcpWorkspaceTab.TIMELINE
+                                capCutDockMode = CapCutDockMode.CLIP_EDIT
+                                capCutQuickTool = CapCutQuickTool.SPEED
+                            }
+                            "freeze" -> {
+                                activeTab = FcpWorkspaceTab.TIMELINE
+                                capCutDockMode = CapCutDockMode.CLIP_EDIT
+                                ToastManager.showToast("Tap Freeze in Edit bar")
+                            }
+                            "transition" -> {
+                                val idx = clips.indexOfFirst { it.id == selectedClip?.id }
+                                val targetClip = if (idx in 0 until clips.size - 1) clips[idx] else clips.firstOrNull()
+                                if (targetClip != null && clips.size > 1) {
+                                    val span = timelineSpans.find { it.clip.id == targetClip.id }
+                                    if (span != null) seekToGlobalTime(span.timelineEndSec, autoPlay = false)
+                                    editingTransitionClipId = targetClip.id
+                                }
+                            }
+                            "filters" -> {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                colorFocusSection = FcpColorFocusSection.FILTERS
+                                activeTab = FcpWorkspaceTab.COLOR
+                            }
+                            "adjust" -> {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                colorFocusSection = FcpColorFocusSection.ADJUSTMENTS
+                                activeTab = FcpWorkspaceTab.COLOR
+                            }
+                            "effects" -> {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                activeTab = FcpWorkspaceTab.EFFECTS
+                            }
+                            "motion" -> {
+                                val target = selectedClip ?: clips.firstOrNull()
+                                if (target != null) {
+                                    animationEditingClipId = target.id
+                                    showAnimationQuickSheet = true
+                                }
+                            }
+                            "cutout" -> {
+                                activeTab = FcpWorkspaceTab.TIMELINE
+                                capCutDockMode = CapCutDockMode.CLIP_EDIT
+                                capCutQuickTool = CapCutQuickTool.AI_CUTOUT
+                            }
+                            "add_text", "text_presets" -> {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                activeTab = FcpWorkspaceTab.TITLES
+                            }
+                            "safe_grid" -> {
+                                showSafeGrid = !showSafeGrid
+                                ToastManager.showToast(if (showSafeGrid) "Safe Grid: ON" else "Safe Grid: OFF")
+                            }
+                            "canvas" -> {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                activeTab = FcpWorkspaceTab.CANVAS
+                            }
+                            "music" -> {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                activeTab = FcpWorkspaceTab.AUDIO
+                            }
+                            "extract_audio" -> {
+                                videoExtractPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                            }
+                            "export" -> {
+                                if (totalDurationSec > 60f) {
+                                    showDurationWarningDialog = true
+                                } else {
+                                    showExportSheet = true
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+        }
         FcpEditorDialogs(
             state = FcpDialogState(
                 showAnimationQuickSheet = showAnimationQuickSheet,
@@ -4853,10 +4951,28 @@ internal fun FcpClipFilmstrip(
     val tileWidthDp = 38.dp
     val tileCount = (clipWidthDp / tileWidthDp).toInt().coerceIn(2, 44)
     val actualTileWidthDp = clipWidthDp / tileCount
-    val tileBitmaps = remember(clip.id, clip.uri, clip.trimStartSec, clip.trimEndSec, tileCount) {
+    // Keep loaded tiles across zoom & continuous trim drags so thumbnails never flash blank
+    val tileBitmaps = remember(clip.id, clip.uri) {
         mutableStateMapOf<Int, Bitmap>()
     }
     LaunchedEffect(clip.uri, clip.trimStartSec, clip.trimEndSec, tileCount) {
+        // Seed synchronously from memory cache before waiting or touching MediaMetadataRetriever
+        var allCached = true
+        for (i in 0 until tileCount) {
+            val fraction = (i + 0.5f) / tileCount
+            val sec = clip.trimStartSec + fraction * (clip.trimEndSec - clip.trimStartSec)
+            val timeUs = (sec * 1_000_000L).toLong()
+            val key = "${clip.uri}_${timeUs / 500_000L}"
+            val cached = FcpThumbnailMemoryCache.get(key)
+            if (cached != null) {
+                tileBitmaps[i] = cached
+            } else {
+                allCached = false
+            }
+        }
+        if (allCached) return@LaunchedEffect
+        // Debounce decoder creation slightly while actively dragging trim or zooming
+        delay(70L)
         withContext(Dispatchers.IO) {
             var retriever: MediaMetadataRetriever? = null
             try {
@@ -4889,6 +5005,7 @@ internal fun FcpClipFilmstrip(
                             FcpThumbnailMemoryCache.put(key, bmp)
                             tileBitmaps[i] = bmp
                         }
+                        kotlinx.coroutines.yield()
                     }
                 }
             } catch (_: Throwable) {
@@ -8485,17 +8602,22 @@ private fun FcpTextLayerOverlay(
             else -> layer.opacity
         }
     }
-    // High-performance hardware animation engine
-    val infiniteTransition = rememberInfiniteTransition(label = "textAnim_${layer.id}")
-    val previewProgress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "textAnimProg_${layer.id}"
-    )
+    val hasActiveAnimation = layer.inAnimation != TextInAnimation.NONE ||
+        layer.outAnimation != TextOutAnimation.NONE ||
+        layer.comboAnimation != TextComboAnimation.NONE
+    // Only allocate an active infinite animation ticker when this layer actually animates
+    val previewProgress = if (hasActiveAnimation && !isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "textAnim_${layer.id}")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3500, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "textAnimProg_${layer.id}"
+        ).value
+    } else 0f
     val animDuration = layer.animationDurationSec.coerceIn(0.2f, 2.0f)
     // Typewriter text slicing
     val displayedPrimaryText = if (layer.inAnimation == TextInAnimation.TYPEWRITER) {
@@ -12904,10 +13026,11 @@ private fun AspectRatioPill(
 private fun FcpVisualEffectsOverlay(
     effect: FcpVisualEffect,
     intensity: Float,
-    currentTimeSec: Float,
+    currentTimeSecProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     if (effect == FcpVisualEffect.NONE || intensity <= 0f) return
+    val currentTimeSec = currentTimeSecProvider()
     val clampedIntensity = intensity.coerceIn(0f, 1f)
     val timeSeed = (currentTimeSec * 60f).toInt()
     when (effect) {

@@ -148,6 +148,7 @@ internal fun CapCutTopBar(
     onSelectAspect: (FcpAspectRatio) -> Unit,
     onSelectExportConfig: (res: String, fps: String) -> Unit,
     onDurationWarningClick: () -> Unit,
+    onOpenToolFinder: () -> Unit = {},
     onBackClick: () -> Unit,
     onExportClick: () -> Unit
 ) {
@@ -173,14 +174,14 @@ internal fun CapCutTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Close (X), compact Aspect Ratio pill, >1m alert (no redundant clip-count clutter)
+            // Left: Close (X), Quick Tool Finder (Search), compact Aspect Ratio pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onBackClick() },
                     contentAlignment = Alignment.Center
@@ -190,6 +191,21 @@ internal fun CapCutTopBar(
                         contentDescription = "Close editor",
                         tint = CapCutColors.TextPrimary,
                         modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenToolFinder() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.Search,
+                        contentDescription = "Find editor tool",
+                        tint = CapCutColors.TextSecondary,
+                        modifier = Modifier.size(17.dp)
                     )
                 }
 
@@ -1471,59 +1487,25 @@ internal fun CapCutMultiTrackTimeline(
             }
         }
 
-        // ── Top-Left Fixed Live Timecode Badge (matching CapCut ruler: 00:00 / 00:20) ──
-        Row(
+        // ── Top-Left Fixed Live Timecode Badge (isolated composable prevents 60fps timeline recomposition) ──
+        CapCutLiveTimecodeBadge(
+            currentTimeSecProvider = currentTimeSecProvider,
+            totalDurationSec = state.totalDurationSec,
+            isScrubbing = state.isUserScrubbing,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .background(CapCutColors.DockBg.copy(alpha = 0.92f))
-                .padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 3.dp)
-                .zIndex(70f),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = capCutShortTime(currentTimeSecProvider()),
-                color = if (state.isUserScrubbing) CapCutColors.CyanAccent else CapCutColors.TextPrimary,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace
-            )
-            Text(
-                text = " / ${capCutShortTime(state.totalDurationSec)}",
-                color = CapCutColors.TextMuted,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Monospace
-            )
-        }
+                .zIndex(70f)
+        )
 
         // Precision Scrub HUD Pill centered beside playhead while actively scrubbing
-        AnimatedVisibility(
+        CapCutScrubHudPill(
             visible = state.isUserScrubbing,
-            enter = fadeIn(tween(110)),
-            exit = fadeOut(tween(150)),
+            currentTimeSecProvider = currentTimeSecProvider,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 2.dp)
                 .zIndex(95f)
-        ) {
-            val curS = currentTimeSecProvider().coerceAtLeast(0f)
-            val mins = (curS / 60f).toInt()
-            val secs = curS % 60f
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(CapCutColors.CyanAccent)
-                    .padding(horizontal = 7.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = String.format("%02d:%05.2f", mins, secs),
-                    color = CapCutColors.OnCyanDark,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-        }
+        )
 
         // ── Fixed Centered White Playhead (clean CapCut thin white cursor) ──────
         Box(
@@ -1548,6 +1530,68 @@ internal fun CapCutMultiTrackTimeline(
                         .background(if (state.isUserScrubbing) CapCutColors.CyanAccent else Color.White)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CapCutLiveTimecodeBadge(
+    currentTimeSecProvider: () -> Float,
+    totalDurationSec: Float,
+    isScrubbing: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .background(CapCutColors.DockBg.copy(alpha = 0.92f))
+            .padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = capCutShortTime(currentTimeSecProvider()),
+            color = if (isScrubbing) CapCutColors.CyanAccent else CapCutColors.TextPrimary,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace
+        )
+        Text(
+            text = " / ${capCutShortTime(totalDurationSec)}",
+            color = CapCutColors.TextMuted,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+@Composable
+private fun CapCutScrubHudPill(
+    visible: Boolean,
+    currentTimeSecProvider: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(110)),
+        exit = fadeOut(tween(150)),
+        modifier = modifier
+    ) {
+        val curS = currentTimeSecProvider().coerceAtLeast(0f)
+        val mins = (curS / 60f).toInt()
+        val secs = curS % 60f
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(CapCutColors.CyanAccent)
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = String.format("%02d:%05.2f", mins, secs),
+                color = CapCutColors.OnCyanDark,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
+            )
         }
     }
 }
@@ -2001,7 +2045,7 @@ internal fun CapCutContextualBottomDock(
                     )
                 }
 
-                // Horizontally scrollable clip context tools
+                // Horizontally scrollable clip context tools (high-frequency tools placed first for instant access)
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -2012,7 +2056,6 @@ internal fun CapCutContextualBottomDock(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     CapCutDockToolButton("Split", Lucide.Scissors) { onSplitClip() }
-                    CapCutDockToolButton("Freeze", Lucide.Camera) { onFreezeFrame() }
                     CapCutDockToolButton(
                         label = "Speed",
                         icon = Lucide.Activity,
@@ -2024,16 +2067,17 @@ internal fun CapCutContextualBottomDock(
                         isSelected = activeQuickTool == CapCutQuickTool.VOLUME
                     ) { onSelectQuickTool(CapCutQuickTool.VOLUME) }
                     CapCutDockToolButton("Animation", Lucide.Zap) { onOpenClipAnimation() }
-                    if (hasMultipleClips) {
-                        CapCutDockToolButton("Transition", Lucide.ArrowLeftRight) { onOpenTransition() }
-                    }
+                    CapCutDockToolButton("Filters", Lucide.Palette) { onOpenColorFilters() }
                     CapCutDockToolButton(
                         label = "Transform",
                         icon = Lucide.Crop,
                         isSelected = activeQuickTool == CapCutQuickTool.TRANSFORM
                     ) { onSelectQuickTool(CapCutQuickTool.TRANSFORM) }
+                    CapCutDockToolButton("Freeze", Lucide.Camera) { onFreezeFrame() }
+                    if (hasMultipleClips) {
+                        CapCutDockToolButton("Transition", Lucide.ArrowLeftRight) { onOpenTransition() }
+                    }
                     CapCutDockToolButton("Effects", Lucide.Sparkles) { onOpenTab(FcpWorkspaceTab.EFFECTS) }
-                    CapCutDockToolButton("Filters", Lucide.Palette) { onOpenColorFilters() }
                     CapCutDockToolButton("Adjust", Lucide.SlidersHorizontal) { onOpenColorAdjust() }
                     CapCutDockToolButton(
                         label = "Cutout",
@@ -2119,10 +2163,10 @@ internal fun CapCutToolPanelHeader(
 ) {
     val panelTabs = remember {
         listOf(
-            FcpWorkspaceTab.COLOR,
             FcpWorkspaceTab.AUDIO,
-            FcpWorkspaceTab.EFFECTS,
             FcpWorkspaceTab.TITLES,
+            FcpWorkspaceTab.EFFECTS,
+            FcpWorkspaceTab.COLOR,
             FcpWorkspaceTab.CANVAS
         )
     }
@@ -2196,6 +2240,130 @@ internal fun CapCutToolPanelHeader(
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = CapCutColors.Hairline)
+    }
+}
+
+// ============================================================================
+// 7. QUICK TOOL FINDER OVERLAY (1-Tap access to all editor tools)
+// ============================================================================
+internal data class CapCutQuickFinderAction(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val category: String
+)
+
+@Composable
+internal fun CapCutQuickToolFinderBar(
+    visible: Boolean,
+    hasMultipleClips: Boolean,
+    showSafeGrid: Boolean,
+    onDismiss: () -> Unit,
+    onSelectAction: (String) -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(140)) + expandVertically(tween(170)),
+        exit = fadeOut(tween(110)) + shrinkVertically(tween(140))
+    ) {
+        val quickItems = remember(hasMultipleClips, showSafeGrid) {
+            buildList {
+                add(CapCutQuickFinderAction("split", "Split Clip", Lucide.Scissors, "Cut"))
+                add(CapCutQuickFinderAction("speed", "Speed", Lucide.Activity, "Cut"))
+                add(CapCutQuickFinderAction("freeze", "Freeze", Lucide.Camera, "Cut"))
+                if (hasMultipleClips) {
+                    add(CapCutQuickFinderAction("transition", "Transitions", Lucide.ArrowLeftRight, "Cut"))
+                }
+                add(CapCutQuickFinderAction("filters", "Filters / LUTs", Lucide.Palette, "Look"))
+                add(CapCutQuickFinderAction("adjust", "Color Adjust", Lucide.SlidersHorizontal, "Look"))
+                add(CapCutQuickFinderAction("effects", "Visual FX", Lucide.Sparkles, "Look"))
+                add(CapCutQuickFinderAction("motion", "Clip Motion", Lucide.Zap, "Look"))
+                add(CapCutQuickFinderAction("cutout", "AI Mask", Lucide.Contrast, "Look"))
+                add(CapCutQuickFinderAction("add_text", "+ Add Text", Lucide.Type, "Text"))
+                add(CapCutQuickFinderAction("text_presets", "Text Presets", Lucide.Sparkles, "Text"))
+                add(CapCutQuickFinderAction("safe_grid", if (showSafeGrid) "Hide Grid" else "Safe Grid", Lucide.LayoutGrid, "Frame"))
+                add(CapCutQuickFinderAction("canvas", "Ratio / BG", Lucide.Maximize, "Frame"))
+                add(CapCutQuickFinderAction("music", "Music & SFX", Lucide.Music, "Audio"))
+                add(CapCutQuickFinderAction("extract_audio", "Extract Audio", Lucide.Headphones, "Audio"))
+                add(CapCutQuickFinderAction("export", "Export", Lucide.Upload, "Share"))
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(CapCutColors.DockBg)
+                .border(0.5.dp, CapCutColors.HairlineStrong, RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Quick Tool Finder",
+                    color = CapCutColors.TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Done",
+                    color = CapCutColors.CyanAccent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            val rows = quickItems.chunked(4)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        row.forEach { item ->
+                            val isExport = item.id == "export"
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isExport) CapCutColors.CyanAccent else CapCutColors.ElevatedBg)
+                                    .clickable {
+                                        onDismiss()
+                                        onSelectAction(item.id)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = if (isExport) CapCutColors.OnCyanDark else CapCutColors.TextPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = item.label,
+                                    color = if (isExport) CapCutColors.OnCyanDark else CapCutColors.TextSecondary,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = if (isExport) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        repeat(4 - row.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
