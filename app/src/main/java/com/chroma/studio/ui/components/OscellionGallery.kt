@@ -1874,55 +1874,28 @@ private fun GalleryControlsBar(
                     )
                 }
 
-                DropdownMenu(
+                IosDropdownMenu(
                     expanded = albumMenuExpanded,
                     onDismissRequest = { albumMenuExpanded = false },
-                    modifier = Modifier
-                        .widthIn(min = 180.dp, max = 240.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.glassBg)
-                        .border(0.5.dp, colors.glassBorder, RoundedCornerShape(16.dp))
+                    alignment = Alignment.TopStart,
+                    minWidth = 200.dp,
+                    maxWidth = 250.dp
                 ) {
-                    albumsWithCounts.forEach { (album, count) ->
+                    albumsWithCounts.forEachIndexed { idx, (album, count) ->
                         val isSelected = album == selectedAlbum
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            if (isSelected) Lucide.FolderOpen else Lucide.Folder,
-                                            contentDescription = null,
-                                            tint = if (isSelected) Color(0xFF0381FE) else colors.textMuted,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = album,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) Color(0xFF0381FE) else colors.textMain,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Text(
-                                        text = "$count",
-                                        fontSize = 11.sp,
-                                        color = colors.textMuted
-                                    )
-                                }
-                            },
+                        IosDropdownMenuItem(
+                            text = album,
+                            icon = if (isSelected) Lucide.FolderOpen else Lucide.Folder,
+                            badgeText = "$count",
+                            isSelected = isSelected,
                             onClick = {
                                 onAlbumChange(album)
                                 albumMenuExpanded = false
                             }
                         )
+                        if (idx < albumsWithCounts.lastIndex) {
+                            IosDropdownMenuDivider()
+                        }
                     }
                 }
             }
@@ -1962,46 +1935,32 @@ private fun GalleryControlsBar(
                     )
                 }
 
-                DropdownMenu(
+                IosDropdownMenu(
                     expanded = filterMenuExpanded,
                     onDismissRequest = { filterMenuExpanded = false },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.glassBg)
-                        .border(0.5.dp, colors.glassBorder, RoundedCornerShape(16.dp))
+                    alignment = Alignment.TopStart,
+                    minWidth = 176.dp
                 ) {
-                    GalleryMediaTypeFilter.values().forEach { filter ->
+                    val filters = GalleryMediaTypeFilter.values()
+                    filters.forEachIndexed { idx, filter ->
                         val isSelected = filter == mediaTypeFilter
                         val icon = when (filter) {
                             GalleryMediaTypeFilter.ALL -> Lucide.Layers
                             GalleryMediaTypeFilter.PHOTOS -> Lucide.Image
                             GalleryMediaTypeFilter.VIDEOS -> Lucide.Film
                         }
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        icon,
-                                        contentDescription = null,
-                                        tint = if (isSelected) Color(0xFF0381FE) else colors.textMuted,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = filter.label,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color(0xFF0381FE) else colors.textMain
-                                    )
-                                }
-                            },
+                        IosDropdownMenuItem(
+                            text = filter.label,
+                            icon = icon,
+                            isSelected = isSelected,
                             onClick = {
                                 onTypeFilterChange(filter)
                                 filterMenuExpanded = false
                             }
                         )
+                        if (idx < filters.lastIndex) {
+                            IosDropdownMenuDivider()
+                        }
                     }
                 }
             }
@@ -2063,15 +2022,13 @@ private fun GalleryControlsBar(
                     )
                 }
 
-                DropdownMenu(
+                IosDropdownMenu(
                     expanded = sortMenuExpanded,
                     onDismissRequest = { sortMenuExpanded = false },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.glassBg)
-                        .border(0.5.dp, colors.glassBorder, RoundedCornerShape(16.dp))
+                    minWidth = 180.dp
                 ) {
-                    GallerySortOrder.values().forEach { sort ->
+                    val sortList = GallerySortOrder.values()
+                    sortList.forEachIndexed { idx, sort ->
                         val isSelected = sort == sortOrder
                         val icon = when (sort) {
                             GallerySortOrder.NEWEST -> Lucide.Calendar
@@ -2079,31 +2036,18 @@ private fun GalleryControlsBar(
                             GallerySortOrder.DURATION -> Lucide.Play
                             GallerySortOrder.NAME -> Lucide.FileText
                         }
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        icon,
-                                        contentDescription = null,
-                                        tint = if (isSelected) Color(0xFF0381FE) else colors.textMuted,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = sort.label,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color(0xFF0381FE) else colors.textMain
-                                    )
-                                }
-                            },
+                        IosDropdownMenuItem(
+                            text = sort.label,
+                            icon = icon,
+                            isSelected = isSelected,
                             onClick = {
                                 onSortOrderChange(sort)
                                 sortMenuExpanded = false
                             }
                         )
+                        if (idx < sortList.lastIndex) {
+                            IosDropdownMenuDivider()
+                        }
                     }
                 }
             }

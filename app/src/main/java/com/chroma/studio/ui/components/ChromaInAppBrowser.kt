@@ -309,32 +309,31 @@ fun ChromaInAppBrowser(
                                     )
                                 }
 
-                                DropdownMenu(
+                                IosDropdownMenu(
                                     expanded = showOverflowMenu,
-                                    onDismissRequest = { showOverflowMenu = false },
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(if (colors.isDark) Color(0xFF2C2C2E) else Color(0xFFF9F9F9))
+                                    onDismissRequest = { showOverflowMenu = false }
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Open in Chrome", color = colors.textMain, fontSize = 14.sp) },
-                                        leadingIcon = { Icon(Lucide.ExternalLink, contentDescription = null, tint = colors.textMain, modifier = Modifier.size(16.dp)) },
+                                    IosDropdownMenuItem(
+                                        text = "Open in Chrome",
+                                        icon = Lucide.ExternalLink,
                                         onClick = {
                                             showOverflowMenu = false
                                             openInExternalBrowser()
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Copy Link", color = colors.textMain, fontSize = 14.sp) },
-                                        leadingIcon = { Icon(Lucide.Copy, contentDescription = null, tint = colors.textMain, modifier = Modifier.size(16.dp)) },
+                                    IosDropdownMenuDivider()
+                                    IosDropdownMenuItem(
+                                        text = "Copy Link",
+                                        icon = Lucide.Copy,
                                         onClick = {
                                             showOverflowMenu = false
                                             copyLink()
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("Reload Page", color = colors.textMain, fontSize = 14.sp) },
-                                        leadingIcon = { Icon(Lucide.RotateCw, contentDescription = null, tint = colors.textMain, modifier = Modifier.size(16.dp)) },
+                                    IosDropdownMenuDivider()
+                                    IosDropdownMenuItem(
+                                        text = "Reload Page",
+                                        icon = Lucide.RotateCw,
                                         onClick = {
                                             showOverflowMenu = false
                                             webView?.reload()

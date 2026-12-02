@@ -28,6 +28,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
 import com.chroma.studio.ui.components.IosSegmentedControl
 import com.chroma.studio.ui.components.MarkdownText
 import com.chroma.studio.ui.components.ChromaScreenHeader
@@ -120,30 +123,27 @@ fun CreateTextStatusScreen(
                             )
                         }
 
-                        DropdownMenu(
+                        IosDropdownMenu(
                             expanded = showPrivacyMenu,
                             onDismissRequest = { showPrivacyMenu = false },
-                            modifier = Modifier
-                                .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.15f))
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(colors.glassBg)
-                                .border(0.5.dp, colors.glassBorder, RoundedCornerShape(24.dp))
+                            minWidth = 188.dp
                         ) {
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Lucide.Users, null, tint = Color(0xFF0381FE), modifier = Modifier.size(18.dp))
-                                },
-                                text = { Text("Followers Only", color = colors.textMain, fontWeight = FontWeight.Medium) },
+                            IosDropdownMenuItem(
+                                text = "Followers Only",
+                                icon = Lucide.Users,
+                                isSelected = privacy == "Followers",
+                                accentColor = Color(0xFF0A84FF),
                                 onClick = {
                                     privacy = "Followers"
                                     showPrivacyMenu = false
                                 }
                             )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(Lucide.Globe, null, tint = Color(0xFF34C759), modifier = Modifier.size(18.dp))
-                                },
-                                text = { Text("Public", color = colors.textMain, fontWeight = FontWeight.Medium) },
+                            IosDropdownMenuDivider()
+                            IosDropdownMenuItem(
+                                text = "Public",
+                                icon = Lucide.Globe,
+                                isSelected = privacy == "Public",
+                                accentColor = Color(0xFF34C759),
                                 onClick = {
                                     privacy = "Public"
                                     showPrivacyMenu = false

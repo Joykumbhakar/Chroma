@@ -2,6 +2,10 @@ package com.chroma.studio.ui.screens
 
 
 
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
 import com.chroma.studio.ui.components.OneUiCollapsingHeaderLayout
 import com.chroma.studio.ui.components.ChromaGlobalExpandingSearchBar
 import androidx.compose.animation.*
@@ -2689,133 +2693,56 @@ fun NotificationsFeedScreen(
                     )
                 }
 
-                DropdownMenu(
+                IosDropdownMenu(
                     expanded = isMoreMenuOpen,
                     onDismissRequest = { isMoreMenuOpen = false },
-                    modifier = Modifier
-                        .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.25f))
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.glassBg, RoundedCornerShape(20.dp))
-                        .border(0.5.dp, colors.glassBorder, RoundedCornerShape(20.dp))
+                    minWidth = 224.dp,
+                    maxWidth = 268.dp
                 ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (unreadCount > 0) "Mark all as read ($unreadCount)" else "Mark all as read",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (unreadCount > 0) colors.textMain else colors.textMuted
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Lucide.CheckCheck,
-                                contentDescription = null,
-                                tint = if (unreadCount > 0) colors.primary else colors.textMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
+                    IosDropdownMenuItem(
+                        text = if (unreadCount > 0) "Mark all as read ($unreadCount)" else "Mark all as read",
+                        icon = Lucide.CheckCheck,
                         enabled = unreadCount > 0,
+                        accentColor = colors.primary,
                         onClick = {
                             isMoreMenuOpen = false
                             markAllAsRead()
                         }
                     )
-
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (unreadOnly) "Show all notifications" else "Only unread notifications",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textMain
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (unreadOnly) Lucide.LayoutGrid else Lucide.Filter,
-                                contentDescription = null,
-                                tint = colors.textMain,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
+                    IosDropdownMenuDivider()
+                    IosDropdownMenuItem(
+                        text = if (unreadOnly) "Show all notifications" else "Only unread notifications",
+                        icon = if (unreadOnly) Lucide.LayoutGrid else Lucide.Filter,
                         onClick = {
                             isMoreMenuOpen = false
                             unreadOnly = !unreadOnly
                         }
                     )
-
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Refresh Activity",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textMain
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Lucide.RefreshCw,
-                                contentDescription = null,
-                                tint = colors.textMain,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
+                    IosDropdownMenuDivider()
+                    IosDropdownMenuItem(
+                        text = "Refresh Activity",
+                        icon = Lucide.RefreshCw,
                         onClick = {
                             isMoreMenuOpen = false
                             triggerManualRefresh()
                         }
                     )
-
                     if (onNavigateToSettings != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Notification Settings",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.textMain
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Lucide.SlidersHorizontal,
-                                    contentDescription = null,
-                                    tint = colors.textMain,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
+                        IosDropdownMenuDivider()
+                        IosDropdownMenuItem(
+                            text = "Notification Settings",
+                            icon = Lucide.SlidersHorizontal,
                             onClick = {
                                 isMoreMenuOpen = false
                                 onNavigateToSettings()
                             }
                         )
                     }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        thickness = 0.5.dp,
-                        color = colors.glassBorder
-                    )
-
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Clear all notifications",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color(0xFFFF3B30)
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Lucide.Trash2,
-                                contentDescription = null,
-                                tint = Color(0xFFFF3B30),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
+                    IosDropdownSectionGap()
+                    IosDropdownMenuItem(
+                        text = "Clear all notifications",
+                        icon = Lucide.Trash2,
+                        isDestructive = true,
                         enabled = notificationsList.isNotEmpty(),
                         onClick = {
                             isMoreMenuOpen = false

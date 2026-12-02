@@ -134,35 +134,25 @@ fun ChromaAppBar(
                     onClick = { menuExpanded = true }
                 )
                 
-                androidx.compose.material3.DropdownMenu(
+                IosDropdownMenu(
                     expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    modifier = Modifier
-                        .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.15f))
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.bg)
+                    onDismissRequest = { menuExpanded = false }
                 ) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("Developer Handoff", color = colors.textMain) },
-                        leadingIcon = { Icon(Lucide.Code, contentDescription = null, tint = colors.textMain, modifier = Modifier.size(16.dp)) },
-                        onClick = { 
+                    IosDropdownMenuItem(
+                        text = "Developer Handoff",
+                        icon = Lucide.Code,
+                        onClick = {
                             menuExpanded = false
-                            onExport() 
+                            onExport()
                         }
                     )
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(if (isDarkMode) "Light Mode" else "Dark Mode", color = colors.textMain) },
-                        leadingIcon = { 
-                            Icon(
-                                if (isDarkMode) Lucide.Sun else Lucide.Moon, 
-                                contentDescription = null, 
-                                tint = colors.textMain, 
-                                modifier = Modifier.size(16.dp)
-                            ) 
-                        },
-                        onClick = { 
+                    IosDropdownMenuDivider()
+                    IosDropdownMenuItem(
+                        text = if (isDarkMode) "Light Mode" else "Dark Mode",
+                        icon = if (isDarkMode) Lucide.Sun else Lucide.Moon,
+                        onClick = {
                             menuExpanded = false
-                            onToggleDarkMode() 
+                            onToggleDarkMode()
                         }
                     )
                 }

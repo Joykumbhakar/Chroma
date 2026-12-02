@@ -2,6 +2,9 @@ package com.chroma.studio.ui.screens
 
 import com.chroma.studio.chat.sound.SoundManager
 
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
 import com.chroma.studio.ui.components.OneUiCollapsingHeaderLayout
 import android.content.Intent
 import androidx.compose.animation.*
@@ -143,55 +146,22 @@ fun ActivityHistoryScreen(
                     )
                 }
 
-                DropdownMenu(
+                IosDropdownMenu(
                     expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                    modifier = Modifier
-                        .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black.copy(alpha = 0.25f))
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.glassBg, RoundedCornerShape(20.dp))
-                        .border(0.5.dp, colors.glassBorder, RoundedCornerShape(20.dp))
+                    onDismissRequest = { showMenu = false }
                 ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = if (isGridView) "Switch to Feed View" else "Switch to Grid View",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textMain
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isGridView) Lucide.List else Lucide.LayoutGrid,
-                                contentDescription = null,
-                                tint = colors.textMain,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
+                    IosDropdownMenuItem(
+                        text = if (isGridView) "Switch to Feed View" else "Switch to Grid View",
+                        icon = if (isGridView) Lucide.List else Lucide.LayoutGrid,
                         onClick = {
                             showMenu = false
                             isGridView = !isGridView
                         }
                     )
-
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Refresh Activity",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.textMain
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Lucide.RefreshCw,
-                                contentDescription = null,
-                                tint = colors.textMain,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
+                    IosDropdownMenuDivider()
+                    IosDropdownMenuItem(
+                        text = "Refresh Activity",
+                        icon = Lucide.RefreshCw,
                         onClick = {
                             showMenu = false
                             when (selectedTab) {

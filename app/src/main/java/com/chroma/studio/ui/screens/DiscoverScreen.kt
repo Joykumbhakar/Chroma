@@ -43,6 +43,11 @@ import com.chroma.studio.ui.components.VerifiedBadge
 import com.chroma.studio.ui.components.ShareStoryAudienceSheet
 
 import com.chroma.studio.ui.components.OnlyFriendsManagementSheet
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
+import com.chroma.studio.ui.components.IosDropdownSectionHeader
 
 import com.chroma.studio.ui.components.LiveStudioSheet
 
@@ -3063,92 +3068,28 @@ fun CommunityFeedTabBar(
 
 
 
-                DropdownMenu(
-
+                IosDropdownMenu(
                     expanded = showSortMenu,
-
                     onDismissRequest = { showSortMenu = false },
-
-                    modifier = Modifier
-
-                        .shadow(16.dp, RoundedCornerShape(14.dp), ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.08f))
-
-                        .clip(RoundedCornerShape(14.dp))
-
-                        .background(if (isDark) Color(0xFF1C1C1E) else Color.White)
-
+                    minWidth = 196.dp
                 ) {
-
-                    CommunitySortOrder.values().forEach { sort ->
-
+                    val sortList = CommunitySortOrder.values()
+                    sortList.forEachIndexed { idx, sort ->
                         val isSortSelected = selectedSort == sort
-
-                        DropdownMenuItem(
-
-                            text = {
-
-                                Text(
-
-                                    sort.label,
-
-                                    fontSize = 13.sp,
-
-                                    fontWeight = if (isSortSelected) FontWeight.Bold else FontWeight.Normal,
-
-                                    color = if (isSortSelected) activeBlue else textPrimary
-
-                                )
-
-                            },
-
-                            leadingIcon = {
-
-                                Icon(
-
-                                    imageVector = if (isSortSelected) sort.activeIcon else sort.icon,
-
-                                    contentDescription = sort.label,
-
-                                    tint = if (isSortSelected) activeBlue else textMuted,
-
-                                    modifier = Modifier.size(16.dp)
-
-                                )
-
-                            },
-
-                            trailingIcon = if (isSortSelected) {
-
-                                {
-
-                                    Icon(
-
-                                        imageVector = Lucide.Check,
-
-                                        contentDescription = "Selected",
-
-                                        tint = activeBlue,
-
-                                        modifier = Modifier.size(16.dp)
-
-                                    )
-
-                                }
-
-                            } else null,
-
+                        IosDropdownMenuItem(
+                            text = sort.label,
+                            icon = if (isSortSelected) sort.activeIcon else sort.icon,
+                            isSelected = isSortSelected,
+                            accentColor = activeBlue,
                             onClick = {
-
                                 onSelectSort(sort)
-
                                 showSortMenu = false
-
                             }
-
                         )
-
+                        if (idx < sortList.lastIndex) {
+                            IosDropdownMenuDivider()
+                        }
                     }
-
                 }
 
             }
@@ -3345,9 +3286,9 @@ fun CommunityGuidelinesSheet(
 
         onDismissRequest = onDismiss,
 
-        containerColor = colors.bg.copy(alpha = 0.98f),
+        containerColor = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
 
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
 
         dragHandle = {
 
@@ -3355,13 +3296,13 @@ fun CommunityGuidelinesSheet(
 
                 modifier = Modifier
 
-                    .padding(vertical = 12.dp)
+                    .padding(vertical = 10.dp)
 
-                    .width(38.dp)
+                    .width(36.dp)
 
-                    .height(4.dp)
+                    .height(5.dp)
 
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(CircleShape)
 
                     .background(Color.Gray.copy(alpha = 0.4f))
 
@@ -4631,182 +4572,66 @@ fun CreatorFeedHeader(
 
 
 
-                DropdownMenu(
-
+                IosDropdownMenu(
                     expanded = showFeedMenu,
-
                     onDismissRequest = { showFeedMenu = false },
-
+                    alignment = Alignment.TopStart,
                     offset = DpOffset(x = 0.dp, y = 8.dp),
-
-                    modifier = Modifier
-
-                        .width(235.dp)
-
-                        .shadow(
-
-                            elevation = 16.dp,
-
-                            shape = RoundedCornerShape(20.dp),
-
-                            ambientColor = Color.Black.copy(alpha = 0.12f),
-
-                            spotColor = Color.Black.copy(alpha = 0.08f)
-
-                        )
-
-                        .clip(RoundedCornerShape(20.dp))
-
-                        .background(if (isDark) Color(0xFF1C1C1E) else Color.White)
-
+                    minWidth = 232.dp,
+                    maxWidth = 252.dp
                 ) {
-
-                    // --- SECTION 1: FEEDS ---
-
-                    Text(
-
-                        text = "FEEDS",
-
-                        fontSize = 11.sp,
-
-                        fontWeight = FontWeight.Bold,
-
-                        color = textMuted,
-
-                        letterSpacing = 0.6.sp,
-
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
-
-                    )
-
-
+                    IosDropdownSectionHeader(title = "FEEDS")
 
                     val feedTabs = listOf(
-
                         CommunityFeedTab.ALL to "For You",
-
                         CommunityFeedTab.TRENDING to "Trending",
-
                         CommunityFeedTab.FLASH to "Flash",
-
                         CommunityFeedTab.FOLLOWING to "Following",
-
                         CommunityFeedTab.SAVED to "Saved"
-
                     )
-
-
 
                     feedTabs.forEach { (tab, label) ->
-
                         val isSelected = selectedFeedTab == tab
-
                         CommunityHeadingDropdownRow(
-
                             icon = if (isSelected) tab.activeIcon else tab.icon,
-
                             label = label,
-
                             badgeText = if (tab == CommunityFeedTab.SAVED && savedCount > 0) "($savedCount)" else null,
-
                             isSelected = isSelected,
-
                             onClick = {
-
                                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-
                                 com.chroma.studio.chat.sound.SoundManager.playReaction()
-
                                 onSelectFeedTab(tab)
-
                                 showFeedMenu = false
-
                             }
-
                         )
-
                     }
 
-
-
-                    HorizontalDivider(
-
-                        color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f),
-
-                        thickness = 0.5.dp,
-
-                        modifier = Modifier.padding(vertical = 6.dp)
-
-                    )
-
-
-
-                    // --- SECTION 2: SORT BY ---
-
-                    Text(
-
-                        text = "SORT BY",
-
-                        fontSize = 11.sp,
-
-                        fontWeight = FontWeight.Bold,
-
-                        color = textMuted,
-
-                        letterSpacing = 0.6.sp,
-
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp)
-
-                    )
-
-
+                    IosDropdownSectionGap()
+                    IosDropdownSectionHeader(title = "SORT BY")
 
                     val sortOrders = listOf(
-
                         CommunitySortOrder.FOR_YOU to "For You",
-
                         CommunitySortOrder.LATEST to "Latest Drops",
-
                         CommunitySortOrder.TOP_LIKED to "Most Liked",
-
                         CommunitySortOrder.MOST_REMIXED to "Most Remixed"
-
                     )
 
-
-
                     sortOrders.forEach { (sort, sortLabel) ->
-
                         val isSelected = selectedSortOrder == sort
-
                         CommunityHeadingDropdownRow(
-
                             icon = sort.icon,
-
                             label = sortLabel,
-
                             isSelected = isSelected,
-
                             onClick = {
-
                                 haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-
                                 com.chroma.studio.chat.sound.SoundManager.playReaction()
-
                                 onSelectSortOrder(sort)
-
                                 showFeedMenu = false
-
                             }
-
                         )
-
                     }
 
-
-
-                    Spacer(Modifier.height(6.dp))
-
+                    Spacer(Modifier.height(4.dp))
                 }
 
             }
@@ -5264,119 +5089,36 @@ fun CreatorFeedHeader(
 @Composable
 
 fun PlusCreatePopoverMenu(
-
     expanded: Boolean,
-
     onDismissRequest: () -> Unit,
-
     onSelectOption: (title: String) -> Unit
-
 ) {
-
-    val colors = LocalOscellionColors.current
-
-    DropdownMenu(
-
+    IosDropdownMenu(
         expanded = expanded,
-
         onDismissRequest = onDismissRequest,
-
         offset = DpOffset(x = 0.dp, y = 8.dp),
-
-        modifier = Modifier
-
-            .width(168.dp)
-
-            .shadow(
-
-                elevation = 20.dp,
-
-                shape = RoundedCornerShape(16.dp),
-
-                ambientColor = Color.Black.copy(alpha = 0.16f),
-
-                spotColor = Color.Black.copy(alpha = 0.10f)
-
-            )
-
-            .clip(RoundedCornerShape(16.dp))
-
-            .background(if (colors.isDark) Color(0xFF1C1C1E) else Color.White)
-
+        minWidth = 188.dp,
+        maxWidth = 220.dp
     ) {
-
         val menuItems = listOf(
-
             Pair("Post", Lucide.Images),
-
             Pair("Flash", Lucide.Video),
-
             Pair("Story", Lucide.CirclePlus),
-
             Pair("Work", Lucide.Palette),
-
             Pair("Live Studio", Lucide.Radio)
-
         )
 
-
-
         menuItems.forEachIndexed { index, (title, icon) ->
-
-            DropdownMenuItem(
-
-                text = {
-
-                    Text(
-
-                        text = title,
-
-                        fontSize = 14.sp,
-
-                        fontWeight = FontWeight.SemiBold,
-
-                        color = colors.textMain
-
-                    )
-
-                },
-
-                leadingIcon = {
-
-                    Icon(
-
-                        imageVector = icon,
-
-                        contentDescription = title,
-
-                        tint = colors.textMain,
-
-                        modifier = Modifier.size(19.dp)
-
-                    )
-
-                },
-
-                onClick = {
-
-                    onSelectOption(title)
-
-                },
-
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-
+            IosDropdownMenuItem(
+                text = title,
+                icon = icon,
+                onClick = { onSelectOption(title) }
             )
-
             if (index < menuItems.lastIndex) {
-
-                HorizontalDivider(thickness = 0.5.dp, color = colors.glassBorder.copy(alpha = 0.4f))
-
+                IosDropdownMenuDivider()
             }
-
         }
-
     }
-
 }
 
 
@@ -9583,9 +9325,9 @@ fun PostOptionsDrawerSheet(
 
         onDismissRequest = onDismiss,
 
-        containerColor = colors.bg.copy(alpha = 0.98f),
+        containerColor = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
 
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
 
         dragHandle = {
 
@@ -9593,13 +9335,13 @@ fun PostOptionsDrawerSheet(
 
                 modifier = Modifier
 
-                    .padding(vertical = 12.dp)
+                    .padding(vertical = 10.dp)
 
-                    .width(38.dp)
+                    .width(36.dp)
 
-                    .height(4.dp)
+                    .height(5.dp)
 
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(CircleShape)
 
                     .background(Color.Gray.copy(alpha = 0.4f))
 
@@ -10191,9 +9933,9 @@ fun OriginalPostInspectorSheet(
 
         onDismissRequest = onDismiss,
 
-        containerColor = colors.bg.copy(alpha = 0.98f),
+        containerColor = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
 
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
 
         dragHandle = {
 
@@ -10201,13 +9943,13 @@ fun OriginalPostInspectorSheet(
 
                 modifier = Modifier
 
-                    .padding(vertical = 12.dp)
+                    .padding(vertical = 10.dp)
 
-                    .width(38.dp)
+                    .width(36.dp)
 
-                    .height(4.dp)
+                    .height(5.dp)
 
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(CircleShape)
 
                     .background(Color.Gray.copy(alpha = 0.4f))
 

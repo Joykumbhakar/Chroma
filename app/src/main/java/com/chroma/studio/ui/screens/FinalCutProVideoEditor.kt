@@ -1,5 +1,8 @@
 @file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.chroma.studio.ui.screens
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
 import com.chroma.studio.ui.components.LiquidGlassProgressBar
 import com.chroma.studio.ui.components.studioBevel
 import com.chroma.studio.ui.components.editorChromeFadeOnScrub
@@ -16616,29 +16619,31 @@ private fun FcpTopHeaderBar(
                             modifier = Modifier.size(12.dp)
                         )
                     }
-                    DropdownMenu(
+                    IosDropdownMenu(
                         expanded = showAspectMenu,
-                        onDismissRequest = { showAspectMenu = false }
+                        onDismissRequest = { showAspectMenu = false },
+                        alignment = Alignment.TopStart,
+                        minWidth = 176.dp
                     ) {
-                        listOf(
+                        val modes = listOf(
                             FcpAspectRatio.VERTICAL_9_16,
                             FcpAspectRatio.SQUARE_1_1,
                             FcpAspectRatio.WIDESCREEN_16_9,
                             FcpAspectRatio.CINEMATIC_21_9
-                        ).forEach { mode ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = mode.label,
-                                        fontWeight = if (mode == aspectRatio) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (mode == aspectRatio) colors.primary else colors.textMain
-                                    )
-                                },
+                        )
+                        modes.forEachIndexed { idx, mode ->
+                            IosDropdownMenuItem(
+                                text = mode.label,
+                                isSelected = mode == aspectRatio,
+                                accentColor = colors.primary,
                                 onClick = {
                                     showAspectMenu = false
                                     onSelectAspect(mode)
                                 }
                             )
+                            if (idx < modes.lastIndex) {
+                                IosDropdownMenuDivider()
+                            }
                         }
                     }
                 }

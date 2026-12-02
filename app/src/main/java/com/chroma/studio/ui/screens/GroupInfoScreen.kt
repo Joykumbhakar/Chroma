@@ -1,5 +1,8 @@
 package com.chroma.studio.ui.screens
 
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
 import com.chroma.studio.ui.components.VerifiedBadge
 
 import android.net.Uri
@@ -601,37 +604,35 @@ fun GroupInfoScreen(
                                         IconButton(onClick = { expanded = true }, modifier = Modifier.size(32.dp)) {
                                             Icon(Lucide.Menu, "Options", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                         }
-                                        DropdownMenu(
+                                        IosDropdownMenu(
                                             expanded = expanded,
                                             onDismissRequest = { expanded = false },
-                                            modifier = Modifier
-                                                .shadow(16.dp, RoundedCornerShape(colors.cardCornerRadius), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.15f))
-                                                .clip(RoundedCornerShape(colors.cardCornerRadius))
-                                                .background(colors.cardSurface)
-                                                .border(0.5.dp, colors.cardBorder, RoundedCornerShape(colors.cardCornerRadius))
+                                            minWidth = 216.dp
                                         ) {
                                             if (!isMemberAdmin) {
-                                                DropdownMenuItem(
-                                                    text = { Text("Make Group Admin", color = colors.textMain) },
-                                                    leadingIcon = { Icon(Lucide.ShieldCheck, null, tint = colors.primary) },
+                                                IosDropdownMenuItem(
+                                                    text = "Make Group Admin",
+                                                    icon = Lucide.ShieldCheck,
                                                     onClick = {
                                                         chatViewModel.makeAdmin(room.id, userId)
                                                         expanded = false
                                                     }
                                                 )
                                             } else {
-                                                DropdownMenuItem(
-                                                    text = { Text("Remove Admin Rights", color = colors.warning) },
-                                                    leadingIcon = { Icon(Lucide.ShieldMinus, null, tint = colors.warning) },
+                                                IosDropdownMenuItem(
+                                                    text = "Remove Admin Rights",
+                                                    icon = Lucide.ShieldMinus,
                                                     onClick = {
                                                         chatViewModel.demoteAdmin(room.id, userId)
                                                         expanded = false
                                                     }
                                                 )
                                             }
-                                            DropdownMenuItem(
-                                                text = { Text("Remove from Group", color = colors.error) },
-                                                leadingIcon = { Icon(Lucide.UserMinus, null, tint = colors.error) },
+                                            IosDropdownSectionGap()
+                                            IosDropdownMenuItem(
+                                                text = "Remove from Group",
+                                                icon = Lucide.UserMinus,
+                                                isDestructive = true,
                                                 onClick = {
                                                     expanded = false
                                                     memberPendingRemove = userId to (profile?.displayName?.ifBlank { "this member" } ?: "this member")

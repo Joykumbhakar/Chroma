@@ -28,6 +28,10 @@
 package com.chroma.studio.ui.screens
 
 import com.chroma.studio.chat.sound.SoundManager
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
 import com.chroma.studio.ui.theme.LocalOscellionColors
 
 import android.content.ClipData
@@ -129,8 +133,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -2854,23 +2856,26 @@ fun PostStudioScreen(
                                 }
                             }
 
-                            DropdownMenu(
+                            IosDropdownMenu(
                                 expanded = showHeaderOverflow,
                                 onDismissRequest = { showHeaderOverflow = false },
-                                modifier = Modifier.background(colors.bgSurface)
+                                darkOverride = isDark
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("Add Photo / Video", color = colors.textPrimary, fontSize = 14.sp) },
-                                    leadingIcon = { Icon3D(Icon3DName.IMAGE_PLUS, size = 18.dp) },
+                                IosDropdownMenuItem(
+                                    text = "Add Photo / Video",
+                                    iconContent = { Icon3D(Icon3DName.IMAGE_PLUS, size = 18.dp) },
+                                    darkOverride = isDark,
                                     onClick = {
                                         showHeaderOverflow = false
                                         appendToMultiMediaQueue = false
                                         mediaMultiPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Save PNG / Share", color = colors.textPrimary, fontSize = 14.sp) },
-                                    leadingIcon = { Icon3D(Icon3DName.DOWNLOAD, size = 18.dp) },
+                                IosDropdownMenuDivider(darkOverride = isDark)
+                                IosDropdownMenuItem(
+                                    text = "Save PNG / Share",
+                                    iconContent = { Icon3D(Icon3DName.DOWNLOAD, size = 18.dp) },
+                                    darkOverride = isDark,
                                     onClick = {
                                         showHeaderOverflow = false
                                         closeAllSheets()
@@ -2878,25 +2883,32 @@ fun PostStudioScreen(
                                         activeSheet = ActiveSheet.SHARE
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Color Eyedropper", color = colors.textPrimary, fontSize = 14.sp) },
-                                    leadingIcon = { Icon3D(Icon3DName.PIPETTE, size = 18.dp) },
+                                IosDropdownMenuDivider(darkOverride = isDark)
+                                IosDropdownMenuItem(
+                                    text = "Color Eyedropper",
+                                    iconContent = { Icon3D(Icon3DName.PIPETTE, size = 18.dp) },
+                                    darkOverride = isDark,
                                     onClick = {
                                         showHeaderOverflow = false
                                         startEyedropper(EyedropperTarget.TOAST)
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(if (isDark) "Light Canvas" else "Dark Canvas", color = colors.textPrimary, fontSize = 14.sp) },
-                                    leadingIcon = { Icon3D(if (isDark) Icon3DName.SUN else Icon3DName.MOON, size = 18.dp) },
+                                IosDropdownMenuDivider(darkOverride = isDark)
+                                IosDropdownMenuItem(
+                                    text = if (isDark) "Light Canvas" else "Dark Canvas",
+                                    iconContent = { Icon3D(if (isDark) Icon3DName.SUN else Icon3DName.MOON, size = 18.dp) },
+                                    darkOverride = isDark,
                                     onClick = {
                                         showHeaderOverflow = false
                                         isDark = !isDark
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Reset Slide", color = colors.semanticRed, fontSize = 14.sp) },
-                                    leadingIcon = { Icon3D(Icon3DName.ROTATE_CCW, size = 18.dp) },
+                                IosDropdownSectionGap(darkOverride = isDark)
+                                IosDropdownMenuItem(
+                                    text = "Reset Slide",
+                                    iconContent = { Icon3D(Icon3DName.ROTATE_CCW, size = 18.dp) },
+                                    isDestructive = true,
+                                    darkOverride = isDark,
                                     onClick = {
                                         showHeaderOverflow = false
                                         updateCurrentSlide { s -> StorySlide(id = s.id) }

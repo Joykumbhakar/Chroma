@@ -43,6 +43,10 @@ import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.chroma.studio.chat.sound.SoundManager
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
 import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.DraftPostRepository
 import com.chroma.studio.data.FlashRepository
@@ -1008,41 +1012,42 @@ private fun FlashGridCard(
                     )
                 }
 
-                DropdownMenu(
+                IosDropdownMenu(
                     expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                    modifier = Modifier
-                        .background(if (colors.isDark) Color(0xFF1E1E24) else Color(0xFFFFFFFF))
-                        .border(1.dp, colors.glassBorder, RoundedCornerShape(12.dp))
+                    onDismissRequest = { showMenu = false }
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Rename", color = colors.textMain, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
-                        leadingIcon = { Icon(Lucide.Pencil, contentDescription = null, tint = colors.textMain, modifier = Modifier.size(16.dp)) },
+                    IosDropdownMenuItem(
+                        text = "Rename",
+                        icon = Lucide.Pencil,
                         onClick = {
                             showMenu = false
                             onRename()
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text("Duplicate", color = colors.textMain, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
-                        leadingIcon = { Icon(Lucide.Copy, contentDescription = null, tint = colors.textMain, modifier = Modifier.size(16.dp)) },
+                    IosDropdownMenuDivider()
+                    IosDropdownMenuItem(
+                        text = "Duplicate",
+                        icon = Lucide.Copy,
                         onClick = {
                             showMenu = false
                             onDuplicate()
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text("Export / Share", color = colors.textMain, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
-                        leadingIcon = { Icon(Lucide.Share2, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp)) },
+                    IosDropdownMenuDivider()
+                    IosDropdownMenuItem(
+                        text = "Export / Share",
+                        icon = Lucide.Share2,
+                        accentColor = colors.primary,
                         onClick = {
                             showMenu = false
                             onExport()
                         }
                     )
-                    HorizontalDivider(color = colors.glassBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = Color(0xFFEF4444), fontSize = 13.sp, fontWeight = FontWeight.Bold) },
-                        leadingIcon = { Icon(Lucide.Trash2, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp)) },
+                    IosDropdownSectionGap()
+                    IosDropdownMenuItem(
+                        text = "Delete",
+                        icon = Lucide.Trash2,
+                        isDestructive = true,
                         onClick = {
                             showMenu = false
                             onDelete()

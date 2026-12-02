@@ -1,5 +1,8 @@
 package com.chroma.studio.ui.screens
 
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
 import com.chroma.studio.ui.components.OneUiCollapsingHeaderLayout
 
 import androidx.compose.animation.AnimatedVisibility
@@ -637,41 +640,20 @@ fun TrashCard(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
-                        DropdownMenu(
+                        IosDropdownMenu(
                             expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                            modifier = Modifier
-                                .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.15f))
-                                .clip(RoundedCornerShape(24.dp))
-                                .glossyBorder(RoundedCornerShape(24.dp), colors)
-                                .background(colors.glassBg, RoundedCornerShape(24.dp))
+                            onDismissRequest = { showMenu = false }
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Restore", fontSize = 13.sp, color = colors.textMain) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Lucide.RefreshCcw,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .size(15.dp)
-                                            .gradientTint(restoreIconGradient)
-                                    )
-                                },
+                            IosDropdownMenuItem(
+                                text = "Restore",
+                                icon = Lucide.RefreshCcw,
                                 onClick = { showMenu = false; onRestore() }
                             )
-                            DropdownMenuItem(
-                                text = { Text("Delete Permanently", fontSize = 13.sp, color = Color(0xFFEF4444)) },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Lucide.Trash2,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .size(15.dp)
-                                            .gradientTint(dangerIconGradient)
-                                    )
-                                },
+                            IosDropdownSectionGap()
+                            IosDropdownMenuItem(
+                                text = "Delete Permanently",
+                                icon = Lucide.Trash2,
+                                isDestructive = true,
                                 onClick = { showMenu = false; onDelete() }
                             )
                         }

@@ -98,8 +98,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -1386,26 +1384,24 @@ fun PhotoPostCommentBottomSheet(
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
-                            DropdownMenu(
+                            IosDropdownMenu(
                                 expanded = showSortDropdown,
                                 onDismissRequest = { showSortDropdown = false },
-                                modifier = Modifier.background(palette.cardBg)
+                                minWidth = 176.dp
                             ) {
-                                CommentSort.entries.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = option.label,
-                                                fontSize = 13.sp,
-                                                fontWeight = if (option == activeSort) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (option == activeSort) Blue600 else palette.textPrimary
-                                            )
-                                        },
+                                CommentSort.entries.forEachIndexed { idx, option ->
+                                    IosDropdownMenuItem(
+                                        text = option.label,
+                                        isSelected = option == activeSort,
+                                        accentColor = Blue600,
                                         onClick = {
                                             activeSort = option
                                             showSortDropdown = false
                                         }
                                     )
+                                    if (idx < CommentSort.entries.lastIndex) {
+                                        IosDropdownMenuDivider()
+                                    }
                                 }
                             }
                         }

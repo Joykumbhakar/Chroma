@@ -31,9 +31,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -235,26 +236,27 @@ internal fun CapCutTopBar(
                             modifier = Modifier.size(11.dp)
                         )
                     }
-                    DropdownMenu(
+                    IosDropdownMenu(
                         expanded = showAspectMenu,
                         onDismissRequest = { showAspectMenu = false },
-                        modifier = Modifier.background(CapCutColors.CardBg)
+                        alignment = Alignment.TopStart,
+                        minWidth = 176.dp,
+                        darkOverride = true
                     ) {
-                        FcpAspectRatio.entries.forEach { mode ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = mode.label,
-                                        color = if (mode == aspectRatio) CapCutColors.CyanAccent else CapCutColors.TextPrimary,
-                                        fontWeight = if (mode == aspectRatio) FontWeight.Bold else FontWeight.Normal,
-                                        fontSize = 13.sp
-                                    )
-                                },
+                        FcpAspectRatio.entries.forEachIndexed { idx, mode ->
+                            IosDropdownMenuItem(
+                                text = mode.label,
+                                isSelected = mode == aspectRatio,
+                                accentColor = CapCutColors.CyanAccent,
+                                darkOverride = true,
                                 onClick = {
                                     showAspectMenu = false
                                     onSelectAspect(mode)
                                 }
                             )
+                            if (idx < FcpAspectRatio.entries.lastIndex) {
+                                IosDropdownMenuDivider(darkOverride = true)
+                            }
                         }
                     }
                 }
@@ -328,10 +330,12 @@ internal fun CapCutTopBar(
                         )
                     }
 
-                    DropdownMenu(
+                    IosDropdownMenu(
                         expanded = showExportConfigMenu,
                         onDismissRequest = { showExportConfigMenu = false },
-                        modifier = Modifier.background(CapCutColors.CardBg)
+                        minWidth = 232.dp,
+                        maxWidth = 250.dp,
+                        darkOverride = true
                     ) {
                         Column(
                             modifier = Modifier

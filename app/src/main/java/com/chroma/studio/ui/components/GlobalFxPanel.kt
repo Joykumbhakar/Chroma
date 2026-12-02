@@ -39,8 +39,6 @@ import com.composables.icons.lucide.CircleDashed
 import com.composables.icons.lucide.Activity
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -315,11 +313,16 @@ fun GlobalFxPanel(vm: ChromaViewModel, modifier: Modifier = Modifier) {
                             value = vm.globalAnimStyle.label,
                             onExpand = {}
                         ) { dismiss ->
-                            AnimStyle.entries.forEach { style ->
-                                DropdownMenuItem(
-                                    text = { Text(style.label, color = colors.textMain, fontSize = 12.sp) },
+                            AnimStyle.entries.forEachIndexed { idx, style ->
+                                IosDropdownMenuItem(
+                                    text = style.label,
+                                    isSelected = style == vm.globalAnimStyle,
+                                    accentColor = colors.primary,
                                     onClick = { vm.setAnimStyle(style); dismiss() }
                                 )
+                                if (idx < AnimStyle.entries.lastIndex) {
+                                    IosDropdownMenuDivider()
+                                }
                             }
                         }
 
@@ -360,11 +363,16 @@ fun GlobalFxPanel(vm: ChromaViewModel, modifier: Modifier = Modifier) {
                         value = vm.postFxMode.label,
                         onExpand = {}
                     ) { dismiss ->
-                        PostProcessingFx.entries.forEach { mode ->
-                            DropdownMenuItem(
-                                text = { Text(mode.label, color = colors.textMain, fontSize = 12.sp) },
+                        PostProcessingFx.entries.forEachIndexed { idx, mode ->
+                            IosDropdownMenuItem(
+                                text = mode.label,
+                                isSelected = mode == vm.postFxMode,
+                                accentColor = colors.primary,
                                 onClick = { vm.updatePostFxMode(mode); dismiss() }
                             )
+                            if (idx < PostProcessingFx.entries.lastIndex) {
+                                IosDropdownMenuDivider()
+                            }
                         }
                     }
                 }
@@ -594,14 +602,11 @@ private fun FxDropdown(
                 Text(value, fontSize = 12.sp, color = colors.textMain, fontWeight = FontWeight.Medium)
                 Icon(Lucide.ChevronDown, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
             }
-            DropdownMenu(
+            IosDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                modifier = Modifier
-                    .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.15f))
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(colors.glassBg)
-                    .border(0.5.dp, colors.glassBorder, RoundedCornerShape(24.dp))
+                alignment = Alignment.TopStart,
+                minWidth = 188.dp
             ) {
                 menuContent { expanded = false }
             }

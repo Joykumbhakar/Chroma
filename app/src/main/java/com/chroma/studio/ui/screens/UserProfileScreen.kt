@@ -23,6 +23,8 @@ import com.chroma.studio.ui.components.ShareStoryAudienceSheet
 import com.chroma.studio.ui.components.OnlyFriendsManagementSheet
 
 import com.chroma.studio.ui.components.ChromaPillButton
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuItem
 import com.chroma.studio.ui.components.ProfileEmptyState
 import com.chroma.studio.ui.components.ProfileEmptyStateType
 import com.chroma.studio.ui.components.ApplePhotosGraphic
@@ -2392,20 +2394,20 @@ private fun UserProfileModalsAndSheets(
 
     if (showOtherUserOptionsSheet) {
         val isDark = colors.isDark
-        val rowDivider = if (isDark) Color(0xFF1F2633) else Color(0xFFEEF2F9)
-        val rowText = if (isDark) Color(0xFFF5F8FF) else Color(0xFF070B18)
-        val mutedIcon = if (isDark) Color(0xFF94A3B8) else Color(0xFF525E75)
+        val rowDivider = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
+        val rowText = if (isDark) Color(0xFFF5F5F7) else Color(0xFF111113)
+        val mutedIcon = if (isDark) Color(0xFF98989F) else Color(0xFF6E6E73)
         ModalBottomSheet(
             onDismissRequest = onDismissOtherUserOptions,
-            containerColor = if (isDark) Color(0xFF151B27) else Color.White,
+            containerColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
             dragHandle = {
                 Box(
                     modifier = Modifier
-                        .padding(top = 12.dp, bottom = 6.dp)
-                        .width(40.dp)
-                        .height(4.dp)
+                        .padding(top = 10.dp, bottom = 6.dp)
+                        .width(36.dp)
+                        .height(5.dp)
                         .clip(CircleShape)
-                        .background(if (isDark) Color(0xFF3A4458) else Color(0xFFDCE4F0))
+                        .background(if (isDark) Color(0xFF48484A) else Color(0xFFC7C7CC))
                 )
             },
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
@@ -3438,23 +3440,19 @@ fun ProfileFlashCard(
                         )
                     }
 
-                    DropdownMenu(
+                    IosDropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false },
-                        modifier = Modifier
-                            .shadow(16.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.15f))
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(colors.glassBg)
-                            .border(1.dp, colors.glassBorder, RoundedCornerShape(16.dp))
+                        minWidth = 176.dp,
+                        maxWidth = 216.dp
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Delete Flash", color = colors.error, fontWeight = FontWeight.SemiBold) },
+                        IosDropdownMenuItem(
+                            text = "Delete Flash",
+                            icon = Lucide.Trash2,
+                            isDestructive = true,
                             onClick = {
                                 showMenu = false
                                 onDeleteClick()
-                            },
-                            leadingIcon = {
-                                Icon(Lucide.Trash2, contentDescription = null, tint = colors.error, modifier = Modifier.size(16.dp))
                             }
                         )
                     }

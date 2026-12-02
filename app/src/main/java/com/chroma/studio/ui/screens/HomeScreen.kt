@@ -3,6 +3,10 @@ package com.chroma.studio.ui.screens
 import android.net.Uri
 
 import com.chroma.studio.ui.components.GlassIconButton
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
 import com.chroma.studio.ui.components.tourAnchor
 
 import com.chroma.studio.ui.components.HomeNavigationDrawerContent
@@ -2822,174 +2826,72 @@ fun WorkCard(
 
                     }
 
-                    DropdownMenu(
-
+                    IosDropdownMenu(
                         expanded = showMenu,
-
                         onDismissRequest = { showMenu = false },
-
-                        modifier = Modifier
-
-                            .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.15f))
-
-                            .clip(RoundedCornerShape(24.dp))
-
-                            .glossyBorder(RoundedCornerShape(24.dp), colors)
-
-                            .background(colors.glassBg, RoundedCornerShape(24.dp))
-
+                        minWidth = 216.dp,
+                        maxWidth = 256.dp
                     ) {
-
-                        DropdownMenuItem(
-
-                            text = { Text("View as...", fontSize = 13.sp, color = colors.textMain) },
-
-                            leadingIcon = { Icon(viewMode.icon, null, tint = colors.textMain, modifier = Modifier.size(15.dp)) },
-
+                        IosDropdownMenuItem(
+                            text = "View as...",
+                            icon = viewMode.icon,
                             onClick = { showMenu = false; onOpenViewMode() }
-
                         )
-
-                        DropdownMenuItem(
-
-                            text = { Text("Rename / Edit Info", fontSize = 13.sp, color = colors.textMain) },
-
-                            leadingIcon = { Icon(Lucide.Pencil, null, tint = colors.textMain, modifier = Modifier.size(15.dp)) },
-
+                        IosDropdownMenuDivider()
+                        IosDropdownMenuItem(
+                            text = "Rename / Edit Info",
+                            icon = Lucide.Pencil,
                             onClick = { showMenu = false; showRenameDialog = true }
-
                         )
-
                         if (work.isHomeBackground) {
-
-                            DropdownMenuItem(
-
-                                text = {
-
-                                    Row(
-
-                                        verticalAlignment = Alignment.CenterVertically,
-
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-
-                                    ) {
-
-                                        Text(
-
-                                            if (isCurrentHomeBg) "Home Background" else "Set as Home Background",
-
-                                            fontSize = 13.sp,
-
-                                            color = colors.textMain
-
-                                        )
-
-                                        if (isCurrentHomeBg) {
-
-                                            Text(
-
-                                                "(Active)",
-
-                                                fontSize = 11.sp,
-
-                                                color = colors.primary,
-
-                                                fontWeight = FontWeight.Bold
-
-                                            )
-
-                                        }
-
-                                    }
-
-                                },
-
-                                leadingIcon = {
-
-                                    Icon(
-
-                                        if (isCurrentHomeBg) Lucide.Check else Lucide.Image,
-
-                                        null,
-
-                                        tint = if (isCurrentHomeBg) colors.primary else colors.textMain,
-
-                                        modifier = Modifier.size(15.dp)
-
-                                    )
-
-                                },
-
+                            IosDropdownMenuDivider()
+                            IosDropdownMenuItem(
+                                text = if (isCurrentHomeBg) "Home Background" else "Set as Home Background",
+                                badgeText = if (isCurrentHomeBg) "Active" else null,
+                                icon = Lucide.Image,
+                                isSelected = isCurrentHomeBg,
+                                accentColor = colors.primary,
                                 onClick = {
-
                                     showMenu = false
-
                                     if (isCurrentHomeBg) {
-
                                         com.chroma.studio.ui.components.ToastManager.showToast("\"${work.name}\" is already your active background")
-
                                     } else {
-
                                         onSetAsBackground()
-
                                     }
-
                                 }
-
                             )
-
                         }
-
-                        DropdownMenuItem(
-
-                            text = { Text("Duplicate", fontSize = 13.sp, color = colors.textMain) },
-
-                            leadingIcon = { Icon(Lucide.Copy, null, tint = colors.textMain, modifier = Modifier.size(15.dp)) },
-
+                        IosDropdownMenuDivider()
+                        IosDropdownMenuItem(
+                            text = "Duplicate",
+                            icon = Lucide.Copy,
                             onClick = { showMenu = false; onDuplicate() }
-
                         )
-
-                        DropdownMenuItem(
-
-                            text = { Text("Export to JSON", fontSize = 13.sp, color = colors.textMain) },
-
-                            leadingIcon = { Icon(Lucide.Download, null, tint = colors.textMain, modifier = Modifier.size(15.dp)) },
-
+                        IosDropdownMenuDivider()
+                        IosDropdownMenuItem(
+                            text = "Export to JSON",
+                            icon = Lucide.Download,
                             onClick = { showMenu = false; onExportWork() }
-
                         )
-
-                        DropdownMenuItem(
-
-                            text = { Text("Set as Live Wallpaper", fontSize = 13.sp, color = colors.textMain) },
-
-                            leadingIcon = { Icon(Lucide.Smartphone, null, tint = colors.textMain, modifier = Modifier.size(15.dp)) },
-
+                        IosDropdownMenuDivider()
+                        IosDropdownMenuItem(
+                            text = "Set as Live Wallpaper",
+                            icon = Lucide.Smartphone,
                             onClick = { showMenu = false; onSetAsLiveWallpaper() }
-
                         )
-
-                        DropdownMenuItem(
-
-                            text = { Text("Share to Discover", fontSize = 13.sp, color = colors.textMain) },
-
-                            leadingIcon = { Icon(Lucide.Globe, null, tint = colors.textMain, modifier = Modifier.size(15.dp)) },
-
+                        IosDropdownMenuDivider()
+                        IosDropdownMenuItem(
+                            text = "Share to Discover",
+                            icon = Lucide.Globe,
                             onClick = { showMenu = false; onShareToDiscover() }
-
                         )
-
-                        DropdownMenuItem(
-
-                            text = { Text("Move to Trash", fontSize = 13.sp, color = Color(0xFFEF4444)) },
-
-                            leadingIcon = { Icon(Lucide.Trash2, null, tint = Color(0xFFEF4444), modifier = Modifier.size(15.dp)) },
-
+                        IosDropdownSectionGap()
+                        IosDropdownMenuItem(
+                            text = "Move to Trash",
+                            icon = Lucide.Trash2,
+                            isDestructive = true,
                             onClick = { showMenu = false; onSoftDelete() }
-
                         )
-
                     }
 
                 }

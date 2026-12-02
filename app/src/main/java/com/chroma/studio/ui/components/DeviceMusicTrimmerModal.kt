@@ -72,8 +72,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -1327,35 +1325,30 @@ fun DeviceMusicTrimmerModal(
                                     )
                                 }
 
-                                DropdownMenu(
+                                IosDropdownMenu(
                                     expanded = showNowPlayingMenu,
                                     onDismissRequest = { showNowPlayingMenu = false },
-                                    modifier = Modifier.background(Color(0xFF2C2C2E), RoundedCornerShape(14.dp))
+                                    darkOverride = true
                                 ) {
                                     listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { spd ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = "Playback Speed: ${spd}x",
-                                                    color = if (currentSpeed == spd) AppleMusicRedDark else Color.White,
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = if (currentSpeed == spd) FontWeight.SemiBold else FontWeight.Normal
-                                                )
-                                            },
-                                            trailingIcon = if (currentSpeed == spd) {
-                                                { Icon(Lucide.Check, null, tint = AppleMusicRedDark, modifier = Modifier.size(15.dp)) }
-                                            } else null,
+                                        IosDropdownMenuItem(
+                                            text = "Playback Speed: ${spd}x",
+                                            isSelected = currentSpeed == spd,
+                                            accentColor = AppleMusicRedDark,
+                                            darkOverride = true,
                                             onClick = {
                                                 currentSpeed = spd
                                                 previewPlayer.setPlaybackSpeed(spd)
                                                 showNowPlayingMenu = false
                                             }
                                         )
+                                        IosDropdownMenuDivider(darkOverride = true)
                                     }
-                                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 0.5.dp)
-                                    DropdownMenuItem(
-                                        text = { Text("Import Audio File...", color = Color.White, fontSize = 13.5.sp) },
-                                        leadingIcon = { Icon(Lucide.Folder, null, tint = AppleMusicRedDark, modifier = Modifier.size(16.dp)) },
+                                    IosDropdownMenuItem(
+                                        text = "Import Audio File...",
+                                        icon = Lucide.Folder,
+                                        accentColor = AppleMusicRedDark,
+                                        darkOverride = true,
                                         onClick = {
                                             showNowPlayingMenu = false
                                             customFilePickerLauncher.launch("audio/*")

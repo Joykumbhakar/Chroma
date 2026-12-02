@@ -40,6 +40,11 @@ import com.chroma.studio.chat.data.ChatConversation
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.chat.ui.theme.LocalChatColors
 import com.chroma.studio.ui.components.AiWaveSphereIcon
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
+import com.chroma.studio.ui.components.IosDropdownSectionHeader
 
 @Composable
 fun ChatHeader(
@@ -306,190 +311,99 @@ fun ChatHeader(
                             )
                         }
 
-                        DropdownMenu(
+                        IosDropdownMenu(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false },
-                            modifier = Modifier
-                                .width(245.dp)
-                                .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.15f))
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(
-                                    if (colors.isLight) Color(0xF8FFFFFF)
-                                    else Color(0xF21C1C1E)
-                                )
-                                .border(
-                                    width = 0.85.dp,
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = if (colors.isLight) 0.55f else 0.35f),
-                                            Color.White.copy(alpha = 0.08f),
-                                            Color.White.copy(alpha = if (colors.isLight) 0.25f else 0.18f)
-                                        )
-                                    ),
-                                    shape = RoundedCornerShape(24.dp)
-                                )
-                                .padding(vertical = 4.dp)
+                            minWidth = 236.dp,
+                            maxWidth = 264.dp,
+                            darkOverride = !colors.isLight
                         ) {
                             val isGroup = activeChat.type == "group"
 
-                            MenuDivider(label = if (isGroup) "Group" else "Contact")
-                            AppleMenuItem(
-                                title = if (isGroup) "Group Info" else "Contact Info",
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.Info,
-                                        contentDescription = null,
-                                        tint = Color(0xFF0381FE),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFF0381FE).copy(alpha = 0.14f),
+                            IosDropdownSectionHeader(
+                                title = if (isGroup) "GROUP" else "CONTACT",
+                                darkOverride = !colors.isLight
+                            )
+                            IosDropdownMenuItem(
+                                text = if (isGroup) "Group Info" else "Contact Info",
+                                icon = Lucide.Info,
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onProfileClick() }
                             )
-                            AppleMenuItem(
-                                title = "Mute Notifications",
-                                icon = {
-                                    Icon(
-                                        imageVector = if (activeChat.isMuted) Lucide.Bell else Lucide.BellOff,
-                                        contentDescription = null,
-                                        tint = Color(0xFFFF9500),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFFFF9500).copy(alpha = 0.14f),
-                                trailingContent = {
-                                    Text(
-                                        text = if (activeChat.isMuted) "On" else "Off",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (activeChat.isMuted) colors.iosBlue else colors.textMuted
-                                    )
-                                },
+                            IosDropdownMenuDivider(darkOverride = !colors.isLight)
+                            IosDropdownMenuItem(
+                                text = "Mute Notifications",
+                                icon = if (activeChat.isMuted) Lucide.Bell else Lucide.BellOff,
+                                badgeText = if (activeChat.isMuted) "On" else "Off",
+                                isSelected = activeChat.isMuted,
+                                accentColor = colors.iosBlue,
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onMuteToggle() }
                             )
 
-                            HorizontalDivider(
-                                color = colors.separator,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                            IosDropdownSectionGap(darkOverride = !colors.isLight)
+                            IosDropdownSectionHeader(
+                                title = "APPEARANCE",
+                                darkOverride = !colors.isLight
                             )
-                            MenuDivider(label = "Appearance")
-                            AppleMenuItem(
-                                title = "Chat Themes",
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.Palette,
-                                        contentDescription = null,
-                                        tint = Color(0xFF0381FE),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFF0381FE).copy(alpha = 0.14f),
-                                trailingContent = {
-                                    AiWaveSphereIcon(modifier = Modifier.size(15.dp))
-                                },
+                            IosDropdownMenuItem(
+                                text = "Chat Themes",
+                                iconContent = { AiWaveSphereIcon(modifier = Modifier.size(16.dp)) },
+                                darkOverride = !colors.isLight,
                                 onClick = {
                                     showMenu = false
-                                    SoundManager.playReaction()
                                     onOpenAppearanceSettings()
                                 }
                             )
-                            AppleMenuItem(
-                                title = "Color Mode",
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.Moon,
-                                        contentDescription = null,
-                                        tint = Color(0xFF5856D6),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFF5856D6).copy(alpha = 0.14f),
-                                trailingContent = {
-                                    Text(
-                                        text = if (colors.isLight) "Light" else "Dark",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = colors.textMuted
-                                    )
-                                },
+                            IosDropdownMenuDivider(darkOverride = !colors.isLight)
+                            IosDropdownMenuItem(
+                                text = "Color Mode",
+                                icon = Lucide.Moon,
+                                badgeText = if (colors.isLight) "Light" else "Dark",
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onAppearanceToggle() }
                             )
 
-                            HorizontalDivider(
-                                color = colors.separator,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
+                            IosDropdownSectionGap(darkOverride = !colors.isLight)
+                            IosDropdownSectionHeader(
+                                title = "CHAT & MEDIA",
+                                darkOverride = !colors.isLight
                             )
-                            MenuDivider(label = "Chat & Media")
-                            AppleMenuItem(
-                                title = "Media, Links & Docs",
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.Image,
-                                        contentDescription = null,
-                                        tint = Color(0xFF34C759),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFF34C759).copy(alpha = 0.14f),
+                            IosDropdownMenuItem(
+                                text = "Media, Links & Docs",
+                                icon = Lucide.Image,
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onOpenSharedGallery() }
                             )
-                            AppleMenuItem(
-                                title = "Create Poll",
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.ChartColumn,
-                                        contentDescription = null,
-                                        tint = Color(0xFF32ADE6),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFF32ADE6).copy(alpha = 0.14f),
+                            IosDropdownMenuDivider(darkOverride = !colors.isLight)
+                            IosDropdownMenuItem(
+                                text = "Create Poll",
+                                icon = Lucide.ChartColumn,
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onCreatePollClick() }
                             )
-                            AppleMenuItem(
-                                title = "Export Transcript",
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.Download,
-                                        contentDescription = null,
-                                        tint = Color(0xFF30B0C7),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFF30B0C7).copy(alpha = 0.14f),
+                            IosDropdownMenuDivider(darkOverride = !colors.isLight)
+                            IosDropdownMenuItem(
+                                text = "Export Transcript",
+                                icon = Lucide.Download,
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onExportTranscript() }
                             )
-                            AppleMenuItem(
-                                title = "Clear Chat",
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.Trash2,
-                                        contentDescription = null,
-                                        tint = Color(0xFF8E8E93),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFF8E8E93).copy(alpha = 0.14f),
+                            IosDropdownMenuDivider(darkOverride = !colors.isLight)
+                            IosDropdownMenuItem(
+                                text = "Clear Chat",
+                                icon = Lucide.Trash2,
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onClearChat() }
                             )
 
-                            HorizontalDivider(
-                                color = colors.separator,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
-                            )
-                            AppleMenuItem(
-                                title = if (isGroup) "Leave Group"
-                                       else (if (activeChat.isBlocked) "Unblock Contact" else "Block Contact"),
-                                icon = {
-                                    Icon(
-                                        imageVector = Lucide.Ban,
-                                        contentDescription = null,
-                                        tint = Color(0xFFFF3B30),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                iconBgColor = Color(0xFFFF3B30).copy(alpha = 0.14f),
+                            IosDropdownSectionGap(darkOverride = !colors.isLight)
+                            IosDropdownMenuItem(
+                                text = if (isGroup) "Leave Group"
+                                else (if (activeChat.isBlocked) "Unblock Contact" else "Block Contact"),
+                                icon = Lucide.Ban,
                                 isDestructive = true,
+                                darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onBlockUser() }
                             )
                         }
@@ -720,77 +634,5 @@ fun ChatHeader(
     }
 }
 
-// ── Helper Composables ──────────────────────────────────
-
-@Composable
-private fun MenuDivider(label: String) {
-    val colors = LocalChatColors.current
-    Box(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
-        Text(
-            text = label.uppercase(),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = colors.textMuted.copy(alpha = 0.85f),
-            letterSpacing = 0.6.sp
-        )
-    }
-}
-
-@Composable
-private fun AppleMenuItem(
-    title: String,
-    icon: @Composable () -> Unit,
-    iconBgColor: Color,
-    onClick: () -> Unit,
-    trailingContent: (@Composable () -> Unit)? = null,
-    isDestructive: Boolean = false
-) {
-    val colors = LocalChatColors.current
-    DropdownMenuItem(
-        text = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    fontSize = 14.5.sp,
-                    fontWeight = if (isDestructive) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isDestructive) Color(0xFFFF3B30) else colors.textDark
-                )
-                trailingContent?.invoke()
-            }
-        },
-        leadingIcon = {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(iconBgColor),
-                contentAlignment = Alignment.Center
-            ) {
-                icon()
-            }
-        },
-        onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp)
-    )
-}
-
-@Composable
-private fun MenuItemText(
-    text: String,
-    color: Color,
-    isBold: Boolean = false
-) {
-    Text(
-        text = text,
-        fontSize = 14.5.sp,
-        fontWeight = if (isBold) FontWeight.SemiBold else FontWeight.Normal,
-        color = color
-    )
-}
+// Private MenuDivider and AppleMenuItem removed — ChatHeader now uses shared IosDropdownMenu system.
 

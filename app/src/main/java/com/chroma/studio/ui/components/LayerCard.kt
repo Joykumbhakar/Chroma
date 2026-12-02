@@ -47,8 +47,6 @@ import com.composables.icons.lucide.ArrowUpRight
 import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.EyeOff
 import com.composables.icons.lucide.Droplet
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
@@ -733,23 +731,25 @@ private fun BlendModeSelector(current: ChromaBlendMode, onChange: (ChromaBlendMo
             Icon(Lucide.ChevronDown, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
         }
 
-        DropdownMenu(
+        IosDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier
-                .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.15f))
-                .clip(RoundedCornerShape(24.dp))
-                .background(colors.glassBg)
-                .border(0.5.dp, colors.glassBorder, RoundedCornerShape(24.dp))
+            alignment = Alignment.TopStart,
+            minWidth = 188.dp
         ) {
-            ChromaBlendMode.entries.forEach { mode ->
-                DropdownMenuItem(
-                    text = { Text(mode.label, color = colors.textMain, fontSize = 12.sp) },
+            ChromaBlendMode.entries.forEachIndexed { idx, mode ->
+                IosDropdownMenuItem(
+                    text = mode.label,
+                    isSelected = mode == current,
+                    accentColor = colors.primary,
                     onClick = {
                         onChange(mode)
                         expanded = false
                     }
                 )
+                if (idx < ChromaBlendMode.entries.lastIndex) {
+                    IosDropdownMenuDivider()
+                }
             }
         }
     }

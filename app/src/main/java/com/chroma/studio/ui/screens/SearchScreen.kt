@@ -38,6 +38,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.chroma.studio.ui.components.IosDropdownMenu
+import com.chroma.studio.ui.components.IosDropdownMenuDivider
+import com.chroma.studio.ui.components.IosDropdownMenuItem
+import com.chroma.studio.ui.components.IosDropdownSectionGap
+import com.chroma.studio.ui.components.IosDropdownSectionHeader
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1456,25 +1461,13 @@ fun SearchScreen(
                                 )
                             }
 
-                            DropdownMenu(
+                            IosDropdownMenu(
                                 expanded = showMoreOptionsMenu,
                                 onDismissRequest = { showMoreOptionsMenu = false },
-                                offset = DpOffset(x = 0.dp, y = 6.dp),
-                                modifier = Modifier
-                                    .width(244.dp)
-                                    .background(
-                                        color = higColors.bgElevated,
-                                        shape = RoundedCornerShape(20.dp)
-                                    )
+                                minWidth = 236.dp,
+                                maxWidth = 264.dp
                             ) {
-                                Text(
-                                    text = "Explore options",
-                                    color = textMuted,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = InterFontFamily,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                                )
+                                IosDropdownSectionHeader(title = "EXPLORE OPTIONS")
 
                                 OneUiMenuCheckboxItem(
                                     title = "Aurora glowing search bar",
@@ -1487,40 +1480,23 @@ fun SearchScreen(
                                     }
                                 )
 
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = dividerColor,
-                                    modifier = Modifier.padding(vertical = 4.dp)
-                                )
+                                IosDropdownMenuDivider()
 
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Refresh Feed",
-                                            color = textPrimary,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(Lucide.RotateCw, null, tint = activeAccent, modifier = Modifier.size(16.dp))
-                                    },
+                                IosDropdownMenuItem(
+                                    text = "Refresh Feed",
+                                    icon = Lucide.RotateCw,
+                                    accentColor = activeAccent,
                                     onClick = {
                                         showMoreOptionsMenu = false
                                         handleRefresh()
                                     }
                                 )
 
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Theme: ${gradientStyle.label}",
-                                            color = textPrimary,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    },
-                                    leadingIcon = {
+                                IosDropdownMenuDivider()
+
+                                IosDropdownMenuItem(
+                                    text = "Theme: ${gradientStyle.label}",
+                                    iconContent = {
                                         Box(
                                             modifier = Modifier
                                                 .size(12.dp)
@@ -1537,18 +1513,11 @@ fun SearchScreen(
                                 )
 
                                 if (searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Clear Search History",
-                                                color = colors.error,
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(Lucide.Trash2, null, tint = colors.error, modifier = Modifier.size(16.dp))
-                                        },
+                                    IosDropdownSectionGap()
+                                    IosDropdownMenuItem(
+                                        text = "Clear Search History",
+                                        icon = Lucide.Trash2,
+                                        isDestructive = true,
                                         onClick = {
                                             showMoreOptionsMenu = false
                                             showClearHistoryConfirmDialog = true
@@ -2100,30 +2069,25 @@ fun SearchScreen(
                                             fontFamily = InterFontFamily
                                         )
                                     }
-                                    DropdownMenu(
+                                    IosDropdownMenu(
                                         expanded = showSortMenu,
                                         onDismissRequest = { showSortMenu = false },
-                                        modifier = Modifier.background(higColors.bgElevated, RoundedCornerShape(16.dp))
+                                        minWidth = 188.dp
                                     ) {
-                                        OneUiSortOrder.entries.forEach { order ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = order.label,
-                                                        color = if (order == sortOrder) activeAccent else textPrimary,
-                                                        fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Medium,
-                                                        fontSize = 13.sp
-                                                    )
-                                                },
-                                                trailingIcon = if (order == sortOrder) {
-                                                    { Icon(Lucide.Check, null, tint = activeAccent, modifier = Modifier.size(15.dp)) }
-                                                } else null,
+                                        OneUiSortOrder.entries.forEachIndexed { idx, order ->
+                                            IosDropdownMenuItem(
+                                                text = order.label,
+                                                isSelected = order == sortOrder,
+                                                accentColor = activeAccent,
                                                 onClick = {
                                                     sortOrder = order
                                                     prefs.edit().putString("oneui_search_sort_order", order.name).apply()
                                                     showSortMenu = false
                                                 }
                                             )
+                                            if (idx < OneUiSortOrder.entries.lastIndex) {
+                                                IosDropdownMenuDivider()
+                                            }
                                         }
                                     }
                                 }
@@ -2297,30 +2261,25 @@ fun SearchScreen(
                                         fontFamily = InterFontFamily
                                     )
                                 }
-                                DropdownMenu(
+                                IosDropdownMenu(
                                     expanded = showSortMenu,
                                     onDismissRequest = { showSortMenu = false },
-                                    modifier = Modifier.background(higColors.bgElevated, RoundedCornerShape(16.dp))
+                                    minWidth = 188.dp
                                 ) {
-                                    OneUiSortOrder.entries.forEach { order ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = order.label,
-                                                    color = if (order == sortOrder) activeAccent else textPrimary,
-                                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Medium,
-                                                    fontSize = 13.sp
-                                                )
-                                            },
-                                            trailingIcon = if (order == sortOrder) {
-                                                { Icon(Lucide.Check, null, tint = activeAccent, modifier = Modifier.size(15.dp)) }
-                                            } else null,
+                                    OneUiSortOrder.entries.forEachIndexed { idx, order ->
+                                        IosDropdownMenuItem(
+                                            text = order.label,
+                                            isSelected = order == sortOrder,
+                                            accentColor = activeAccent,
                                             onClick = {
                                                 sortOrder = order
                                                 prefs.edit().putString("oneui_search_sort_order", order.name).apply()
                                                 showSortMenu = false
                                             }
                                         )
+                                        if (idx < OneUiSortOrder.entries.lastIndex) {
+                                            IosDropdownMenuDivider()
+                                        }
                                     }
                                 }
                             }
