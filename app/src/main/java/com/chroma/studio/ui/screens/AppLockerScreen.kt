@@ -731,7 +731,7 @@ fun AppLockerScreen(
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
-            ConfigureDialogEdgeToEdge(isDark = isDark)
+            ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1284,8 +1284,12 @@ private fun RestrictedSettingsGuideDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

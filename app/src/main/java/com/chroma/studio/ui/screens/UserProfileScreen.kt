@@ -2187,7 +2187,7 @@ private fun UserProfileSettingsAndSignOutSheets(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
-            ConfigureDialogEdgeToEdge(isDark = isDark)
+            ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2411,7 +2411,7 @@ private fun UserProfileModalsAndSheets(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
-            ConfigureDialogEdgeToEdge(isDark = isDark)
+            ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2547,7 +2547,7 @@ private fun UserProfileModalsAndSheets(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
-            ConfigureDialogEdgeToEdge(isDark = isDark)
+            ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2680,7 +2680,7 @@ private fun UserProfileModalsAndSheets(
             },
             windowInsets = WindowInsets(0.dp)
         ) {
-            ConfigureDialogEdgeToEdge(isDark = isDark)
+            ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
             var libraryTab by remember { mutableIntStateOf(0) }
             var showResetBannerConfirm by remember { mutableStateOf(false) }
             val myWorksWithImages = remember(works) { works.filter { !it.imageUrl.isNullOrBlank() } }

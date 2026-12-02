@@ -3215,8 +3215,12 @@ fun NotificationsFeedScreen(
                     mentionedStoryDialogNotif = null
                     mentionedStoryPreview = null
                 },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
             ) {
+                com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
                 Column(
                     modifier = Modifier
                         .padding(horizontal = 24.dp)

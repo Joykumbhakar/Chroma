@@ -591,6 +591,13 @@ fun AppleIncomingCallScreen(
         state.toggleVideo()
     }
 
+    // Incoming/Active call screen renders over a dark blurred canvas or full-bleed video
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.MODAL
+    )
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()

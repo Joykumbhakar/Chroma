@@ -99,7 +99,7 @@ fun FlashVideoPickerSheet(
         windowInsets = WindowInsets(0.dp),
         modifier = modifier
     ) {
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

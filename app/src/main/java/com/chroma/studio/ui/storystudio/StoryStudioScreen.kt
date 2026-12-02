@@ -2362,6 +2362,17 @@ fun StoryStudioScreen(
     }
 
     CompositionLocalProvider(LocalHigColors provides colors) {
+        com.chroma.studio.ui.components.OverrideSystemBars(
+            lightStatusBars = !isDark,
+            lightNavigationBars = !isDark,
+            layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+        )
+        com.chroma.studio.ui.components.OverrideSystemBars(
+            lightStatusBars = false,
+            lightNavigationBars = false,
+            layer = com.chroma.studio.ui.components.SystemBarLayer.MODAL,
+            enabled = showPreviewPlayer
+        )
         Box(
             modifier = modifier
                 .fillMaxSize()

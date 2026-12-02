@@ -221,6 +221,13 @@ fun FlashFeedScreen(
         }
     }
 
+    // Flash feed is always pure black edge-to-edge
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+    )
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (isLoading && flashFeed.isEmpty()) {
             FlashFeedSkeleton()
@@ -464,7 +471,7 @@ fun FlashFeedScreen(
             dragHandle = { BottomSheetDefaults.DragHandle(color = colors.cardBorder) },
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
             Column(modifier = Modifier.padding(16.dp).fillMaxWidth().navigationBarsPadding()) {
                 Text(
                     "Drafts",
@@ -1984,7 +1991,7 @@ private fun FlashMoreOptionsSheet(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = hig.isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = hig.isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2744,6 +2751,13 @@ fun Modifier.flashShimmerEffect(): Modifier = composed {
 
 @Composable
 private fun FlashFeedSkeleton() {
+    // Flash feed is always pure black edge-to-edge
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+    )
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Mock Top Bar
         Row(

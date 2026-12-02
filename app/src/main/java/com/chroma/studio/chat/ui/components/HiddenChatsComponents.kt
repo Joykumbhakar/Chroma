@@ -358,7 +358,7 @@ fun HiddenChatsVaultModal(
         windowInsets = WindowInsets(0.dp),
         modifier = Modifier.fillMaxHeight(0.92f)
     ) {
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxSize()

@@ -741,6 +741,16 @@ fun calculateAnimationTransforms(
         }
     }
 }
+enum class FcpColorFocusSection { ADJUSTMENTS, FILTERS }
+
+data class FcpKeyframe(
+    val timeOffsetSec: Float,
+    val scale: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    val rotationAngle: Float = 0f
+)
+
 data class FcpClip(
     val id: String = UUID.randomUUID().toString(),
     val uri: Uri,
@@ -770,10 +780,41 @@ data class FcpClip(
     val transitionDurationSec: Float = 0.8f,
     val transitionEasing: TransitionEasing = TransitionEasing.APPLE_SMOOTH,
     val vignette: Float = 0f,
-    val sharpen: Float = 0f
+    val sharpen: Float = 0f,
+    val keyframes: List<FcpKeyframe> = emptyList()
 ) {
     val sourceTrimmedDurationSec: Float get() = (trimEndSec - trimStartSec).coerceAtLeast(0.25f)
     val trimmedDurationSec: Float get() = (sourceTrimmedDurationSec / speed.coerceAtLeast(0.1f)).coerceAtLeast(0.2f)
+}
+
+internal fun evaluateClipTransformAt(clip: FcpClip?, clipElapsedSec: Float): FcpKeyframe {
+    if (clip == null) return FcpKeyframe(0f, 1f, 0f, 0f, 0f)
+    val kfs = clip.keyframes
+    if (kfs.isEmpty()) {
+        return FcpKeyframe(
+            timeOffsetSec = clipElapsedSec,
+            scale = clip.scale,
+            panX = clip.panX,
+            panY = clip.panY,
+            rotationAngle = clip.rotationAngle
+        )
+    }
+    val sorted = if (kfs.size <= 1) kfs else kfs.sortedBy { it.timeOffsetSec }
+    if (sorted.size == 1 || clipElapsedSec <= sorted.first().timeOffsetSec) return sorted.first()
+    if (clipElapsedSec >= sorted.last().timeOffsetSec) return sorted.last()
+    val idxAfter = sorted.indexOfFirst { it.timeOffsetSec >= clipElapsedSec }.coerceAtLeast(1)
+    val a = sorted[idxAfter - 1]
+    val b = sorted[idxAfter]
+    val span = (b.timeOffsetSec - a.timeOffsetSec).coerceAtLeast(0.001f)
+    val rawT = ((clipElapsedSec - a.timeOffsetSec) / span).coerceIn(0f, 1f)
+    val t = rawT * rawT * (3f - 2f * rawT)
+    return FcpKeyframe(
+        timeOffsetSec = clipElapsedSec,
+        scale = a.scale + (b.scale - a.scale) * t,
+        panX = a.panX + (b.panX - a.panX) * t,
+        panY = a.panY + (b.panY - a.panY) * t,
+        rotationAngle = a.rotationAngle + (b.rotationAngle - a.rotationAngle) * t
+    )
 }
 data class FcpTimelineClipSpan(
     val clip: FcpClip,
@@ -921,10 +962,10 @@ private fun saveVideoViaMediaStoreFallback(context: Context, source: File, title
     }
 }
 /** Minimum length a soundtrack trim may shrink to. */
-private const val FCP_MIN_AUDIO_TRIM_SEC = 0.5f
+internal const val FCP_MIN_AUDIO_TRIM_SEC = 0.5f
 /** Timeline zoom limits (dp per second). */
-private const val FCP_MIN_PPS = 6f
-private const val FCP_MAX_PPS = 320f
+internal const val FCP_MIN_PPS = 6f
+internal const val FCP_MAX_PPS = 320f
 data class FcpEditorSnapshot(
     val clips: List<FcpClip>,
     val textLayers: List<FcpTextLayer>,
@@ -1165,6 +1206,13 @@ fun FinalCutProVideoEditorScreen(
     var activeTab by remember { mutableStateOf(FcpWorkspaceTab.TIMELINE) }
     var aspectRatio by remember { mutableStateOf(FcpAspectRatio.VERTICAL_9_16) }
     var drawerLevel by remember { mutableStateOf(VideoDrawerLevel.MID) }
+    var capCutDockMode by remember { mutableStateOf(CapCutDockMode.ROOT) }
+    var capCutQuickTool by remember { mutableStateOf(CapCutQuickTool.NONE) }
+    var isFullscreenPreview by remember { mutableStateOf(false) }
+    var selectedExportRes by remember { mutableStateOf("1080p") }
+    var selectedExportFps by remember { mutableStateOf("30 FPS") }
+    var isComparingOriginal by remember { mutableStateOf(false) }
+    var colorFocusSection by remember { mutableStateOf(FcpColorFocusSection.ADJUSTMENTS) }
     // ── Canvas Background & Blank Gap Fill State ──────────────────────────
     var canvasBackground by remember { mutableStateOf(FcpCanvasBackground()) }
     var blurBackgroundBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -1185,8 +1233,22 @@ fun FinalCutProVideoEditorScreen(
     var hasShownOneMinuteWarning by remember { mutableStateOf(false) }
     var flashOverlayIcon by remember { mutableStateOf<FlatPlaybackIconType?>(null) }
     var flashOverlayVisible by remember { mutableStateOf(false) }
-    BackHandler(enabled = clips.isNotEmpty()) {
-        showExitConfirmationDialog = true
+    BackHandler(
+        enabled = isFullscreenPreview ||
+            activeTab != FcpWorkspaceTab.TIMELINE ||
+            capCutQuickTool != CapCutQuickTool.NONE ||
+            capCutDockMode != CapCutDockMode.ROOT ||
+            clips.isNotEmpty()
+    ) {
+        when {
+            isFullscreenPreview -> isFullscreenPreview = false
+            activeTab != FcpWorkspaceTab.TIMELINE -> {
+                activeTab = FcpWorkspaceTab.TIMELINE
+            }
+            capCutQuickTool != CapCutQuickTool.NONE -> capCutQuickTool = CapCutQuickTool.NONE
+            capCutDockMode != CapCutDockMode.ROOT -> capCutDockMode = CapCutDockMode.ROOT
+            else -> showExitConfirmationDialog = true
+        }
     }
     fun triggerOverlayFlash(playing: Boolean) {
         flashOverlayIcon = if (playing) FlatPlaybackIconType.PLAY else FlatPlaybackIconType.PAUSE
@@ -2355,7 +2417,7 @@ fun FinalCutProVideoEditorScreen(
     // Audio Gain, Voice Isolation & Custom Audio Volume/Muting mapping
     LaunchedEffect(dialogueGainDb, voiceIsolation, customAudio?.muteOriginalVideo, customAudio?.volume) {
         val audio = customAudio
-        val isMuted = audio?.muteOriginalVideo == true
+        val isMuted = audio?.muteOriginalVideo == true || dialogueGainDb <= -55f
         if (isMuted) {
             exoPlayer.volume = 0f
             try { loudnessEnhancer?.setTargetGain(0) } catch (_: Throwable) {}
@@ -2633,17 +2695,37 @@ fun FinalCutProVideoEditorScreen(
             }
         }
     }
-    // ── Root ChromaStudio Layout ──────────────────────────────────────────
+    // ── CapCut Studio UI & Shared Timeline Engine ─────────────────────────
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+    )
+    CompositionLocalProvider(LocalOscellionColors provides CapCutStudioPalette) {
+    val colors = LocalOscellionColors.current
+    val isOriginalAudioMuted = customAudio?.muteOriginalVideo ?: (dialogueGainDb <= -55f)
+    val toggleMuteOriginalClip: () -> Unit = {
+        saveStateForUndo()
+        val existingAudio = customAudio
+        if (existingAudio != null) {
+            val nextMute = !existingAudio.muteOriginalVideo
+            customAudio = existingAudio.copy(muteOriginalVideo = nextMute)
+            ToastManager.showToast(if (nextMute) "Clip audio muted" else "Clip audio unmuted")
+        } else {
+            val nextMute = dialogueGainDb > -55f
+            dialogueGainDb = if (nextMute) -60f else 0f
+            ToastManager.showToast(if (nextMute) "Clip audio muted" else "Clip audio unmuted")
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.bg)
+            .background(CapCutColors.StageBg)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
         ) {
             val topScrubbingState = com.chroma.studio.ui.components.LocalSliderScrubbingState.current
             val topChromeAlpha by animateFloatAsState(
@@ -2651,48 +2733,50 @@ fun FinalCutProVideoEditorScreen(
                 animationSpec = tween(180),
                 label = "topChromeAlpha"
             )
-            Column(modifier = Modifier.graphicsLayer { alpha = topChromeAlpha }) {
-                FcpTopHeaderBar(
-                    context = context,
-                    clipsCount = clips.size,
-                    aspectRatio = aspectRatio,
-                    undoEmpty = undoStack.isEmpty(),
-                    redoEmpty = redoStack.isEmpty(),
-                    isOverOneMinute = isOverOneMinute,
-                    totalDurationSec = totalDurationSec,
-                    remixedFromAuthorUsername = remixedFromAuthorUsername,
-                    onSelectAspect = { mode ->
-                        aspectRatio = mode
-                        ToastManager.showToast(mode.label)
-                    },
-                    onBackClick = {
-                        SoundManager.playTap(context)
-                        if (clips.isNotEmpty()) {
-                            showExitConfirmationDialog = true
-                        } else {
-                            onBack()
-                        }
-                    },
-                    onUndoClick = {
-                        SoundManager.playTap(context)
-                        undo()
-                    },
-                    onRedoClick = {
-                        SoundManager.playTap(context)
-                        redo()
-                    },
-                    onDurationWarningClick = {
-                        showDurationWarningDialog = true
-                    },
-                    onExportClick = {
-                        SoundManager.playTap(context)
-                        if (totalDurationSec > 60f) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !isFullscreenPreview,
+                enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+            ) {
+                Box(modifier = Modifier.graphicsLayer { alpha = topChromeAlpha }) {
+                    CapCutTopBar(
+                        context = context,
+                        clipsCount = clips.size,
+                        aspectRatio = aspectRatio,
+                        selectedRes = selectedExportRes,
+                        selectedFps = selectedExportFps,
+                        totalDurationSec = totalDurationSec,
+                        isOverOneMinute = isOverOneMinute,
+                        remixedFromAuthorUsername = remixedFromAuthorUsername,
+                        onSelectAspect = { mode ->
+                            aspectRatio = mode
+                            ToastManager.showToast(mode.label)
+                        },
+                        onSelectExportConfig = { res, fps ->
+                            selectedExportRes = res
+                            selectedExportFps = fps
+                        },
+                        onDurationWarningClick = {
                             showDurationWarningDialog = true
-                        } else {
-                            showExportSheet = true
+                        },
+                        onBackClick = {
+                            SoundManager.playTap(context)
+                            if (clips.isNotEmpty()) {
+                                showExitConfirmationDialog = true
+                            } else {
+                                onBack()
+                            }
+                        },
+                        onExportClick = {
+                            SoundManager.playTap(context)
+                            if (totalDurationSec > 60f) {
+                                showDurationWarningDialog = true
+                            } else {
+                                showExportSheet = true
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
             // ══════════════════════════════════════════════════════════════════
             // 3. CANVAS / VIDEO PREVIEW CARD (Matching CanvasPreview)
@@ -2813,6 +2897,13 @@ fun FinalCutProVideoEditorScreen(
                     val clipFrac = if (activeSpanForAnim != null && activeSpanForAnim.durationSec > 0f) {
                         (clipElapsedSec / activeSpanForAnim.durationSec).coerceIn(0f, 1f)
                     } else 0f
+                    val evaluatedKeyframe = remember(activeClip, clipElapsedSec) {
+                        evaluateClipTransformAt(activeClip, clipElapsedSec)
+                    }
+                    val kfScale = evaluatedKeyframe.scale
+                    val kfPanX = evaluatedKeyframe.panX
+                    val kfPanY = evaluatedKeyframe.panY
+                    val kfRot = evaluatedKeyframe.rotationAngle
                     val animTransforms = calculateAnimationTransforms(
                         animation = activeClip?.animationEffect ?: FcpClipAnimation.NONE,
                         intensity = activeClip?.animationIntensity ?: 0.8f,
@@ -2859,14 +2950,14 @@ fun FinalCutProVideoEditorScreen(
                             .fillMaxSize()
                             .graphicsLayer {
                                 alpha = if (isCurrentClipPhoto) 0f else 1f
-                                val baseScaleX = if (activeClip?.isMirrored == true) -activeScale else activeScale
+                                val baseScaleX = if (activeClip?.isMirrored == true) -kfScale else kfScale
                                 scaleX = baseScaleX * animTransforms.scale
-                                scaleY = activeScale * animTransforms.scale
-                                translationX = activePanX + animTransforms.panX
-                                translationY = activePanY + animTransforms.panY
-                                rotationZ = (activeClip?.rotationAngle ?: 0f) + animTransforms.rotationZ
+                                scaleY = kfScale * animTransforms.scale
+                                translationX = kfPanX + animTransforms.panX
+                                translationY = kfPanY + animTransforms.panY
+                                rotationZ = kfRot + animTransforms.rotationZ
                                 if (supportsRenderEffect) {
-                                    renderEffect = activeRenderEffect
+                                    renderEffect = if (isComparingOriginal) null else activeRenderEffect
                                 }
                             }
                     )
@@ -2881,22 +2972,22 @@ fun FinalCutProVideoEditorScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    val baseScaleX = if (activeClip.isMirrored) -activeScale else activeScale
+                                    val baseScaleX = if (activeClip.isMirrored) -kfScale else kfScale
                                     scaleX = baseScaleX * animTransforms.scale
-                                    scaleY = activeScale * animTransforms.scale
-                                    translationX = activePanX + animTransforms.panX
-                                    translationY = activePanY + animTransforms.panY
-                                    rotationZ = activeClip.rotationAngle + animTransforms.rotationZ
+                                    scaleY = kfScale * animTransforms.scale
+                                    translationX = kfPanX + animTransforms.panX
+                                    translationY = kfPanY + animTransforms.panY
+                                    rotationZ = kfRot + animTransforms.rotationZ
                                     if (supportsRenderEffect) {
-                                        renderEffect = activeRenderEffect
+                                        renderEffect = if (isComparingOriginal) null else activeRenderEffect
                                     }
                                 },
                             contentScale = ContentScale.Fit
                         )
                     }
-                    // Live Visual Effects Layer (Glitch, VHS, Film Grain, Bloom, Prism, Vignette, etc.)
+                    // Live Visual Effects Layer (bypassed while holding Compare Original)
                     FcpVisualEffectsOverlay(
-                        effect = activeClip?.effect ?: FcpVisualEffect.NONE,
+                        effect = if (isComparingOriginal) FcpVisualEffect.NONE else (activeClip?.effect ?: FcpVisualEffect.NONE),
                         intensity = activeClip?.effectIntensity ?: 0.8f,
                         currentTimeSec = currentTimeSec,
                         modifier = Modifier.fillMaxSize().zIndex(15f)
@@ -3257,6 +3348,60 @@ fun FinalCutProVideoEditorScreen(
                             }
                         }
                     }
+                    // Press-and-Hold Compare Original Toggle (when clip has any color grade, LUT, or visual effect)
+                    val hasAnyGradeOrEffect = activeClip != null && (
+                        activeClip.lut != FcpLutPreset.NONE ||
+                            activeClip.effect != FcpVisualEffect.NONE ||
+                            abs(activeClip.exposure) > 0.05f ||
+                            abs(activeClip.contrast - 100f) > 0.05f ||
+                            abs(activeClip.saturation - 100f) > 0.05f ||
+                            abs(activeClip.temperature) > 0.05f ||
+                            abs(activeClip.tint) > 0.05f
+                        )
+                    if (hasAnyGradeOrEffect) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .editorChromeFadeOnScrub()
+                                .padding(top = 10.dp, end = 10.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isComparingOriginal) CapCutColors.CyanAccent else Color.Black.copy(alpha = 0.62f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        isComparingOriginal = true
+                                        try {
+                                            do {
+                                                val ev = awaitPointerEvent()
+                                            } while (ev.changes.any { it.pressed })
+                                        } finally {
+                                            isComparingOriginal = false
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .zIndex(47f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isComparingOriginal) Lucide.EyeOff else Lucide.Eye,
+                                    contentDescription = "Hold to compare original",
+                                    tint = if (isComparingOriginal) CapCutColors.OnCyanDark else Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = if (isComparingOriginal) "ORIGINAL" else "Compare",
+                                    color = if (isComparingOriginal) CapCutColors.OnCyanDark else Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                     // Empty state indicator if no clips loaded (Apple Video Graphics)
                     if (clips.isEmpty()) {
                         Column(
@@ -3287,337 +3432,368 @@ fun FinalCutProVideoEditorScreen(
                 }
             }
             // ══════════════════════════════════════════════════════════════════
-            // 4. CHROMA BOTTOM DRAWER (Inspector, Tools & Timeline)
+            // 4. CAPCUT PLAYER CONTROL + MULTI-TRACK WORKSPACE + CONTEXTUAL DOCK
             // ══════════════════════════════════════════════════════════════════
+            val sharedTimelineState = FcpTimelineState(
+                clips = clips,
+                timelineSpans = timelineSpans,
+                selectedId = selectedId,
+                totalDurationSec = totalDurationSec,
+                pixelsPerSec = pixelsPerSec,
+                isPlaying = isPlaying,
+                isUserScrubbing = isUserScrubbing,
+                isAutoReplay = isAutoReplay,
+                activeTransitionClipId = editingTransitionClipId,
+                customAudio = customAudio
+            )
+            val sharedTimelineActions = FcpTimelineActions(
+                onZoomChange = { pixelsPerSec = it.coerceIn(FCP_MIN_PPS, FCP_MAX_PPS) },
+                onAudioTrimChange = { s, e ->
+                    customAudio?.let { a ->
+                        val dur = a.durationSec.coerceAtLeast(FCP_MIN_AUDIO_TRIM_SEC)
+                        val ns = s.coerceIn(0f, (dur - FCP_MIN_AUDIO_TRIM_SEC).coerceAtLeast(0f))
+                        val ne = e.coerceIn(ns + FCP_MIN_AUDIO_TRIM_SEC, dur)
+                        customAudio = a.copy(trimStartSec = ns, trimEndSec = ne)
+                    }
+                },
+                onAudioTrimCommit = { saveStateForUndo() },
+                onAutoReplayToggle = {
+                    isAutoReplay = !isAutoReplay
+                    SoundManager.playTap(context)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    ToastManager.showToast(if (isAutoReplay) "Auto Replay: ON" else "Auto Replay: OFF")
+                },
+                onPlayToggle = {
+                    if (!isExporting) {
+                        SoundManager.playTap(context)
+                        togglePlayback()
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                },
+                onSelectClip = { clipId ->
+                    selectedId = clipId
+                    capCutDockMode = CapCutDockMode.CLIP_EDIT
+                    val span = timelineSpans.find { it.clip.id == clipId }
+                    if (span != null) {
+                        seekToGlobalTime(span.timelineStartSec)
+                    }
+                },
+                onDoubleTapClip = { clipId ->
+                    selectedId = clipId
+                    val span = timelineSpans.find { it.clip.id == clipId }
+                    if (span != null) {
+                        seekToGlobalTime(span.timelineStartSec)
+                    }
+                    activeTab = FcpWorkspaceTab.EFFECTS
+                    animationEditingClipId = clipId
+                    showAnimationQuickSheet = true
+                    SoundManager.playTap(context)
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    ToastManager.showToast("Clip Motion: Choose Shake or Animation")
+                },
+                onTrimStart = {
+                    onScrubStart()
+                    saveStateForUndo()
+                },
+                onTrimLeft = { clipId, deltaSec ->
+                    clips = clips.map { c ->
+                        if (c.id == clipId) {
+                            val deltaMediaSec = deltaSec * c.speed.coerceAtLeast(0.1f)
+                            val newStart = (c.trimStartSec + deltaMediaSec).coerceIn(0f, c.trimEndSec - 0.25f)
+                            c.copy(trimStartSec = newStart)
+                        } else c
+                    }
+                    val clipIdx = clips.indexOfFirst { it.id == clipId }
+                    val prevSec = if (clipIdx > 0) {
+                        clips.take(clipIdx).sumOf { it.trimmedDurationSec.toDouble() }.toFloat()
+                    } else 0f
+                    onScrubSec(prevSec)
+                },
+                onTrimRight = { clipId, deltaSec ->
+                    clips = clips.map { c ->
+                        if (c.id == clipId) {
+                            val deltaMediaSec = deltaSec * c.speed.coerceAtLeast(0.1f)
+                            val newEnd = (c.trimEndSec + deltaMediaSec).coerceIn(c.trimStartSec + 0.25f, c.durationSec)
+                            c.copy(trimEndSec = newEnd)
+                        } else c
+                    }
+                    val clipIdx = clips.indexOfFirst { it.id == clipId }
+                    val prevSec = if (clipIdx > 0) {
+                        clips.take(clipIdx).sumOf { it.trimmedDurationSec.toDouble() }.toFloat()
+                    } else 0f
+                    val curDur = clips.find { it.id == clipId }?.trimmedDurationSec ?: 0f
+                    onScrubSec((prevSec + curDur - 0.05f).coerceAtLeast(0f))
+                },
+                onReorderClips = { fromIdx, toIdx ->
+                    if (fromIdx in clips.indices && toIdx in clips.indices && fromIdx != toIdx) {
+                        saveStateForUndo()
+                        val mutable = clips.toMutableList()
+                        val item = mutable.removeAt(fromIdx)
+                        mutable.add(toIdx, item)
+                        clips = mutable
+                        selectedId = item.id
+                        ToastManager.showToast("Clip reordered")
+                    }
+                },
+                onScrubStart = { onScrubStart() },
+                onScrubSec = { sec -> onScrubSec(sec) },
+                onScrubEnd = { sec -> onScrubEnd(sec) },
+                onSplitClip = {
+                    if (isPlaying) {
+                        isPlaying = false
+                        try { exoPlayer.pause() } catch (_: Throwable) {}
+                        try { if (customAudioPlayer.isPlaying) customAudioPlayer.pause() } catch (_: Throwable) {}
+                    }
+                    val threshold = 0.08f
+                    val activeSpan = if (selectedId != null) {
+                        timelineSpans.find { it.clip.id == selectedId && currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
+                    } else null
+                    val span = activeSpan ?: timelineSpans.find { currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
+                    if (span != null) {
+                        saveStateForUndo()
+                        val active = span.clip
+                        val splitMediaSec = getMediaTimeForGlobal(span, currentTimeSec)
+                        val firstHalf = active.copy(
+                            trimEndSec = splitMediaSec,
+                            transitionToNext = FcpTransitionType.NONE
+                        )
+                        val secondHalf = active.copy(
+                            id = UUID.randomUUID().toString(),
+                            name = "${active.name}_b",
+                            trimStartSec = splitMediaSec,
+                            transitionToNext = active.transitionToNext,
+                            transitionDurationSec = active.transitionDurationSec,
+                            transitionEasing = active.transitionEasing
+                        )
+                        val idx = clips.indexOfFirst { it.id == active.id }
+                        if (idx >= 0) {
+                            clips = clips.toMutableList().apply {
+                                set(idx, firstHalf)
+                                add(idx + 1, secondHalf)
+                            }
+                            selectedId = secondHalf.id
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            ToastManager.showToast("Clip split at ${formatTimecode(currentTimeSec)}")
+                        }
+                    } else {
+                        ToastManager.showToast("Position playhead inside a clip to split")
+                    }
+                },
+                onDuplicateClip = {
+                    val active = selectedClip
+                    if (active != null) {
+                        saveStateForUndo()
+                        val duplicated = active.copy(id = UUID.randomUUID().toString(), name = "${active.name}_copy")
+                        val idx = clips.indexOfFirst { it.id == active.id }
+                        clips = clips.toMutableList().apply { add(idx + 1, duplicated) }
+                        selectedId = duplicated.id
+                        ToastManager.showToast("Clip duplicated")
+                    }
+                },
+                onDeleteClip = {
+                    if (clips.size > 1) {
+                        val targetClipId = selectedId
+                        pendingFcpDeleteConfirmation = FcpDeletePrompt(
+                            title = "Delete Clip?",
+                            message = "Remove the selected clip from the timeline?"
+                        ) {
+                            if (clips.size > 1) {
+                                saveStateForUndo()
+                                val deleteIdx = clips.indexOfFirst { it.id == targetClipId }
+                                val remaining = clips.filter { it.id != targetClipId }
+                                clips = remaining
+                                val nextIdx = if (deleteIdx in remaining.indices) deleteIdx else (remaining.size - 1).coerceAtLeast(0)
+                                selectedId = remaining.getOrNull(nextIdx)?.id ?: ""
+                                val span = timelineSpans.find { it.clip.id == selectedId }
+                                if (span != null) {
+                                    seekToGlobalTime(span.timelineStartSec)
+                                }
+                                ToastManager.showToast("Clip removed")
+                            }
+                        }
+                    } else {
+                        ToastManager.showToast("Cannot delete the only clip")
+                    }
+                },
+                onAddClip = { launchMediaPicker() },
+                onStepFrame = { forward ->
+                    val stepSec = 1f / 30f
+                    val nextSec = (currentTimeSec + (if (forward) stepSec else -stepSec)).coerceIn(0f, totalDurationSec)
+                    seekToGlobalTime(nextSec)
+                    SoundManager.playScrub(context, force = true)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+                onEditTransition = { clipId ->
+                    SoundManager.playTap(context)
+                    val span = timelineSpans.find { it.clip.id == clipId }
+                    if (span != null) {
+                        seekToGlobalTime(span.timelineEndSec, autoPlay = false)
+                    }
+                    editingTransitionClipId = clipId
+                },
+                onOpenAudioTab = {
+                    capCutQuickTool = CapCutQuickTool.NONE
+                    activeTab = FcpWorkspaceTab.AUDIO
+                }
+            )
+
             val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
-            val targetDrawerHeight = when (drawerLevel) {
-                VideoDrawerLevel.COLLAPSED -> 62.dp
-                VideoDrawerLevel.MID -> (screenHeightDp * 0.36f).coerceIn(252.dp, 318.dp)
-                VideoDrawerLevel.FULL -> (screenHeightDp * 0.56f).coerceIn(360.dp, 510.dp)
-            }
-            val animatedDrawerHeight by animateDpAsState(
-                targetValue = targetDrawerHeight,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-                label = "videoDrawerHeight"
+            val workspaceZoneHeight by animateDpAsState(
+                targetValue = if (activeTab == FcpWorkspaceTab.TIMELINE) {
+                    (screenHeightDp * 0.25f).coerceIn(168.dp, 206.dp)
+                } else {
+                    (screenHeightDp * 0.42f).coerceIn(270.dp, 380.dp)
+                },
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                label = "capCutWorkspaceHeight"
             )
-            var dragAccum by remember { mutableFloatStateOf(0f) }
             val drawerScrubbingState = com.chroma.studio.ui.components.LocalSliderScrubbingState.current
-            val drawerBgColor by animateColorAsState(
-                targetValue = if (drawerScrubbingState.isScrubbing) Color.Transparent else colors.glassBg,
-                animationSpec = tween(180),
-                label = "drawerBgColor"
-            )
-            val drawerBorderColor by animateColorAsState(
-                targetValue = if (drawerScrubbingState.isScrubbing) Color.Transparent else colors.glassBorder,
-                animationSpec = tween(180),
-                label = "drawerBorderColor"
-            )
-            val drawerElevation by animateDpAsState(
-                targetValue = if (drawerScrubbingState.isScrubbing) 0.dp else 10.dp,
-                animationSpec = tween(180),
-                label = "drawerElevation"
-            )
             val drawerChromeAlpha by animateFloatAsState(
                 targetValue = if (drawerScrubbingState.isScrubbing) 0f else 1f,
                 animationSpec = tween(180),
                 label = "drawerChromeAlpha"
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(animatedDrawerHeight)
-                    .shadow(
-                        elevation = drawerElevation,
-                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                        ambientColor = Color(0x14000000),
-                        spotColor = Color(0x14000000)
-                    )
-                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .background(drawerBgColor)
-                    .border(0.5.dp, drawerBorderColor, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-            ) {
-                Column(Modifier.fillMaxSize()) {
-                    // Draggable Grab Bar Handle
+
+            if (isFullscreenPreview) {
+                CapCutFullscreenTransportBar(
+                    currentTimeSecProvider = { currentTimeSec },
+                    totalDurationSec = totalDurationSec,
+                    isPlaying = isPlaying,
+                    onPlayToggle = sharedTimelineActions.onPlayToggle,
+                    onScrubStart = sharedTimelineActions.onScrubStart,
+                    onScrubSec = sharedTimelineActions.onScrubSec,
+                    onScrubEnd = sharedTimelineActions.onScrubEnd,
+                    onExitFullscreen = { isFullscreenPreview = false },
+                    modifier = Modifier.navigationBarsPadding()
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CapCutColors.DockBg)
+                        .navigationBarsPadding()
+                ) {
+                    val activeSpanForKf = timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec < it.timelineEndSec }
+                        ?: timelineSpans.firstOrNull { it.clip.id == selectedId }
+                        ?: timelineSpans.firstOrNull()
+                    val activeClipForKf = activeSpanForKf?.clip ?: selectedClip
+                    val activeClipElapsedForKf = if (activeSpanForKf != null) {
+                        (currentTimeSec - activeSpanForKf.timelineStartSec).coerceIn(0f, activeSpanForKf.durationSec)
+                    } else 0f
+                    val hasKeyframeAtPlayhead = activeClipForKf?.keyframes?.any {
+                        abs(it.timeOffsetSec - activeClipElapsedForKf) < 0.18f
+                    } == true
+
+                    // 4a. CapCut Player Control Bar (00:02 / 00:15, Center Play, Keyframe/Undo/Redo/Fullscreen)
+                    Box(modifier = Modifier.graphicsLayer { alpha = drawerChromeAlpha }) {
+                        CapCutPlayerControlBar(
+                            currentTimeSecProvider = { currentTimeSec },
+                            totalDurationSec = totalDurationSec,
+                            isPlaying = isPlaying,
+                            isAutoReplay = isAutoReplay,
+                            undoEmpty = undoStack.isEmpty(),
+                            redoEmpty = redoStack.isEmpty(),
+                            isFullscreen = isFullscreenPreview,
+                            canAddKeyframe = activeClipForKf != null,
+                            hasKeyframeAtPlayhead = hasKeyframeAtPlayhead,
+                            onPlayToggle = sharedTimelineActions.onPlayToggle,
+                            onAutoReplayToggle = sharedTimelineActions.onAutoReplayToggle,
+                            onToggleKeyframe = {
+                                val target = activeClipForKf ?: return@CapCutPlayerControlBar
+                                saveStateForUndo()
+                                val existingIdx = target.keyframes.indexOfFirst {
+                                    abs(it.timeOffsetSec - activeClipElapsedForKf) < 0.18f
+                                }
+                                val nextKeyframes = if (existingIdx >= 0) {
+                                    target.keyframes.toMutableList().apply { removeAt(existingIdx) }
+                                } else {
+                                    val evaluated = evaluateClipTransformAt(target, activeClipElapsedForKf)
+                                    (target.keyframes + FcpKeyframe(
+                                        timeOffsetSec = activeClipElapsedForKf,
+                                        scale = evaluated.scale,
+                                        panX = evaluated.panX,
+                                        panY = evaluated.panY,
+                                        rotationAngle = evaluated.rotationAngle
+                                    )).sortedBy { it.timeOffsetSec }
+                                }
+                                clips = clips.map { if (it.id == target.id) it.copy(keyframes = nextKeyframes) else it }
+                                SoundManager.playTap(context)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                ToastManager.showToast(if (existingIdx >= 0) "Keyframe removed" else "Keyframe added at ${capCutShortTime(activeClipElapsedForKf)}")
+                            },
+                            onUndo = {
+                                SoundManager.playTap(context)
+                                undo()
+                            },
+                            onRedo = {
+                                SoundManager.playTap(context)
+                                redo()
+                            },
+                            onToggleFullscreen = {
+                                SoundManager.playTap(context)
+                                isFullscreenPreview = !isFullscreenPreview
+                            }
+                        )
+                    }
+
+                    // 4b. Multi-Track Timeline OR Expanded Studio Tool Panel
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(18.dp)
-                            .graphicsLayer { alpha = drawerChromeAlpha }
-                            .pointerInput(Unit) {
-                                detectVerticalDragGestures(
-                                    onDragEnd = {
-                                        if (dragAccum < -35f) {
-                                            drawerLevel = when (drawerLevel) {
-                                                VideoDrawerLevel.COLLAPSED -> VideoDrawerLevel.MID
-                                                VideoDrawerLevel.MID -> VideoDrawerLevel.FULL
-                                                VideoDrawerLevel.FULL -> VideoDrawerLevel.FULL
-                                            }
-                                        } else if (dragAccum > 35f) {
-                                            drawerLevel = when (drawerLevel) {
-                                                VideoDrawerLevel.FULL -> VideoDrawerLevel.MID
-                                                VideoDrawerLevel.MID -> VideoDrawerLevel.COLLAPSED
-                                                VideoDrawerLevel.COLLAPSED -> VideoDrawerLevel.COLLAPSED
-                                            }
-                                        }
-                                        dragAccum = 0f
-                                    }
-                                ) { change, dragY ->
-                                    change.consume()
-                                    dragAccum += dragY
-                                }
-                            }
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { MutableInteractionSource() }
-                            ) {
-                                drawerLevel = when (drawerLevel) {
-                                    VideoDrawerLevel.COLLAPSED -> VideoDrawerLevel.MID
-                                    VideoDrawerLevel.MID -> VideoDrawerLevel.FULL
-                                    VideoDrawerLevel.FULL -> VideoDrawerLevel.COLLAPSED
-                                }
-                            },
-                        contentAlignment = Alignment.Center
+                            .height(workspaceZoneHeight)
+                            .background(CapCutColors.DockBg)
                     ) {
-                        Box(
-                            Modifier
-                                .size(width = 34.dp, height = 3.5.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (colors.isDark) Color.White.copy(alpha = 0.24f) else Color(0xFFD1D5DB))
-                        )
-                    }
-                    // Interactive Icon-Only Segmented Tab Dock
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer { alpha = drawerChromeAlpha }
-                            .padding(bottom = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        VideoWorkspaceTabs(
-                            activeTab = activeTab,
-                            onTabSelected = {
-                                activeTab = it
-                                if (drawerLevel == VideoDrawerLevel.COLLAPSED) {
-                                    drawerLevel = VideoDrawerLevel.MID
+                        if (activeTab == FcpWorkspaceTab.TIMELINE) {
+                            CapCutMultiTrackTimeline(
+                                state = sharedTimelineState,
+                                actions = sharedTimelineActions,
+                                textLayers = textLayers,
+                                selectedTextLayerId = selectedTextLayerId,
+                                selectedClip = selectedClip,
+                                isOriginalMuted = isOriginalAudioMuted,
+                                coverBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
+                                currentTimeSecProvider = { currentTimeSec },
+                                onToggleMuteOriginal = toggleMuteOriginalClip,
+                                onOpenCoverOrCanvas = {
+                                    capCutQuickTool = CapCutQuickTool.NONE
+                                    activeTab = FcpWorkspaceTab.CANVAS
+                                },
+                                onExtractAudio = {
+                                    videoExtractPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                },
+                                onOpenTextTab = { layerId ->
+                                    if (layerId != null) selectedTextLayerId = layerId
+                                    capCutQuickTool = CapCutQuickTool.NONE
+                                    activeTab = FcpWorkspaceTab.TITLES
+                                },
+                                onTextTrimStart = { saveStateForUndo() },
+                                onUpdateTextLayer = { updatedLayer ->
+                                    selectedTextLayerId = updatedLayer.id
+                                    textLayers = textLayers.map { if (it.id == updatedLayer.id) updatedLayer else it }
+                                },
+                                onOpenEffectsTab = {
+                                    capCutQuickTool = CapCutQuickTool.NONE
+                                    activeTab = FcpWorkspaceTab.EFFECTS
+                                },
+                                onOpenColorTab = {
+                                    capCutQuickTool = CapCutQuickTool.NONE
+                                    colorFocusSection = FcpColorFocusSection.FILTERS
+                                    activeTab = FcpWorkspaceTab.COLOR
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Box(modifier = Modifier.graphicsLayer { alpha = drawerChromeAlpha }) {
+                                    CapCutToolPanelHeader(
+                                        activeTab = activeTab,
+                                        onSwitchTab = { activeTab = it },
+                                        onCloseToTimeline = { activeTab = FcpWorkspaceTab.TIMELINE }
+                                    )
                                 }
-                            },
-                            isDarkMode = colors.isDark
-                        )
-                    }
-                    // Drawer Tab Content
-                    if (drawerLevel != VideoDrawerLevel.COLLAPSED) {
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        when (activeTab) {
-                            FcpWorkspaceTab.TIMELINE -> {
-                                TimelineTabContent(
-                                    state = FcpTimelineState(
-                                        clips = clips,
-                                        timelineSpans = timelineSpans,
-                                        selectedId = selectedId,
-                                        totalDurationSec = totalDurationSec,
-                                        pixelsPerSec = pixelsPerSec,
-                                        isPlaying = isPlaying,
-                                        isUserScrubbing = isUserScrubbing,
-                                        isAutoReplay = isAutoReplay,
-                                        activeTransitionClipId = editingTransitionClipId,
-                                        customAudio = customAudio
-                                    ),
-                                    actions = FcpTimelineActions(
-                                        onZoomChange = { pixelsPerSec = it.coerceIn(FCP_MIN_PPS, FCP_MAX_PPS) },
-                                        onAudioTrimChange = { s, e ->
-                                            customAudio?.let { a ->
-                                                val dur = a.durationSec.coerceAtLeast(FCP_MIN_AUDIO_TRIM_SEC)
-                                                val ns = s.coerceIn(0f, (dur - FCP_MIN_AUDIO_TRIM_SEC).coerceAtLeast(0f))
-                                                val ne = e.coerceIn(ns + FCP_MIN_AUDIO_TRIM_SEC, dur)
-                                                customAudio = a.copy(trimStartSec = ns, trimEndSec = ne)
-                                            }
-                                        },
-                                        onAudioTrimCommit = { saveStateForUndo() },
-                                        onAutoReplayToggle = {
-                                            isAutoReplay = !isAutoReplay
-                                            SoundManager.playTap(context)
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            ToastManager.showToast(if (isAutoReplay) "Auto Replay: ON" else "Auto Replay: OFF")
-                                        },
-                                        onPlayToggle = {
-                                            if (!isExporting) {
-                                                SoundManager.playTap(context)
-                                                togglePlayback()
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                        },
-                                        onSelectClip = { clipId ->
-                                            selectedId = clipId
-                                            val span = timelineSpans.find { it.clip.id == clipId }
-                                            if (span != null) {
-                                                seekToGlobalTime(span.timelineStartSec)
-                                            }
-                                        },
-                                        onDoubleTapClip = { clipId ->
-                                            selectedId = clipId
-                                            val span = timelineSpans.find { it.clip.id == clipId }
-                                            if (span != null) {
-                                                seekToGlobalTime(span.timelineStartSec)
-                                            }
-                                            activeTab = FcpWorkspaceTab.EFFECTS
-                                            animationEditingClipId = clipId
-                                            showAnimationQuickSheet = true
-                                            SoundManager.playTap(context)
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            ToastManager.showToast("Clip Motion: Choose Shake or Animation")
-                                        },
-                                        onTrimStart = {
-                                            onScrubStart()
-                                            saveStateForUndo()
-                                        },
-                                        onTrimLeft = { clipId, deltaSec ->
-                                            clips = clips.map { c ->
-                                                if (c.id == clipId) {
-                                                    val deltaMediaSec = deltaSec * c.speed.coerceAtLeast(0.1f)
-                                                    val newStart = (c.trimStartSec + deltaMediaSec).coerceIn(0f, c.trimEndSec - 0.25f)
-                                                    c.copy(trimStartSec = newStart)
-                                                } else c
-                                            }
-                                            val clipIdx = clips.indexOfFirst { it.id == clipId }
-                                            val prevSec = if (clipIdx > 0) {
-                                                clips.take(clipIdx).sumOf { it.trimmedDurationSec.toDouble() }.toFloat()
-                                            } else 0f
-                                            onScrubSec(prevSec)
-                                        },
-                                        onTrimRight = { clipId, deltaSec ->
-                                            clips = clips.map { c ->
-                                                if (c.id == clipId) {
-                                                    val deltaMediaSec = deltaSec * c.speed.coerceAtLeast(0.1f)
-                                                    val newEnd = (c.trimEndSec + deltaMediaSec).coerceIn(c.trimStartSec + 0.25f, c.durationSec)
-                                                    c.copy(trimEndSec = newEnd)
-                                                } else c
-                                            }
-                                            val clipIdx = clips.indexOfFirst { it.id == clipId }
-                                            val prevSec = if (clipIdx > 0) {
-                                                clips.take(clipIdx).sumOf { it.trimmedDurationSec.toDouble() }.toFloat()
-                                            } else 0f
-                                            val curDur = clips.find { it.id == clipId }?.trimmedDurationSec ?: 0f
-                                            onScrubSec((prevSec + curDur - 0.05f).coerceAtLeast(0f))
-                                        },
-                                        onReorderClips = { fromIdx, toIdx ->
-                                            if (fromIdx in clips.indices && toIdx in clips.indices && fromIdx != toIdx) {
-                                                saveStateForUndo()
-                                                val mutable = clips.toMutableList()
-                                                val item = mutable.removeAt(fromIdx)
-                                                mutable.add(toIdx, item)
-                                                clips = mutable
-                                                selectedId = item.id
-                                                ToastManager.showToast("Clip reordered")
-                                            }
-                                        },
-                                        onScrubStart = { onScrubStart() },
-                                        onScrubSec = { sec -> onScrubSec(sec) },
-                                        onScrubEnd = { sec -> onScrubEnd(sec) },
-                                        onSplitClip = {
-                                            if (isPlaying) {
-                                                isPlaying = false
-                                                try { exoPlayer.pause() } catch (_: Throwable) {}
-                                                try { if (customAudioPlayer.isPlaying) customAudioPlayer.pause() } catch (_: Throwable) {}
-                                            }
-                                            val threshold = 0.08f
-                                            val activeSpan = if (selectedId != null) {
-                                                timelineSpans.find { it.clip.id == selectedId && currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
-                                            } else null
-                                            val span = activeSpan ?: timelineSpans.find { currentTimeSec >= it.timelineStartSec + threshold && currentTimeSec <= it.timelineEndSec - threshold }
-                                            if (span != null) {
-                                                saveStateForUndo()
-                                                val active = span.clip
-                                                val splitMediaSec = getMediaTimeForGlobal(span, currentTimeSec)
-                                                val firstHalf = active.copy(
-                                                    trimEndSec = splitMediaSec,
-                                                    transitionToNext = FcpTransitionType.NONE
-                                                )
-                                                val secondHalf = active.copy(
-                                                    id = UUID.randomUUID().toString(),
-                                                    name = "${active.name}_b",
-                                                    trimStartSec = splitMediaSec,
-                                                    transitionToNext = active.transitionToNext,
-                                                    transitionDurationSec = active.transitionDurationSec,
-                                                    transitionEasing = active.transitionEasing
-                                                )
-                                                val idx = clips.indexOfFirst { it.id == active.id }
-                                                if (idx >= 0) {
-                                                    clips = clips.toMutableList().apply {
-                                                        set(idx, firstHalf)
-                                                        add(idx + 1, secondHalf)
-                                                    }
-                                                    selectedId = secondHalf.id
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    ToastManager.showToast("Clip split at ${formatTimecode(currentTimeSec)}")
-                                                }
-                                            } else {
-                                                ToastManager.showToast("Position playhead inside a clip to split")
-                                            }
-                                        },
-                                        onDuplicateClip = {
-                                            val active = selectedClip
-                                            if (active != null) {
-                                                saveStateForUndo()
-                                                val duplicated = active.copy(id = UUID.randomUUID().toString(), name = "${active.name}_copy")
-                                                val idx = clips.indexOfFirst { it.id == active.id }
-                                                clips = clips.toMutableList().apply { add(idx + 1, duplicated) }
-                                                selectedId = duplicated.id
-                                                ToastManager.showToast("Clip duplicated")
-                                            }
-                                        },
-                                        onDeleteClip = {
-                                            if (clips.size > 1) {
-                                                val targetClipId = selectedId
-                                                pendingFcpDeleteConfirmation = FcpDeletePrompt(
-                                                    title = "Delete Clip?",
-                                                    message = "Remove the selected clip from the timeline?"
-                                                ) {
-                                                    if (clips.size > 1) {
-                                                        saveStateForUndo()
-                                                        val deleteIdx = clips.indexOfFirst { it.id == targetClipId }
-                                                        val remaining = clips.filter { it.id != targetClipId }
-                                                        clips = remaining
-                                                        val nextIdx = if (deleteIdx in remaining.indices) deleteIdx else (remaining.size - 1).coerceAtLeast(0)
-                                                        selectedId = remaining.getOrNull(nextIdx)?.id ?: ""
-                                                        val span = timelineSpans.find { it.clip.id == selectedId }
-                                                        if (span != null) {
-                                                            seekToGlobalTime(span.timelineStartSec)
-                                                        }
-                                                        ToastManager.showToast("Clip removed")
-                                                    }
-                                                }
-                                            } else {
-                                                ToastManager.showToast("Cannot delete the only clip")
-                                            }
-                                        },
-                                        onAddClip = {
-                                            launchMediaPicker()
-                                        },
-                                        onStepFrame = { forward ->
-                                            val stepSec = 1f / 30f
-                                            val nextSec = (currentTimeSec + (if (forward) stepSec else -stepSec)).coerceIn(0f, totalDurationSec)
-                                            seekToGlobalTime(nextSec)
-                                            SoundManager.playScrub(context, force = true)
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        },
-                                        onEditTransition = { clipId ->
-                                            SoundManager.playTap(context)
-                                            val span = timelineSpans.find { it.clip.id == clipId }
-                                            if (span != null) {
-                                                seekToGlobalTime(span.timelineEndSec, autoPlay = false)
-                                            }
-                                            editingTransitionClipId = clipId
-                                        },
-                                        onOpenAudioTab = {
-                                            activeTab = FcpWorkspaceTab.AUDIO
-                                            if (drawerLevel == VideoDrawerLevel.COLLAPSED) {
-                                                drawerLevel = VideoDrawerLevel.MID
-                                            }
-                                        }
-                                    ),
-                                    currentTimeSecProvider = { currentTimeSec }
-                                )
-                            }
+                                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                                    when (activeTab) {
+                                        FcpWorkspaceTab.TIMELINE -> Unit
                             FcpWorkspaceTab.CANVAS -> {
                                 CanvasTabContent(
                                     background = canvasBackground,
@@ -3659,6 +3835,7 @@ fun FinalCutProVideoEditorScreen(
                                 ColorTabContent(
                                     selectedClip = selectedClip,
                                     previewBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
+                                    focusSection = colorFocusSection,
                                     onUpdateClip = { updated ->
                                         clips = clips.map { if (it.id == updated.id) updated else it }
                                     },
@@ -3864,8 +4041,202 @@ fun FinalCutProVideoEditorScreen(
                                     }
                                 )
                             }
+                                    }
+                                }
+                            }
                         }
                     }
+
+                    // 4c. CapCut Inline Quick-Adjust Bar (Speed / Volume / AI Cutout)
+                    CapCutQuickAdjustBar(
+                        quickTool = capCutQuickTool,
+                        selectedClip = selectedClip,
+                        dialogueGainDb = dialogueGainDb,
+                        customAudio = customAudio,
+                        isOriginalMuted = isOriginalAudioMuted,
+                        aiMaskEnabled = aiMaskEnabled,
+                        bokehAperture = bokehAperture,
+                        onSpeedChange = { newSpeed ->
+                            selectedClip?.let { cur ->
+                                clips = clips.map { if (it.id == cur.id) it.copy(speed = newSpeed) else it }
+                            }
+                        },
+                        onDialogueGainChange = { dialogueGainDb = it },
+                        onAudioVolumeChange = { newVol ->
+                            customAudio = customAudio?.copy(volume = newVol)
+                        },
+                        onToggleMuteOriginal = toggleMuteOriginalClip,
+                        onAiMaskToggle = { aiMaskEnabled = it },
+                        onBokehChange = { bokehAperture = it },
+                        onOpenFullAudioStudio = {
+                            capCutQuickTool = CapCutQuickTool.NONE
+                            activeTab = FcpWorkspaceTab.AUDIO
+                        },
+                        onOpenFullEffectsStudio = {
+                            capCutQuickTool = CapCutQuickTool.NONE
+                            activeTab = FcpWorkspaceTab.EFFECTS
+                        },
+                        onDone = { capCutQuickTool = CapCutQuickTool.NONE }
+                    )
+
+                    // 4d. CapCut Contextual Bottom Dock (Root Toolbar vs Clip-Edit Sub-Toolbar)
+                    Box(modifier = Modifier.graphicsLayer { alpha = drawerChromeAlpha }) {
+                        CapCutContextualBottomDock(
+                            dockMode = capCutDockMode,
+                            activeQuickTool = capCutQuickTool,
+                            hasMultipleClips = clips.size > 1,
+                            isMirrored = selectedClip?.isMirrored == true,
+                            onBackToRoot = {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                capCutDockMode = CapCutDockMode.ROOT
+                            },
+                            onEnterEditDock = {
+                                if (selectedId == null && clips.isNotEmpty()) {
+                                    selectedId = clips.first().id
+                                }
+                                activeTab = FcpWorkspaceTab.TIMELINE
+                                capCutDockMode = CapCutDockMode.CLIP_EDIT
+                            },
+                            onOpenTab = { tab ->
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                if (tab == FcpWorkspaceTab.COLOR) {
+                                    colorFocusSection = FcpColorFocusSection.ADJUSTMENTS
+                                }
+                                activeTab = tab
+                            },
+                            onOpenColorFilters = {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                colorFocusSection = FcpColorFocusSection.FILTERS
+                                activeTab = FcpWorkspaceTab.COLOR
+                            },
+                            onOpenColorAdjust = {
+                                capCutQuickTool = CapCutQuickTool.NONE
+                                colorFocusSection = FcpColorFocusSection.ADJUSTMENTS
+                                activeTab = FcpWorkspaceTab.COLOR
+                            },
+                            onAddOverlayOrMedia = { launchMediaPicker() },
+                            onSplitClip = sharedTimelineActions.onSplitClip,
+                            onFreezeFrame = {
+                                val freezeSpan = timelineSpans.firstOrNull {
+                                    currentTimeSec >= it.timelineStartSec && currentTimeSec <= it.timelineEndSec
+                                } ?: timelineSpans.firstOrNull { it.clip.id == selectedId }
+                                if (freezeSpan != null) {
+                                    val srcClip = freezeSpan.clip
+                                    val mediaSec = getMediaTimeForGlobal(freezeSpan, currentTimeSec)
+                                    scope.launch {
+                                        val freezeUri: Uri? = withContext(Dispatchers.IO) {
+                                            if (isClipPhoto(context, srcClip)) {
+                                                srcClip.uri
+                                            } else {
+                                                val mmr = MediaMetadataRetriever()
+                                                try {
+                                                    mmr.setDataSource(context, srcClip.uri)
+                                                    val frameUs = (mediaSec * 1_000_000L).toLong().coerceAtLeast(0L)
+                                                    val bmp = mmr.getFrameAtTime(frameUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                                        ?: mmr.getFrameAtTime(frameUs)
+                                                    if (bmp != null) {
+                                                        val dir = File(context.cacheDir, "freeze_frames").apply { mkdirs() }
+                                                        val file = File(dir, "freeze_${UUID.randomUUID()}.png")
+                                                        file.outputStream().use { out ->
+                                                            bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                                                        }
+                                                        Uri.fromFile(file)
+                                                    } else null
+                                                } catch (_: Throwable) {
+                                                    null
+                                                } finally {
+                                                    try { mmr.release() } catch (_: Throwable) {}
+                                                }
+                                            }
+                                        }
+                                        if (freezeUri != null) {
+                                            saveStateForUndo()
+                                            val freezeClip = FcpClip(
+                                                uri = freezeUri,
+                                                name = "Freeze",
+                                                durationSec = 3.0f,
+                                                trimStartSec = 0f,
+                                                trimEndSec = 3.0f,
+                                                exposure = srcClip.exposure,
+                                                contrast = srcClip.contrast,
+                                                saturation = srcClip.saturation,
+                                                temperature = srcClip.temperature,
+                                                tint = srcClip.tint,
+                                                lut = srcClip.lut,
+                                                isMirrored = srcClip.isMirrored,
+                                                rotationAngle = srcClip.rotationAngle,
+                                                scale = srcClip.scale,
+                                                panX = srcClip.panX,
+                                                panY = srcClip.panY,
+                                                isDurationLoaded = true
+                                            )
+                                            val idx = clips.indexOfFirst { it.id == srcClip.id }
+                                            if (idx >= 0) {
+                                                val canSplit = (currentTimeSec >= freezeSpan.timelineStartSec + 0.1f) &&
+                                                    (currentTimeSec <= freezeSpan.timelineEndSec - 0.1f)
+                                                val mutable = clips.toMutableList()
+                                                if (canSplit) {
+                                                    val firstHalf = srcClip.copy(trimEndSec = mediaSec, transitionToNext = FcpTransitionType.NONE)
+                                                    val secondHalf = srcClip.copy(id = UUID.randomUUID().toString(), name = "${srcClip.name}_b", trimStartSec = mediaSec)
+                                                    mutable[idx] = firstHalf
+                                                    mutable.add(idx + 1, freezeClip)
+                                                    mutable.add(idx + 2, secondHalf)
+                                                } else {
+                                                    mutable.add(idx + 1, freezeClip)
+                                                }
+                                                clips = mutable
+                                                selectedId = freezeClip.id
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                ToastManager.showToast("Freeze frame inserted (3.0s)")
+                                            }
+                                        } else {
+                                            ToastManager.showToast("Unable to capture freeze frame")
+                                        }
+                                    }
+                                }
+                            },
+                            onSelectQuickTool = { tool ->
+                                activeTab = FcpWorkspaceTab.TIMELINE
+                                val opening = capCutQuickTool != tool
+                                if (opening && (tool == CapCutQuickTool.SPEED || tool == CapCutQuickTool.VOLUME)) {
+                                    saveStateForUndo()
+                                }
+                                capCutQuickTool = if (opening) tool else CapCutQuickTool.NONE
+                            },
+                            onOpenClipAnimation = {
+                                val target = selectedClip ?: clips.firstOrNull()
+                                if (target != null) {
+                                    animationEditingClipId = target.id
+                                    showAnimationQuickSheet = true
+                                }
+                            },
+                            onOpenTransition = {
+                                val idx = clips.indexOfFirst { it.id == selectedClip?.id }
+                                val targetClip = if (idx in 0 until clips.size - 1) clips[idx] else clips.firstOrNull()
+                                if (targetClip != null && clips.size > 1) {
+                                    val span = timelineSpans.find { it.clip.id == targetClip.id }
+                                    if (span != null) seekToGlobalTime(span.timelineEndSec, autoPlay = false)
+                                    editingTransitionClipId = targetClip.id
+                                }
+                            },
+                            onToggleMirror = {
+                                selectedClip?.let { cur ->
+                                    saveStateForUndo()
+                                    clips = clips.map { if (it.id == cur.id) it.copy(isMirrored = !it.isMirrored) else it }
+                                    ToastManager.showToast(if (!cur.isMirrored) "Horizontal Mirror: ON" else "Mirror: OFF")
+                                }
+                            },
+                            onRotate90 = {
+                                selectedClip?.let { cur ->
+                                    saveStateForUndo()
+                                    val nextAngle = ((cur.rotationAngle + 90f) % 360f)
+                                    clips = clips.map { if (it.id == cur.id) it.copy(rotationAngle = nextAngle) else it }
+                                    ToastManager.showToast("Rotated to ${nextAngle.toInt()}°")
+                                }
+                            },
+                            onDuplicateClip = sharedTimelineActions.onDuplicateClip,
+                            onDeleteClip = sharedTimelineActions.onDeleteClip
+                        )
                     }
                 }
             }
@@ -3878,6 +4249,8 @@ fun FinalCutProVideoEditorScreen(
                 clips = clips,
                 editingTransitionClipId = editingTransitionClipId,
                 showExportSheet = showExportSheet,
+                initialExportRes = selectedExportRes,
+                initialExportFps = selectedExportFps,
                 totalDurationSec = totalDurationSec,
                 aspectRatio = aspectRatio,
                 customAudio = customAudio,
@@ -3976,6 +4349,7 @@ fun FinalCutProVideoEditorScreen(
             dismissText = "Cancel",
             onDismiss = { pendingFcpDeleteConfirmation = null }
         )
+    }
     }
     if (showDeviceMusicModal) {
         com.chroma.studio.ui.components.StoryMusicPickerModal(
@@ -4132,7 +4506,7 @@ object FcpThumbnailMemoryCache {
     fun clear() { cache.evictAll() }
 }
 @Composable
-private fun FcpClipFilmstrip(
+internal fun FcpClipFilmstrip(
     clip: FcpClip,
     clipWidthDp: Dp,
     modifier: Modifier = Modifier
@@ -4455,7 +4829,7 @@ private fun TimelineRulerLane(
     }
 }
 @Composable
-private fun TimelineClipCard(
+internal fun TimelineClipCard(
     span: FcpTimelineClipSpan,
     isSelected: Boolean,
     isClipDragging: Boolean,
@@ -4473,19 +4847,29 @@ private fun TimelineClipCard(
     onTrimStart: () -> Unit,
     onTrimLeft: (String, Float) -> Unit,
     onTrimRight: (String, Float) -> Unit,
-    currentTimeSecProvider: () -> Float
+    currentTimeSecProvider: () -> Float,
+    capCutStyle: Boolean = false
 ) {
     val colors = LocalOscellionColors.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current.density
     val clip = span.clip
     val clipWidthDp = (span.durationSec * pixelsPerSec).dp
-    val clipBg = if (isSelected) {
+    val clipBg = if (capCutStyle) {
+        if (isSelected) Color(0xFF1F2329) else Color(0xFF1C1C1C)
+    } else if (isSelected) {
         if (colors.isDark) Color(0xFF1D4ED8) else Color(0xFF2563EB)
     } else {
         if (colors.isDark) Color(0xFF1E293B) else Color(0xFFE2E8F0)
     }
-    val clipBorderColor = if (isClipDragging) Color(0xFF38BDF8) else if (isSelected) Color(0xFF60A5FA) else colors.glassBorder
+    val clipBorderColor = when {
+        capCutStyle && isClipDragging -> Color(0xFF00CAE0)
+        capCutStyle && isSelected -> Color.White
+        capCutStyle -> Color.White.copy(alpha = 0.16f)
+        isClipDragging -> Color(0xFF38BDF8)
+        isSelected -> Color(0xFF60A5FA)
+        else -> colors.glassBorder
+    }
     val textColor = if (isSelected) Color.White else colors.textMain
     val subTextColor = if (isSelected) Color.White.copy(alpha = 0.8f) else colors.textMuted
     val dragOffsetX = if (isClipDragging) dragCumulativeOffsetPx else 0f
@@ -4643,13 +5027,17 @@ private fun TimelineClipCard(
                     modifier = Modifier
                         .width(handleWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp))
-                        .background(Color(0xFFF59E0B)),
+                        .clip(RoundedCornerShape(topStart = if (capCutStyle) 6.dp else 4.dp, bottomStart = if (capCutStyle) 6.dp else 4.dp))
+                        .background(if (capCutStyle) Color.White else Color(0xFFF59E0B)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
-                        Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                    if (capCutStyle) {
+                        Box(Modifier.width(2.dp).height(16.dp).clip(RoundedCornerShape(1.dp)).background(Color(0xFF141414)))
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                        }
                     }
                 }
             }
@@ -4759,6 +5147,24 @@ private fun TimelineClipCard(
                 }
             }
         }
+        // Keyframe Diamond Indicators along bottom edge of clip card
+        if (clip.keyframes.isNotEmpty() && !isClipDragging) {
+            val dur = clip.trimmedDurationSec.coerceAtLeast(0.1f)
+            clip.keyframes.forEach { kf ->
+                val frac = (kf.timeOffsetSec / dur).coerceIn(0.03f, 0.97f)
+                val xDp = (clipWidthDp * frac) - 4.dp
+                Box(
+                    modifier = Modifier
+                        .offset(x = xDp, y = 39.dp)
+                        .size(8.dp)
+                        .rotate(45f)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(if (capCutStyle) Color(0xFF00CAE0) else colors.primary)
+                        .border(0.75.dp, Color.White, RoundedCornerShape(1.5.dp))
+                        .zIndex(22f)
+                )
+            }
+        }
         // Right Trim Handle (Amber bracket on active clip)
         if (isSelected && !isClipDragging) {
             Box(
@@ -4794,13 +5200,17 @@ private fun TimelineClipCard(
                     modifier = Modifier
                         .width(handleWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
-                        .background(Color(0xFFF59E0B)),
+                        .clip(RoundedCornerShape(topEnd = if (capCutStyle) 6.dp else 4.dp, bottomEnd = if (capCutStyle) 6.dp else 4.dp))
+                        .background(if (capCutStyle) Color.White else Color(0xFFF59E0B)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
-                        Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                    if (capCutStyle) {
+                        Box(Modifier.width(2.dp).height(16.dp).clip(RoundedCornerShape(1.dp)).background(Color(0xFF141414)))
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                        }
                     }
                 }
             }
@@ -4808,12 +5218,13 @@ private fun TimelineClipCard(
     }
 }
 @Composable
-private fun TimelineTransitionBadges(
+internal fun TimelineTransitionBadges(
     timelineSpans: List<FcpTimelineClipSpan>,
     activeTransitionClipId: String?,
     pixelsPerSec: Float,
     timelineStartPaddingDp: Dp,
-    onEditTransition: (String) -> Unit
+    onEditTransition: (String) -> Unit,
+    topYOffsetDp: Dp = 31.dp
 ) {
     val colors = LocalOscellionColors.current
     if (timelineSpans.size <= 1) return
@@ -4828,7 +5239,7 @@ private fun TimelineTransitionBadges(
         val outerHalfSize = 15.dp
         Box(
             modifier = Modifier
-                .offset(x = cutX - outerHalfSize, y = 31.dp)
+                .offset(x = cutX - outerHalfSize, y = topYOffsetDp)
                 .zIndex(35f)
         ) {
             AppleBeveledTransitionButton(
@@ -4866,14 +5277,16 @@ private fun TimelineTransitionBadges(
     }
 }
 @Composable
-private fun TimelineAudioTrackLane(
+internal fun TimelineAudioTrackLane(
     customAudio: FcpCustomAudio,
     totalDurationSec: Float,
     pixelsPerSec: Float,
     timelineStartPaddingDp: Dp,
     onOpenAudioTab: () -> Unit,
     onTrimChange: (Float, Float) -> Unit = { _, _ -> },
-    onTrimStart: () -> Unit = {}
+    onTrimStart: () -> Unit = {},
+    offsetYDp: Dp = 78.dp,
+    waveformPeaks: FloatArray? = null
 ) {
     val density = LocalDensity.current.density
     val haptic = LocalHapticFeedback.current
@@ -4885,7 +5298,7 @@ private fun TimelineAudioTrackLane(
     val trackAccent = colors.primary
     Box(
         modifier = Modifier
-            .offset(x = timelineStartPaddingDp, y = 78.dp)
+            .offset(x = timelineStartPaddingDp, y = offsetYDp)
             .width(audioTrackWidthDp)
             .height(24.dp)
             .clip(RoundedCornerShape(6.dp))
@@ -4895,28 +5308,36 @@ private fun TimelineAudioTrackLane(
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.CenterStart
     ) {
-        // Fast Vector Waveform Bars (Precalculated Factors)
-        val waveformFactors = remember {
+        // Real decoded PCM waveform peaks (falls back smoothly to synthetic wave if remote/unavailable)
+        val fallbackFactors = remember {
             FloatArray(120) { i ->
                 ((Math.sin(i * 0.45) * 0.45 + Math.cos(i * 0.22) * 0.35 + 0.8).toFloat()).coerceIn(0.2f, 1.0f)
             }
         }
+        val activePeaks = waveformPeaks?.takeIf { it.isNotEmpty() } ?: fallbackFactors
         Canvas(modifier = Modifier.fillMaxSize()) {
             val barWidth = 2.dp.toPx()
             val barGap = 2.dp.toPx()
             val totalBarStep = barWidth + barGap
-            val count = (size.width / totalBarStep).toInt()
+            val count = (size.width / totalBarStep).toInt().coerceAtLeast(1)
             val centerY = size.height / 2f
-            val maxBarHeight = size.height * 0.7f
-            val factorCount = waveformFactors.size
-            // Offset by the trim in-point so the waveform slides with the trim handles
-            val trimShift = ((customAudio.trimStartSec * pixelsPerSec * density) / totalBarStep).toInt()
+            val maxBarHeight = size.height * 0.76f
+            val factorCount = activePeaks.size
+            val totalDur = customAudio.durationSec.coerceAtLeast(0.5f)
+            val startFrac = (customAudio.trimStartSec / totalDur).coerceIn(0f, 1f)
+            val endFrac = (customAudio.trimEndSec / totalDur).coerceIn(startFrac, 1f)
             for (i in 0 until count) {
-                val factor = waveformFactors[(i + trimShift) % factorCount]
-                val barH = maxBarHeight * factor
+                val factor = if (waveformPeaks != null && waveformPeaks.isNotEmpty()) {
+                    val sampleFrac = startFrac + ((i.toFloat() / count) * (endFrac - startFrac))
+                    activePeaks[(sampleFrac * (factorCount - 1)).toInt().coerceIn(0, factorCount - 1)]
+                } else {
+                    val trimShift = ((customAudio.trimStartSec * pixelsPerSec * density) / totalBarStep).toInt()
+                    activePeaks[(i + trimShift) % factorCount]
+                }
+                val barH = (maxBarHeight * factor).coerceAtLeast(2.dp.toPx())
                 val x = i * totalBarStep + barGap
                 drawRoundRect(
-                    color = trackAccent.copy(alpha = 0.32f),
+                    color = trackAccent.copy(alpha = 0.44f),
                     topLeft = Offset(x, centerY - barH / 2f),
                     size = Size(barWidth, barH),
                     cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
@@ -5714,15 +6135,20 @@ private fun FcpPreviewZoomSlider(
 }
 
 @Composable
-private fun ColorTabContent(
+internal fun ColorTabContent(
     selectedClip: FcpClip?,
     previewBitmap: Bitmap? = null,
     onUpdateClip: (FcpClip) -> Unit,
     onCommitClipChange: () -> Unit = {},
-    onApplyToAllClips: () -> Unit = {}
+    onApplyToAllClips: () -> Unit = {},
+    focusSection: FcpColorFocusSection = FcpColorFocusSection.ADJUSTMENTS
 ) {
     val colors = LocalOscellionColors.current
     val haptic = LocalHapticFeedback.current
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(focusSection) {
+        listState.animateScrollToItem(if (focusSection == FcpColorFocusSection.FILTERS) 1 else 0)
+    }
     if (selectedClip == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Select a clip to grade color", color = colors.textMuted, fontSize = 12.sp)
@@ -5737,6 +6163,7 @@ private fun ColorTabContent(
             selectedClip.vignette > 0.05f ||
             selectedClip.sharpen > 0.05f
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -6237,7 +6664,7 @@ private fun AudioGroupedToggleRow(
 }
 
 @Composable
-private fun AudioTabContent(
+internal fun AudioTabContent(
     gainDb: Float,
     onGainChange: (Float) -> Unit,
     voiceIsolation: Boolean,
@@ -6960,7 +7387,7 @@ private fun FcpEffectThumbnailCard(
     }
 }
 @Composable
-private fun EffectsTabContent(
+internal fun EffectsTabContent(
     selectedAnimation: FcpClipAnimation,
     onSelectAnimation: (FcpClipAnimation) -> Unit,
     animationIntensity: Float,
@@ -10480,7 +10907,7 @@ private fun FcpTextAnimationStudio(
 // TITLES TAB CONTENT (Segmented Navigation: Layers, Presets, Animations)
 // ─────────────────────────────────────────────────────────────────────────────
 @Composable
-private fun TitlesTabContent(
+internal fun TitlesTabContent(
     textLayers: List<FcpTextLayer>,
     selectedLayerId: String,
     totalDurationSec: Float = 30f,
@@ -11543,7 +11970,7 @@ private fun CanvasBackgroundLayer(
     }
 }
 @Composable
-private fun CanvasTabContent(
+internal fun CanvasTabContent(
     background: FcpCanvasBackground,
     onBackgroundChange: (FcpCanvasBackground) -> Unit,
     aspectRatio: FcpAspectRatio = FcpAspectRatio.VERTICAL_9_16,
@@ -12309,7 +12736,7 @@ private fun WorkspaceSectionCard(
         }
     }
 }
-private fun formatTimecode(sec: Float): String {
+internal fun formatTimecode(sec: Float): String {
     val totalSeconds = sec.coerceAtLeast(0f)
     val minutes = (totalSeconds / 60).toInt()
     val remainingSec = (totalSeconds % 60).toInt()
@@ -12816,6 +13243,8 @@ fun FcpExportSheet(
     isExporting: Boolean,
     exportProgress: Float,
     exportStageText: String = "Rendering frames...",
+    initialRes: String = "1080p",
+    initialFps: String = "30 FPS",
     onSaveToGallery: (String, String) -> Unit,
     onShareVideo: (String, String) -> Unit = { _, _ -> },
     onExportToStudio: (String, String) -> Unit,
@@ -12824,8 +13253,8 @@ fun FcpExportSheet(
     onDismiss: () -> Unit
 ) {
     val colors = LocalOscellionColors.current
-    var selectedRes by remember { mutableStateOf("1080p") }
-    var selectedFps by remember { mutableStateOf("30 FPS") }
+    var selectedRes by remember(initialRes) { mutableStateOf(initialRes) }
+    var selectedFps by remember(initialFps) { mutableStateOf(initialFps) }
     val resolutions = listOf("720p", "1080p", "4K")
     val frameRates = listOf("24 FPS", "30 FPS", "60 FPS")
 
@@ -14501,6 +14930,8 @@ data class FcpDialogState(
     val clips: List<FcpClip> = emptyList(),
     val editingTransitionClipId: String? = null,
     val showExportSheet: Boolean = false,
+    val initialExportRes: String = "1080p",
+    val initialExportFps: String = "30 FPS",
     val totalDurationSec: Float = 0f,
     val aspectRatio: FcpAspectRatio = FcpAspectRatio.VERTICAL_9_16,
     val customAudio: FcpCustomAudio? = null,
@@ -14809,6 +15240,8 @@ private fun FcpEditorDialogs(
             isExporting = state.isExporting,
             exportProgress = state.exportProgress,
             exportStageText = state.exportStageText,
+            initialRes = state.initialExportRes,
+            initialFps = state.initialExportFps,
             onSaveToGallery = onSaveToGallery,
             onShareVideo = onShareVideo,
             onExportToStudio = onExportToStudio,

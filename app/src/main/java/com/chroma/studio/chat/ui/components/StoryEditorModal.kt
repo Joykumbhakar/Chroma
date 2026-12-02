@@ -152,7 +152,14 @@ fun StoryEditorModal(
         }
 
         // ── 2. Top and Bottom Vignette Scrims ──────────────────────────────
-        Box(
+    // Story Editor renders full-bleed over dark gradients/photos
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.MODAL
+    )
+
+    Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(160.dp)

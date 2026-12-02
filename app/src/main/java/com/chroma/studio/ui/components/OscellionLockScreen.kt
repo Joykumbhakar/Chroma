@@ -344,6 +344,13 @@ fun OscellionLockScreen(
         label = "screenCornerRadius"
     )
 
+    // Lock screen renders on a dark wallpaper canvas regardless of app theme
+    OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = SystemBarLayer.SECURITY_OR_SPLASH
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()

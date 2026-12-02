@@ -44,7 +44,11 @@ fun DeleteLayerModal(
 ) {
     val colors = LocalOscellionColors.current
 
-    Dialog(onDismissRequest = onCancel) {
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+    ) {
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
         Column(
             modifier = Modifier
                 .width(280.dp)

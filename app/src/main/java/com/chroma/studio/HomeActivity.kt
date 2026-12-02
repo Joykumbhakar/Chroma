@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import com.chroma.studio.ui.components.setupUnifiedEdgeToEdge
 import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
@@ -151,31 +151,6 @@ private fun AuthenticatedRoute(
         startChatNotificationListener()
         com.chroma.studio.ChromaMessagingService.syncTokenForCurrentUser()
         com.chroma.studio.security.applock.AppLockerManager.startUsageWatcherIfNeeded(applicationContext)
-        window.statusBarColor = android.graphics.Color.TRANSPARENT
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-            window.isStatusBarContrastEnforced = false
-        }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                } else {
-                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-        }
-        enableEdgeToEdge(
-            statusBarStyle = androidx.activity.SystemBarStyle.auto(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = androidx.activity.SystemBarStyle.auto(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            )
-        )
 
         val prefs = getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
         val isFirstLaunch = prefs.getBoolean("is_first_launch", true)
@@ -183,6 +158,7 @@ private fun AuthenticatedRoute(
 
         val isSystemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
         val isDarkModePref = if (prefs.contains("is_dark_mode")) prefs.getBoolean("is_dark_mode", false) else isSystemDark
+        setupUnifiedEdgeToEdge(isDark = isDarkModePref)
         val viewModePref = prefs.getString("view_mode", "GRID") ?: "GRID"
         val initialViewMode = try { com.chroma.studio.ui.screens.ViewMode.valueOf(viewModePref) } catch(e: Exception) { com.chroma.studio.ui.screens.ViewMode.GRID }
         vm.updateDarkMode(isDarkModePref)
@@ -1753,6 +1729,7 @@ private fun AuthenticatedRoute(
                                         onNavigateToProfile = { navigateToTab(4) },
                                         onNavigateToUpgradeToPro = { navController.navigate("upgrade_to_pro") },
                                         onNavigateToDiscover = { navigateToTab(2) },
+                                        isActiveTab = isMain && pagerState.currentPage == 0 && !isDiscoverStoryViewerActive && !isProfileStoryViewerActive,
                                         onDrawerOpenChange = { isOpen -> isHomeDrawerOpen = isOpen },
                                         onNavigateToTrash = { navController.navigate("trash") },
                                         onRequireLogin = { navController.navigate("login") },

@@ -315,7 +315,6 @@ fun PrivacyPolicyTermsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.bg.copy(alpha = 0.95f))
-                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             // Checkbox Button
@@ -461,7 +460,7 @@ fun PrivacyPolicyTermsScreen(
             },
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -537,7 +536,7 @@ fun PrivacyPolicyTermsScreen(
             },
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()

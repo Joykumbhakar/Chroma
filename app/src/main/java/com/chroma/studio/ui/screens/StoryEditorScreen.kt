@@ -426,6 +426,7 @@ fun StoryEditorScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             val topBtnBg = if (themeColors.isDark) Color(0xFF1E222A) else Color(0xFFF1F5F9)
             Row(
@@ -1470,7 +1471,7 @@ fun StoryEditorScreen(
             dragHandle = { BottomSheetDefaults.DragHandle(color = themeColors.glassBorder) },
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = themeColors.isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = themeColors.isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

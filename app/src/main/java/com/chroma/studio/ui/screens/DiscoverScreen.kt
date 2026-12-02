@@ -3373,7 +3373,7 @@ fun CommunityGuidelinesSheet(
 
     ) {
 
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
 
         Column(
 
@@ -8722,7 +8722,11 @@ fun OwnerAnalyticsModal(
 
 
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+    ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.cardSurfaceElevated,
@@ -9012,7 +9016,11 @@ fun EditPostModal(
 
 
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+    ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.cardSurfaceElevated,
@@ -9185,7 +9193,11 @@ fun CreatorProfileModal(
 
     val colors = LocalOscellionColors.current
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+    ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = colors.cardSurfaceElevated,
@@ -9634,7 +9646,7 @@ fun PostOptionsDrawerSheet(
 
     ) {
 
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
 
         Column(
 
@@ -10242,7 +10254,7 @@ fun OriginalPostInspectorSheet(
 
     ) {
 
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
 
         Column(
 

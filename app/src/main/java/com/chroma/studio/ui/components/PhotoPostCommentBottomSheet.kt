@@ -1134,7 +1134,7 @@ fun PhotoPostCommentBottomSheet(
         windowInsets = WindowInsets(0.dp),
         modifier = modifier
     ) {
-        ConfigureDialogEdgeToEdge(isDark = isDarkTheme)
+        ConfigureDialogEdgeToEdge(isDark = isDarkTheme, isBottomSheet = true)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2215,7 +2215,11 @@ fun PhotoPostCommentBottomSheet(
 
     // Media Attachment Lightbox Dialog
     lightboxMedia?.let { media ->
-        Dialog(onDismissRequest = { lightboxMedia = null }) {
+        Dialog(
+            onDismissRequest = { lightboxMedia = null },
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+        ) {
+            ConfigureDialogEdgeToEdge(isDark = palette.isDark)
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = palette.cardBg,
@@ -4810,7 +4814,11 @@ private fun ReportCommentDialog(
     )
     var selected by remember { mutableStateOf(reasons.first()) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+    ) {
+        ConfigureDialogEdgeToEdge(isDark = palette.isDark)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="oscellion_window_background">#FF000000</color>
+
     <!-- Widget Adaptive Dark Colors -->
     <color name="widget_card_bg_start">#FF202026</color>
     <color name="widget_card_bg_end">#FF121215</color>

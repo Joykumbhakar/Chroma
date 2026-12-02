@@ -55,7 +55,7 @@ fun StickerPickerSheet(
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         windowInsets = WindowInsets(0.dp)
     ) {
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

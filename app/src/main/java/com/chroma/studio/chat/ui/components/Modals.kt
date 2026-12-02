@@ -113,8 +113,15 @@ fun IosCoverBannerPickerModal(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -3481,6 +3488,12 @@ fun LightboxModal(
         targetValue = scale,
         animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
         label = "lightboxScale"
+    )
+
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.MODAL
     )
 
     Box(

@@ -114,7 +114,7 @@ fun ShareFlashToChatSheet(
         windowInsets = WindowInsets(0.dp),
         modifier = modifier
     ) {
-        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

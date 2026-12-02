@@ -75,9 +75,14 @@ fun PermissionExplanationModal(
         properties = DialogProperties(
             dismissOnBackPress = true,
             dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
         )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()

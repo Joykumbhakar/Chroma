@@ -188,6 +188,7 @@ fun PostDetailsScreen(
     val scrollState = rememberScrollState()
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             ChromaScreenHeader(
                 title = "Oscellion",

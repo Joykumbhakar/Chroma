@@ -6,8 +6,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import com.chroma.studio.ui.components.BindSystemBarsController
 import com.chroma.studio.ui.components.LocalSliderScrubbingState
+import com.chroma.studio.ui.components.LocalSystemBarsController
+import com.chroma.studio.ui.components.OverrideSystemBars
 import com.chroma.studio.ui.components.SliderScrubbingState
+import com.chroma.studio.ui.components.SystemBarLayer
+import com.chroma.studio.ui.components.SystemBarsController
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -82,30 +87,27 @@ fun OscellionTheme(darkTheme: Boolean, content: @Composable () -> Unit) {
         )
     }
 
-    val view = androidx.compose.ui.platform.LocalView.current
-    if (!view.isInEditMode) {
-        androidx.compose.runtime.DisposableEffect(view, darkTheme) {
-            val window = (view.context as? android.app.Activity)?.window
-            if (window != null) {
-                window.statusBarColor = android.graphics.Color.TRANSPARENT
-                window.navigationBarColor = android.graphics.Color.TRANSPARENT
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
-                    window.isStatusBarContrastEnforced = false
-                }
-                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
-                insetsController.isAppearanceLightStatusBars = !darkTheme
-                insetsController.isAppearanceLightNavigationBars = !darkTheme
-            }
-            onDispose {}
-        }
+    val existingController = LocalSystemBarsController.current
+    val systemBarsController = existingController ?: remember { SystemBarsController() }
+    if (existingController == null) {
+        BindSystemBarsController(
+            controller = systemBarsController,
+            defaultLightStatusBars = !darkTheme,
+            defaultLightNavigationBars = !darkTheme
+        )
+    } else {
+        OverrideSystemBars(
+            lightStatusBars = !darkTheme,
+            lightNavigationBars = !darkTheme,
+            layer = SystemBarLayer.THEME
+        )
     }
 
     val sliderScrubbingState = remember { SliderScrubbingState() }
     CompositionLocalProvider(
         LocalOscellionColors provides animated,
-        LocalSliderScrubbingState provides sliderScrubbingState
+        LocalSliderScrubbingState provides sliderScrubbingState,
+        LocalSystemBarsController provides systemBarsController
     ) {
         androidx.compose.material3.MaterialTheme(
             colorScheme = materialColorScheme,

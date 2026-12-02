@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { Palette, ArrowUUpLeft, ArrowUUpRight, Code, Moon, Sun } from '@phosphor-icons/react';
 import { useStudio } from '@/context/StudioContext';
 import { useDesign, ToolType } from '@/context/DesignContext';
@@ -78,6 +79,16 @@ export default function AppBar() {
               <Layout size={16} weight={appMode === 'prototype' ? "fill" : "regular"} />
               Prototype
             </button>
+            <Link
+              href="/design-os"
+              className="px-4 py-1.5 text-xs font-semibold rounded-full transition-all duration-300 flex items-center gap-1.5 text-[var(--text-main)] hover:bg-white/25"
+              title="Open NexGen Design OS"
+            >
+              <span className="w-4 h-4 rounded bg-[#007AFF] text-white text-[10px] font-bold flex items-center justify-center">
+                N
+              </span>
+              NexGen OS
+            </Link>
           </div>
 
           {appMode === 'prototype' ? (
@@ -127,6 +138,16 @@ export default function AppBar() {
         </div>
 
         <div className="flex items-center gap-1 lg:gap-3">
+          <Link
+            href="/design-os"
+            className="lg:hidden px-2.5 py-1.5 rounded-full bg-white/15 text-xs font-semibold text-[var(--text-main)] flex items-center gap-1"
+            title="Open NexGen Design OS"
+          >
+            <span className="w-4 h-4 rounded bg-[#007AFF] text-white text-[10px] font-bold flex items-center justify-center">
+              N
+            </span>
+            <span>OS</span>
+          </Link>
           <WorkspaceDropdown />
 
           <button className="btn-icon focus-ring" disabled title="Undo (Ctrl+Z)">

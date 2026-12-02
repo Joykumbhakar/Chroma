@@ -68,6 +68,8 @@ admin-panel/
 node_modules/
 package-lock.json
 package.json
+!chroma-studio-web/package.json
+!chroma-studio-web/package-lock.json
 .next/
 out/
 *.tsbuildinfo

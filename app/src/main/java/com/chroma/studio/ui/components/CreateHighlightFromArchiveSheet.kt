@@ -90,7 +90,7 @@ fun CreateHighlightFromArchiveSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         windowInsets = WindowInsets(0.dp)
     ) {
-        ConfigureDialogEdgeToEdge(isDark = true)
+        ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -491,8 +491,10 @@ fun CreateHighlightFromArchiveSheet(
                         if (showCoverSelectorModal) {
                             AlertDialog(
                                 onDismissRequest = { showCoverSelectorModal = false },
+                                properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
                                 containerColor = Color(0xFF1C1E24),
                                 title = {
+                                    ConfigureDialogEdgeToEdge(isDark = true)
                                     Text(
                                         text = "Choose Cover Frame",
                                         color = Color.White,

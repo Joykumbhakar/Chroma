@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -120,6 +121,7 @@ fun DeveloperHandoffModal(vm: ChromaViewModel, workName: String, onClose: () -> 
 
         GlassPanel(
             modifier = Modifier
+                .systemBarsPadding()
                 .fillMaxWidth(0.95f)
                 .fillMaxHeight(0.95f)
                 .pointerInput(Unit) {

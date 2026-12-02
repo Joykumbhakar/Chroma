@@ -1,9 +1,10 @@
 <resources>
-    <!-- Main editor theme -->
+    <!-- Main studio theme (edge-to-edge system bar appearance is controlled dynamically in Kotlin/Compose) -->
     <style name="Theme.Oscellion" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/oscellion_window_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 
     <!-- Android 12 Splash Screen theme (used by HomeActivity) -->

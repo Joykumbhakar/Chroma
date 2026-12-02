@@ -339,6 +339,7 @@ fun ProfileIdentityScreen(
 
     Scaffold(
         containerColor = pageBg,
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             // Authentic iOS Top Navigation Bar with Frosted Glass
             Surface(
@@ -1497,7 +1498,7 @@ fun ProfileIdentityScreen(
             dragHandle = { BottomSheetDefaults.DragHandle() },
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1624,7 +1625,7 @@ fun ProfileIdentityScreen(
             dragHandle = { BottomSheetDefaults.DragHandle() },
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)

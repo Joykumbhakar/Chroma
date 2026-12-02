@@ -168,8 +168,15 @@ fun PostOnboardingScreen(
 
     val screenBg = if (isDarkMode) Color(0xFF000000) else Color(0xFFF2F4F7)
 
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = !isDarkMode,
+        lightNavigationBars = !isDarkMode,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+    )
+
     Scaffold(
         containerColor = screenBg,
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             OneUiOnboardingTopBar(
                 currentStep = currentStep,

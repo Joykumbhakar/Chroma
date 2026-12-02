@@ -260,7 +260,7 @@ fun GlassBottomSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         windowInsets = androidx.compose.foundation.layout.WindowInsets(0.dp)
     ) {
-        ConfigureDialogEdgeToEdge(isDark = isDark)
+        ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
         androidx.compose.foundation.layout.Column(
             modifier = Modifier
                 .fillMaxWidth()

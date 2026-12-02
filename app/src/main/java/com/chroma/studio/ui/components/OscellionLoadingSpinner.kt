@@ -501,9 +501,16 @@ fun OscellionMorphProcessingDialog(
         properties = DialogProperties(
             dismissOnBackPress = false,
             dismissOnClickOutside = false,
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
         )
     ) {
+        ConfigureDialogEdgeToEdge(
+            isDark = true,
+            lightStatusBars = false,
+            lightNavigationBars = false,
+            clearPlatformDim = true
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()

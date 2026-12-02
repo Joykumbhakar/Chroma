@@ -44,8 +44,15 @@ fun WelcomeBanner(onDismiss: () -> Unit) {
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = colors.isDark,
+            clearPlatformDim = true
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()

@@ -722,7 +722,7 @@ fun StoryMusicPickerScreen(
     val hasActiveFilters = searchQuery.isNotBlank() || activeGenre != "All" || activeCollection != null
 
     CompositionLocalProvider(LocalMusicPickerColors provides colors) {
-        ConfigureDialogEdgeToEdge(isDark = isDark, systemBarColor = colors.surface)
+        ConfigureDialogEdgeToEdge(isDark = isDark)
         Box(
             modifier = modifier
                 .fillMaxSize()

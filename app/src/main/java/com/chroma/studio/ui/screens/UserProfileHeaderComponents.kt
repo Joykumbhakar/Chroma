@@ -1513,7 +1513,7 @@ fun UserProfileBioDetailsSection(
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 windowInsets = WindowInsets(0.dp)
             ) {
-                ConfigureDialogEdgeToEdge(isDark = isDark)
+                ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2060,7 +2060,7 @@ fun ProfileAvatarActionBottomSheet(
         },
         windowInsets = WindowInsets(0.dp)
     ) {
-        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

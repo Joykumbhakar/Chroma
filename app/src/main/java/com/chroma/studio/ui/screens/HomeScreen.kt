@@ -383,7 +383,9 @@ fun HomeScreen(
 
     onNavigateToUpgradeToPro: () -> Unit = {},
 
-    onDrawerOpenChange: ((Boolean) -> Unit)? = null
+    onDrawerOpenChange: ((Boolean) -> Unit)? = null,
+
+    isActiveTab: Boolean = true
 
 ) {
 
@@ -841,8 +843,9 @@ fun HomeScreen(
             }
 
                         val density = LocalDensity.current
-            val expandedHeroHeight = if (showHeader) 420.dp else 340.dp
-            val collapsedHeroHeight = if (showHeader) 72.dp else 0.dp
+            val statusBarTop = if (showHeader) WindowInsets.statusBars.asPaddingValues().calculateTopPadding() else 0.dp
+            val expandedHeroHeight = if (showHeader) 420.dp + statusBarTop else 340.dp
+            val collapsedHeroHeight = if (showHeader) 72.dp + statusBarTop else 0.dp
             val maxCollapseDp = expandedHeroHeight - collapsedHeroHeight
             val maxCollapsePx = remember(density, maxCollapseDp) { with(density) { maxCollapseDp.toPx() } }
 
@@ -946,11 +949,18 @@ fun HomeScreen(
 
             val heroContentAlpha = (1f - (collapseProgress / 0.40f)).coerceIn(0f, 1f)
             val heroContentTranslationY = -collapseProgress * with(density) { 36.dp.toPx() }
+            val isHeaderCollapsed = collapseProgress > 0.35f
+
+            com.chroma.studio.ui.components.OverrideSystemBars(
+                lightStatusBars = if (isDrawerOpenOrOpening) false else (!colors.isDark && (!showHeader || isHeaderCollapsed)),
+                lightNavigationBars = !colors.isDark,
+                layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN,
+                enabled = isActiveTab
+            )
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (showHeader) Modifier.statusBarsPadding() else Modifier)
                     .nestedScroll(nestedScrollConnection)
             ) {
 
@@ -970,13 +980,12 @@ fun HomeScreen(
                         .padding(
                             start = headerHorizontalPadding,
                             end = headerHorizontalPadding,
-                            top = if (showHeader) (16.dp - (4.dp * collapseProgress)).coerceAtLeast(12.dp) else 12.dp,
+                            top = if (showHeader) statusBarTop + (16.dp - (4.dp * collapseProgress)).coerceAtLeast(12.dp) else 12.dp,
                             bottom = if (showHeader) currentBottomPadding else 12.dp
                         )
                 ) {
 
                     val isDarkTheme = colors.isDark
-                    val isHeaderCollapsed = collapseProgress > 0.35f
                     val heroTextColor = if (isDarkTheme) Color.White else if (isHeaderCollapsed) colors.textMain else Color.White
                     val heroMutedColor = if (isDarkTheme) Color.White.copy(alpha = 0.85f) else if (isHeaderCollapsed) colors.textMuted else Color.White.copy(alpha = 0.9f)
                     val heroIconBg = if (isDarkTheme) {
@@ -4157,7 +4166,7 @@ fun ViewModeBottomSheet(
 
     ) {
 
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
 
         Column(
 

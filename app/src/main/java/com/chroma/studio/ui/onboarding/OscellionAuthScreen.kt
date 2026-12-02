@@ -1950,8 +1950,12 @@ private fun OscellionLegalDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = false)
         Surface(
             modifier = Modifier
                 .padding(horizontal = 22.dp)

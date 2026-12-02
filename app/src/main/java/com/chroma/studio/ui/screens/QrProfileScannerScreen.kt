@@ -534,6 +534,13 @@ fun QrProfileScannerScreen(
         }
     }
 
+    // QR Scanner uses a dark camera viewfinder background regardless of app theme
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -877,8 +884,10 @@ fun QrProfileScannerScreen(
     if (showManualDialog) {
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
+            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
             containerColor = if (colors.isDark) Color(0xFF151B27) else Color.White,
             title = {
+                com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
                 Text(
                     text = "Find Profile by @handle or Link",
                     fontSize = 17.sp,
@@ -952,7 +961,7 @@ fun QrProfileScannerScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             windowInsets = WindowInsets(0.dp)
         ) {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
             ScannedProfileInHandContent(
                 profile = targetProfile,
                 isOwnProfile = isOwn,

@@ -170,6 +170,12 @@ fun ChromaInAppBrowser(
         }
     }
 
+    OverrideSystemBars(
+        lightStatusBars = !colors.isDark,
+        lightNavigationBars = !colors.isDark,
+        layer = SystemBarLayer.MODAL
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()

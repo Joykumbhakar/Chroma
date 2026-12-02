@@ -320,7 +320,11 @@ private fun ReplyFlashPreviewDialog(
 ) {
     val bgColor = if (isDark) androidx.compose.ui.graphics.Color(0xFF141418) else androidx.compose.ui.graphics.Color(0xFFFFFFFF)
     val textColor = if (isDark) androidx.compose.ui.graphics.Color(0xFFFAFAFA) else androidx.compose.ui.graphics.Color(0xFF111114)
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false)
+    ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
         androidx.compose.foundation.layout.Column(
             modifier = androidx.compose.ui.Modifier
                 .fillMaxWidth()

@@ -660,8 +660,15 @@ fun FlashProjectsHubScreen(
             val target = itemToRename!!
             androidx.compose.ui.window.Dialog(
                 onDismissRequest = { itemToRename = null },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                properties = androidx.compose.ui.window.DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
             ) {
+                com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+                    isDark = colors.isDark,
+                    clearPlatformDim = true
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

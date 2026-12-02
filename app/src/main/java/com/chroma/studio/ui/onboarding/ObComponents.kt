@@ -277,8 +277,15 @@ fun ObPopupCardWindow(
 ) {
     Dialog(
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = true,
+            clearPlatformDim = true
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()

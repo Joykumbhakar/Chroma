@@ -697,6 +697,7 @@ fun PostCreationFlowScreen(
 
     Scaffold(
         containerColor = colors.bg,
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             OneUiPostCreationTopBar(
                 postType = currentPostType,

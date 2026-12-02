@@ -3547,6 +3547,7 @@ private fun ChatScreenContent(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .windowInsetsPadding(WindowInsets.navigationBars)
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
                                         .studioBevel(cornerRadius = 14.dp, borderWidth = 0.5.dp)
                                         .clip(RoundedCornerShape(14.dp))
@@ -3572,6 +3573,7 @@ private fun ChatScreenContent(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .windowInsetsPadding(WindowInsets.navigationBars)
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
                                         .studioBevel(cornerRadius = 14.dp, borderWidth = 0.5.dp)
                                         .clip(RoundedCornerShape(14.dp))

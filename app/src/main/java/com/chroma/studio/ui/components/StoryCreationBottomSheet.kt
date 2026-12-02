@@ -63,7 +63,7 @@ fun StoryCreationBottomSheet(
         },
         windowInsets = WindowInsets(0.dp)
     ) {
-        ConfigureDialogEdgeToEdge(isDark = colors.isDark)
+        ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

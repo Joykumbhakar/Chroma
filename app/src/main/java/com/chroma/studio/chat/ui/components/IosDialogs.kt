@@ -163,11 +163,18 @@ fun IosAlertDialog(
 
             dismissOnClickOutside = true,
 
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+
+            decorFitsSystemWindows = false
 
         )
 
     ) {
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
 
         Box(
 
@@ -568,9 +575,14 @@ fun IosActionSheet(
         properties = DialogProperties(
             dismissOnBackPress = true,
             dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
         )
     ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
     Box(
 
         modifier = Modifier
@@ -896,11 +908,18 @@ fun IosInputDialog(
 
             dismissOnClickOutside = true,
 
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+
+            decorFitsSystemWindows = false
 
         )
 
     ) {
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
 
         Box(
 
@@ -1323,11 +1342,18 @@ fun IosMessageContextMenuModal(
 
             dismissOnClickOutside = true,
 
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+
+            decorFitsSystemWindows = false
 
         )
 
     ) {
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
 
         Box(
 
@@ -1730,11 +1756,18 @@ fun IosConversationContextMenuModal(
 
             dismissOnClickOutside = true,
 
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+
+            decorFitsSystemWindows = false
 
         )
 
     ) {
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
 
         Box(
 
@@ -2057,11 +2090,18 @@ fun IosStoryContextMenuModal(
 
             dismissOnClickOutside = true,
 
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+
+            decorFitsSystemWindows = false
 
         )
 
     ) {
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            clearPlatformDim = true
+        )
 
         Box(
 
@@ -3449,7 +3489,10 @@ fun IosModalBottomSheet(
         dragHandle = dragHandle,
         windowInsets = WindowInsets(0.dp),
         content = {
-            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !LocalChatColors.current.isLight)
+            com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+                isDark = !LocalChatColors.current.isLight,
+                isBottomSheet = true
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

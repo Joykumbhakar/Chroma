@@ -120,6 +120,12 @@ fun ChatWallpaperGalleryModal(
         }
     }
 
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = colors.isLight,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.MODAL
+    )
+
     Box(
         modifier = Modifier
             .fillMaxSize()

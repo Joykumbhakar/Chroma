@@ -615,6 +615,13 @@ fun IosCameraScreen(
         }
     }
 
+    // Camera & review screens always render on a dark black canvas
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.MODAL
+    )
+
     // If reviewing captured photo or video, show the Pro Review Screen
     if (isReviewing && (capturedPhotoUri != null || capturedVideoUri != null)) {
         IosCameraReviewScreen(

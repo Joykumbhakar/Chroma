@@ -88,31 +88,16 @@ fun TutorialOnboardingScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val view = LocalView.current
-    val appColors = LocalOscellionColors.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
 
     // Onboarding renders on an obsidian dark canvas regardless of current app theme:
-    // force light (white) status & navigation bar icons while active, then restore.
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? android.app.Activity)?.window
-            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-            controller?.isAppearanceLightStatusBars = false
-            controller?.isAppearanceLightNavigationBars = false
-        }
-        DisposableEffect(view, appColors.isDark) {
-            val window = (view.context as? android.app.Activity)?.window
-            val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-            controller?.isAppearanceLightStatusBars = false
-            controller?.isAppearanceLightNavigationBars = false
-            onDispose {
-                controller?.isAppearanceLightStatusBars = !appColors.isDark
-                controller?.isAppearanceLightNavigationBars = !appColors.isDark
-            }
-        }
-    }
+    // force light (white) status & navigation bar icons while active, then restore automatically.
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+    )
 
     val totalPages = 4
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalPages })

@@ -51,6 +51,13 @@ fun OscellionSplashScreen(
     modifier: Modifier = Modifier,
     durationMillis: Long = 2850L
 ) {
+    // Pure pitch-black splash always requires white system bar icons even in Light Mode
+    com.chroma.studio.ui.components.OverrideSystemBars(
+        lightStatusBars = false,
+        lightNavigationBars = false,
+        layer = com.chroma.studio.ui.components.SystemBarLayer.SECURITY_OR_SPLASH
+    )
+
     val coroutineScope = rememberCoroutineScope()
     val animTime = remember { Animatable(0f) }
     val isLuxuryBrand by com.chroma.studio.ui.components.OscellionLuxuryBrandController.isLuxuryEnabled.collectAsState()

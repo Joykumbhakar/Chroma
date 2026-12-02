@@ -755,8 +755,15 @@ fun OscellionOnboardingScreen(
         if (showTermsModal) {
             androidx.compose.ui.window.Dialog(
                 onDismissRequest = { showTermsModal = false },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+                properties = androidx.compose.ui.window.DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
             ) {
+                com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+                    isDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark,
+                    clearPlatformDim = true
+                )
                 com.chroma.studio.ui.screens.PrivacyPolicyTermsScreen(
                     isFirstLaunch = false,
                     onAccept = { showTermsModal = false },

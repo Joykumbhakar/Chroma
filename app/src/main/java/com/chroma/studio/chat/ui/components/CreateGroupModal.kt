@@ -191,7 +191,7 @@ fun CreateGroupModal(
             decorFitsSystemWindows = false
         )
     ) {
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight, systemBarColor = colors.appBg)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight)
         Surface(
             modifier = Modifier
                 .fillMaxSize()

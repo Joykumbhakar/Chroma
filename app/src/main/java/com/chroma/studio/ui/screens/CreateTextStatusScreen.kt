@@ -77,6 +77,7 @@ fun CreateTextStatusScreen(
 
     Scaffold(
         containerColor = colors.bg,
+        contentWindowInsets = WindowInsets(0.dp),
         topBar = {
             ChromaScreenHeader(
                 title = "Oscellion",

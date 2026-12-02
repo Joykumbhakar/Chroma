@@ -13,6 +13,7 @@ import { DesignProvider } from '@/context/DesignContext';
 export default function StudioPage() {
   React.useEffect(() => {
     document.body.classList.remove('dark');
+    document.documentElement.classList.remove('dark');
   }, []);
 
   return (

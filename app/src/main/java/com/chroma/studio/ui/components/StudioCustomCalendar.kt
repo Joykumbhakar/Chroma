@@ -734,8 +734,12 @@ fun StudioCustomCalendarDialog(
 
     Dialog(
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark, clearPlatformDim = true)
         Box(
             modifier = Modifier
                 .fillMaxSize()

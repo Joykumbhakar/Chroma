@@ -77,8 +77,12 @@ fun AppUpdateModalSheet(
     if (stage is AppUpdateInstallStage.PermissionRequired) {
         Dialog(
             onDismissRequest = { if (!isForceRequired) onDismissLater() },
-            properties = DialogProperties(dismissOnClickOutside = !isForceRequired)
+            properties = DialogProperties(
+                dismissOnClickOutside = !isForceRequired,
+                decorFitsSystemWindows = false
+            )
         ) {
+            ConfigureDialogEdgeToEdge(isDark = isDarkMode, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -161,9 +165,11 @@ fun AppUpdateModalSheet(
             onDismissRequest = { if (!isForceRequired && !isInstalling) onDismissLater() },
             properties = DialogProperties(
                 dismissOnBackPress = !isForceRequired && !isInstalling,
-                dismissOnClickOutside = !isForceRequired && !isInstalling
+                dismissOnClickOutside = !isForceRequired && !isInstalling,
+                decorFitsSystemWindows = false
             )
         ) {
+            ConfigureDialogEdgeToEdge(isDark = isDarkMode, isBottomSheet = true)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -316,7 +322,7 @@ fun AppUpdateModalSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         windowInsets = WindowInsets(0.dp)
     ) {
-        ConfigureDialogEdgeToEdge(isDark = isDarkMode)
+        ConfigureDialogEdgeToEdge(isDark = isDarkMode, isBottomSheet = true)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
