@@ -36,9 +36,13 @@ import com.chroma.studio.ui.components.VideoTransitionEffect
 import com.chroma.studio.ui.components.VideoTransitionRenderer
 import com.chroma.studio.ui.components.AppleVideoTransitionStudio
 import com.chroma.studio.ui.components.DemoIncomingVideoClip
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -14890,12 +14894,22 @@ fun FcpExportSheet(
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "exportProgressAnim"
     )
-    val progressPct = floor(animatedProgress * 100f).toInt().coerceIn(0, 100)
-    val etaText = if (progressPct >= 99) {
-        "Finishing"
-    } else {
-        val remSec = max(1, ceil((1f - animatedProgress) * max(totalDurationSec, 6f)).toInt())
-        "${remSec}s left"
+    val progressPct = (animatedProgress * 100f).toInt().coerceIn(0, 100)
+    var exportStartUptimeMs by remember(isExporting) { mutableLongStateOf(if (isExporting) android.os.SystemClock.uptimeMillis() else 0L) }
+    val etaText = remember(progressPct, totalDurationSec, isExporting) {
+        if (!isExporting) ""
+        else if (progressPct >= 99) "Finishing"
+        else if (progressPct >= 4 && exportStartUptimeMs > 0L) {
+            val elapsedSec = ((android.os.SystemClock.uptimeMillis() - exportStartUptimeMs) / 1000f).coerceAtLeast(0.5f)
+            val estRemaining = ((elapsedSec / (progressPct / 100f)) - elapsedSec).toInt().coerceIn(1, 300)
+            "${estRemaining}s left"
+        } else {
+            val fallbackRem = max(1, ceil((1f - animatedProgress) * max(totalDurationSec, 6f)).toInt())
+            "${fallbackRem}s left"
+        }
+    }
+    val cleanStageText = remember(exportStageText) {
+        exportStageText.replace(Regex("\\s*\\(\\d+%\\)"), "").ifBlank { "Encoding video..." }
     }
     val cleanFpsLabel = selectedFps.replace(" FPS", "fps")
     val specSummary = "$selectedRes · $cleanFpsLabel · ~$estimatedSizeStr"
@@ -14908,6 +14922,9 @@ fun FcpExportSheet(
     ) {
         com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
         if (isExporting) {
+            BackHandler(enabled = true) {
+                showCancelConfirmDialog = true
+            }
             // ══════════════════════════════════════════════════════════════════
             // EXPORTING PROGRESS SCREEN (from video_export_screen_jetpack_compose.kt,
             // tailored natively to the dark CapCut Studio interface)
@@ -14980,7 +14997,8 @@ fun FcpExportSheet(
                                 previewBitmap = previewBitmap,
                                 aspectRatio = aspectRatio,
                                 modifier = Modifier
-                                    .width(188.dp)
+                                    .width(184.dp)
+                                    .heightIn(max = 310.dp)
                                     .aspectRatio(aspectRatio.ratio.coerceIn(9f / 16f, 16f / 9f))
                                     .clip(RoundedCornerShape(14.dp))
                                     .border(1.dp, CapCutColors.HairlineStrong, RoundedCornerShape(14.dp))
@@ -15074,7 +15092,7 @@ fun FcpExportSheet(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = exportStageText.ifBlank { "Encoding video" },
+                                            text = cleanStageText,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = CapCutColors.TextPrimary,
@@ -15444,8 +15462,8 @@ private fun FcpOdometerDigitSlot(
 ) {
     val slotHeight = 48.dp
     val targetWidth: Dp by animateDpAsState(
-        targetValue = if (visible) 29.dp else 0.dp,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        targetValue = if (visible) 28.dp else 0.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "fcpOdometerWidth"
     )
     val slotAlpha by animateFloatAsState(
@@ -15453,38 +15471,34 @@ private fun FcpOdometerDigitSlot(
         animationSpec = tween(durationMillis = 160),
         label = "fcpOdometerAlpha"
     )
-    val animatedIndex by animateFloatAsState(
-        targetValue = digit.toFloat(),
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "fcpOdometerIdx"
-    )
 
     Box(
         modifier = Modifier
             .width(targetWidth)
             .height(slotHeight)
             .alpha(slotAlpha)
-            .clipToBounds()
+            .clipToBounds(),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.offset(y = -(slotHeight * animatedIndex))) {
-            for (d in 0..9) {
-                Box(
-                    modifier = Modifier
-                        .width(29.dp)
-                        .height(slotHeight),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = d.toString(),
-                        fontSize = 46.sp,
-                        lineHeight = 46.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-1.5).sp,
-                        color = CapCutColors.TextPrimary,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        textAlign = TextAlign.Center
-                    )
-                }
+        if (visible) {
+            AnimatedContent(
+                targetState = digit,
+                transitionSpec = {
+                    (slideInVertically(tween(200)) { -it / 2 } + fadeIn(tween(180))) togetherWith
+                        (slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(140)))
+                },
+                label = "fcpDigitRoll"
+            ) { d ->
+                Text(
+                    text = d.toString(),
+                    fontSize = 44.sp,
+                    lineHeight = 46.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-1).sp,
+                    color = CapCutColors.TextPrimary,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }
