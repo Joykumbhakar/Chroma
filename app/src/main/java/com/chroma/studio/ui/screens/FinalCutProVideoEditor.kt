@@ -40,6 +40,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,7 +99,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -108,6 +111,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -4694,7 +4702,8 @@ fun FinalCutProVideoEditorScreen(
                 exportStageText = exportStageText,
                 showDurationWarningDialog = showDurationWarningDialog,
                 showExitConfirmationDialog = showExitConfirmationDialog,
-                textLayerCount = textLayers.size
+                textLayerCount = textLayers.size,
+                previewBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") }
             ),
             onDismissAnimation = {
                 showAnimationQuickSheet = false
@@ -14828,6 +14837,7 @@ fun FcpExportSheet(
     exportStageText: String = "Rendering frames...",
     initialRes: String = "1080p",
     initialFps: String = "30 FPS",
+    previewBitmap: Bitmap? = null,
     onSaveToGallery: (String, String) -> Unit,
     onShareVideo: (String, String) -> Unit = { _, _ -> },
     onExportToStudio: (String, String) -> Unit,
@@ -14835,17 +14845,13 @@ fun FcpExportSheet(
     onCancelExport: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val colors = LocalOscellionColors.current
     var selectedRes by remember(initialRes) { mutableStateOf(initialRes) }
     var selectedFps by remember(initialFps) { mutableStateOf(initialFps) }
+    var showCancelConfirmDialog by remember { mutableStateOf(false) }
     val resolutions = listOf("720p", "1080p", "4K")
     val frameRates = listOf("24 FPS", "30 FPS", "60 FPS")
 
-    val sheetBg = colors.cardSurface
-    val cardBg = colors.inputBg
-    val cardBorder = colors.cardBorder
-
-    // Calculate dimensions based on aspect ratio & resolution
+    // Compute exact dimensions & size estimation
     val baseDim = when (selectedRes) {
         "720p" -> 720
         "4K" -> 2160
@@ -14857,9 +14863,7 @@ fun FcpExportSheet(
         FcpAspectRatio.SQUARE_1_1 -> Pair(baseDim, baseDim)
         FcpAspectRatio.CINEMATIC_21_9 -> Pair(((baseDim * 21f) / 9f).toInt(), baseDim)
     }
-    val resDimensionStr = "${resWidth} × ${resHeight}"
-
-    // Dynamic file size estimation
+    val resDimensionStr = "$resWidth × $resHeight"
     val fpsFactor = when {
         selectedFps.contains("60") -> 1.35f
         selectedFps.contains("24") -> 0.90f
@@ -14870,852 +14874,804 @@ fun FcpExportSheet(
         "4K" -> 28.0f
         else -> 12.0f
     }
-    val totalMbps = (baseMbps * fpsFactor) + 0.192f // 192kbps audio
+    val totalMbps = (baseMbps * fpsFactor) + 0.192f
     val estimatedSizeMb = (totalMbps * totalDurationSec.coerceAtLeast(1f)) / 8f
-    val estimatedSizeStr = if (estimatedSizeMb < 1f) {
-        "${(estimatedSizeMb * 1024).toInt().coerceAtLeast(150)} KB"
-    } else if (estimatedSizeMb >= 1000f) {
-        "%.2f GB".format(estimatedSizeMb / 1024f)
-    } else {
-        "%.1f MB".format(estimatedSizeMb)
+    val estimatedSizeStr = when {
+        estimatedSizeMb < 1f -> "${(estimatedSizeMb * 1024).toInt().coerceAtLeast(150)} KB"
+        estimatedSizeMb >= 1000f -> "%.2f GB".format(estimatedSizeMb / 1024f)
+        else -> "%.1f MB".format(estimatedSizeMb)
     }
-
     val durMin = (totalDurationSec / 60).toInt()
     val durSec = (totalDurationSec % 60).toInt()
     val timeFormatted = "%02d:%02d".format(durMin, durSec)
 
     val animatedProgress by animateFloatAsState(
         targetValue = exportProgress.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "exportProgressAnim"
     )
+    val progressPct = floor(animatedProgress * 100f).toInt().coerceIn(0, 100)
+    val etaText = if (progressPct >= 99) {
+        "Finishing"
+    } else {
+        val remSec = max(1, ceil((1f - animatedProgress) * max(totalDurationSec, 6f)).toInt())
+        "${remSec}s left"
+    }
+    val cleanFpsLabel = selectedFps.replace(" FPS", "fps")
+    val specSummary = "$selectedRes · $cleanFpsLabel · ~$estimatedSizeStr"
 
     Dialog(
-        onDismissRequest = { if (!isExporting) onDismiss() },
+        onDismissRequest = {
+            if (!isExporting) onDismiss() else showCancelConfirmDialog = true
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = colors.isDark)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.70f))
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() }
-                ) {
-                    if (!isExporting) onDismiss()
-                },
-            contentAlignment = Alignment.BottomCenter
-        ) {
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
+        if (isExporting) {
+            // ══════════════════════════════════════════════════════════════════
+            // EXPORTING PROGRESS SCREEN (from video_export_screen_jetpack_compose.kt,
+            // tailored natively to the dark CapCut Studio interface)
+            // ══════════════════════════════════════════════════════════════════
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp))
-                    .background(sheetBg)
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() }
-                    ) {}
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
+                    .fillMaxSize()
+                    .background(CapCutColors.StageBg)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Top Drag Pill
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(44.dp)
-                            .height(4.5.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(colors.textMuted.copy(alpha = 0.28f))
-                    )
-
-                    // Header Row: App Logo Badge + Title + Subtitle + Close Button
-                    val oneUiBlue = Color(0xFF0381FE)
-                    val metricIconBg = if (colors.isDark) Color(0xFF202532) else Color(0xFFEFF6FF)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Export & Render",
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textMain
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(oneUiBlue)
-                                )
-                                Text(
-                                    text = "H.264 / AAC · Studio Encoder",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.textMuted
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(if (colors.isDark) Color(0xFF232736) else Color(0xFFE5E7EB))
-                                .clickable(onClick = { if (isExporting) onCancelExport() else onDismiss() }),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Lucide.X,
-                                contentDescription = if (isExporting) "Cancel Export" else "Close",
-                                tint = if (isExporting) Color(0xFFEF4444) else colors.textMain,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    // Project Summary Specs (Samsung One UI Focus Block: 2x2 Grid)
-                    val separatorColor = if (colors.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-                    Box(
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // 1. Minimal CapCut Dark Top Bar
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(26.dp))
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .background(CapCutColors.DockBg)
+                            .statusBarsPadding()
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Row 1: Duration & Dimensions
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // 1. Duration
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(metricIconBg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.Clock,
-                                            contentDescription = "Duration",
-                                            tint = oneUiBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = "Duration",
-                                            fontSize = 11.sp,
-                                            color = colors.textMuted,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = timeFormatted,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textMain,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(30.dp)
-                                        .background(separatorColor)
-                                )
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                // 2. Output Dimensions
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(metricIconBg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.Maximize2,
-                                            contentDescription = "Output Dimensions",
-                                            tint = oneUiBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = "Dimensions",
-                                            fontSize = 11.sp,
-                                            color = colors.textMuted,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = resDimensionStr,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textMain,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Hairline Divider between Row 1 and Row 2
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(separatorColor)
-                            )
-
-                            // Row 2: Timeline & Est. File Size
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // 3. Timeline
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(metricIconBg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.Layers,
-                                            contentDescription = "Timeline Clips",
-                                            tint = oneUiBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = "Timeline",
-                                            fontSize = 11.sp,
-                                            color = colors.textMuted,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "$clipCount clip" + (if (clipCount != 1) "s" else "") + (if (textLayerCount > 0) " · $textLayerCount text" else ""),
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textMain,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .height(30.dp)
-                                        .background(separatorColor)
-                                )
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                // 4. Est. File Size
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(metricIconBg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.HardDrive,
-                                            contentDescription = "Estimated File Size",
-                                            tint = oneUiBlue,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Column {
-                                        Text(
-                                            text = "Est. Size",
-                                            fontSize = 11.sp,
-                                            color = colors.textMuted,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "~$estimatedSizeStr",
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textMain,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Audio Track Spec Card (Clean One UI Focus Block)
-                    if (customAudio != null) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(cardBg)
-                                .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(metricIconBg),
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CapCutColors.CardBg)
+                                    .clickable { showCancelConfirmDialog = true }
+                                    .semantics { contentDescription = "Cancel export" },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = if (customAudio.isExtractedFromVideo) Lucide.Film else Lucide.Music,
-                                    contentDescription = "Audio track",
-                                    tint = oneUiBlue,
+                                    imageVector = Lucide.ArrowLeft,
+                                    contentDescription = "Back",
+                                    tint = CapCutColors.TextPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Exporting Video",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp,
+                                color = CapCutColors.TextPrimary
+                            )
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = CapCutColors.Hairline)
+                    }
+
+                    // 2. Centered Render-Wipe Canvas + Rolling Odometer Progress
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 22.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CapCutCinemaRenderWipePreview(
+                                progress = animatedProgress * 100f,
+                                previewBitmap = previewBitmap,
+                                aspectRatio = aspectRatio,
+                                modifier = Modifier
+                                    .width(188.dp)
+                                    .aspectRatio(aspectRatio.ratio.coerceIn(9f / 16f, 16f / 9f))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(1.dp, CapCutColors.HairlineStrong, RoundedCornerShape(14.dp))
+                                    .background(Color.Black)
+                            )
+
+                            Spacer(Modifier.height(16.dp))
+
+                            Text(
+                                text = "ChromaStudio_${selectedRes}_${cleanFpsLabel}.mp4",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapCutColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Keep this screen open until export finishes",
+                                fontSize = 12.sp,
+                                color = CapCutColors.TextMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        Spacer(Modifier.height(20.dp))
+
+                        // Progress Section (Rolling Odometer + Cyan Bar + Pulsing Status Dot)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                FcpRollingOdometerPercentage(percentage = progressPct)
                                 Text(
-                                    text = customAudio.name,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textMain,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = if (customAudio.muteOriginalVideo) "Replaces video audio · Original muted" else "Mixed with camera audio · AAC 48kHz",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    color = colors.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = etaText,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = CapCutColors.TextSecondary,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    modifier = Modifier.padding(bottom = 6.dp)
                                 )
                             }
-                            if (customAudio.loopAudio) {
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(CapCutColors.CardBg)
+                                    .semantics {
+                                        contentDescription = "Video export progress bar"
+                                        progressBarRangeInfo = ProgressBarRangeInfo(
+                                            current = animatedProgress,
+                                            range = 0f..1f
+                                        )
+                                    }
+                            ) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(oneUiBlue.copy(alpha = 0.12f))
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(animatedProgress.coerceIn(0f, 1f))
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(0xFF38BDF8), CapCutColors.CyanAccent)
+                                            )
+                                        )
+                                )
+                            }
+
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(thickness = 0.5.dp, color = CapCutColors.Hairline)
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        FcpPulsingStatusDot(
+                                            color = CapCutColors.CyanAccent,
+                                            isPulsing = true
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = exportStageText.ifBlank { "Encoding video" },
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = CapCutColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Looping",
-                                        fontSize = 10.5.sp,
-                                        color = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF0072DE),
-                                        fontWeight = FontWeight.SemiBold
+                                        text = specSummary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = CapCutColors.TextMuted,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
                                     )
                                 }
                             }
                         }
                     }
 
-                    // Render vs Options Mode
-                    if (isExporting) {
-                        // Flagship Render Monitor
+                    // 3. Bottom Action Bar (Dark CapCut Cancel Pill)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CapCutColors.DockBg)
+                            .navigationBarsPadding()
+                    ) {
+                        HorizontalDivider(thickness = 0.5.dp, color = CapCutColors.Hairline)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(24.dp))
-                                .background(cardBg)
-                                .border(1.dp, oneUiBlue.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
-                                .padding(vertical = 20.dp, horizontal = 16.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CapCutColors.DangerRed.copy(alpha = 0.14f))
+                                    .border(0.75.dp, CapCutColors.DangerRed.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                    .clickable { showCancelConfirmDialog = true },
+                                contentAlignment = Alignment.Center
                             ) {
-                                // Circular Radial Gauge (Solid One UI Primary Blue)
-                                Box(
-                                    modifier = Modifier.size(130.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val strokeW = 10.dp.toPx()
-                                        val radius = (size.minDimension - strokeW) / 2f
-                                        val centerPt = Offset(size.width / 2f, size.height / 2f)
-                                        // Track ring
-                                        drawCircle(
-                                            color = colors.textMuted.copy(alpha = 0.14f),
-                                            radius = radius,
-                                            center = centerPt,
-                                            style = Stroke(width = strokeW)
-                                        )
-                                        // Solid progress arc
-                                        drawArc(
-                                            color = oneUiBlue,
-                                            startAngle = -90f,
-                                            sweepAngle = animatedProgress * 360f,
-                                            useCenter = false,
-                                            topLeft = Offset(centerPt.x - radius, centerPt.y - radius),
-                                            size = Size(radius * 2f, radius * 2f),
-                                            style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                                        )
+                                Text(
+                                    text = "Cancel Export",
+                                    color = CapCutColors.DangerRed,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (showCancelConfirmDialog) {
+                    FcpDarkCancelExportDialog(
+                        onDismiss = { showCancelConfirmDialog = false },
+                        onConfirmCancel = {
+                            showCancelConfirmDialog = false
+                            onCancelExport()
+                        }
+                    )
+                }
+            }
+        } else {
+            // ══════════════════════════════════════════════════════════════════
+            // REDESIGNED CLEAN CAPCUT DARK EXPORT SHEET (Zero Clutter)
+            // ══════════════════════════════════════════════════════════════════
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) { onDismiss() },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+                        .background(CapCutColors.DockBg)
+                        .clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() }
+                        ) {}
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Top Drag Handle
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(CapCutColors.TextMuted.copy(alpha = 0.35f))
+                        )
+
+                        // Header: Clean Title + Single-Line Live Spec + Close
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Export Video",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CapCutColors.TextPrimary
+                                )
+                                Text(
+                                    text = "$resDimensionStr  ·  $timeFormatted  ·  ~$estimatedSizeStr",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = CapCutColors.TextMuted,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(CapCutColors.ElevatedBg)
+                                    .clickable { onDismiss() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.X,
+                                    contentDescription = "Close",
+                                    tint = CapCutColors.TextSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+
+                        // Resolution Selector (3 Clean CapCut Dark Cards)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Resolution",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapCutColors.TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                resolutions.forEach { res ->
+                                    val isSel = res == selectedRes
+                                    val subtitle = when (res) {
+                                        "720p" -> "Fast"
+                                        "4K" -> "Ultra"
+                                        else -> "Recommended"
                                     }
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(58.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isSel) CapCutColors.CyanAccent else CapCutColors.CardBg)
+                                            .clickable { selectedRes = res },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = res,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSel) CapCutColors.OnCyanDark else CapCutColors.TextPrimary
+                                            )
+                                            Text(
+                                                text = subtitle,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (isSel) CapCutColors.OnCyanDark.copy(alpha = 0.78f) else CapCutColors.TextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Frame Rate Segmented Control (24 / 30 / 60 fps)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Frame Rate",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CapCutColors.TextSecondary
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CapCutColors.CardBg)
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                frameRates.forEach { fps ->
+                                    val isSel = fps == selectedFps
+                                    val shortFps = fps.replace(" FPS", " fps")
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isSel) CapCutColors.CyanAccent else Color.Transparent)
+                                            .clickable { selectedFps = fps },
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         Text(
-                                            text = "${(animatedProgress * 100).toInt()}%",
-                                            fontSize = 28.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = colors.textMain
-                                        )
-                                        Text(
-                                            text = "ENCODING",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 1.2.sp,
-                                            color = oneUiBlue
+                                            text = shortFps,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSel) CapCutColors.OnCyanDark else CapCutColors.TextSecondary
                                         )
                                     }
                                 }
+                            }
+                        }
 
-                                // Stage Text & Linear Bar
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        // Compact Single-Line Audio Note (only when custom soundtrack attached)
+                        if (customAudio != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(CapCutColors.CardBg)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.Music,
+                                    contentDescription = "Audio track",
+                                    tint = CapCutColors.CyanAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = customAudio.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = CapCutColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // Clean CapCut Action Stack
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Primary Cyan CTA
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CapCutColors.CyanAccent)
+                                    .clickable { onExportToStudio(selectedRes, selectedFps) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (totalDurationSec > 60f) "Export & Post (Max 60s)" else "Export & Post",
+                                    color = CapCutColors.OnCyanDark,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp
+                                )
+                            }
+
+                            // Secondary Side-by-Side Tonal Row (Save to Gallery / Share)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CapCutColors.ElevatedBg)
+                                        .clickable { onSaveToGallery(selectedRes, selectedFps) },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Lucide.Sparkles,
-                                            contentDescription = "Export Status",
-                                            tint = Color(0xFF2563EB),
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = exportStageText,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.textMain,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                    LiquidGlassProgressBar(
-                                        progress = animatedProgress,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(8.dp),
-                                        height = 8.dp
-                                    )
-                                    Text(
-                                        text = "Hardware encoder active · Please keep app in foreground",
-                                        fontSize = 11.sp,
-                                        color = colors.textMuted,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-
-                                // Cancel Button
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(46.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0xFFEF4444).copy(alpha = 0.12f))
-                                        .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                                        .clickable(onClick = onCancelExport),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.X,
-                                            contentDescription = "Cancel",
-                                            tint = Color(0xFFEF4444),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Cancel Render",
-                                            color = Color(0xFFEF4444),
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        Icon(Lucide.Download, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
+                                        Text("Save to Gallery", color = CapCutColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                                     }
                                 }
-                            }
-                        }
-                    } else {
-                        // Resolution Preset Cards (720p, 1080p, 4K)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Resolution",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textMain
-                                )
-                                Text(
-                                    text = "Smart CRF",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.textMuted
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                resolutions.forEach { res ->
-                                    val isSel = res == selectedRes
-                                    val isPro = res == "1080p"
-                                    val subtitle = when (res) {
-                                        "720p" -> "Fast HD"
-                                        "4K" -> "Cinema"
-                                        else -> "Full HD"
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(70.dp)
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(if (isSel) oneUiBlue else cardBg)
-                                            .border(
-                                                1.dp,
-                                                if (isSel) oneUiBlue else cardBorder,
-                                                RoundedCornerShape(18.dp)
-                                            )
-                                            .clickable { selectedRes = res }
-                                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(
-                                                    text = res,
-                                                    fontSize = 14.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isSel) Color.White else colors.textMain
-                                                )
-                                                if (isPro) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .clip(RoundedCornerShape(6.dp))
-                                                            .background(
-                                                                if (isSel) Color.White.copy(alpha = 0.22f)
-                                                                else oneUiBlue.copy(alpha = 0.12f)
-                                                            )
-                                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "PRO",
-                                                            fontSize = 8.5.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (isSel) Color.White else oneUiBlue
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = subtitle,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = if (isSel) Color.White.copy(alpha = 0.85f) else colors.textMuted
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Frame Rate Selector (24, 30, 60 FPS)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                text = "Frame Rate",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textMain
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(cardBg)
-                                    .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                frameRates.forEach { fps ->
-                                    val isSel = fps == selectedFps
-                                    val fpsDesc = when {
-                                        fps.contains("24") -> "Cinema"
-                                        fps.contains("60") -> "Smooth"
-                                        else -> "Standard"
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(38.dp)
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(
-                                                if (isSel) colors.primary
-                                                else Color.Transparent
-                                            )
-                                            .clickable { selectedFps = fps },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = fps,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSel) Color.White else colors.textMain
-                                            )
-                                            Text(
-                                                text = "($fpsDesc)",
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.Normal,
-                                                color = if (isSel) Color.White.copy(alpha = 0.8f) else colors.textMuted
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Codec details strip
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (colors.isDark) Color(0xFF181B26) else Color(0xFFE9EDF5))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "MP4 · H.264 High Profile · AAC 48kHz Stereo · Rec.709 Color",
-                                fontSize = 10.5.sp,
-                                color = colors.textMuted,
-                                fontWeight = FontWeight.Normal
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        // Action Buttons (Clean One UI Contained & Tonal Hierarchy)
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // 1. Export & Post to Studio (Solid One UI Primary Blue Hero Button)
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(oneUiBlue)
-                                    .clickable { onExportToStudio(selectedRes, selectedFps) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Lucide.Sparkles,
-                                        contentDescription = "Export & Post to Studio",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (totalDurationSec > 60f) "Export & Post to Studio (Max 60s)" else "Export & Post to Studio",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.sp
-                                    )
-                                }
-                            }
-
-                            // 2. Save to Gallery & Share Video (Side-by-side Clean One UI Secondary Buttons)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                // Save to Gallery
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(cardBg)
-                                        .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
-                                        .clickable { onSaveToGallery(selectedRes, selectedFps) }
-                                        .padding(horizontal = 10.dp),
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CapCutColors.ElevatedBg)
+                                        .clickable { onShareVideo(selectedRes, selectedFps) },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Lucide.Download,
-                                            contentDescription = "Save to Gallery",
-                                            tint = oneUiBlue,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Save to Gallery",
-                                            color = colors.textMain,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp,
-                                            maxLines = 1
-                                        )
+                                        Icon(Lucide.Share2, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
+                                        Text("Share", color = CapCutColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                                     }
-                                }
-
-                                // Share Video
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(cardBg)
-                                        .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
-                                        .clickable { onShareVideo(selectedRes, selectedFps) }
-                                        .padding(horizontal = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.Share2,
-                                            contentDescription = "Share Video",
-                                            tint = oneUiBlue,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Share Video",
-                                            color = colors.textMain,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 3. Save Draft Only
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(46.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(cardBg)
-                                    .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
-                                    .clickable { onSaveDraftOnly() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Lucide.FileText,
-                                        contentDescription = "Save Draft Only",
-                                        tint = colors.textMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(7.dp))
-                                    Text(
-                                        text = "Save Draft Only",
-                                        color = colors.textMain,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp
-                                    )
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FcpRollingOdometerPercentage(
+    percentage: Int,
+    modifier: Modifier = Modifier
+) {
+    val clamped = percentage.coerceIn(0, 100)
+    val hundreds = clamped / 100
+    val tens = (clamped % 100) / 10
+    val ones = clamped % 10
+
+    Row(
+        modifier = modifier.semantics {
+            contentDescription = "$clamped percent exported"
+        },
+        verticalAlignment = Alignment.Bottom
+    ) {
+        FcpOdometerDigitSlot(digit = hundreds, visible = clamped >= 100)
+        FcpOdometerDigitSlot(digit = tens, visible = clamped >= 10)
+        FcpOdometerDigitSlot(digit = ones, visible = true)
+        Text(
+            text = "%",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = CapCutColors.TextMuted,
+            modifier = Modifier.padding(start = 2.dp, bottom = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun FcpOdometerDigitSlot(
+    digit: Int,
+    visible: Boolean
+) {
+    val slotHeight = 48.dp
+    val targetWidth: Dp by animateDpAsState(
+        targetValue = if (visible) 29.dp else 0.dp,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "fcpOdometerWidth"
+    )
+    val slotAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "fcpOdometerAlpha"
+    )
+    val animatedIndex by animateFloatAsState(
+        targetValue = digit.toFloat(),
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "fcpOdometerIdx"
+    )
+
+    Box(
+        modifier = Modifier
+            .width(targetWidth)
+            .height(slotHeight)
+            .alpha(slotAlpha)
+            .clipToBounds()
+    ) {
+        Column(modifier = Modifier.offset(y = -(slotHeight * animatedIndex))) {
+            for (d in 0..9) {
+                Box(
+                    modifier = Modifier
+                        .width(29.dp)
+                        .height(slotHeight),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = d.toString(),
+                        fontSize = 46.sp,
+                        lineHeight = 46.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-1.5).sp,
+                        color = CapCutColors.TextPrimary,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FcpPulsingStatusDot(
+    color: Color,
+    isPulsing: Boolean
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "fcpExportStatusPulse")
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (isPulsing) 0.42f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "fcpDotAlpha"
+    )
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (isPulsing) 0.85f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "fcpDotScale"
+    )
+    Box(
+        modifier = Modifier
+            .size(8.dp)
+            .scale(if (isPulsing) pulseScale else 1f)
+            .alpha(if (isPulsing) pulseAlpha else 1f)
+            .clip(RoundedCornerShape(2.5.dp))
+            .background(color)
+    )
+}
+
+@Composable
+private fun CapCutCinemaRenderWipePreview(
+    progress: Float,
+    previewBitmap: Bitmap?,
+    aspectRatio: FcpAspectRatio,
+    modifier: Modifier = Modifier
+) {
+    val imgBmp = remember(previewBitmap) { previewBitmap?.asImageBitmap() }
+    val t = (progress / 100f).coerceIn(0f, 1f)
+    Box(modifier = modifier) {
+        if (imgBmp != null) {
+            // Base frame (slightly dimmed unencoded side on right)
+            Image(
+                bitmap = imgBmp,
+                contentDescription = "Export preview",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            // Left rendered wipe + cyan scanline drawn directly over video frame
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val splitX = w * t
+                if (splitX < w) {
+                    drawRect(
+                        color = Color(0x700A0A0C),
+                        topLeft = Offset(splitX, 0f),
+                        size = Size(w - splitX, h)
+                    )
+                }
+                if (progress > 0f && progress < 100f) {
+                    val glowWidth = 18.dp.toPx()
+                    val glowLeft = max(0f, splitX - glowWidth)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, CapCutColors.CyanAccent.copy(alpha = 0.36f)),
+                            startX = glowLeft,
+                            endX = splitX
+                        ),
+                        topLeft = Offset(glowLeft, 0f),
+                        size = Size(splitX - glowLeft, h)
+                    )
+                    val lineWidth = 2.dp.toPx()
+                    drawRect(
+                        color = Color.White,
+                        topLeft = Offset(splitX - lineWidth / 2f, 0f),
+                        size = Size(lineWidth, h)
+                    )
+                }
+            }
+        } else {
+            // Fallback architectural wipe canvas when no frame bitmap is cached
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics { contentDescription = "Live video render preview" }
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+                val splitX = w * t
+                drawRect(
+                    brush = Brush.verticalGradient(listOf(Color(0xFF1F2329), Color(0xFF0E1015))),
+                    size = Size(w, h)
+                )
+                if (splitX > 0f) {
+                    clipRect(left = 0f, top = 0f, right = splitX, bottom = h) {
+                        drawRect(
+                            brush = Brush.verticalGradient(listOf(Color(0xFF0F2B38), CapCutColors.CyanAccent.copy(alpha = 0.25f), Color(0xFF0A1018))),
+                            size = Size(w, h)
+                        )
+                    }
+                }
+                if (progress > 0f && progress < 100f) {
+                    val lineWidth = 2.dp.toPx()
+                    drawRect(
+                        color = CapCutColors.CyanAccent,
+                        topLeft = Offset(splitX - lineWidth / 2f, 0f),
+                        size = Size(lineWidth, h)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FcpDarkCancelExportDialog(
+    onDismiss: () -> Unit,
+    onConfirmCancel: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .width(276.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(CapCutColors.ElevatedBg)
+                .border(0.75.dp, CapCutColors.HairlineStrong, RoundedCornerShape(16.dp)),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Cancel Export?",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CapCutColors.TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Your current video render progress will be discarded.",
+                    fontSize = 12.5.sp,
+                    color = CapCutColors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = CapCutColors.Hairline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Keep", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = CapCutColors.CyanAccent)
+                }
+                VerticalDivider(thickness = 0.5.dp, color = CapCutColors.Hairline, modifier = Modifier.fillMaxHeight())
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(onClick = onConfirmCancel),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Cancel", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = CapCutColors.DangerRed)
                 }
             }
         }
@@ -16523,7 +16479,8 @@ data class FcpDialogState(
     val exportStageText: String = "",
     val showDurationWarningDialog: Boolean = false,
     val showExitConfirmationDialog: Boolean = false,
-    val textLayerCount: Int = 0
+    val textLayerCount: Int = 0,
+    val previewBitmap: Bitmap? = null
 )
 @Composable
 private fun FcpTopHeaderBar(
@@ -16825,6 +16782,7 @@ private fun FcpEditorDialogs(
             exportStageText = state.exportStageText,
             initialRes = state.initialExportRes,
             initialFps = state.initialExportFps,
+            previewBitmap = state.previewBitmap,
             onSaveToGallery = onSaveToGallery,
             onShareVideo = onShareVideo,
             onExportToStudio = onExportToStudio,
