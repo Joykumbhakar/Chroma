@@ -37,8 +37,6 @@ import com.chroma.studio.ui.components.extractVideoUrlFromPost
 import com.chroma.studio.ui.screens.HomeScreen
 import com.chroma.studio.ui.screens.FlashFeedScreen
 import com.chroma.studio.ui.screens.FlashPickerScreen
-import com.chroma.studio.ui.screens.FlashPostScreen
-import com.chroma.studio.ui.screens.FlashPostParams
 import com.chroma.studio.ui.screens.ChromaPhotoEditorScreen
 import com.chroma.studio.ui.theme.OscellionTheme
 import com.chroma.studio.viewmodel.HomeViewModel

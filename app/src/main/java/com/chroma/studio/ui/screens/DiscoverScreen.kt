@@ -6399,78 +6399,43 @@ private fun FeedPostActionRow(
 
             val displayDownloadCount = (work.downloadCount + localDownloadCountDelta).coerceAtLeast(0)
 
-
-
-            Row(
-
-                verticalAlignment = Alignment.CenterVertically,
-
-                modifier = Modifier
-
-                    .height(30.dp)
-
-                    .clip(RoundedCornerShape(6.dp))
-
-                    .clickable {
-
-                        val uid = FirebaseAuth.getInstance().currentUser?.uid
-
-                        if (uid.isNullOrBlank() || com.chroma.studio.data.SavedAccountManager.isGuest(context)) {
-
-                            onRequireLogin()
-
-                        } else {
-
-                            if (!locallyDownloaded && (currentUserId == null || !work.downloadedBy.contains(currentUserId))) {
-
-                                locallyDownloaded = true
-
-                                localDownloadCountDelta = 1
-
+            if (work.allowDownload || work.creatorId == currentUserId) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            val uid = FirebaseAuth.getInstance().currentUser?.uid
+                            if (uid.isNullOrBlank() || com.chroma.studio.data.SavedAccountManager.isGuest(context)) {
+                                onRequireLogin()
+                            } else {
+                                if (!locallyDownloaded && (currentUserId == null || !work.downloadedBy.contains(currentUserId))) {
+                                    locallyDownloaded = true
+                                    localDownloadCountDelta = 1
+                                }
+                                onDownloadClick()
                             }
-
-                            onDownloadClick()
-
                         }
-
-                    }
-
-                    .padding(horizontal = 3.dp, vertical = 4.dp)
-
-            ) {
-
-                Icon(
-
-                    imageVector = if (effectiveDownloaded) LucideFilled.Download else LucideComposeIcons.Download,
-
-                    contentDescription = "Save to Studio",
-
-                    tint = if (effectiveDownloaded) Color(0xFF0381FE) else colors.textMain,
-
-                    modifier = Modifier.size(20.dp)
-
-                )
-
-                if (!work.hideDownloadsCount && displayDownloadCount > 0) {
-
-                    Spacer(Modifier.width(4.dp))
-
-                    Text(
-
-                        text = "$displayDownloadCount",
-
-                        color = if (effectiveDownloaded) Color(0xFF0381FE) else colors.textMain.copy(alpha = 0.85f),
-
-                        fontSize = 12.sp,
-
-                        lineHeight = 14.sp,
-
-                        fontWeight = FontWeight.SemiBold
-
+                        .padding(horizontal = 3.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (effectiveDownloaded) LucideFilled.Download else LucideComposeIcons.Download,
+                        contentDescription = "Save to Studio",
+                        tint = if (effectiveDownloaded) Color(0xFF0381FE) else colors.textMain,
+                        modifier = Modifier.size(20.dp)
                     )
-
+                    if (!work.hideDownloadsCount && displayDownloadCount > 0) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "$displayDownloadCount",
+                            color = if (effectiveDownloaded) Color(0xFF0381FE) else colors.textMain.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
-
             }
 
         }

@@ -201,7 +201,7 @@ fun PostDetailsScreen(
                         icon = Lucide.Send,
                         enabled = !isPosting && caption.isNotBlank(),
                         isLoading = isPosting,
-                        accentColor = Color(0xFF0381FE),
+                        accentColor = colors.primary,
                         onClick = {
                             SoundManager.playReaction()
                             scope.launch { compressAndUpload() }
@@ -771,10 +771,10 @@ fun PostDetailsScreen(
                     scope.launch { compressAndUpload() }
                 },
                 enabled = !isPosting && caption.isNotBlank(),
-                containerColor = Color(0xFF0381FE),
+                containerColor = colors.primary,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(50.dp)
             ) {
                 if (isPosting) {
                     CircularProgressIndicator(
