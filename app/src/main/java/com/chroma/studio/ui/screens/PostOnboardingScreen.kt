@@ -1,58 +1,99 @@
 package com.chroma.studio.ui.screens
 
 import android.content.Context
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalAnimationApi
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.chroma.studio.chat.sound.SoundManager
-import com.chroma.studio.chat.ui.components.OneUiGradientStyle
+import com.chroma.studio.data.DiscoverRepository
+import com.chroma.studio.data.SavedAccountManager
+import com.chroma.studio.data.mutation.OptimisticFollowManager
+import com.chroma.studio.model.UserProfile
 import com.chroma.studio.ui.components.AppleSwitch
+import com.chroma.studio.ui.components.IosAvatarView
+import com.chroma.studio.ui.components.OneUiGlassCard
 import com.chroma.studio.ui.components.OneUiIconBadge
-import com.chroma.studio.ui.components.OneUiSettingsGroup
-import com.chroma.studio.ui.components.doubleEdgeGlassBorder
+import com.chroma.studio.ui.components.OverrideSystemBars
+import com.chroma.studio.ui.components.SystemBarLayer
 import com.chroma.studio.ui.components.VerifiedBadge
 import com.chroma.studio.ui.theme.InterFontFamily
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.composables.icons.lucide.*
-import kotlinx.coroutines.launch
+import com.google.firebase.auth.FirebaseAuth
 
 /**
- * Flagship Chroma Studio Post-Onboarding Personalization Wizard.
- * Fully redesigned following Samsung One UI 7.0 design principles:
- * - One UI 7.0 Viewing Area with light 34.sp typography
- * - Smooth 26.dp squircle group containers (OneUiSettingsGroup)
- * - One UI Pill segmented progress bar and Galaxy accent options
- * - Native One UI Material 3 switches and tactile feedback
- * - Interactive Studio Canvas monitor and curated creator network
+ * Post-Onboarding Personalization Wizard unified to the exact visual system shared
+ * by [UserProfileScreen] and [LoginScreen]:
+ * - Screen ground (#080808 dark / #FAFAFA light)
+ * - 26dp OneUiGlassCard (#17171A dark / #FFFFFF light) with doubleEdgeGlassBorder
+ * - Expanding pill progress bar matching LoginScreen's signup header
+ * - Signature UserProfile LiquidWaveBannerCanvas + overlapping avatar live preview
+ * - Borderless One UI gradient CupertinoPrimaryButton CTA & hairline dividers
  */
+@OptIn(ExperimentalAnimationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PostOnboardingScreen(
     onFinish: () -> Unit,
@@ -60,23 +101,21 @@ fun PostOnboardingScreen(
     onToggleDarkMode: ((Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val isSysDark = isSystemInDarkTheme()
     val colors = LocalOscellionColors.current
     val prefs = remember { context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
-    val scope = rememberCoroutineScope()
 
     // Wizard Step State (0: Studio Identity, 1: Privacy & Presence, 2: Creative Network)
     var currentStep by remember { mutableIntStateOf(0) }
     val totalSteps = 3
 
-    // Studio Accent Palettes (One UI & Galaxy Colors)
+    // Accent Options
     val accentColors = remember {
         listOf(
-            StudioAccentOption(Color(0xFF0381FE), "Galaxy Blue", "Galaxy Signature", "Vivid, focused, and futuristic"),
-            StudioAccentOption(Color(0xFF6366F1), "One UI Indigo", "Fluid Flow", "Modern, ambient, and deep"),
-            StudioAccentOption(Color(0xFF10B981), "Phantom Mint", "Natural Balance", "Crisp, organic, and energetic"),
-            StudioAccentOption(Color(0xFFF59E0B), "Amber Glow", "Cinematic Warmth", "Luminous, golden, and bold"),
-            StudioAccentOption(Color(0xFFF43F5E), "Ruby Rose", "Expressive Hue", "Vibrant, dynamic, and punchy")
+            StudioAccentOption(Color(0xFF0381FE), "One UI Blue", "Signature Studio", "Crisp, focused & adaptive"),
+            StudioAccentOption(Color(0xFF0064FA), "Oscellion Cobalt", "Profile Identity", "Clean depth & high contrast"),
+            StudioAccentOption(Color(0xFF10B981), "Emerald Pulse", "Natural Balance", "Fresh, calm & organic"),
+            StudioAccentOption(Color(0xFF6366F1), "Indigo Flow", "Ambient Depth", "Creative & atmospheric"),
+            StudioAccentOption(Color(0xFFF59E0B), "Amber Glow", "Cinema Gold", "Warm, luminous & bold")
         )
     }
     var selectedAccentIndex by remember {
@@ -86,6 +125,14 @@ fun PostOnboardingScreen(
 
     // Theme Mode State
     var isDarkMode by remember { mutableStateOf(prefs.getBoolean("is_dark_mode", colors.isDark)) }
+
+    // Exact LoginScreen palette tokens
+    val screenBg = if (isDarkMode) Color(0xFF080808) else Color(0xFFFAFAFA)
+    val cardBg = if (isDarkMode) Color(0xFF17171A) else Color(0xFFFFFFFF)
+    val cardDivider = if (isDarkMode) Color(0x14FFFFFF) else Color(0x0A000000)
+    val textPrimary = if (isDarkMode) Color(0xFFFAFAFA) else Color(0xFF000000)
+    val textMuted = if (isDarkMode) Color(0xFF8E8E93) else Color(0xFF71717A)
+    val linkTint = if (isDarkMode) Color(0xFF3E91FF) else Color(0xFF0072DE)
 
     // Privacy & Presence States
     var isPresenceEnabled by remember { mutableStateOf(prefs.getBoolean("show_online_status", true)) }
@@ -110,16 +157,26 @@ fun PostOnboardingScreen(
     }
     val selectedTopics = remember { mutableStateListOf("Color Grading", "Cinematic Flashes", "Motion Graphics") }
 
-    // Curated Creators
-    val discoverRepo = remember { com.chroma.studio.data.DiscoverRepository() }
+    // Active Signed-In User & Suggested Creators
+    val savedAccount = remember { SavedAccountManager.getActiveAccount(context) }
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid ?: savedAccount?.uid }
+    var currentUserProfile by remember { mutableStateOf<UserProfile?>(null) }
+
+    val discoverRepo = remember { DiscoverRepository() }
     var featuredCreators by remember { mutableStateOf<List<FeaturedCreatorItem>>(emptyList()) }
     val followedCreatorIds = remember { mutableStateListOf<String>() }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(currentUid) {
+        if (!currentUid.isNullOrBlank()) {
+            try {
+                currentUserProfile = discoverRepo.getUserProfile(currentUid)
+            } catch (_: Exception) {
+            }
+        }
         try {
             val users = discoverRepo.getSuggestedCreators(8)
-            if (users.isNotEmpty()) {
-                featuredCreators = users.map { u ->
+            featuredCreators = if (users.isNotEmpty()) {
+                users.map { u ->
                     FeaturedCreatorItem(
                         id = u.uid,
                         name = u.displayName.ifBlank { u.username.ifBlank { "Visual Creator" } },
@@ -131,21 +188,20 @@ fun PostOnboardingScreen(
                     )
                 }
             } else {
-                featuredCreators = defaultCuratedCreators
+                defaultCuratedCreators
             }
         } catch (_: Exception) {
             featuredCreators = defaultCuratedCreators
         }
     }
 
-    // Persist and Finish
     fun savePreferencesAndFinish() {
         SoundManager.playReaction()
-        val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-        if (currentUid != null && followedCreatorIds.isNotEmpty()) {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: savedAccount?.uid
+        if (!uid.isNullOrBlank() && followedCreatorIds.isNotEmpty()) {
             for (cId in followedCreatorIds) {
-                com.chroma.studio.data.mutation.OptimisticFollowManager.toggleFollow(
-                    currentUserId = currentUid,
+                OptimisticFollowManager.toggleFollow(
+                    currentUserId = uid,
                     targetUserId = cId,
                     baseFollowing = false
                 )
@@ -160,208 +216,379 @@ fun PostOnboardingScreen(
             putInt("selected_accent_index", selectedAccentIndex)
             putInt("studio_accent_color", activeAccent.toArgb())
             putBoolean("is_dark_mode", isDarkMode)
+            putStringSet("post_onboarding_topics", selectedTopics.toSet())
             putBoolean("has_completed_post_onboarding", true)
             apply()
         }
         onFinish()
     }
 
-    val screenBg = if (isDarkMode) Color(0xFF000000) else Color(0xFFF2F4F7)
+    BackHandler(enabled = currentStep > 0) {
+        SoundManager.playReaction()
+        currentStep--
+    }
 
-    com.chroma.studio.ui.components.OverrideSystemBars(
+    OverrideSystemBars(
         lightStatusBars = !isDarkMode,
         lightNavigationBars = !isDarkMode,
-        layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
+        layer = SystemBarLayer.SCREEN
     )
 
     Scaffold(
         containerColor = screenBg,
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
-            OneUiOnboardingTopBar(
-                currentStep = currentStep,
-                totalSteps = totalSteps,
-                activeAccent = activeAccent,
-                isDark = isDarkMode,
-                onBack = {
-                    if (currentStep > 0) {
-                        SoundManager.playReaction()
-                        currentStep--
+            // Exact LoginScreen signup top bar pattern: ChevronLeft | Animated Pill Dots | Skip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (currentStep > 0) {
+                    IconButton(
+                        onClick = {
+                            SoundManager.playReaction()
+                            currentStep--
+                        },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Lucide.ChevronLeft,
+                            contentDescription = "Back",
+                            tint = textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
-                },
-                onSkip = { savePreferencesAndFinish() },
-                onStepSelected = { target ->
-                    if (target != currentStep) {
-                        SoundManager.playReaction()
-                        currentStep = target
+                } else {
+                    Spacer(Modifier.size(38.dp))
+                }
+
+                // Expanding pill indicator dots (matching LoginScreen.kt)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (i in 0 until totalSteps) {
+                        val isActive = i <= currentStep
+                        Box(
+                            modifier = Modifier
+                                .width(if (i == currentStep) 20.dp else 6.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(
+                                    if (isActive) activeAccent else textMuted.copy(alpha = 0.25f)
+                                )
+                                .animateContentSize()
+                                .clickable(enabled = i < currentStep) {
+                                    SoundManager.playReaction()
+                                    currentStep = i
+                                }
+                        )
                     }
                 }
-            )
-        },
-        bottomBar = {
-            OneUiOnboardingBottomBar(
-                currentStep = currentStep,
-                totalSteps = totalSteps,
-                activeAccent = activeAccent,
-                isDark = isDarkMode,
-                onBack = {
-                    if (currentStep > 0) {
-                        SoundManager.playReaction()
-                        currentStep--
-                    }
-                },
-                onNext = {
-                    SoundManager.playReaction()
-                    if (currentStep < totalSteps - 1) {
-                        currentStep++
-                    } else {
-                        savePreferencesAndFinish()
-                    }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { savePreferencesAndFinish() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Skip",
+                        color = linkTint,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        fontFamily = InterFontFamily
+                    )
                 }
-            )
+            }
         },
         modifier = modifier.fillMaxSize()
-    ) { innerPadding ->
-        AnimatedContent(
-            targetState = currentStep,
-            transitionSpec = {
-                if (targetState > initialState) {
-                    (slideInHorizontally(tween(320)) { width -> width / 3 } + fadeIn(tween(300)))
-                        .togetherWith(slideOutHorizontally(tween(300)) { width -> -width / 3 } + fadeOut(tween(200)))
-                } else {
-                    (slideInHorizontally(tween(320)) { width -> -width / 3 } + fadeIn(tween(300)))
-                        .togetherWith(slideOutHorizontally(tween(300)) { width -> width / 3 } + fadeOut(tween(200)))
-                }
-            },
-            label = "one_ui_onboarding_content",
+    ) { paddingValues ->
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-        ) { step ->
-            when (step) {
-                0 -> OneUiAestheticStep(
-                    accentColors = accentColors,
-                    selectedIndex = selectedAccentIndex,
-                    activeAccent = activeAccent,
-                    isDarkMode = isDarkMode,
-                    onSelectAccent = { index ->
-                        SoundManager.playReaction()
-                        selectedAccentIndex = index
-                    },
-                    onToggleDarkMode = { dark ->
-                        SoundManager.playReaction()
-                        isDarkMode = dark
-                        onToggleDarkMode?.invoke(dark)
-                        prefs.edit().putBoolean("is_dark_mode", dark).apply()
-                    }
-                )
+                .padding(paddingValues)
+                .navigationBarsPadding()
+        ) {
+            val screenHeight = maxHeight
+            val scrollState = rememberScrollState()
 
-                1 -> OneUiPrivacyStep(
-                    activeAccent = activeAccent,
-                    isDarkMode = isDarkMode,
-                    isPresenceEnabled = isPresenceEnabled,
-                    onPresenceChange = { isPresenceEnabled = it },
-                    isReadReceiptsEnabled = isReadReceiptsEnabled,
-                    onReadReceiptsChange = { isReadReceiptsEnabled = it },
-                    isTypingBroadcastEnabled = isTypingBroadcastEnabled,
-                    onTypingChange = { isTypingBroadcastEnabled = it },
-                    isNotificationsEnabled = isNotificationsEnabled,
-                    onNotificationsChange = { isNotificationsEnabled = it }
-                )
-
-                2 -> OneUiCommunityStep(
-                    activeAccent = activeAccent,
-                    isDarkMode = isDarkMode,
-                    topics = creativeTopics,
-                    selectedTopics = selectedTopics,
-                    onToggleTopic = { topic ->
-                        SoundManager.playReaction()
-                        if (topic in selectedTopics) selectedTopics.remove(topic)
-                        else selectedTopics.add(topic)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AnimatedContent(
+                    targetState = currentStep,
+                    transitionSpec = {
+                        if (targetState > initialState) {
+                            (slideInHorizontally(tween(300)) { it / 2 } + fadeIn(tween(260))) togetherWith
+                                (slideOutHorizontally(tween(260)) { -it / 2 } + fadeOut(tween(200)))
+                        } else {
+                            (slideInHorizontally(tween(300)) { -it / 2 } + fadeIn(tween(260))) togetherWith
+                                (slideOutHorizontally(tween(260)) { it / 2 } + fadeOut(tween(200)))
+                        }
                     },
-                    creators = featuredCreators,
-                    followedIds = followedCreatorIds,
-                    onToggleFollow = { creatorId ->
-                        SoundManager.playReaction()
-                        if (creatorId in followedCreatorIds) followedCreatorIds.remove(creatorId)
-                        else followedCreatorIds.add(creatorId)
+                    label = "PostOnboardingSteps",
+                    modifier = Modifier.fillMaxWidth()
+                ) { step ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = screenHeight - 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        when (step) {
+                            // ════════════════════════════════════════════════════════
+                            // STEP 1 — Studio Identity & Live User Profile Preview
+                            // ════════════════════════════════════════════════════════
+                            0 -> {
+                                StudioIdentityStepContent(
+                                    profile = currentUserProfile,
+                                    fallbackName = savedAccount?.displayName?.ifBlank { savedAccount.username } ?: "Creator",
+                                    fallbackHandle = savedAccount?.username ?: "creator",
+                                    fallbackAvatar = savedAccount?.avatarUrl.orEmpty(),
+                                    accentColors = accentColors,
+                                    selectedAccentIndex = selectedAccentIndex,
+                                    activeAccent = activeAccent,
+                                    isDarkMode = isDarkMode,
+                                    cardBg = cardBg,
+                                    textPrimary = textPrimary,
+                                    textMuted = textMuted,
+                                    onSelectAccent = { index ->
+                                        SoundManager.playReaction()
+                                        selectedAccentIndex = index
+                                    },
+                                    onToggleDarkMode = { dark ->
+                                        SoundManager.playReaction()
+                                        isDarkMode = dark
+                                        onToggleDarkMode?.invoke(dark)
+                                        prefs.edit().putBoolean("is_dark_mode", dark).apply()
+                                    }
+                                )
+                            }
+
+                            // ════════════════════════════════════════════════════════
+                            // STEP 2 — Privacy & Real-Time Presence
+                            // ════════════════════════════════════════════════════════
+                            1 -> {
+                                PrivacyPresenceStepContent(
+                                    activeAccent = activeAccent,
+                                    isDarkMode = isDarkMode,
+                                    cardBg = cardBg,
+                                    cardDivider = cardDivider,
+                                    textPrimary = textPrimary,
+                                    textMuted = textMuted,
+                                    isPresenceEnabled = isPresenceEnabled,
+                                    onPresenceChange = {
+                                        SoundManager.playReaction()
+                                        isPresenceEnabled = it
+                                    },
+                                    isReadReceiptsEnabled = isReadReceiptsEnabled,
+                                    onReadReceiptsChange = {
+                                        SoundManager.playReaction()
+                                        isReadReceiptsEnabled = it
+                                    },
+                                    isTypingBroadcastEnabled = isTypingBroadcastEnabled,
+                                    onTypingChange = {
+                                        SoundManager.playReaction()
+                                        isTypingBroadcastEnabled = it
+                                    },
+                                    isNotificationsEnabled = isNotificationsEnabled,
+                                    onNotificationsChange = {
+                                        SoundManager.playReaction()
+                                        isNotificationsEnabled = it
+                                    }
+                                )
+                            }
+
+                            // ════════════════════════════════════════════════════════
+                            // STEP 3 — Creative Network & Disciplines
+                            // ════════════════════════════════════════════════════════
+                            2 -> {
+                                CreativeNetworkStepContent(
+                                    activeAccent = activeAccent,
+                                    isDarkMode = isDarkMode,
+                                    cardBg = cardBg,
+                                    cardDivider = cardDivider,
+                                    textPrimary = textPrimary,
+                                    textMuted = textMuted,
+                                    topics = creativeTopics,
+                                    selectedTopics = selectedTopics,
+                                    onToggleTopic = { topic ->
+                                        SoundManager.playReaction()
+                                        if (topic in selectedTopics) selectedTopics.remove(topic)
+                                        else selectedTopics.add(topic)
+                                    },
+                                    creators = featuredCreators,
+                                    followedIds = followedCreatorIds,
+                                    onToggleFollow = { creatorId ->
+                                        SoundManager.playReaction()
+                                        if (creatorId in followedCreatorIds) followedCreatorIds.remove(creatorId)
+                                        else followedCreatorIds.add(creatorId)
+                                    }
+                                )
+                            }
+                        }
+
+                        // Bottom CTA Zone (exact LoginScreen borderless CupertinoPrimaryButton placement)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 24.dp, bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CupertinoPrimaryButton(
+                                onClick = {
+                                    SoundManager.playReaction()
+                                    if (step < totalSteps - 1) {
+                                        currentStep++
+                                    } else {
+                                        savePreferencesAndFinish()
+                                    }
+                                },
+                                text = when (step) {
+                                    0 -> "Continue to Privacy"
+                                    1 -> "Continue to Network"
+                                    else -> "Launch Studio Workspace"
+                                }
+                            )
+
+                            if (step > 0) {
+                                CupertinoSecondaryButton(
+                                    onClick = {
+                                        SoundManager.playReaction()
+                                        currentStep--
+                                    }
+                                ) {
+                                    Text(
+                                        text = "Back",
+                                        color = textPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.2).sp,
+                                        fontFamily = InterFontFamily
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "You can adjust theme, privacy, and follows anytime in Settings.",
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
+                                    letterSpacing = (-0.2).sp,
+                                    color = textMuted.copy(alpha = 0.8f),
+                                    textAlign = TextAlign.Center,
+                                    fontFamily = InterFontFamily,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
+                            }
+                        }
                     }
-                )
+                }
             }
         }
     }
 }
 
 // ============================================================================
-// STEP 1: ONE UI WORKSPACE AESTHETIC & THEME
+// STEP 1: STUDIO IDENTITY (USER PROFILE MINI CARD + THEME + ACCENT)
 // ============================================================================
 
 @Composable
-private fun OneUiAestheticStep(
+private fun StudioIdentityStepContent(
+    profile: UserProfile?,
+    fallbackName: String,
+    fallbackHandle: String,
+    fallbackAvatar: String,
     accentColors: List<StudioAccentOption>,
-    selectedIndex: Int,
+    selectedAccentIndex: Int,
     activeAccent: Color,
     isDarkMode: Boolean,
+    cardBg: Color,
+    textPrimary: Color,
+    textMuted: Color,
     onSelectAccent: (Int) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit
 ) {
-    val scrollState = rememberScrollState()
+    val displayName = profile?.displayName?.ifBlank { fallbackName } ?: fallbackName
+    val username = profile?.username?.ifBlank { fallbackHandle } ?: fallbackHandle
+    val avatarUrl = profile?.avatarUrl?.ifBlank { fallbackAvatar } ?: fallbackAvatar
+    val inkMutedProfile = OscellionProfilePalette.inkMuted(isDarkMode)
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        // One UI 7.0 Viewing Area
-        OneUiStepViewingArea(
-            title = "Studio Identity",
-            subtitle = "Personalize your workspace accent, theme, and 4K studio pipeline.",
-            activeAccent = activeAccent,
-            isDark = isDarkMode
+        Spacer(Modifier.height(12.dp))
+
+        StepHeroHeader(
+            title = "Personalize Studio",
+            subtitle = "Set your workspace theme, accent highlight, and live profile canvas.",
+            textPrimary = textPrimary,
+            textMuted = textMuted
         )
 
-        // Live Studio Monitor Card (One UI 26dp Squircle)
-        OneUiSettingsGroup(title = "Live Studio Monitor") {
-            OneUiLiveStudioCanvas(
-                activeAccent = activeAccent,
-                isDarkMode = isDarkMode
-            )
-        }
+        Spacer(Modifier.height(22.dp))
 
-        // Signature Accent Options (One UI 26dp Squircle)
-        OneUiSettingsGroup(title = "Signature Accent") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                accentColors.forEachIndexed { index, option ->
-                    val isSelected = index == selectedIndex
-                    val itemBg = if (isSelected) {
-                        option.color.copy(alpha = if (isDarkMode) 0.16f else 0.10f)
-                    } else {
-                        if (isDarkMode) Color(0xFF161A22) else Color.White
-                    }
-                    val itemBorder = if (isSelected) {
-                        option.color.copy(alpha = 0.55f)
-                    } else {
-                        if (isDarkMode) Color(0xFF232A38) else Color.Transparent
-                    }
+        // Live Profile & Appearance Card (fusing UserProfile LiquidWave + LoginScreen 26dp OneUiGlassCard)
+        OneUiGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 26.dp,
+            backgroundColor = cardBg,
+            contentPadding = PaddingValues(0.dp)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // Signature UserProfile LiquidWaveBannerCanvas
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(82.dp)
+                ) {
+                    LiquidWaveBannerCanvas(
+                        isDark = isDarkMode,
+                        modifier = Modifier.fillMaxSize()
+                    )
 
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(itemBg)
-                            .then(
-                                if (isSelected) Modifier.doubleEdgeGlassBorder(cornerRadius = 18.dp)
-                                else Modifier.border(1.dp, itemBorder, RoundedCornerShape(18.dp))
-                            )
-                            .clickable { onSelectAccent(index) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .clip(CircleShape)
+                            .background(OscellionProfilePalette.topIconBg(isDarkMode))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (isDarkMode) "AMOLED DARK" else "CRISP LIGHT",
+                            color = OscellionProfilePalette.inkPrimary(isDarkMode),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.5.sp,
+                            fontFamily = InterFontFamily
+                        )
+                    }
+                }
+
+                // Overlapping Profile Sheet Seam (UserProfileScreen motif)
+                val seamShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 60.dp)
+                        .background(cardBg, seamShape)
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -372,37 +599,49 @@ private fun OneUiAestheticStep(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(option.color, option.color.copy(alpha = 0.8f))
-                                        )
-                                    ),
-                                contentAlignment = Alignment.Center
+                                    .offset(y = (-20).dp)
+                                    .size(56.dp)
+                                    .shadow(4.dp, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(cardBg)
+                                    .padding(3.dp)
                             ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Lucide.Check,
-                                        contentDescription = "Selected",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
+                                IosAvatarView(
+                                    name = displayName,
+                                    avatarUrl = avatarUrl,
+                                    size = 50.dp,
+                                    gender = profile?.gender
+                                )
                             }
 
-                            Column {
+                            Column(modifier = Modifier.offset(y = (-4).dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        color = textPrimary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.4).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontFamily = InterFontFamily
+                                    )
+                                    if (profile?.verified == true) {
+                                        VerifiedBadge(
+                                            size = 15.dp,
+                                            tone = profile.verifiedTone,
+                                            userId = profile.uid
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = option.title,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDarkMode) Color.White else Color(0xFF0F172A),
-                                    fontFamily = InterFontFamily
-                                )
-                                Text(
-                                    text = "${option.subtitle} • ${option.mood}",
-                                    fontSize = 12.sp,
-                                    color = if (isDarkMode) Color(0xFF94A3B8) else Color(0xFF64748B),
+                                    text = "@$username",
+                                    color = inkMutedProfile,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
                                     fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -410,296 +649,203 @@ private fun OneUiAestheticStep(
                             }
                         }
 
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = { onSelectAccent(index) },
-                            colors = RadioButtonDefaults.colors(
-                                selectedColor = option.color,
-                                unselectedColor = if (isDarkMode) Color(0xFF475569) else Color(0xFF94A3B8)
+                        // Borderless Accent Preview Pill (respecting Zero-Border-Pill Rule)
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(activeAccent)
+                                .padding(horizontal = 13.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "Preview",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = InterFontFamily
                             )
+                        }
+                    }
+
+                    // Theme Mode Switcher inside Focus Card (exact LoginScreen option tiles)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        ThemeTile(
+                            title = "Dark Mode",
+                            icon = Lucide.Moon,
+                            isSelected = isDarkMode,
+                            activeAccent = activeAccent,
+                            isDarkMode = isDarkMode,
+                            textPrimary = textPrimary,
+                            textMuted = textMuted,
+                            onClick = { onToggleDarkMode(true) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ThemeTile(
+                            title = "Light Mode",
+                            icon = Lucide.Sun,
+                            isSelected = !isDarkMode,
+                            activeAccent = activeAccent,
+                            isDarkMode = isDarkMode,
+                            textPrimary = textPrimary,
+                            textMuted = textMuted,
+                            onClick = { onToggleDarkMode(false) },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
         }
 
-        // Workspace Appearance (Dark / Light)
-        OneUiSettingsGroup(title = "Appearance") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Dark Mode Card
-                OneUiThemeOptionCard(
-                    title = "Dark Mode",
-                    subtitle = "AMOLED Cinema",
-                    icon = Lucide.Moon,
-                    isSelected = isDarkMode,
-                    activeAccent = activeAccent,
-                    isDark = isDarkMode,
-                    onClick = { onToggleDarkMode(true) },
-                    modifier = Modifier.weight(1f)
-                )
+        Spacer(Modifier.height(14.dp))
 
-                // Light Mode Card
-                OneUiThemeOptionCard(
-                    title = "Light Mode",
-                    subtitle = "Crisp Canvas",
-                    icon = Lucide.Sun,
-                    isSelected = !isDarkMode,
-                    activeAccent = activeAccent,
-                    isDark = isDarkMode,
-                    onClick = { onToggleDarkMode(false) },
-                    modifier = Modifier.weight(1f)
-                )
+        // Studio Accent Selector Card (matching LoginScreen gender/option card geometry)
+        OneUiGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 26.dp,
+            backgroundColor = cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Text(
+                text = "Studio Accent",
+                color = textMuted,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+                fontFamily = InterFontFamily,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                accentColors.forEachIndexed { index, option ->
+                    val isSelected = index == selectedAccentIndex
+                    val rowBg = if (isSelected) {
+                        option.color.copy(alpha = if (isDarkMode) 0.22f else 0.12f)
+                    } else {
+                        if (isDarkMode) Color(0x10FFFFFF) else Color(0x06000000)
+                    }
+
+                    Surface(
+                        onClick = { onSelectAccent(index) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = rowBg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(option.color, option.color.copy(alpha = 0.78f))
+                                        )
+                                    )
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = option.title,
+                                    color = if (isSelected) option.color else textPrimary,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    letterSpacing = (-0.2).sp,
+                                    fontFamily = InterFontFamily
+                                )
+                                Text(
+                                    text = "${option.subtitle} · ${option.mood}",
+                                    color = textMuted,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = InterFontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Lucide.Check,
+                                    contentDescription = "Selected",
+                                    tint = option.color,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
-
-        Spacer(Modifier.height(24.dp))
     }
 }
 
-/**
- * Samsung One UI 7.0 Theme Option Selection Card
- */
 @Composable
-private fun OneUiThemeOptionCard(
+private fun ThemeTile(
     title: String,
-    subtitle: String,
     icon: ImageVector,
     isSelected: Boolean,
     activeAccent: Color,
-    isDark: Boolean,
+    isDarkMode: Boolean,
+    textPrimary: Color,
+    textMuted: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardBg = if (isSelected) {
-        activeAccent.copy(alpha = if (isDark) 0.16f else 0.10f)
-    } else {
-        if (isDark) Color(0xFF161A22) else Color(0xFFF8FAFC)
-    }
-    val cardBorder = if (isSelected) {
-        activeAccent.copy(alpha = 0.55f)
-    } else {
-        if (isDark) Color(0xFF232A38) else Color(0xFFE2E8F0)
-    }
-
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = cardBg,
-        border = BorderStroke(1.dp, cardBorder),
-        modifier = modifier.height(86.dp)
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) {
+            activeAccent.copy(alpha = if (isDarkMode) 0.22f else 0.12f)
+        } else {
+            if (isDarkMode) Color(0x10FFFFFF) else Color(0x06000000)
+        },
+        modifier = modifier.height(48.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.Center
         ) {
-            OneUiIconBadge(
-                icon = icon,
-                iconColor = if (isSelected) activeAccent else (if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B))
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isSelected) activeAccent else textMuted,
+                modifier = Modifier.size(17.dp)
             )
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isDark) Color.White else Color(0xFF0F172A),
-                    fontFamily = InterFontFamily
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                    fontFamily = InterFontFamily
-                )
-            }
-        }
-    }
-}
-
-/**
- * Interactive Live Studio Canvas Monitor styled for Samsung One UI 7.0.
- */
-@Composable
-private fun OneUiLiveStudioCanvas(
-    activeAccent: Color,
-    isDarkMode: Boolean
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "audio_anim")
-    val wave1 by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(tween(750, easing = LinearEasing), RepeatMode.Reverse),
-        label = "w1"
-    )
-    val wave2 by infiniteTransition.animateFloat(
-        initialValue = 0.65f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
-        label = "w2"
-    )
-    val wave3 by infiniteTransition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse),
-        label = "w3"
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Monitor Viewport
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(130.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(if (isDarkMode) Color(0xFF0A0D14) else Color(0xFF0F172A))
-                .doubleEdgeGlassBorder(cornerRadius = 18.dp)
-                .padding(12.dp)
-        ) {
-            // Top HUD
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFEF4444))
-                    )
-                    Text(
-                        text = "REC • 4K DCI 60FPS",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        letterSpacing = 0.5.sp,
-                        fontFamily = InterFontFamily
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = activeAccent.copy(alpha = 0.22f)
-                ) {
-                    Text(
-                        text = "PRORES 422 HQ",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = activeAccent,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        fontFamily = InterFontFamily
-                    )
-                }
-            }
-
-            // Center Waveform & Timecode
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "00:00:18:24",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Light,
-                    color = Color.White,
-                    letterSpacing = 1.sp,
-                    fontFamily = InterFontFamily
-                )
-
-                // Animated Audio Bars
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val bars = listOf(wave1, wave2, wave3, wave1 * 0.7f, wave2 * 1.1f, wave3 * 0.8f, wave1 * 0.9f)
-                    bars.forEach { hRatio ->
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height((hRatio.coerceIn(0.15f, 1f) * 22).dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(activeAccent)
-                        )
-                    }
-                }
-            }
-
-            // Bottom Badges
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomStart),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Timeline Master",
-                    fontSize = 10.sp,
-                    color = Color(0xFF94A3B8),
-                    fontFamily = InterFontFamily
-                )
-                Text(
-                    text = "24-bit / 48kHz Stereo",
-                    fontSize = 10.sp,
-                    color = activeAccent,
-                    fontFamily = InterFontFamily
-                )
-            }
-        }
-
-        // Hardware Specs Strip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf("10-bit HDR", "Dual-Exo 4K", "Audio Tempo Sync").forEach { badge ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isDarkMode) Color(0xFF161A22) else Color(0xFFF1F5F9),
-                    border = BorderStroke(1.dp, if (isDarkMode) Color(0xFF232A38) else Color(0xFFE2E8F0)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = badge,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isDarkMode) Color(0xFFCBD5E1) else Color(0xFF475569),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 7.dp),
-                        fontFamily = InterFontFamily
-                    )
-                }
-            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = title,
+                color = if (isSelected) activeAccent else textPrimary,
+                fontSize = 13.5.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                letterSpacing = (-0.2).sp,
+                fontFamily = InterFontFamily
+            )
         }
     }
 }
 
 // ============================================================================
-// STEP 2: ONE UI COLLABORATION & PRIVACY
+// STEP 2: PRIVACY & PRESENCE
 // ============================================================================
 
 @Composable
-private fun OneUiPrivacyStep(
+private fun PrivacyPresenceStepContent(
     activeAccent: Color,
     isDarkMode: Boolean,
+    cardBg: Color,
+    cardDivider: Color,
+    textPrimary: Color,
+    textMuted: Color,
     isPresenceEnabled: Boolean,
     onPresenceChange: (Boolean) -> Unit,
     isReadReceiptsEnabled: Boolean,
@@ -709,179 +855,137 @@ private fun OneUiPrivacyStep(
     isNotificationsEnabled: Boolean,
     onNotificationsChange: (Boolean) -> Unit
 ) {
-    val scrollState = rememberScrollState()
-
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        // One UI Viewing Area
-        OneUiStepViewingArea(
-            title = "Collaboration",
-            subtitle = "Manage real-time presence, chat receipts, and hardware security.",
-            activeAccent = activeAccent,
-            isDark = isDarkMode
+        Spacer(Modifier.height(12.dp))
+
+        StepHeroHeader(
+            title = "Privacy & Presence",
+            subtitle = "Manage live activity visibility, chat receipts, and notifications.",
+            textPrimary = textPrimary,
+            textMuted = textMuted
         )
 
-        // Real-Time Switches Group (One UI 26dp Squircle)
-        OneUiSettingsGroup(title = "Real-Time Collaboration") {
-            OneUiSwitchRow(
+        Spacer(Modifier.height(22.dp))
+
+        OneUiGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 26.dp,
+            backgroundColor = cardBg,
+            contentPadding = PaddingValues(vertical = 4.dp)
+        ) {
+            ProfileStyleSwitchRow(
                 title = "Live Creative Presence",
-                subtitle = "Show collaborators when you are active and editing in Studio",
+                subtitle = "Show collaborators when you are online in Studio",
                 icon = Lucide.Globe,
                 activeAccent = activeAccent,
-                isDark = isDarkMode,
+                textPrimary = textPrimary,
+                textMuted = textMuted,
                 checked = isPresenceEnabled,
-                onCheckedChange = {
-                    SoundManager.playReaction()
-                    onPresenceChange(it)
-                }
+                onCheckedChange = onPresenceChange
             )
 
-            HorizontalDivider(color = if (isDarkMode) Color(0xFF1F2430) else Color(0xFFE2E8F0), thickness = 0.5.dp)
+            HorizontalDivider(
+                color = cardDivider,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+            )
 
-            OneUiSwitchRow(
+            ProfileStyleSwitchRow(
                 title = "Read & Delivery Receipts",
-                subtitle = "Display sent, delivered, and seen marks in direct chats",
+                subtitle = "Show sent, delivered, and seen status in direct chats",
                 icon = Lucide.CheckCheck,
                 activeAccent = activeAccent,
-                isDark = isDarkMode,
+                textPrimary = textPrimary,
+                textMuted = textMuted,
                 checked = isReadReceiptsEnabled,
-                onCheckedChange = {
-                    SoundManager.playReaction()
-                    onReadReceiptsChange(it)
-                }
+                onCheckedChange = onReadReceiptsChange
             )
 
-            HorizontalDivider(color = if (isDarkMode) Color(0xFF1F2430) else Color(0xFFE2E8F0), thickness = 0.5.dp)
+            HorizontalDivider(
+                color = cardDivider,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+            )
 
-            OneUiSwitchRow(
+            ProfileStyleSwitchRow(
                 title = "Voice & Typing Broadcast",
-                subtitle = "Broadcast real-time recording waveform and typing state",
+                subtitle = "Share live voice waveform & typing activity",
                 icon = Lucide.Mic,
                 activeAccent = activeAccent,
-                isDark = isDarkMode,
+                textPrimary = textPrimary,
+                textMuted = textMuted,
                 checked = isTypingBroadcastEnabled,
-                onCheckedChange = {
-                    SoundManager.playReaction()
-                    onTypingChange(it)
-                }
+                onCheckedChange = onTypingChange
             )
 
-            HorizontalDivider(color = if (isDarkMode) Color(0xFF1F2430) else Color(0xFFE2E8F0), thickness = 0.5.dp)
+            HorizontalDivider(
+                color = cardDivider,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+            )
 
-            OneUiSwitchRow(
+            ProfileStyleSwitchRow(
                 title = "Push Notifications",
-                subtitle = "Instant alerts for mentions, direct messages, and project drops",
+                subtitle = "Instant alerts for mentions, messages, and drops",
                 icon = Lucide.Bell,
                 activeAccent = activeAccent,
-                isDark = isDarkMode,
+                textPrimary = textPrimary,
+                textMuted = textMuted,
                 checked = isNotificationsEnabled,
-                onCheckedChange = {
-                    SoundManager.playReaction()
-                    onNotificationsChange(it)
-                }
+                onCheckedChange = onNotificationsChange
             )
         }
 
-        // Hardware Security Group
-        OneUiSettingsGroup(title = "Hardware Security") {
+        Spacer(Modifier.height(14.dp))
+
+        // Security Assurances Card (matching LoginScreen subtle info box style inside OneUiGlassCard)
+        OneUiGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 26.dp,
+            backgroundColor = cardBg,
+            contentPadding = PaddingValues(16.dp)
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 OneUiIconBadge(
                     icon = Lucide.ShieldCheck,
                     iconColor = Color(0xFF10B981)
                 )
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Android Keystore Encryption",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isDarkMode) Color.White else Color(0xFF0F172A),
-                            fontFamily = InterFontFamily
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFF10B981).copy(alpha = 0.15f)
-                        ) {
-                            Text(
-                                text = "ENCLAVE",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF10B981),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                fontFamily = InterFontFamily
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Local drafts, API keys, and cache are hardware-isolated with Knox-grade protection.",
-                        fontSize = 12.sp,
-                        color = if (isDarkMode) Color(0xFF94A3B8) else Color(0xFF64748B),
-                        fontFamily = InterFontFamily
-                    )
-                }
-            }
-
-            HorizontalDivider(color = if (isDarkMode) Color(0xFF1F2430) else Color(0xFFE2E8F0), thickness = 0.5.dp)
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                OneUiIconBadge(
-                    icon = Lucide.HardDrive,
-                    iconColor = activeAccent
-                )
-
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Sandboxed Studio Scratchpad",
-                        fontSize = 15.sp,
+                        text = "Hardware Keystore & Enclave",
+                        color = textPrimary,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isDarkMode) Color.White else Color(0xFF0F172A),
+                        letterSpacing = (-0.2).sp,
                         fontFamily = InterFontFamily
                     )
                     Text(
-                        text = "Timeline video cache, frames, and audio waveforms remain strictly on-device.",
+                        text = "Direct chats use client-side AES-GCM encryption; local drafts stay isolated on-device.",
+                        color = textMuted,
                         fontSize = 12.sp,
-                        color = if (isDarkMode) Color(0xFF94A3B8) else Color(0xFF64748B),
+                        lineHeight = 16.sp,
                         fontFamily = InterFontFamily
                     )
                 }
             }
         }
-
-        Spacer(Modifier.height(24.dp))
     }
 }
 
-/**
- * Samsung One UI Settings Switch Row
- */
 @Composable
-private fun OneUiSwitchRow(
+private fun ProfileStyleSwitchRow(
     title: String,
     subtitle: String,
     icon: ImageVector,
     activeAccent: Color,
-    isDark: Boolean,
+    textPrimary: Color,
+    textMuted: Color,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -889,7 +993,7 @@ private fun OneUiSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -904,19 +1008,20 @@ private fun OneUiSwitchRow(
                 icon = icon,
                 iconColor = activeAccent
             )
-
             Column {
                 Text(
                     text = title,
+                    color = textPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isDark) Color.White else Color(0xFF0F172A),
+                    letterSpacing = (-0.2).sp,
                     fontFamily = InterFontFamily
                 )
                 Text(
                     text = subtitle,
+                    color = textMuted,
                     fontSize = 12.sp,
-                    color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
+                    lineHeight = 16.sp,
                     fontFamily = InterFontFamily
                 )
             }
@@ -931,13 +1036,18 @@ private fun OneUiSwitchRow(
 }
 
 // ============================================================================
-// STEP 3: ONE UI CURATED COMMUNITY & NETWORK
+// STEP 3: CREATIVE NETWORK (TOPICS + FEATURED CREATORS)
 // ============================================================================
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OneUiCommunityStep(
+private fun CreativeNetworkStepContent(
     activeAccent: Color,
     isDarkMode: Boolean,
+    cardBg: Color,
+    cardDivider: Color,
+    textPrimary: Color,
+    textMuted: Color,
     topics: List<String>,
     selectedTopics: List<String>,
     onToggleTopic: (String) -> Unit,
@@ -945,444 +1055,227 @@ private fun OneUiCommunityStep(
     followedIds: List<String>,
     onToggleFollow: (String) -> Unit
 ) {
-    val scrollState = rememberScrollState()
-
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        // One UI Viewing Area
-        OneUiStepViewingArea(
+        Spacer(Modifier.height(12.dp))
+
+        StepHeroHeader(
             title = "Creative Network",
-            subtitle = "Pick your artistic disciplines and follow featured visual creators.",
-            activeAccent = activeAccent,
-            isDark = isDarkMode
+            subtitle = "Choose topics you love and follow creators to shape your feed.",
+            textPrimary = textPrimary,
+            textMuted = textMuted
         )
 
-        // Creative Interests (One UI 26dp Squircle)
-        OneUiSettingsGroup(title = "Creative Topics") {
-            @OptIn(ExperimentalLayoutApi::class)
+        Spacer(Modifier.height(22.dp))
+
+        // Topics FlowRow (exact LoginScreen SIGNUP_INTERESTS chip style inside 26dp OneUiGlassCard)
+        OneUiGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 26.dp,
+            backgroundColor = cardBg,
+            contentPadding = PaddingValues(18.dp)
+        ) {
             FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 topics.forEach { topic ->
                     val isSelected = topic in selectedTopics
-                    val chipBg = if (isSelected) {
-                        activeAccent.copy(alpha = if (isDarkMode) 0.18f else 0.12f)
-                    } else {
-                        if (isDarkMode) Color(0xFF161A22) else Color(0xFFF1F5F9)
-                    }
-                    val chipBorder = if (isSelected) {
-                        activeAccent
-                    } else {
-                        if (isDarkMode) Color(0xFF232A38) else Color(0xFFE2E8F0)
-                    }
-
                     Surface(
                         onClick = { onToggleTopic(topic) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = chipBg,
-                        border = BorderStroke(1.dp, chipBorder)
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            activeAccent.copy(alpha = if (isDarkMode) 0.22f else 0.12f)
+                        } else {
+                            if (isDarkMode) Color(0x10FFFFFF) else Color(0x06000000)
+                        }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp)
                         ) {
-                            Text(
-                                text = topic,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) activeAccent else (if (isDarkMode) Color.White else Color(0xFF0F172A)),
-                                fontFamily = InterFontFamily
-                            )
                             if (isSelected) {
                                 Icon(
                                     imageVector = Lucide.Check,
                                     contentDescription = null,
                                     tint = activeAccent,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Featured Artists (One UI 26dp Squircle)
-        OneUiSettingsGroup(title = "Featured Artists") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                val avatarGradients = remember {
-                    listOf(
-                        listOf(Color(0xFF2563EB), Color(0xFF6366F1)),
-                        listOf(Color(0xFF0381FE), Color(0xFF0052B4)),
-                        listOf(Color(0xFF06B6D4), Color(0xFF10B981)),
-                        listOf(Color(0xFFF59E0B), Color(0xFFEF4444))
-                    )
-                }
-
-                creators.forEachIndexed { index, creator ->
-                    val isFollowed = creator.id in followedIds
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Squircle Avatar (One UI 14dp)
-                        if (creator.avatarUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = creator.avatarUrl,
-                                contentDescription = creator.name,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .border(1.dp, if (isDarkMode) Color(0xFF232A38) else Color(0xFFE2E8F0), RoundedCornerShape(14.dp)),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop
-                            )
-                        } else {
-                            val grad = avatarGradients[index % avatarGradients.size]
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.linearGradient(grad)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = creator.name.take(1).uppercase(),
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    fontFamily = InterFontFamily
-                                )
-                            }
-                        }
-
-                        // Creator Info
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = creator.name,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDarkMode) Color.White else Color(0xFF0F172A),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontFamily = InterFontFamily
-                                )
-                                if (creator.verified) {
-                                    VerifiedBadge(
-                                        size = 13.dp,
-                                        tone = creator.verifiedTone,
-                                        userId = creator.id
-                                    )
-                                }
                             }
                             Text(
-                                text = "${creator.handle} • ${creator.tagline}",
-                                fontSize = 12.sp,
-                                color = if (isDarkMode) Color(0xFF94A3B8) else Color(0xFF64748B),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                text = topic,
+                                color = if (isSelected) activeAccent else textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                letterSpacing = (-0.2).sp,
                                 fontFamily = InterFontFamily
                             )
                         }
+                    }
+                }
+            }
+        }
 
-                        // One UI Follow Pill Button
-                        Surface(
-                            onClick = { onToggleFollow(creator.id) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (isFollowed) {
-                                if (isDarkMode) Color(0xFF1E2430) else Color.White
-                            } else {
-                                activeAccent
-                            },
-                            modifier = Modifier.height(32.dp)
+        Spacer(Modifier.height(14.dp))
+
+        // Suggested Creators Card (fusing LoginSavedAccountCard + UserProfile Follow pill)
+        OneUiGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 26.dp,
+            backgroundColor = cardBg,
+            contentPadding = PaddingValues(vertical = 6.dp)
+        ) {
+            Text(
+                text = "Suggested Creators",
+                color = textMuted,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+                fontFamily = InterFontFamily,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+
+            creators.forEachIndexed { index, creator ->
+                val isFollowed = creator.id in followedIds
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IosAvatarView(
+                        name = creator.name,
+                        avatarUrl = creator.avatarUrl,
+                        size = 44.dp
+                    )
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (isFollowed) {
-                                    Icon(
-                                        imageVector = Lucide.Check,
-                                        contentDescription = null,
-                                        tint = if (isDarkMode) Color.White else Color(0xFF0F172A),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
-                                Text(
-                                    text = if (isFollowed) "Following" else "Follow",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isFollowed) {
-                                        if (isDarkMode) Color.White else Color(0xFF0F172A)
-                                    } else {
-                                        Color.White
-                                    },
-                                    fontFamily = InterFontFamily
+                            Text(
+                                text = creator.name,
+                                color = textPrimary,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.3).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = InterFontFamily,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (creator.verified) {
+                                VerifiedBadge(
+                                    size = 14.dp,
+                                    tone = creator.verifiedTone,
+                                    userId = creator.id
                                 )
                             }
                         }
-                    }
-
-                    if (index < creators.lastIndex) {
-                        HorizontalDivider(
-                            color = if (isDarkMode) Color(0xFF1F2430) else Color(0xFFE2E8F0),
-                            thickness = 0.5.dp,
-                            modifier = Modifier.padding(start = 72.dp)
+                        Text(
+                            text = "${creator.handle} · ${creator.tagline}",
+                            color = textMuted,
+                            fontSize = 12.sp,
+                            letterSpacing = (-0.2).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontFamily = InterFontFamily
                         )
                     }
+
+                    // Borderless Follow Pill (matching UserProfileScreen)
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isFollowed) OscellionProfilePalette.softPill(isDarkMode) else activeAccent
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onToggleFollow(creator.id) }
+                            )
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (isFollowed) {
+                                Icon(
+                                    imageVector = Lucide.Check,
+                                    contentDescription = null,
+                                    tint = textPrimary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isFollowed) "Following" else "Follow",
+                                color = if (isFollowed) textPrimary else Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.2).sp,
+                                fontFamily = InterFontFamily
+                            )
+                        }
+                    }
                 }
-            }
-        }
 
-        Spacer(Modifier.height(24.dp))
-    }
-}
-
-// ============================================================================
-// ONE UI STEP VIEWING AREA (LIGHT 34SP TYPOGRAPHY)
-// ============================================================================
-
-@Composable
-private fun OneUiStepViewingArea(
-    title: String,
-    subtitle: String,
-    activeAccent: Color,
-    isDark: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 14.dp)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = title,
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Light,
-                color = if (isDark) Color.White else Color(0xFF0F172A),
-                letterSpacing = (-0.5).sp,
-                fontFamily = InterFontFamily
-            )
-
-            Text(
-                text = subtitle,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Normal,
-                color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                fontFamily = InterFontFamily,
-                lineHeight = 19.sp
-            )
-        }
-    }
-}
-
-// ============================================================================
-// ONE UI TOP & BOTTOM NAVIGATION BARS
-// ============================================================================
-
-@Composable
-private fun OneUiOnboardingTopBar(
-    currentStep: Int,
-    totalSteps: Int,
-    activeAccent: Color,
-    isDark: Boolean,
-    onBack: () -> Unit,
-    onSkip: () -> Unit,
-    onStepSelected: (Int) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Left Action / Back Button
-            if (currentStep > 0) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = Lucide.ChevronLeft,
-                        contentDescription = "Back",
-                        tint = if (isDark) Color.White else Color(0xFF0F172A),
-                        modifier = Modifier.size(22.dp)
+                if (index < creators.lastIndex) {
+                    HorizontalDivider(
+                        color = cardDivider,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(start = 72.dp, end = 16.dp)
                     )
                 }
-            } else {
-                Text(
-                    text = "CHROMA STUDIO",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isDark) Color.White else Color(0xFF0F172A),
-                    letterSpacing = 0.8.sp,
-                    fontFamily = InterFontFamily
-                )
-            }
-
-            // Step Indicator Text
-            Text(
-                text = "Step ${currentStep + 1} of $totalSteps",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                fontFamily = InterFontFamily
-            )
-
-            // Right Skip Action
-            TextButton(
-                onClick = onSkip,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "Skip",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
-                    fontFamily = InterFontFamily
-                )
-            }
-        }
-
-        // Segmented Pill Progress Indicator (Samsung One UI 7.0 style)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            for (i in 0 until totalSteps) {
-                val isCompletedOrActive = i <= currentStep
-                val barColor = if (isCompletedOrActive) activeAccent else (if (isDark) Color(0xFF1E2430) else Color(0xFFE2E8F0))
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(barColor)
-                        .clickable(enabled = i < currentStep) {
-                            onStepSelected(i)
-                        }
-                )
             }
         }
     }
 }
 
+// ============================================================================
+// SHARED CENTERED TYPOGRAPHIC HERO (MATCHING LOGINSCREEN)
+// ============================================================================
+
 @Composable
-private fun OneUiOnboardingBottomBar(
-    currentStep: Int,
-    totalSteps: Int,
-    activeAccent: Color,
-    isDark: Boolean,
-    onBack: () -> Unit,
-    onNext: () -> Unit
+private fun StepHeroHeader(
+    title: String,
+    subtitle: String,
+    textPrimary: Color,
+    textMuted: Color
 ) {
-    val isLastStep = currentStep == totalSteps - 1
-    val nextStepNames = listOf("Collaboration", "Creative Network", "Launch Studio")
-    val nextLabel = nextStepNames.getOrElse(currentStep) { "Continue" }
-
-    val barBg = if (isDark) Color(0xFF000000).copy(alpha = 0.95f) else Color(0xFFF2F4F7).copy(alpha = 0.96f)
-
-    Surface(
-        color = barBg,
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (currentStep > 0) {
-                Surface(
-                    onClick = onBack,
-                    shape = RoundedCornerShape(26.dp),
-                    color = if (isDark) Color(0xFF161A22) else Color(0xFFE2E8F0),
-                    modifier = Modifier
-                        .weight(0.32f)
-                        .height(50.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Text(
-                            text = "Back",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isDark) Color.White else Color(0xFF0F172A),
-                            fontFamily = InterFontFamily
-                        )
-                    }
-                }
-            }
-
-            // Primary Next CTA Button (Samsung One UI 26dp Squircle)
-            Surface(
-                onClick = onNext,
-                shape = RoundedCornerShape(26.dp),
-                color = activeAccent,
-                modifier = Modifier
-                    .weight(if (currentStep > 0) 0.68f else 1f)
-                    .height(50.dp)
-            ) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = if (isLastStep) "Launch Studio Workspace" else "Next: $nextLabel",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            fontFamily = InterFontFamily
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            imageVector = if (isLastStep) Lucide.Rocket else Lucide.ArrowRight,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+        Text(
+            text = title,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textPrimary,
+            letterSpacing = (-0.6).sp,
+            textAlign = TextAlign.Center,
+            fontFamily = InterFontFamily
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = subtitle,
+            color = textMuted,
+            fontSize = 13.5.sp,
+            textAlign = TextAlign.Center,
+            letterSpacing = (-0.2).sp,
+            lineHeight = 18.sp,
+            fontFamily = InterFontFamily,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
     }
 }
 
