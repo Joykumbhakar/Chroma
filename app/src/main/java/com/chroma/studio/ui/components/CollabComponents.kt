@@ -259,7 +259,10 @@ fun CollabInviteActionRow(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp)
             ) {
                 Icon(
                     imageVector = Lucide.Users,
@@ -267,19 +270,23 @@ fun CollabInviteActionRow(
                     tint = colors.primary,
                     modifier = Modifier.size(18.dp)
                 )
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Invite collaborators",
                         color = colors.textMain,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        fontFamily = InterFontFamily
+                        fontFamily = InterFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Shares this post on both profiles when accepted",
+                        text = "Shares this post on both profiles",
                         color = colors.textMuted,
-                        fontSize = 11.sp,
-                        fontFamily = InterFontFamily
+                        fontSize = 11.5.sp,
+                        fontFamily = InterFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

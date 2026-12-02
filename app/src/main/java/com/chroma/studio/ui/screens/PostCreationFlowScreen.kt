@@ -957,13 +957,13 @@ private fun OneUiPostCreationTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Back / Close Icon Button
+        // Back / Close Icon Button (Official Fixed Rounded-Edge Button)
         Box(
             modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
+                .size(38.dp)
+                .clip(RoundedCornerShape(colors.buttonCornerRadius))
                 .background(colors.cardSurface)
-                .border(0.5.dp, colors.glassBorder, CircleShape)
+                .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(colors.buttonCornerRadius))
                 .clickable {
                     SoundManager.playReaction()
                     onBack()
@@ -974,7 +974,7 @@ private fun OneUiPostCreationTopBar(
                 imageVector = if (currentStep == PostCreationStep.MEDIA_PICKER) Lucide.X else Lucide.ChevronLeft,
                 contentDescription = "Back",
                 tint = colors.textMain,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
 
@@ -1012,33 +1012,29 @@ private fun OneUiPostCreationTopBar(
             }
         }
 
-        // Action Button: "Next" or Post Action (One UI Galaxy Blue Pill)
+        // Action Button: Compact Rounded-Edge "Post" / "Next" (avoids duplicating bottom CTA wording)
         val buttonLabel = when (currentStep) {
-            PostCreationStep.POST_DETAILS -> when (postType) {
-                PostType.PHOTO -> "Share"
-                PostType.FLASH -> "Post Flash"
-                PostType.WORK -> "Publish"
-                PostType.STORY -> "Story"
-            }
+            PostCreationStep.POST_DETAILS -> "Post"
             else -> "Next"
         }
 
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(colors.pillCornerRadius))
+                .height(38.dp)
+                .clip(RoundedCornerShape(colors.buttonCornerRadius))
                 .background(
                     if (isNextEnabled) colors.primary
                     else colors.cardSurfaceElevated
                 )
                 .border(
                     width = 0.5.dp,
-                    color = if (isNextEnabled) Color.Transparent else colors.cardBorder,
-                    shape = RoundedCornerShape(colors.pillCornerRadius)
+                    color = if (isNextEnabled) Color.Transparent else colors.cardBorderSubtle,
+                    shape = RoundedCornerShape(colors.buttonCornerRadius)
                 )
                 .clickable(enabled = isNextEnabled) {
                     onNext()
                 }
-                .padding(horizontal = 18.dp, vertical = 9.dp),
+                .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center
         ) {
             if (isPublishing) {
@@ -1688,23 +1684,27 @@ private fun UniversalPostDetailsInputView(
     val textMain = colors.textMain
     val textMuted = colors.textMuted
     val focusManager = LocalFocusManager.current
+    val cardR = colors.cardCornerRadius
+    val btnR = colors.buttonCornerRadius
+    val chipR = colors.chipCornerRadius
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(colors.bg)
             .imePadding()
-            .navigationBarsPadding()
-            .verticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .navigationBarsPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // 1. One UI Viewing Header Area tailored to PostType
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .widthIn(max = 600.dp)
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 1. Clean Compact Header matching Official Fixed Design System
             Text(
                 text = when (postType) {
                     PostType.PHOTO -> "New Photo Post"
@@ -1712,332 +1712,388 @@ private fun UniversalPostDetailsInputView(
                     PostType.WORK -> "Publish Creative Work"
                     PostType.STORY -> "Share 24h Story"
                 },
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Light,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
                 color = textMain,
-                fontFamily = InterFontFamily
+                fontFamily = InterFontFamily,
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = when (postType) {
-                    PostType.PHOTO -> "Share your visual moments with high fidelity"
-                    PostType.FLASH -> "Drop dynamic short-form video into the community feed"
-                    PostType.WORK -> "Showcase your masterwork to the global creator network"
-                    PostType.STORY -> "Share a fleeting moment that expires in 24 hours"
-                },
-                fontSize = 13.sp,
-                color = textMuted,
-                fontFamily = InterFontFamily
-            )
-        }
 
-        // 2. Hero Post Preview & Caption Group (26.dp Squircle)
-        OneUiSettingsGroup(title = "") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Top
+            // 2. Hero Preview & Caption Group
+            OneUiSettingsGroup(title = "", useDoubleEdgeGlassBorder = false) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp)
                 ) {
-                    // Squircle Thumbnail
-                    Box(
-                        modifier = Modifier
-                            .size(76.dp)
-                            .clip(RoundedCornerShape(colors.cardCornerRadius))
-                            .background(colors.cardSurfaceElevated)
-                    ) {
-                        if (useGradientCanvas && postType == PostType.STORY) {
-                            val activeTheme = StoryGradientThemes.getOrElse(storyGradientIndex) { StoryGradientThemes.first() }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Brush.linearGradient(activeTheme.colors)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Lucide.Sparkles, null, tint = Color.White, modifier = Modifier.size(24.dp))
-                            }
-                        } else if (previewUri != null) {
-                            AsyncImage(
-                                model = previewUri,
-                                contentDescription = "Post Thumbnail",
-                                contentScale = ContentScale.Crop,
-                                colorFilter = colorMatrix?.let { ColorFilter.colorMatrix(it) },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Brush.linearGradient(listOf(Color(0xFF6366F1), Color(0xFF0381FE)))),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(postType.icon, null, tint = Color.White, modifier = Modifier.size(24.dp))
-                            }
-                        }
-
-                        // Badge on Thumbnail
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(4.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = when (postType) {
-                                    PostType.FLASH -> "9:16"
-                                    PostType.STORY -> "Story"
-                                    else -> aspectRatio
-                                },
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-
-                    // Multiline Caption Input
-                    Column(modifier = Modifier.weight(1f)) {
-                        TextField(
-                            value = caption,
-                            onValueChange = { if (it.length <= 1000) onCaptionChange(it) },
-                            placeholder = {
-                                Text(
-                                    text = when (postType) {
-                                        PostType.PHOTO -> "Write a caption or thoughts..."
-                                        PostType.FLASH -> "Describe your flash..."
-                                        PostType.WORK -> "Project title & concept..."
-                                        PostType.STORY -> "Story subtext (optional)..."
-                                    },
-                                    color = textMuted,
-                                    fontSize = 14.sp
-                                )
-                            },
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                focusedTextColor = textMain,
-                                unfocusedTextColor = textMain
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 72.dp, max = 140.dp)
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Text(
-                                text = "${caption.length}/1000",
-                                fontSize = 11.sp,
-                                color = textMuted
-                            )
-                        }
-                    }
-                }
-
-                // Extra Work-specific category tag badge
-                if (postType == PostType.WORK) {
-                    Spacer(Modifier.height(8.dp))
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
+                        // Portrait / Aspect-aware Rounded Thumbnail
+                        val thumbWidth = if (postType == PostType.FLASH || postType == PostType.STORY) 64.dp else 74.dp
+                        val thumbHeight = if (postType == PostType.FLASH || postType == PostType.STORY) 86.dp else 74.dp
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF0381FE).copy(alpha = 0.15f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .size(width = thumbWidth, height = thumbHeight)
+                                .clip(RoundedCornerShape(btnR))
+                                .background(colors.cardSurfaceElevated)
                         ) {
-                            Text("Category: $workCategory", color = Color(0xFF0381FE), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        if (selectedWork != null) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF10B981).copy(alpha = 0.15f))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text("Chroma Project", color = Color(0xFF10B981), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-
-                // If multiple photos selected, display thumbnails row
-                if (selectedPhotoUris.size > 1 && postType == PostType.PHOTO) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "${selectedPhotoUris.size} Photos in Post",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF0381FE),
-                        fontFamily = InterFontFamily
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        itemsIndexed(selectedPhotoUris) { idx, uri ->
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.cardSurfaceElevated)
-                            ) {
-                                AsyncImage(
-                                    model = uri,
-                                    contentDescription = "Photo ${idx + 1}",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                            if (useGradientCanvas && postType == PostType.STORY) {
+                                val activeTheme = StoryGradientThemes.getOrElse(storyGradientIndex) { StoryGradientThemes.first() }
                                 Box(
                                     modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(3.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.65f))
-                                        .size(16.dp),
+                                        .fillMaxSize()
+                                        .background(Brush.linearGradient(activeTheme.colors)),
                                     contentAlignment = Alignment.Center
                                 ) {
+                                    Icon(Lucide.Sparkles, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                }
+                            } else if (previewUri != null) {
+                                AsyncImage(
+                                    model = previewUri,
+                                    contentDescription = "Post Thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    colorFilter = colorMatrix?.let { ColorFilter.colorMatrix(it) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(colors.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(postType.icon, null, tint = colors.onPrimary, modifier = Modifier.size(22.dp))
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color.Black.copy(alpha = 0.68f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = when (postType) {
+                                        PostType.FLASH -> "9:16"
+                                        PostType.STORY -> "Story"
+                                        else -> aspectRatio
+                                    },
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        // Multiline Caption Input
+                        Column(modifier = Modifier.weight(1f)) {
+                            TextField(
+                                value = caption,
+                                onValueChange = { if (it.length <= 1000) onCaptionChange(it) },
+                                placeholder = {
                                     Text(
-                                        text = "${idx + 1}",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        text = when (postType) {
+                                            PostType.PHOTO -> "Write a caption or thoughts..."
+                                            PostType.FLASH -> "Describe your flash..."
+                                            PostType.WORK -> "Project title & concept..."
+                                            PostType.STORY -> "Story subtext (optional)..."
+                                        },
+                                        color = textMuted,
+                                        fontSize = 14.sp
                                     )
+                                },
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    disabledContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = textMain,
+                                    unfocusedTextColor = textMain
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 66.dp, max = 132.dp)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Text(
+                                    text = "${caption.length}/1000",
+                                    fontSize = 11.sp,
+                                    color = textMuted
+                                )
+                            }
+                        }
+                    }
+
+                    if (postType == PostType.WORK) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(chipR))
+                                    .background(colors.primary.copy(alpha = 0.12f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text("Category: $workCategory", color = colors.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (selectedWork != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(chipR))
+                                        .background(colors.success.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text("Chroma Project", color = colors.success, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
 
-        // 3. Music & Soundtrack Picker (Available for Photos, Flashes, Works & Stories)
-        OneUiSettingsGroup(title = "Music & Soundtrack") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onOpenMusicPicker)
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFFA2D48).copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val cover = selectedMusic?.coverUrl
-                    if (!cover.isNullOrBlank()) {
-                        AsyncImage(
-                            model = cover,
-                            contentDescription = "Track art",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                    if (selectedPhotoUris.size > 1 && postType == PostType.PHOTO) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "${selectedPhotoUris.size} Photos",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.primary,
+                            fontFamily = InterFontFamily
                         )
-                    } else {
-                        Icon(Lucide.Music, null, tint = Color(0xFFFA2D48), modifier = Modifier.size(18.dp))
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = selectedMusic?.title ?: "Add Music",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = textMain,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = selectedMusic?.let { "${it.artist} · ${it.startSec}s clip (${it.durationSec}s)" }
-                            ?: "Choose from Music Library",
-                        fontSize = 12.sp,
-                        color = textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (selectedMusic != null) {
-                    IconButton(onClick = onClearMusic, modifier = Modifier.size(28.dp)) {
-                        Icon(Lucide.X, contentDescription = "Clear music", tint = textMuted, modifier = Modifier.size(16.dp))
-                    }
-                } else {
-                    Icon(Lucide.ChevronRight, null, tint = textMuted, modifier = Modifier.size(16.dp))
-                }
-            }
-        }
-
-        // 4. Creative Discovery Tags Group (Except for Story)
-        if (postType != PostType.STORY) {
-            OneUiSettingsGroup(title = "Tags & Topics") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (tags.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            tags.forEach { tag ->
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(selectedPhotoUris) { idx, uri ->
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(colors.pillCornerRadius))
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(btnR))
                                         .background(colors.cardSurfaceElevated)
-                                        .clickable { onRemoveTag(tag) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    AsyncImage(
+                                        model = uri,
+                                        contentDescription = "Photo ${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(3.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .size(16.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = "#$tag",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.primary
-                                        )
-                                        Icon(Lucide.X, null, tint = textMuted, modifier = Modifier.size(12.dp))
+                                        Text("${idx + 1}", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // 3. Music & Collaboration (Tidy Consolidated Group)
+            OneUiSettingsGroup(title = "Audio & Collaborators", useDoubleEdgeGlassBorder = false) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenMusicPicker)
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(btnR))
+                            .background(Color(0xFFFA2D48).copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        TextField(
-                            value = tagInput,
-                            onValueChange = onTagInputChange,
-                            placeholder = { Text("Add tag (#cinematic, #motion...)", fontSize = 13.sp, color = textMuted) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                if (tagInput.isNotBlank()) {
-                                    onAddTag(tagInput)
-                                    onTagInputChange("")
+                        val cover = selectedMusic?.coverUrl
+                        if (!cover.isNullOrBlank()) {
+                            AsyncImage(
+                                model = cover,
+                                contentDescription = "Track art",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(Lucide.Music, null, tint = Color(0xFFFA2D48), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedMusic?.title ?: "Add Music",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textMain,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = selectedMusic?.let { "${it.artist} · ${it.startSec}s clip" }
+                                ?: "Choose from Music Library",
+                            fontSize = 12.sp,
+                            color = textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (selectedMusic != null) {
+                        IconButton(onClick = onClearMusic, modifier = Modifier.size(28.dp)) {
+                            Icon(Lucide.X, contentDescription = "Clear music", tint = textMuted, modifier = Modifier.size(16.dp))
+                        }
+                    } else {
+                        Icon(Lucide.ChevronRight, null, tint = textMuted, modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                if (postType != PostType.STORY) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = colors.cardBorderSubtle,
+                        modifier = Modifier.padding(horizontal = 14.dp)
+                    )
+                    com.chroma.studio.ui.components.CollabInviteActionRow(
+                        selectedCollaborators = invitedCollaborators,
+                        onClick = onOpenCollabPicker
+                    )
+                }
+            }
+
+            // 4. Consolidated Tags & People Group (Except Story)
+            if (postType != PostType.STORY) {
+                OneUiSettingsGroup(title = "Tags & Mentions", useDoubleEdgeGlassBorder = false) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (tags.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                tags.forEach { tag ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(chipR))
+                                            .background(colors.cardSurfaceElevated)
+                                            .clickable { onRemoveTag(tag) }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "#$tag",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = colors.primary
+                                            )
+                                            Icon(Lucide.X, null, tint = textMuted, modifier = Modifier.size(12.dp))
+                                        }
+                                    }
                                 }
-                                focusManager.clearFocus()
-                            }),
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TextField(
+                                value = tagInput,
+                                onValueChange = onTagInputChange,
+                                placeholder = { Text("Add tag (#cinematic, #motion...)", fontSize = 13.sp, color = textMuted) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = {
+                                    if (tagInput.isNotBlank()) {
+                                        onAddTag(tagInput)
+                                        onTagInputChange("")
+                                    }
+                                    focusManager.clearFocus()
+                                }),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = colors.inputBg,
+                                    unfocusedContainerColor = colors.inputBg,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = textMain,
+                                    unfocusedTextColor = textMain
+                                ),
+                                shape = RoundedCornerShape(btnR),
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(btnR))
+                                    .background(colors.primary)
+                                    .clickable {
+                                        if (tagInput.isNotBlank()) {
+                                            onAddTag(tagInput)
+                                            onTagInputChange("")
+                                            focusManager.clearFocus()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Lucide.Plus, contentDescription = "Add", tint = colors.onPrimary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.cardBorderSubtle)
+
+                        if (mentions.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                mentions.forEach { mention ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(chipR))
+                                            .background(colors.cardSurfaceElevated)
+                                            .clickable { onRemoveMention(mention) }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text("@$mention", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+                                            Icon(Lucide.X, null, tint = textMuted, modifier = Modifier.size(12.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        TextField(
+                            value = mentionInput,
+                            onValueChange = onMentionInputChange,
+                            placeholder = { Text("Tag people by @username...", fontSize = 13.sp, color = textMuted) },
+                            singleLine = true,
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = colors.inputBg,
                                 unfocusedContainerColor = colors.inputBg,
@@ -2046,314 +2102,228 @@ private fun UniversalPostDetailsInputView(
                                 focusedTextColor = textMain,
                                 unfocusedTextColor = textMain
                             ),
-                            shape = RoundedCornerShape(colors.buttonCornerRadius),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(btnR),
+                            modifier = Modifier.fillMaxWidth()
                         )
 
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(colors.buttonCornerRadius))
-                                .background(colors.primary)
-                                .clickable {
-                                    if (tagInput.isNotBlank()) {
-                                        onAddTag(tagInput)
-                                        onTagInputChange("")
-                                        focusManager.clearFocus()
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Lucide.Plus, contentDescription = "Add", tint = colors.onPrimary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5. Tag People & Mentions Group (Except for Story)
-        if (postType != PostType.STORY) {
-            OneUiSettingsGroup(title = "Tag People & Credits") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (mentions.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            mentions.forEach { mention ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(colors.pillCornerRadius))
-                                        .background(colors.cardSurfaceElevated)
-                                        .clickable { onRemoveMention(mention) }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        if (suggestedCreators.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(suggestedCreators) { creator ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(chipR))
+                                            .background(colors.cardSurfaceElevated)
+                                            .clickable {
+                                                onAddMention(creator.username)
+                                                onMentionInputChange("")
+                                                focusManager.clearFocus()
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
-                                        Text("@$mention", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
-                                        Icon(Lucide.X, null, tint = textMuted, modifier = Modifier.size(12.dp))
+                                        Text("@${creator.username}", fontSize = 11.5.sp, color = textMain, fontWeight = FontWeight.Medium)
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
 
-                    TextField(
-                        value = mentionInput,
-                        onValueChange = onMentionInputChange,
-                        placeholder = { Text("Search creator by @username...", fontSize = 13.sp, color = textMuted) },
-                        singleLine = true,
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = colors.inputBg,
-                            unfocusedContainerColor = colors.inputBg,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedTextColor = textMain,
-                            unfocusedTextColor = textMain
-                        ),
-                        shape = RoundedCornerShape(colors.buttonCornerRadius),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (suggestedCreators.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(suggestedCreators) { creator ->
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(colors.pillCornerRadius))
-                                        .background(colors.cardSurfaceElevated)
-                                        .clickable {
-                                            onAddMention(creator.username)
-                                            onMentionInputChange("")
-                                            focusManager.clearFocus()
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text("@${creator.username}", fontSize = 11.5.sp, color = textMain, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        }
+            // 5. Location (Photo & Work)
+            if (postType == PostType.PHOTO || postType == PostType.WORK) {
+                OneUiSettingsGroup(title = "Location", useDoubleEdgeGlassBorder = false) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
+                    ) {
+                        TextField(
+                            value = location,
+                            onValueChange = onLocationChange,
+                            placeholder = { Text("Add location (e.g., Tokyo, Japan)", fontSize = 13.sp, color = textMuted) },
+                            singleLine = true,
+                            leadingIcon = { Icon(Lucide.MapPin, null, tint = colors.primary, modifier = Modifier.size(16.dp)) },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = colors.inputBg,
+                                unfocusedContainerColor = colors.inputBg,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                focusedTextColor = textMain,
+                                unfocusedTextColor = textMain
+                            ),
+                            shape = RoundedCornerShape(btnR),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
-        }
 
-        // Collaborators Invite Group (Posts & Flashes)
-        if (postType != PostType.STORY) {
-            OneUiSettingsGroup(title = "Collaboration") {
-                com.chroma.studio.ui.components.CollabInviteActionRow(
-                    selectedCollaborators = invitedCollaborators,
-                    onClick = onOpenCollabPicker
-                )
-            }
-        }
-
-        // 6. Location (Photo & Work)
-        if (postType == PostType.PHOTO || postType == PostType.WORK) {
-            OneUiSettingsGroup(title = "Location") {
+            // 6. Responsive Audience & Privacy Controls
+            OneUiSettingsGroup(title = "Audience & Sharing", useDoubleEdgeGlassBorder = false) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    TextField(
-                        value = location,
-                        onValueChange = onLocationChange,
-                        placeholder = { Text("Add location (e.g., Tokyo, Japan)", fontSize = 13.sp, color = textMuted) },
-                        singleLine = true,
-                        leadingIcon = { Icon(Lucide.MapPin, null, tint = colors.primary, modifier = Modifier.size(16.dp)) },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = colors.inputBg,
-                            unfocusedContainerColor = colors.inputBg,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedTextColor = textMain,
-                            unfocusedTextColor = textMain
-                        ),
-                        shape = RoundedCornerShape(colors.buttonCornerRadius),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Who can view", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                        val options = if (postType == PostType.STORY) listOf("Public", "Only Friends") else listOf("Public", "Followers", "Only Friends")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(btnR))
+                                .background(colors.inputBg)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            options.forEach { opt ->
+                                val isSelected = audience == opt
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(chipR))
+                                        .background(if (isSelected) colors.primary else Color.Transparent)
+                                        .clickable {
+                                            SoundManager.playReaction()
+                                            onAudienceChange(opt)
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = opt,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) colors.onPrimary else textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-        // 7. Audience & Privacy Controls
-        OneUiSettingsGroup(title = "Audience & Sharing") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Who can view", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = textMain)
+                    if (postType != PostType.STORY) {
+                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
 
-                    val options = if (postType == PostType.STORY) listOf("Public", "Only Friends") else listOf("Public", "Followers", "Only Friends")
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        options.forEach { opt ->
-                            val isSelected = audience == opt
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(chipR))
+                                .clickable { onAllowRemixChange(!allowRemix) }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Allow Remixing", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textMain)
+                                Text("Creators can remix this post", fontSize = 11.5.sp, color = textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            AppleSwitch(
+                                checked = allowRemix,
+                                onCheckedChange = onAllowRemixChange,
+                                activeTrackColor = colors.primary
+                            )
+                        }
+                    }
+
+                    if (postType == PostType.WORK) {
+                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(chipR))
+                                .clickable { onAllowDownloadChange(!allowDownload) }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text("Allow Free Download", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textMain)
+                                Text("Enable community asset downloads", fontSize = 11.5.sp, color = textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            AppleSwitch(
+                                checked = allowDownload,
+                                onCheckedChange = onAllowDownloadChange,
+                                activeTrackColor = colors.success
+                            )
+                        }
+                    }
+
+                    if (postType == PostType.STORY) {
+                        HorizontalDivider(color = colors.cardBorderSubtle, thickness = 0.5.dp)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(colors.pillCornerRadius))
-                                    .background(
-                                        if (isSelected) colors.primary
-                                        else colors.cardSurfaceElevated
-                                    )
-                                    .clickable {
-                                        SoundManager.playReaction()
-                                        onAudienceChange(opt)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(btnR))
+                                    .background(colors.warning.copy(alpha = 0.15f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = opt,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isSelected) colors.onPrimary else textMuted
-                                )
+                                Icon(Lucide.Clock, null, tint = colors.warning, modifier = Modifier.size(16.dp))
+                            }
+                            Column {
+                                Text("24h Fleeting Moment", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain)
+                                Text("Disappears from profile after 24 hours.", fontSize = 11.sp, color = textMuted)
                             }
                         }
                     }
                 }
-
-                if (postType != PostType.STORY) {
-                    HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-
-                    // Allow Remix Switch
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onAllowRemixChange(!allowRemix) }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Allow Remixing", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textMain)
-                            Text("Other creators can build upon this visual", fontSize = 11.5.sp, color = textMuted)
-                        }
-                        AppleSwitch(
-                            checked = allowRemix,
-                            onCheckedChange = onAllowRemixChange,
-                            activeTrackColor = colors.primary
-                        )
-                    }
-                }
-
-                if (postType == PostType.WORK) {
-                    HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-
-                    // Allow Asset Download Switch
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onAllowDownloadChange(!allowDownload) }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Allow Free Download", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textMain)
-                            Text("Enable community to download full-res assets", fontSize = 11.5.sp, color = textMuted)
-                        }
-                        AppleSwitch(
-                            checked = allowDownload,
-                            onCheckedChange = onAllowDownloadChange,
-                            activeTrackColor = colors.success
-                        )
-                    }
-                }
-
-                if (postType == PostType.STORY) {
-                    HorizontalDivider(color = colors.cardBorder, thickness = 0.5.dp)
-
-                    // Story 24h Expiration Card Notice
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(colors.warning.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Lucide.Clock, null, tint = colors.warning, modifier = Modifier.size(16.dp))
-                        }
-                        Column {
-                            Text("24h Fleeting Moment", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textMain)
-                            Text("This story disappears from your profile after 24 hours.", fontSize = 11.sp, color = textMuted)
-                        }
-                    }
-                }
             }
-        }
 
-        Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(4.dp))
 
-        // 8. Bottom Share Action Button tailored to PostType
-        val mainActionText = when (postType) {
-            PostType.PHOTO -> "Share Post"
-            PostType.FLASH -> "Post Flash"
-            PostType.WORK -> "Publish Masterwork"
-            PostType.STORY -> "Share to Story"
-        }
+            // 7. Bottom Primary Rounded-Edge Action Button (Official Fixed Design System Blue)
+            val mainActionText = when (postType) {
+                PostType.PHOTO -> "Share Post"
+                PostType.FLASH -> "Post Flash"
+                PostType.WORK -> "Publish Masterwork"
+                PostType.STORY -> "Share to Story"
+            }
 
-        Button(
-            onClick = onPublish,
-            enabled = !isPublishing,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-            shape = RoundedCornerShape(colors.pillCornerRadius),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = when (postType) {
-                    PostType.PHOTO -> colors.primary
-                    PostType.FLASH -> Color(0xFF6366F1)
-                    PostType.WORK -> colors.success
-                    PostType.STORY -> Color(0xFFF43F5E)
-                }
-            )
-        ) {
-            if (isPublishing) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(18.dp)
+            Button(
+                onClick = onPublish,
+                enabled = !isPublishing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(btnR),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary,
+                    disabledContainerColor = colors.primary.copy(alpha = 0.45f)
                 )
-                Spacer(Modifier.width(8.dp))
-                val progressText = if (postType == PostType.FLASH && uploadProgress > 0f) {
-                    "Publishing ${(uploadProgress * 100).toInt()}%..."
+            ) {
+                if (isPublishing) {
+                    CircularProgressIndicator(
+                        color = colors.onPrimary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    val progressText = if (postType == PostType.FLASH && uploadProgress > 0f) {
+                        "Publishing ${(uploadProgress * 100).toInt()}%..."
+                    } else {
+                        "Publishing..."
+                    }
+                    Text(progressText, color = colors.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 } else {
-                    "Publishing..."
+                    Icon(postType.icon, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(mainActionText, color = colors.onPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Text(progressText, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            } else {
-                Icon(postType.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(mainActionText, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
-        }
 
-        Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(24.dp))
+        }
     }
 }
