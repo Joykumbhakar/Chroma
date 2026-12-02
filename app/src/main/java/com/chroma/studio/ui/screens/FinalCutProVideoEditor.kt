@@ -1950,16 +1950,47 @@ fun FinalCutProVideoEditorScreen(
                     exportProgress = 0.95f
                     try {
                         val draftRepo = DraftPostRepository(context)
-                        val draft = CreatorPostDraft(
-                            id = draftId ?: java.util.UUID.randomUUID().toString(),
-                            mode = "flash",
-                            title = textLayers.firstOrNull()?.primaryText ?: "Chroma Studio Video",
-                            description = "Rendered at $res $fps (${clips.size} clips)" + (if (customAudio != null) " with soundtrack '${customAudio?.name}'" else "") + " in ChromaStudio Editor",
-                            aspectRatio = aspectRatio.label,
-                            videoUri = Uri.fromFile(exportedFile).toString(),
-                            flashTrimStartMs = 0L,
-                            flashTrimEndMs = totalTimelineDurationMs
-                        )
+                        val existingDraft = draftId?.let { draftRepo.getDraftById(it) }
+                        val resolvedTitle = existingDraft?.title?.takeIf { it.isNotBlank() }
+                            ?: textLayers.firstOrNull()?.primaryText?.takeIf { it.isNotBlank() }
+                            ?: ""
+                        val draft = if (existingDraft != null) {
+                            existingDraft.copy(
+                                mode = "flash",
+                                title = resolvedTitle,
+                                aspectRatio = aspectRatio.label,
+                                videoUri = Uri.fromFile(exportedFile).toString(),
+                                flashTrimStartMs = 0L,
+                                flashTrimEndMs = totalTimelineDurationMs,
+                                musicTrackId = customAudio?.musicTrackId ?: existingDraft.musicTrackId,
+                                musicTitle = customAudio?.musicTitle ?: customAudio?.name ?: existingDraft.musicTitle,
+                                musicArtist = customAudio?.musicArtist ?: existingDraft.musicArtist,
+                                musicCoverUrl = customAudio?.musicCoverUrl ?: existingDraft.musicCoverUrl,
+                                musicAudioUrl = customAudio?.musicAudioUrl ?: existingDraft.musicAudioUrl,
+                                musicStartSec = customAudio?.musicStartSec ?: existingDraft.musicStartSec,
+                                musicDurationSec = customAudio?.musicDurationSec ?: existingDraft.musicDurationSec,
+                                musicShowLyrics = customAudio?.musicShowLyrics ?: existingDraft.musicShowLyrics
+                            )
+                        } else {
+                            CreatorPostDraft(
+                                id = draftId ?: java.util.UUID.randomUUID().toString(),
+                                mode = "flash",
+                                title = resolvedTitle,
+                                description = "",
+                                aspectRatio = aspectRatio.label,
+                                videoUri = Uri.fromFile(exportedFile).toString(),
+                                flashTrimStartMs = 0L,
+                                flashTrimEndMs = totalTimelineDurationMs,
+                                musicTrackId = customAudio?.musicTrackId,
+                                musicTitle = customAudio?.musicTitle ?: customAudio?.name,
+                                musicArtist = customAudio?.musicArtist,
+                                musicCoverUrl = customAudio?.musicCoverUrl,
+                                musicAudioUrl = customAudio?.musicAudioUrl,
+                                musicStartSec = customAudio?.musicStartSec ?: 0,
+                                musicDurationSec = customAudio?.musicDurationSec ?: 15,
+                                musicShowLyrics = customAudio?.musicShowLyrics ?: false
+                            )
+                        }
                         draftRepo.saveDraft(draft)
                     } catch (_: Throwable) {}
                     exportProgress = 1.0f

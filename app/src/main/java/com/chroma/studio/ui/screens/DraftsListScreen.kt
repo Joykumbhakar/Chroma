@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.request.videoFrameMillis
 import com.chroma.studio.data.DraftPostRepository
 import com.chroma.studio.data.WorkRepository
 import com.chroma.studio.model.CreatorPostDraft
@@ -70,14 +71,14 @@ fun DraftsListScreen(
                         Box(
                             modifier = Modifier
                                 .size(72.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color(0xFF2563EB).copy(alpha = 0.1f)),
+                                .clip(RoundedCornerShape(colors.sheetCornerRadius))
+                                .background(colors.primary.copy(alpha = 0.1f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Lucide.FileText,
                                 contentDescription = null,
-                                tint = Color(0xFF2563EB),
+                                tint = colors.primary,
                                 modifier = Modifier.size(36.dp)
                             )
                         }
@@ -145,6 +146,7 @@ private fun DraftCardItem(
 ) {
     val colors = LocalOscellionColors.current
     val context = LocalContext.current
+    val videoDecoderFactory = remember { coil.decode.VideoFrameDecoder.Factory() }
 
     val formattedDate = remember(draft.timestamp) {
         val sdf = SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault())
@@ -155,11 +157,11 @@ private fun DraftCardItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(colors.cardCornerRadius),
         colors = CardDefaults.cardColors(
-            containerColor = if (colors.isDark) Color(0xFF1E293B) else Color.White
+            containerColor = colors.cardSurface
         ),
-        border = BorderStroke(1.dp, if (colors.isDark) Color(0xFF334155) else Color(0xFFE2E8F0))
+        border = BorderStroke(0.5.dp, colors.cardBorderSubtle)
     ) {
         Row(
             modifier = Modifier
@@ -172,8 +174,8 @@ private fun DraftCardItem(
             Box(
                 modifier = Modifier
                     .size(80.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0F172A)),
+                    .clip(RoundedCornerShape(colors.buttonCornerRadius))
+                    .background(colors.cardSurfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
                 when (draft.mode.lowercase()) {
@@ -191,11 +193,41 @@ private fun DraftCardItem(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
-                            Icon(Lucide.Palette, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                            Icon(Lucide.Palette, contentDescription = null, tint = colors.primary, modifier = Modifier.size(28.dp))
                         }
                     }
                     "flash" -> {
-                        Icon(Lucide.Video, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                        val coverModel = draft.customCoverUri ?: draft.videoUri
+                        if (!coverModel.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(Uri.parse(coverModel))
+                                    .apply {
+                                        if (draft.customCoverUri == null) {
+                                            decoderFactory(videoDecoderFactory)
+                                            videoFrameMillis(draft.selectedCoverFrameMs.coerceAtLeast(0L))
+                                        }
+                                    }
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Lucide.Film, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                            }
+                        } else {
+                            Icon(Lucide.Video, contentDescription = null, tint = colors.primary, modifier = Modifier.size(28.dp))
+                        }
                     }
                     else -> {
                         val firstUri = draft.imageUris.firstOrNull()
@@ -207,7 +239,7 @@ private fun DraftCardItem(
                                 contentScale = ContentScale.Crop
                             )
                         } else {
-                            Icon(Lucide.Image, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                            Icon(Lucide.Image, contentDescription = null, tint = colors.primary, modifier = Modifier.size(28.dp))
                         }
                     }
                 }
@@ -224,15 +256,15 @@ private fun DraftCardItem(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val badgeColor = when (draft.mode.lowercase()) {
-                        "flash" -> Color(0xFFEF4444)
-                        "work" -> Color(0xFF10B981)
-                        else -> Color(0xFF2563EB)
+                        "flash" -> colors.error
+                        "work" -> colors.success
+                        else -> colors.primary
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(badgeColor.copy(alpha = 0.15f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(colors.chipCornerRadius))
+                            .background(badgeColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = draft.mode.uppercase(),
@@ -244,9 +276,9 @@ private fun DraftCardItem(
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFF64748B).copy(alpha = 0.15f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(colors.chipCornerRadius))
+                            .background(colors.cardSurfaceElevated)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = draft.aspectRatio,
@@ -259,11 +291,11 @@ private fun DraftCardItem(
                     if (draft.hideLikeCount) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF0381FE).copy(alpha = 0.15f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(colors.chipCornerRadius))
+                                .background(colors.primary.copy(alpha = 0.14f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
-                            Text("Likes hidden", color = Color(0xFF0381FE), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                            Text("Likes hidden", color = colors.primary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }

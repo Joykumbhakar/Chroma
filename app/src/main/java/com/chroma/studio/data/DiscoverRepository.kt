@@ -102,7 +102,11 @@ class DiscoverRepository {
             remixedFromPostId = fv.remixedFromPostId,
             remixedFromAuthorUsername = fv.remixedFromAuthorUsername,
             timestamp = fv.timestamp,
+            audienceVisibility = fv.audienceVisibility,
+            allowedViewerIds = fv.allowedViewerIds,
+            location = fv.location,
             hideLikesCount = fv.hideLikesCount,
+            hideRemixesCount = fv.turnOffRemix,
             turnOffComments = fv.turnOffComments,
             turnOffRemix = fv.turnOffRemix,
             isArchived = fv.isArchived,
@@ -111,8 +115,47 @@ class DiscoverRepository {
             trendingOrder = fv.trendingOrder,
             trendingTag = fv.trendingTag,
             isFeatured = fv.isFeatured,
-            isTakedown = fv.isTakedown
+            isTakedown = fv.isTakedown,
+            musicTrackId = fv.musicTrackId,
+            musicTitle = fv.musicTitle,
+            musicArtist = fv.musicArtist,
+            musicAlbum = fv.musicAlbum,
+            musicCoverUrl = fv.musicCoverUrl,
+            musicAudioUrl = fv.musicAudioUrl,
+            musicStartSec = fv.musicStartSec,
+            musicDurationSec = fv.musicDurationSec,
+            musicShowLyrics = fv.musicShowLyrics,
+            musicMixedInVideo = fv.musicMixedInVideo
         )
+    }
+
+    private suspend fun filterVisiblePosts(posts: List<DiscoverPost>): List<DiscoverPost> {
+        if (posts.isEmpty()) return posts
+        val viewerUid = auth.currentUser?.uid
+        val needsFollowingLookup = !viewerUid.isNullOrBlank() && posts.any {
+            it.audienceVisibility.equals("followers", ignoreCase = true) && it.creatorId != viewerUid
+        }
+        val followingIds: Set<String> = if (needsFollowingLookup && !viewerUid.isNullOrBlank()) {
+            try {
+                usersCollection.document(viewerUid).collection("following").get().await()
+                    .documents.map { it.id }.toSet()
+            } catch (_: Exception) {
+                emptySet()
+            }
+        } else {
+            emptySet()
+        }
+        return posts.filter { post ->
+            if (!viewerUid.isNullOrBlank()) {
+                if (post.creatorId == viewerUid) return@filter true
+                if (post.collaboratorIds.contains(viewerUid) || post.pendingCollaboratorIds.contains(viewerUid)) return@filter true
+            }
+            when (post.audienceVisibility.trim().lowercase()) {
+                "only_friends" -> !viewerUid.isNullOrBlank() && post.allowedViewerIds.contains(viewerUid)
+                "followers" -> !viewerUid.isNullOrBlank() && (followingIds.contains(post.creatorId) || post.allowedViewerIds.contains(viewerUid))
+                else -> true
+            }
+        }
     }
 
     private suspend fun hydrateAuthorProfiles(posts: List<DiscoverPost>): List<DiscoverPost> {
@@ -200,7 +243,7 @@ class DiscoverRepository {
                 emptyList()
             }
 
-            val combined = (posts + flashes)
+            val combined = filterVisiblePosts((posts + flashes))
                 .distinctBy { it.id }
                 .sortedByDescending { it.timestamp }
                 .take(limit.toInt())
@@ -300,12 +343,12 @@ class DiscoverRepository {
                     }
                 }
 
-                val combined = (
+                val combined = filterVisiblePosts(
                     recentPostsDef.await() +
                         recentFlashesDef.await() +
                         popularPostsDef.await() +
                         archiveSliceDef.await()
-                    )
+                )
                     .distinctBy { it.id }
                     .filter { !it.isArchived && !it.isTakedown }
                     .take(limit.toInt())
@@ -329,13 +372,31 @@ class DiscoverRepository {
         tags: List<String> = emptyList(),
         mentions: List<String> = emptyList(),
         collaborators: List<CollabParticipant> = emptyList(),
-        musicTrack: AttachedMusicSelection? = null
+        musicTrack: AttachedMusicSelection? = null,
+        hideLikesCount: Boolean = false,
+        turnOffComments: Boolean = false,
+        turnOffRemix: Boolean = false,
+        audienceVisibility: String = "public",
+        allowedViewerIds: List<String> = emptyList(),
+        location: String = "",
+        allowDownload: Boolean = true,
+        categoryTag: String? = null,
+        toolsUsed: List<String> = emptyList()
     ) {
         val user = auth.currentUser ?: throw Exception("User not authenticated")
         val userProfile = getUserProfile(user.uid) ?: throw Exception("User profile not found")
 
         val normalizedCollabs = normalizeInvitedCollaborators(user.uid, collaborators)
         val pendingCollabIds = normalizedCollabs.map { it.uid }
+        val cleanAudience = audienceVisibility.trim().lowercase().ifBlank { "public" }
+        val resolvedAllowedIds = when {
+            allowedViewerIds.isNotEmpty() -> allowedViewerIds.distinct()
+            cleanAudience == "only_friends" -> userProfile.onlyFriends.distinct()
+            else -> emptyList()
+        }
+        val mergedTags = if (!categoryTag.isNullOrBlank()) {
+            (tags + categoryTag.lowercase().replace(" ", "")).distinct()
+        } else tags
 
         val newWorkId = collection.document().id
         val communityWork = DiscoverPost(
@@ -344,7 +405,7 @@ class DiscoverRepository {
             description = work.description,
             jsonUrl = com.chroma.studio.utils.DataCompressionUtils.compressText(work.layersJson),
             postType = "work",
-            tags = tags,
+            tags = mergedTags,
             mentions = mentions,
             collaborators = normalizedCollabs,
             pendingCollaboratorIds = pendingCollabIds,
@@ -356,7 +417,19 @@ class DiscoverRepository {
             authorVerified = userProfile.verified,
             authorVerifiedTone = userProfile.verifiedTone,
             aspectRatio = aspectRatio,
+            trendingTag = categoryTag,
             timestamp = System.currentTimeMillis(),
+            audienceVisibility = cleanAudience,
+            allowedViewerIds = resolvedAllowedIds,
+            location = location.trim(),
+            allowDownload = allowDownload,
+            toolsUsed = toolsUsed,
+            category = categoryTag.orEmpty(),
+            hideLikesCount = hideLikesCount,
+            hideRemixesCount = turnOffRemix,
+            hideDownloadsCount = !allowDownload,
+            turnOffComments = turnOffComments,
+            turnOffRemix = turnOffRemix,
             likesCount = 0,
             remixedFromPostId = work.remixedFromPostId,
             remixedFromAuthorId = work.remixedFromAuthorId,
@@ -553,6 +626,15 @@ class DiscoverRepository {
         aspectRatio: String,
         tags: List<String>,
         mentions: List<String>,
+        hideLikesCount: Boolean = false,
+        turnOffComments: Boolean = false,
+        turnOffRemix: Boolean = false,
+        audienceVisibility: String = "public",
+        allowedViewerIds: List<String> = emptyList(),
+        location: String = "",
+        categoryTag: String? = null,
+        toolsUsed: List<String> = emptyList(),
+        allowDownload: Boolean = true,
         collaborators: List<CollabParticipant> = emptyList(),
         musicTrack: AttachedMusicSelection? = null
     ): Boolean {
@@ -561,6 +643,12 @@ class DiscoverRepository {
             val userProfile = getUserProfile(user.uid) ?: throw Exception("User profile not found")
             val normalizedCollabs = normalizeInvitedCollaborators(user.uid, collaborators)
             val pendingCollabIds = normalizedCollabs.map { it.uid }
+            val cleanAudience = audienceVisibility.trim().lowercase().ifBlank { "public" }
+            val resolvedAllowedIds = when {
+                allowedViewerIds.isNotEmpty() -> allowedViewerIds.distinct()
+                cleanAudience == "only_friends" -> userProfile.onlyFriends.distinct()
+                else -> emptyList()
+            }
 
             // Upload image to Cloudinary CDN
             val imageUrl = CloudinaryClient.uploadImage(imageBytes, folder = user.uid)
@@ -585,7 +673,19 @@ class DiscoverRepository {
                 authorVerified = userProfile.verified,
                 authorVerifiedTone = userProfile.verifiedTone,
                 aspectRatio = aspectRatio,
+                trendingTag = categoryTag,
                 timestamp = System.currentTimeMillis(),
+                audienceVisibility = cleanAudience,
+                allowedViewerIds = resolvedAllowedIds,
+                location = location.trim(),
+                allowDownload = allowDownload,
+                toolsUsed = toolsUsed,
+                category = categoryTag.orEmpty(),
+                hideLikesCount = hideLikesCount,
+                hideRemixesCount = turnOffRemix,
+                hideDownloadsCount = !allowDownload,
+                turnOffComments = turnOffComments,
+                turnOffRemix = turnOffRemix,
                 likesCount = 0,
                 musicTrackId = musicTrack?.trackId,
                 musicTitle = musicTrack?.title,
@@ -642,6 +742,9 @@ class DiscoverRepository {
         hideLikesCount: Boolean = false,
         turnOffComments: Boolean = false,
         turnOffRemix: Boolean = false,
+        audienceVisibility: String = "public",
+        allowedViewerIds: List<String> = emptyList(),
+        location: String = "",
         collaborators: List<CollabParticipant> = emptyList(),
         musicTrack: AttachedMusicSelection? = null
     ): Boolean {
@@ -650,6 +753,12 @@ class DiscoverRepository {
             val userProfile = getUserProfile(user.uid) ?: throw Exception("User profile not found")
             val normalizedCollabs = normalizeInvitedCollaborators(user.uid, collaborators)
             val pendingCollabIds = normalizedCollabs.map { it.uid }
+            val cleanAudience = audienceVisibility.trim().lowercase().ifBlank { "public" }
+            val resolvedAllowedIds = when {
+                allowedViewerIds.isNotEmpty() -> allowedViewerIds.distinct()
+                cleanAudience == "only_friends" -> userProfile.onlyFriends.distinct()
+                else -> emptyList()
+            }
 
             val uploadedUrls = mutableListOf<String>()
             for (bytes in imageBytesList) {
@@ -685,6 +794,9 @@ class DiscoverRepository {
                 aspectRatio = aspectRatio,
                 trendingTag = categoryTag,
                 timestamp = System.currentTimeMillis(),
+                audienceVisibility = cleanAudience,
+                allowedViewerIds = resolvedAllowedIds,
+                location = location.trim(),
                 likesCount = 0,
                 hideLikesCount = hideLikesCount,
                 hideRemixesCount = turnOffRemix,
@@ -1039,9 +1151,11 @@ class DiscoverRepository {
                 emptyList()
             }
 
-            val combined = mergeCreatorAndCollabPosts(
-                creatorPosts = ownPosts + ownFlashes,
-                collabPosts = collabPosts + collabFlashes
+            val combined = filterVisiblePosts(
+                mergeCreatorAndCollabPosts(
+                    creatorPosts = ownPosts + ownFlashes,
+                    collabPosts = collabPosts + collabFlashes
+                )
             )
             val sortedWorks = hydrateAuthorProfiles(combined)
             if (sortedWorks.isNotEmpty()) {
@@ -1093,17 +1207,40 @@ class DiscoverRepository {
         authorAvatarUrl: String,
         authorVerified: Boolean,
         aspectRatio: String,
+        tags: List<String> = emptyList(),
+        mentions: List<String> = emptyList(),
+        hideLikesCount: Boolean = false,
+        turnOffComments: Boolean = false,
+        turnOffRemix: Boolean = false,
+        audienceVisibility: String = "public",
+        allowedViewerIds: List<String> = emptyList(),
+        location: String = "",
+        allowDownload: Boolean = true,
+        categoryTag: String? = null,
+        toolsUsed: List<String> = emptyList(),
         collaborators: List<CollabParticipant> = emptyList(),
         musicTrack: AttachedMusicSelection? = null
     ): Boolean {
         return try {
             val normalizedCollabs = normalizeInvitedCollaborators(creatorId, collaborators)
             val pendingCollabIds = normalizedCollabs.map { it.uid }
+            val authorProfile = getUserProfile(creatorId)
+            val cleanAudience = audienceVisibility.trim().lowercase().ifBlank { "public" }
+            val resolvedAllowedIds = when {
+                allowedViewerIds.isNotEmpty() -> allowedViewerIds.distinct()
+                cleanAudience == "only_friends" -> authorProfile?.onlyFriends.orEmpty().distinct()
+                else -> emptyList()
+            }
+            val mergedTags = if (!categoryTag.isNullOrBlank()) {
+                (tags + categoryTag.lowercase().replace(" ", "")).distinct()
+            } else tags
             val communityWork = DiscoverPost(
                 id = work.id, 
                 title = work.name,
                 description = work.description,
                 jsonUrl = com.chroma.studio.utils.DataCompressionUtils.compressText(work.layersJson),
+                tags = mergedTags,
+                mentions = mentions,
                 collaborators = normalizedCollabs,
                 pendingCollaboratorIds = pendingCollabIds,
                 collaboratorIds = emptyList(),
@@ -1112,8 +1249,21 @@ class DiscoverRepository {
                 authorDisplayName = authorName,
                 authorAvatarUrl = authorAvatarUrl,
                 authorVerified = authorVerified,
+                authorVerifiedTone = authorProfile?.verifiedTone,
                 aspectRatio = aspectRatio,
+                trendingTag = categoryTag,
                 timestamp = System.currentTimeMillis(),
+                audienceVisibility = cleanAudience,
+                allowedViewerIds = resolvedAllowedIds,
+                location = location.trim(),
+                allowDownload = allowDownload,
+                toolsUsed = toolsUsed,
+                category = categoryTag.orEmpty(),
+                hideLikesCount = hideLikesCount,
+                hideRemixesCount = turnOffRemix,
+                hideDownloadsCount = !allowDownload,
+                turnOffComments = turnOffComments,
+                turnOffRemix = turnOffRemix,
                 likesCount = 0,
                 musicTrackId = musicTrack?.trackId,
                 musicTitle = musicTrack?.title,

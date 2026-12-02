@@ -141,6 +141,12 @@ data class DiscoverPost(
     val collaboratorIds: List<String> = emptyList(),
     val trendingTag: String? = null,
     val timestamp: Long = System.currentTimeMillis(),
+    val audienceVisibility: String = "public", // "public" | "followers" | "only_friends"
+    val allowedViewerIds: List<String> = emptyList(),
+    val location: String = "",
+    val allowDownload: Boolean = true,
+    val toolsUsed: List<String> = emptyList(),
+    val category: String = "",
     
     // Privacy & Visibility Controls for Action Counters
     val hideLikesCount: Boolean = false,
@@ -225,7 +231,19 @@ data class CreatorPostDraft(
     val includeOriginalAudio: Boolean = true,
     val allowDownloads: Boolean = true,
     val highQualityUpload: Boolean = true,
-    val collaborators: List<CollabParticipant> = emptyList()
+    val collaborators: List<CollabParticipant> = emptyList(),
+    val location: String = "",
+    val workCategory: String = "Digital Art",
+    val workToolsUsed: List<String> = emptyList(),
+    val musicTrackId: String? = null,
+    val musicTitle: String? = null,
+    val musicArtist: String? = null,
+    val musicAlbum: String? = null,
+    val musicCoverUrl: String? = null,
+    val musicAudioUrl: String? = null,
+    val musicStartSec: Int = 0,
+    val musicDurationSec: Int = 15,
+    val musicShowLyrics: Boolean = false
 )
 
 @Immutable
@@ -554,6 +572,9 @@ data class FlashVideo(
     val hideLikesCount: Boolean = false,
     val turnOffComments: Boolean = false,
     val turnOffRemix: Boolean = false,
+    val audienceVisibility: String = "public", // "public" | "followers" | "only_friends"
+    val allowedViewerIds: List<String> = emptyList(),
+    val location: String = "",
     @get:com.google.firebase.firestore.PropertyName("archived")
     @set:com.google.firebase.firestore.PropertyName("archived")
     var isArchived: Boolean = false,

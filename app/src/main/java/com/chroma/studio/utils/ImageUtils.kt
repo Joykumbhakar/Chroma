@@ -227,16 +227,18 @@ object ImageUtils {
         }
     }
 
-    fun compressPostImage(context: Context, uri: Uri): ByteArray? {
+    fun compressPostImage(context: Context, uri: Uri, highQuality: Boolean = true): ByteArray? {
+        val maxDim = if (highQuality) 2048 else 1080
+        val maxBytes = if (highQuality) 1_200_000 else 350_000
         var original: Bitmap? = null
         var rotated: Bitmap? = null
         var scaled: Bitmap? = null
         return try {
             val rotation = getOrientationDegrees(context, uri)
-            original = decodeSampledFromUri(context, uri, MAX_POST_IMAGE_DIMENSION, MAX_POST_IMAGE_DIMENSION) ?: return null
+            original = decodeSampledFromUri(context, uri, maxDim, maxDim) ?: return null
             rotated = rotateBitmap(original, rotation)
-            scaled = scaleBitmap(rotated, MAX_POST_IMAGE_DIMENSION, MAX_POST_IMAGE_DIMENSION, squareCrop = false)
-            compressPostBitmapUnderLimit(scaled)
+            scaled = scaleBitmap(rotated, maxDim, maxDim, squareCrop = false)
+            compressPostBitmapUnderLimit(scaled, maxBytes)
         } catch (e: Exception) {
             Log.e("ImageUtils", "Failed to compress post image from uri", e)
             null
@@ -249,7 +251,7 @@ object ImageUtils {
         var scaled: Bitmap? = null
         return try {
             scaled = scaleBitmap(bitmap, MAX_POST_IMAGE_DIMENSION, MAX_POST_IMAGE_DIMENSION, squareCrop = false)
-            compressPostBitmapUnderLimit(scaled)
+            compressPostBitmapUnderLimit(scaled, MAX_POST_IMAGE_BYTES)
         } catch (e: Exception) {
             Log.e("ImageUtils", "Failed to compress post bitmap", e)
             null
@@ -264,7 +266,7 @@ object ImageUtils {
         return try {
             original = decodeSampledFromBytes(imageBytes, MAX_POST_IMAGE_DIMENSION, MAX_POST_IMAGE_DIMENSION) ?: return null
             scaled = scaleBitmap(original, MAX_POST_IMAGE_DIMENSION, MAX_POST_IMAGE_DIMENSION, squareCrop = false)
-            compressPostBitmapUnderLimit(scaled)
+            compressPostBitmapUnderLimit(scaled, MAX_POST_IMAGE_BYTES)
         } catch (e: Exception) {
             Log.e("ImageUtils", "Failed to compress post image bytes", e)
             null
@@ -273,15 +275,15 @@ object ImageUtils {
         }
     }
 
-    private fun compressPostBitmapUnderLimit(bitmap: Bitmap): ByteArray {
+    private fun compressPostBitmapUnderLimit(bitmap: Bitmap, maxBytes: Int = MAX_POST_IMAGE_BYTES): ByteArray {
         val stream = ByteArrayOutputStream()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            var quality = 88
+            var quality = 90
             do {
                 stream.reset()
                 bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, quality, stream)
                 quality -= 5
-            } while (stream.size() > MAX_POST_IMAGE_BYTES && quality >= 55)
+            } while (stream.size() > maxBytes && quality >= 55)
             return stream.toByteArray()
         }
         var quality = 92
@@ -289,7 +291,7 @@ object ImageUtils {
             stream.reset()
             bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)
             quality -= 5
-        } while (stream.size() > MAX_POST_IMAGE_BYTES && quality >= 60)
+        } while (stream.size() > maxBytes && quality >= 60)
         return stream.toByteArray()
     }
 

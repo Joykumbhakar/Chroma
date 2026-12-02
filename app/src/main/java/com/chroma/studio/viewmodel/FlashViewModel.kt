@@ -117,6 +117,9 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                 hideLikesCount = post.hideLikesCount,
                 turnOffComments = post.turnOffComments,
                 turnOffRemix = post.turnOffRemix,
+                audienceVisibility = post.audienceVisibility,
+                allowedViewerIds = post.allowedViewerIds,
+                location = post.location,
                 musicTrackId = post.musicTrackId,
                 musicTitle = post.musicTitle,
                 musicArtist = post.musicArtist,
@@ -125,7 +128,8 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                 musicAudioUrl = post.musicAudioUrl,
                 musicStartSec = post.musicStartSec,
                 musicDurationSec = post.musicDurationSec,
-                musicShowLyrics = post.musicShowLyrics
+                musicShowLyrics = post.musicShowLyrics,
+                musicMixedInVideo = post.musicMixedInVideo
             )
             _flashFeed.value = listOf(video) + current
             syncLikedIds()
@@ -355,6 +359,9 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         hideLikesCount: Boolean = false,
         turnOffComments: Boolean = false,
         turnOffRemix: Boolean = false,
+        audienceVisibility: String = "public",
+        allowedViewerIds: List<String> = emptyList(),
+        location: String = "",
         collaborators: List<com.chroma.studio.model.CollabParticipant> = emptyList(),
         musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null,
         onSuccess: () -> Unit,
@@ -480,6 +487,9 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     hideLikesCount = hideLikesCount,
                     turnOffComments = turnOffComments,
                     turnOffRemix = turnOffRemix,
+                    audienceVisibility = audienceVisibility,
+                    allowedViewerIds = allowedViewerIds,
+                    location = location,
                     collaborators = collaborators,
                     musicTrack = resolvedMusic
                 )

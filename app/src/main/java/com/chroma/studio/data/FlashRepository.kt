@@ -20,7 +20,7 @@ class FlashRepository {
 
     // ── Feed ────────────────────────────────────────────────────────────────
 
-    /** Paginated feed ordered by timestamp DESC. Filters archived posts. */
+    /** Paginated feed ordered by timestamp DESC. Filters archived & restricted audience posts. */
     suspend fun getFlashFeed(limit: Long = 12, lastTimestamp: Long? = null): List<FlashVideo> {
         return try {
             var query = collection
@@ -31,11 +31,38 @@ class FlashRepository {
             }
             val snapshot = query.get().await()
             val items = snapshot.toObjects(FlashVideo::class.java)
-            items.filter { !it.isArchived }
+            val viewerUid = auth.currentUser?.uid
+            val followingIds = if (!viewerUid.isNullOrBlank()) {
+                try {
+                    usersCollection.document(viewerUid).collection("following").get().await()
+                        .documents.map { it.id }.toSet()
+                } catch (_: Exception) {
+                    emptySet()
+                }
+            } else emptySet()
+            items.filter { fv ->
+                !fv.isArchived && !fv.isTakedown && isFlashVisibleToViewer(fv, viewerUid, followingIds)
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("FlashRepository", "Error fetching flash feed", e)
             emptyList()
+        }
+    }
+
+    private fun isFlashVisibleToViewer(
+        fv: FlashVideo,
+        viewerUid: String?,
+        followingIds: Set<String>
+    ): Boolean {
+        if (!viewerUid.isNullOrBlank()) {
+            if (fv.creatorId == viewerUid) return true
+            if (fv.collaboratorIds.contains(viewerUid) || fv.pendingCollaboratorIds.contains(viewerUid)) return true
+        }
+        return when (fv.audienceVisibility.lowercase()) {
+            "only_friends" -> !viewerUid.isNullOrBlank() && fv.allowedViewerIds.contains(viewerUid)
+            "followers" -> !viewerUid.isNullOrBlank() && (followingIds.contains(fv.creatorId) || fv.allowedViewerIds.contains(viewerUid))
+            else -> true
         }
     }
 
@@ -81,6 +108,9 @@ class FlashRepository {
         hideLikesCount: Boolean = false,
         turnOffComments: Boolean = false,
         turnOffRemix: Boolean = false,
+        audienceVisibility: String = "public",
+        allowedViewerIds: List<String> = emptyList(),
+        location: String = "",
         collaborators: List<com.chroma.studio.model.CollabParticipant> = emptyList(),
         musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null
     ): String {
@@ -91,6 +121,14 @@ class FlashRepository {
         val avatarUrl = userDoc.getString("avatarUrl") ?: ""
         val verified = userDoc.getBoolean("verified") ?: false
         val verifiedTone = userDoc.getString("verifiedTone")
+        @Suppress("UNCHECKED_CAST")
+        val userOnlyFriends = userDoc.get("onlyFriends") as? List<String> ?: emptyList()
+        val cleanAudience = audienceVisibility.trim().lowercase().ifBlank { "public" }
+        val resolvedAllowedIds = when {
+            allowedViewerIds.isNotEmpty() -> allowedViewerIds.distinct()
+            cleanAudience == "only_friends" -> userOnlyFriends.distinct()
+            else -> emptyList()
+        }
 
         val normalizedCollabs = com.chroma.studio.model.normalizeInvitedCollaborators(user.uid, collaborators)
         val pendingCollabIds = normalizedCollabs.map { it.uid }
@@ -120,6 +158,9 @@ class FlashRepository {
             hideLikesCount = hideLikesCount,
             turnOffComments = turnOffComments,
             turnOffRemix = turnOffRemix,
+            audienceVisibility = cleanAudience,
+            allowedViewerIds = resolvedAllowedIds,
+            location = location.trim(),
             musicTrackId = musicTrack?.trackId,
             musicTitle = musicTrack?.title,
             musicArtist = musicTrack?.artist,
@@ -157,7 +198,11 @@ class FlashRepository {
                 remixedFromPostId = remixedFromPostId,
                 remixedFromAuthorUsername = remixedFromAuthorUsername,
                 timestamp = flash.timestamp,
+                audienceVisibility = cleanAudience,
+                allowedViewerIds = resolvedAllowedIds,
+                location = location.trim(),
                 hideLikesCount = hideLikesCount,
+                hideRemixesCount = turnOffRemix,
                 turnOffComments = turnOffComments,
                 turnOffRemix = turnOffRemix,
                 musicTrackId = musicTrack?.trackId,
@@ -168,7 +213,8 @@ class FlashRepository {
                 musicAudioUrl = musicTrack?.audioUrl,
                 musicStartSec = musicTrack?.startSec ?: 0,
                 musicDurationSec = musicTrack?.durationSec ?: 0,
-                musicShowLyrics = musicTrack?.showLyricsSticker ?: false
+                musicShowLyrics = musicTrack?.showLyricsSticker ?: false,
+                musicMixedInVideo = musicTrack?.mixedInVideo ?: false
             )
             db.collection("community_works").document(docRef.id).set(communityPost).await()
         } catch (ce: Exception) {

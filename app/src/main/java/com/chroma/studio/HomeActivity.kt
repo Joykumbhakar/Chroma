@@ -415,6 +415,8 @@ private fun AuthenticatedRoute(
                 var flashImportedMediaUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
                 var flashTrimStart by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
                 var flashTrimEnd by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+                var activePostDraftId by remember { mutableStateOf<String?>(null) }
+                var flashOpenAtDetails by remember { mutableStateOf(false) }
                 var flashFilterName by remember { mutableStateOf("None") }
                 var flashBrightness by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
                 var flashContrast by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
@@ -1986,10 +1988,19 @@ private fun AuthenticatedRoute(
                                 initialPostType = com.chroma.studio.ui.screens.PostType.PHOTO,
                                 initialMediaUri = importedUri,
                                 initialMediaUris = importedUris,
+                                initialTrimStartMs = flashTrimStart,
+                                initialTrimEndMs = flashTrimEnd,
+                                initialDraftId = activePostDraftId,
+                                openAtDetails = flashOpenAtDetails,
+                                onNavigateToDrafts = { navController.navigate("drafts_list") },
                                 onFinish = {
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashTrimStart = 0L
+                                    flashTrimEnd = 0L
+                                    activePostDraftId = null
+                                    flashOpenAtDetails = false
                                     navController.popBackStack()
                                     discoverVm.loadWorks(isRefresh = true)
                                     navigateToTab(2)
@@ -1998,15 +2009,33 @@ private fun AuthenticatedRoute(
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashTrimStart = 0L
+                                    flashTrimEnd = 0L
+                                    activePostDraftId = null
+                                    flashOpenAtDetails = false
                                     navController.popBackStack()
                                 }
                             )
                         }
                     }
 
-                    composable("create_post/{mode}") { backStackEntry ->
+                    composable(
+                        route = "create_post/{mode}?draftId={draftId}",
+                        arguments = listOf(
+                            androidx.navigation.navArgument("mode") {
+                                type = androidx.navigation.NavType.StringType
+                                defaultValue = "photo"
+                            },
+                            androidx.navigation.navArgument("draftId") {
+                                type = androidx.navigation.NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { backStackEntry ->
                         AuthenticatedRoute(navController, "Post Creation") {
                             val modeStr = backStackEntry.arguments?.getString("mode") ?: "photo"
+                            val routeDraftId = backStackEntry.arguments?.getString("draftId") ?: activePostDraftId
                             val postType = when (modeStr.lowercase()) {
                                 "flash", "video" -> com.chroma.studio.ui.screens.PostType.FLASH
                                 "work", "project" -> com.chroma.studio.ui.screens.PostType.WORK
@@ -2023,13 +2052,22 @@ private fun AuthenticatedRoute(
                                 initialPostType = postType,
                                 initialMediaUri = importedUri,
                                 initialMediaUris = importedUris,
+                                initialTrimStartMs = flashTrimStart,
+                                initialTrimEndMs = flashTrimEnd,
+                                initialDraftId = routeDraftId,
+                                openAtDetails = flashOpenAtDetails || (routeDraftId != null),
                                 remixedFromPostId = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixPostId else null,
                                 remixedFromAuthorUsername = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixAuthorUsername else null,
                                 initialCaption = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashInitialCaption else "",
+                                onNavigateToDrafts = { navController.navigate("drafts_list") },
                                 onFinish = {
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashTrimStart = 0L
+                                    flashTrimEnd = 0L
+                                    activePostDraftId = null
+                                    flashOpenAtDetails = false
                                     flashRemixPostId = null
                                     flashRemixAuthorUsername = null
                                     flashInitialCaption = ""
@@ -2041,6 +2079,10 @@ private fun AuthenticatedRoute(
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashTrimStart = 0L
+                                    flashTrimEnd = 0L
+                                    activePostDraftId = null
+                                    flashOpenAtDetails = false
                                     flashRemixPostId = null
                                     flashRemixAuthorUsername = null
                                     flashInitialCaption = ""
@@ -2066,6 +2108,7 @@ private fun AuthenticatedRoute(
                     ) { backStackEntry ->
                         AuthenticatedRoute(navController, "Creator Studio") {
                             val modeStr = backStackEntry.arguments?.getString("mode") ?: "post"
+                            val routeDraftId = backStackEntry.arguments?.getString("draftId") ?: activePostDraftId
                             val postType = when (modeStr.lowercase()) {
                                 "flash", "video" -> com.chroma.studio.ui.screens.PostType.FLASH
                                 "work", "project" -> com.chroma.studio.ui.screens.PostType.WORK
@@ -2082,10 +2125,19 @@ private fun AuthenticatedRoute(
                                 initialPostType = postType,
                                 initialMediaUri = importedUri,
                                 initialMediaUris = importedUris,
+                                initialTrimStartMs = flashTrimStart,
+                                initialTrimEndMs = flashTrimEnd,
+                                initialDraftId = routeDraftId,
+                                openAtDetails = flashOpenAtDetails || (routeDraftId != null),
+                                onNavigateToDrafts = { navController.navigate("drafts_list") },
                                 onFinish = {
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashTrimStart = 0L
+                                    flashTrimEnd = 0L
+                                    activePostDraftId = null
+                                    flashOpenAtDetails = false
                                     navController.popBackStack()
                                     discoverVm.loadWorks(isRefresh = true)
                                     coroutineScope.launch {
@@ -2096,6 +2148,10 @@ private fun AuthenticatedRoute(
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
+                                    flashTrimStart = 0L
+                                    flashTrimEnd = 0L
+                                    activePostDraftId = null
+                                    flashOpenAtDetails = false
                                     navController.popBackStack()
                                 }
                             )
@@ -2112,6 +2168,7 @@ private fun AuthenticatedRoute(
                                     navController.navigate("flash_video_editor")
                                 },
                                 onOpenDraft = { draft ->
+                                    activePostDraftId = draft.id
                                     flashPickerVideoUri = draft.videoUri?.let { Uri.parse(it) }
                                     flashTrimStart = draft.flashTrimStartMs
                                     flashTrimEnd = draft.flashTrimEndMs
@@ -2130,11 +2187,12 @@ private fun AuthenticatedRoute(
                             com.chroma.studio.ui.screens.DraftsListScreen(
                                 workRepository = vm.repository,
                                 onOpenDraft = { draft ->
+                                    activePostDraftId = draft.id
                                     if (draft.mode.equals("flash", ignoreCase = true) || draft.videoUri != null) {
                                         flashPickerVideoUri = draft.videoUri?.let { Uri.parse(it) }
                                         flashTrimStart = draft.flashTrimStartMs
                                         flashTrimEnd = draft.flashTrimEndMs
-                                        navController.navigate("flash_video_editor?draftId=${draft.id}")
+                                        navController.navigate("create_post/flash?draftId=${draft.id}")
                                     } else {
                                         navController.navigate("creator_studio/${draft.mode}?draftId=${draft.id}")
                                     }
@@ -2750,13 +2808,20 @@ private fun AuthenticatedRoute(
                                 flashTrimStart = startMs
                                 flashTrimEnd = endMs
                                 flashPickerVideoUri = clips.firstOrNull() ?: uri
+                                activePostDraftId = draftId ?: activePostDraftId
+                                flashOpenAtDetails = true
                                 flashFilterName = "None"
                                 flashBrightness = 0f
                                 flashContrast = 1f
                                 flashSaturation = 1f
                                 flashHue = 0f
                                 flashThumbnail = null
-                                navController.navigate("create_post/flash") {
+                                val targetRoute = if (!activePostDraftId.isNullOrBlank()) {
+                                    "create_post/flash?draftId=$activePostDraftId"
+                                } else {
+                                    "create_post/flash"
+                                }
+                                navController.navigate(targetRoute) {
                                     popUpTo("flash_video_editor") { inclusive = true }
                                 }
                             },

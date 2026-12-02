@@ -419,6 +419,7 @@ class StoryRepository {
                     .filter { story ->
                         story.userId == currentUid ||
                         story.audienceType == "public" ||
+                        story.audienceType == "followers" ||
                         (story.audienceType == "only_friends" && story.customAudienceIds.contains(currentUid))
                     }
                     .let { allStories.addAll(it) }
