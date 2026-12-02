@@ -381,6 +381,7 @@ data class FcpTextLayer(
     val strokeWidthDp: Float = 0f,
     val strokeColor: Color = Color.Black,
     val backgroundPillColor: Color = Color(0xA6000000),
+    val textAlignMode: String = "Center",
     val blendMode: String = "Normal",
     val isExpanded: Boolean = true,
     // Animations
@@ -2851,14 +2852,14 @@ fun FinalCutProVideoEditorScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center
             ) {
                 val targetRatio = aspectRatio.ratio.coerceAtLeast(0.25f)
                 val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else targetRatio
                 val fittedWidth = if (containerRatio > targetRatio) maxHeight * targetRatio else maxWidth
                 val fittedHeight = if (containerRatio > targetRatio) maxHeight else maxWidth / targetRatio
-                val previewShape = RoundedCornerShape(16.dp)
+                val previewShape = RoundedCornerShape(0.dp)
                 val activePlayingSpan = remember(currentTimeSec, timelineSpans) {
                     timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec < it.timelineEndSec }
                 }
@@ -2910,10 +2911,8 @@ fun FinalCutProVideoEditorScreen(
                     modifier = Modifier
                         .size(fittedWidth.coerceAtLeast(1.dp), fittedHeight.coerceAtLeast(1.dp))
                         .onSizeChanged { previewViewportSize = it }
-                        .shadow(elevation = 6.dp, shape = previewShape, ambientColor = colors.cardBorder, spotColor = colors.cardBorder)
                         .clip(previewShape)
-                        .background(colors.inputBg)
-                        .border(0.75.dp, colors.cardBorder, previewShape),
+                        .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
                     val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -3942,6 +3941,7 @@ fun FinalCutProVideoEditorScreen(
                                 textLayers = textLayers,
                                 selectedTextLayerId = selectedTextLayerId,
                                 selectedClip = selectedClip,
+                                isClipEditMode = capCutDockMode == CapCutDockMode.CLIP_EDIT,
                                 isOriginalMuted = isOriginalAudioMuted,
                                 coverBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
                                 currentTimeSecProvider = { currentTimeSec },
@@ -4748,8 +4748,8 @@ internal fun FcpClipFilmstrip(
 ) {
     val context = LocalContext.current
     val colors = LocalOscellionColors.current
-    val tileWidthDp = 48.dp
-    val tileCount = (clipWidthDp / tileWidthDp).toInt().coerceIn(1, 40)
+    val tileWidthDp = 38.dp
+    val tileCount = (clipWidthDp / tileWidthDp).toInt().coerceIn(2, 44)
     val actualTileWidthDp = clipWidthDp / tileCount
     val tileBitmaps = remember(clip.id, clip.uri, clip.trimStartSec, clip.trimEndSec, tileCount) {
         mutableStateMapOf<Int, Bitmap>()
@@ -5187,28 +5187,44 @@ internal fun TimelineClipCard(
             clipWidthDp = clipWidthDp,
             modifier = Modifier.fillMaxSize()
         )
-        // 2. Cinematic Gradient Scrim (Keeps labels, badges, and trim handles high-contrast & sharp)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = if (isSelected) {
-                            listOf(
-                                Color.Black.copy(alpha = 0.52f),
-                                Color.Black.copy(alpha = 0.08f),
-                                Color.Black.copy(alpha = 0.62f)
-                            )
-                        } else {
-                            listOf(
-                                Color.Black.copy(alpha = 0.65f),
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Black.copy(alpha = 0.75f)
-                            )
-                        }
+        // 2. Subtle Scrim (keeps CapCut filmstrip bright & vivid like the real app)
+        if (!capCutStyle) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = if (isSelected) {
+                                listOf(
+                                    Color.Black.copy(alpha = 0.52f),
+                                    Color.Black.copy(alpha = 0.08f),
+                                    Color.Black.copy(alpha = 0.62f)
+                                )
+                            } else {
+                                listOf(
+                                    Color.Black.copy(alpha = 0.65f),
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.75f)
+                                )
+                            }
+                        )
                     )
-                )
-        )
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.28f)
+                            )
+                        )
+                    )
+            )
+        }
         // Floating DRAGGING badge when actively dragged
         if (isClipDragging) {
             Box(
@@ -5301,73 +5317,34 @@ internal fun TimelineClipCard(
                 }
             }
         }
-        // Clip Information
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    start = if (isSelected) (handleWidth + 6.dp) else 8.dp,
-                    end = if (isSelected) (handleWidth + 6.dp) else 8.dp,
-                    top = 4.dp,
-                    bottom = 4.dp
-                ),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(if (isSelected) Color.White.copy(alpha = 0.22f) else colors.primary.copy(alpha = 0.15f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "V1",
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSelected) Color.White else colors.primary
-                        )
-                    }
-                    Text(
-                        text = clip.name,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = textColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+        // Clip Information (clean CapCut overlay vs full legacy badge bar)
+        if (capCutStyle) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (isSelected) (handleWidth + 4.dp) else 5.dp,
+                        end = if (isSelected) (handleWidth + 4.dp) else 5.dp,
+                        top = 3.dp,
+                        bottom = 3.dp
                     )
-                }
-                // Tactile grip affordance (indicates hold & drag)
-                Icon(
-                    imageVector = Lucide.GripVertical,
-                    contentDescription = "Hold to drag",
-                    tint = if (isSelected) Color.White.copy(alpha = 0.8f) else colors.textMuted.copy(alpha = 0.5f),
-                    modifier = Modifier.size(11.dp)
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
             ) {
+                // Bottom-left compact duration pill (clean without noisy filename or V1 badge)
                 Row(
+                    modifier = Modifier.align(Alignment.BottomStart),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = "${String.format("%.1f", clip.trimmedDurationSec)}s",
-                        fontSize = 9.sp,
-                        color = subTextColor,
+                        fontSize = 8.5.sp,
+                        color = Color.White,
                         fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
                     if (clip.animationEffect != FcpClipAnimation.NONE) {
                         Box(
@@ -5376,33 +5353,130 @@ internal fun TimelineClipCard(
                                 .background(Color(0xFFE11D48).copy(alpha = 0.9f))
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            Text(
+                                text = clip.animationEffect.badgeLabel,
+                                fontSize = 7.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    if (clip.speed != 1f) {
+                        Text(
+                            text = "${clip.speed}x",
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFDE047),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color.Black.copy(alpha = 0.58f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (isSelected) (handleWidth + 6.dp) else 8.dp,
+                        end = if (isSelected) (handleWidth + 6.dp) else 8.dp,
+                        top = 4.dp,
+                        bottom = 4.dp
+                    ),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (isSelected) Color.White.copy(alpha = 0.22f) else colors.primary.copy(alpha = 0.15f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "V1",
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) Color.White else colors.primary
+                            )
+                        }
+                        Text(
+                            text = clip.name,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Lucide.GripVertical,
+                        contentDescription = "Hold to drag",
+                        tint = if (isSelected) Color.White.copy(alpha = 0.8f) else colors.textMuted.copy(alpha = 0.5f),
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${String.format("%.1f", clip.trimmedDurationSec)}s",
+                            fontSize = 9.sp,
+                            color = subTextColor,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (clip.animationEffect != FcpClipAnimation.NONE) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color(0xFFE11D48).copy(alpha = 0.9f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
                             ) {
-                                Icon(
-                                    imageVector = clip.animationEffect.icon,
-                                    contentDescription = "Clip animation effect",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(7.5.dp)
-                                )
-                                Text(
-                                    text = clip.animationEffect.badgeLabel,
-                                    fontSize = 7.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = clip.animationEffect.icon,
+                                        contentDescription = "Clip animation effect",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(7.5.dp)
+                                    )
+                                    Text(
+                                        text = clip.animationEffect.badgeLabel,
+                                        fontSize = 7.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                if (clip.speed != 1f) {
-                    Text(
-                        text = "${clip.speed}x",
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isSelected) Color(0xFFFDE047) else colors.primary
-                    )
+                    if (clip.speed != 1f) {
+                        Text(
+                            text = "${clip.speed}x",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Color(0xFFFDE047) else colors.primary
+                        )
+                    }
                 }
             }
         }
@@ -8341,6 +8415,11 @@ private fun FcpTextLayerOverlay(
     val strokePx = remember(layer.strokeWidthDp, density) {
         with(density) { layer.strokeWidthDp.coerceIn(0f, 10f).dp.toPx() }
     }
+    val resolvedTextAlign = when (layer.textAlignMode) {
+        "Left" -> TextAlign.Start
+        "Right" -> TextAlign.End
+        else -> TextAlign.Center
+    }
 
     @Composable
     fun CapCutStrokeFillText(
@@ -8350,7 +8429,7 @@ private fun FcpTextLayerOverlay(
         fontSize: androidx.compose.ui.unit.TextUnit,
         letterSpacing: androidx.compose.ui.unit.TextUnit,
         fillStyle: TextStyle,
-        textAlign: TextAlign = TextAlign.Center
+        textAlign: TextAlign = resolvedTextAlign
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (strokePx > 0.5f) {
@@ -8381,20 +8460,6 @@ private fun FcpTextLayerOverlay(
 
     Box(
         modifier = Modifier
-            .onSizeChanged { overlaySizePx = it }
-            .pointerInput(layer.id) {
-                detectTapGestures(
-                    onTap = { onSelect() }
-                )
-            }
-            .pointerInput(layer.id) {
-                detectTransformGestures { _, pan, zoom, rotation ->
-                    onSelect()
-                    val dxDp = with(density) { pan.x.toDp().value }
-                    val dyDp = with(density) { pan.y.toDp().value }
-                    latestOnTransform(dxDp, dyDp, zoom, rotation)
-                }
-            }
             .graphicsLayer {
                 val effectiveTime = if (isPlaying) currentTimeSecProvider() else (previewProgress * 3.5f)
                 val inProgress = (effectiveTime / animDuration).coerceIn(0f, 1f)
@@ -8523,29 +8588,49 @@ private fun FcpTextLayerOverlay(
                 translationX = animTransX.dp.toPx()
                 translationY = animTransY.dp.toPx()
                 rotationZ = layer.rotationDeg + animRotZ
-            }
-            .then(
-                if (layer.hasBackgroundPill && layer.presetType != FcpTitlePresetType.SUBTITLE_CARD) {
-                    Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(layer.backgroundPillColor)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                } else Modifier
-            )
-            .then(
-                if (isSelected) {
-                    Modifier
-                        .padding(12.dp)
-                        .border(
-                            width = if (isCornerResizing) 1.6.dp else 1.25.dp,
-                            color = if (isCornerResizing) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.92f),
-                            shape = RoundedCornerShape(6.dp)
-                        )
-                        .padding(8.dp)
-                } else Modifier.padding(6.dp)
-            ),
+            },
         contentAlignment = Alignment.Center
     ) {
+        // Inner content box owns tap/pan/pinch gestures and pads 14.dp around the border when selected
+        // so corner drag handles remain 100% inside parent hit-test bounds without competing gestures!
+        Box(
+            modifier = Modifier
+                .onSizeChanged { overlaySizePx = it }
+                .then(
+                    if (isSelected) Modifier.padding(14.dp) else Modifier.padding(4.dp)
+                )
+                .pointerInput(layer.id) {
+                    detectTapGestures(onTap = { onSelect() })
+                }
+                .pointerInput(layer.id) {
+                    detectTransformGestures { _, pan, zoom, rotation ->
+                        onSelect()
+                        val dxDp = with(density) { pan.x.toDp().value }
+                        val dyDp = with(density) { pan.y.toDp().value }
+                        latestOnTransform(dxDp, dyDp, zoom, rotation)
+                    }
+                }
+                .then(
+                    if (isSelected) {
+                        Modifier
+                            .border(
+                                width = if (isCornerResizing) 1.6.dp else 1.25.dp,
+                                color = if (isCornerResizing) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.92f),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .padding(8.dp)
+                    } else Modifier.padding(2.dp)
+                )
+                .then(
+                    if (layer.hasBackgroundPill && layer.presetType != FcpTitlePresetType.SUBTITLE_CARD) {
+                        Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(layer.backgroundPillColor)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    } else Modifier
+                ),
+            contentAlignment = Alignment.Center
+        ) {
         when (layer.presetType) {
             FcpTitlePresetType.SCRIPT_HEADLINE -> {
                 Column(
@@ -8613,7 +8698,7 @@ private fun FcpTextLayerOverlay(
                             Text(
                                 text = layer.badgeText.uppercase(),
                                 fontFamily = primaryFont,
-                                fontSize = 9.sp,
+                                fontSize = (layer.fontSizeSp * 0.34f).coerceAtLeast(7f).sp,
                                 fontWeight = FontWeight.Bold,
                                 color = layer.accentColor,
                                 letterSpacing = (layer.letterSpacingSp * 2f).sp
@@ -8884,7 +8969,7 @@ private fun FcpTextLayerOverlay(
                     Box(
                         modifier = Modifier
                             .width(3.5.dp)
-                            .height(28.dp)
+                            .height(layer.fontSizeSp.coerceAtLeast(10f).dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(layer.accentColor)
                     )
@@ -8928,7 +9013,7 @@ private fun FcpTextLayerOverlay(
                             Text(
                                 text = layer.badgeText,
                                 color = Color.White,
-                                fontSize = 9.sp,
+                                fontSize = (layer.fontSizeSp * 0.34f).coerceAtLeast(7f).sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -9057,32 +9142,33 @@ private fun FcpTextLayerOverlay(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .background(layer.backgroundPillColor)
-                        .padding(horizontal = 16.dp, vertical = 7.dp),
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CapCutStrokeFillText(
                         text = displayedPrimaryText,
                         fontFamily = primaryFont,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = (layer.fontSizeSp * 0.72f).coerceAtLeast(14f).sp,
+                        fontSize = (layer.fontSizeSp * 0.72f).coerceAtLeast(8f).sp,
                         letterSpacing = layer.letterSpacingSp.sp,
                         fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                     )
                 }
             }
         }
-        // ── CapCut Selection Corner Controls + Drag-to-Resize Handles ──
+        }
+        // ── CapCut Selection Corner Controls + Drag-to-Resize Handles (100% inside outer Box bounds) ──
         if (isSelected) {
-            // Live Size Readout Pill when resizing by corner drag
             if (isCornerResizing) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = (-26).dp)
+                        .padding(top = 1.dp)
+                        .zIndex(3f)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.82f))
+                        .background(Color.Black.copy(alpha = 0.86f))
                         .border(0.75.dp, Color(0xFF00E5FF), CircleShape)
-                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                        .padding(horizontal = 9.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = "${layer.fontSizeSp.toInt()} pt",
@@ -9097,54 +9183,66 @@ private fun FcpTextLayerOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = (-10).dp, y = (-10).dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(1.dp, Color.Black.copy(alpha = 0.18f), CircleShape)
+                    .zIndex(2f)
+                    .size(26.dp)
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onDelete()
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Lucide.X,
-                    contentDescription = "Delete Title",
-                    tint = Color(0xFF111827),
-                    modifier = Modifier.size(12.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(21.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.dp, Color.Black.copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Lucide.X,
+                        contentDescription = "Delete Title",
+                        tint = Color(0xFF111827),
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
             }
 
             // Top-Right: Duplicate
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 10.dp, y = (-10).dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(1.dp, Color.Black.copy(alpha = 0.18f), CircleShape)
+                    .zIndex(2f)
+                    .size(26.dp)
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onDuplicate()
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Lucide.Copy,
-                    contentDescription = "Duplicate Title",
-                    tint = Color(0xFF111827),
-                    modifier = Modifier.size(11.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(21.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.dp, Color.Black.copy(alpha = 0.18f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Lucide.Copy,
+                        contentDescription = "Duplicate Title",
+                        tint = Color(0xFF111827),
+                        modifier = Modifier.size(10.5.dp)
+                    )
+                }
             }
 
             // Bottom-Right: CapCut Drag-to-Resize Handle (Drag outward = increase size, inward = decrease size)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = 12.dp, y = 12.dp)
-                    .size(28.dp)
+                    .zIndex(2f)
+                    .size(30.dp)
                     .pointerInput(layer.id) {
                         detectDragGestures(
                             onDragStart = {
@@ -9156,8 +9254,8 @@ private fun FcpTextLayerOverlay(
                             onDragCancel = { isCornerResizing = false },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                val halfW = (overlaySizePx.width / 2f).coerceAtLeast(44f)
-                                val halfH = (overlaySizePx.height / 2f).coerceAtLeast(24f)
+                                val halfW = (overlaySizePx.width / 2f).coerceAtLeast(36f)
+                                val halfH = (overlaySizePx.height / 2f).coerceAtLeast(20f)
                                 val diag = kotlin.math.hypot(halfW, halfH)
                                 val ux = halfW / diag
                                 val uy = halfH / diag
@@ -9190,8 +9288,8 @@ private fun FcpTextLayerOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = (-12).dp, y = 12.dp)
-                    .size(28.dp)
+                    .zIndex(2f)
+                    .size(30.dp)
                     .pointerInput(layer.id) {
                         detectDragGestures(
                             onDragStart = {
@@ -9203,8 +9301,8 @@ private fun FcpTextLayerOverlay(
                             onDragCancel = { isCornerResizing = false },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                val halfW = (overlaySizePx.width / 2f).coerceAtLeast(44f)
-                                val halfH = (overlaySizePx.height / 2f).coerceAtLeast(24f)
+                                val halfW = (overlaySizePx.width / 2f).coerceAtLeast(36f)
+                                val halfH = (overlaySizePx.height / 2f).coerceAtLeast(20f)
                                 val diag = kotlin.math.hypot(halfW, halfH)
                                 val ux = -halfW / diag
                                 val uy = halfH / diag
@@ -9220,7 +9318,7 @@ private fun FcpTextLayerOverlay(
                     modifier = Modifier
                         .size(16.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
+                        .background(if (isCornerResizing) Color(0xFF00E5FF) else Color.White)
                         .border(1.5.dp, Color(0xFF00E5FF), CircleShape)
                 )
             }
@@ -11557,8 +11655,8 @@ internal fun TitlesTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Lucide.Plus, contentDescription = "Add Text", tint = Color.White, modifier = Modifier.size(14.dp))
-                        Text("Add", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Icon(Lucide.Plus, contentDescription = "Add Text", tint = colors.onPrimary, modifier = Modifier.size(14.dp))
+                        Text("Add", color = colors.onPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -11696,8 +11794,8 @@ internal fun TitlesTabContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Lucide.Plus, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                    Text("Add Text", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Icon(Lucide.Plus, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(15.dp))
+                                    Text("Add Text", color = colors.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -11845,9 +11943,149 @@ internal fun TitlesTabContent(
                         }
                     }
 
-                    // Size (8..120 pt synced with canvas corner drag) + Tracking
+                    // Quick CapCut "Aa" WordArt Styles Strip + Size (8..120 pt + S/M/L/XL) + Alignment
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // 1-Tap CapCut WordArt "Aa" Style Swatches
+                            data class CapCutAaStyle(
+                                val label: String,
+                                val fill: Color,
+                                val stroke: Color,
+                                val strokeW: Float,
+                                val pill: Boolean,
+                                val pillColor: Color,
+                                val grad: Color? = null
+                            )
+                            val aaStyles = remember {
+                                listOf(
+                                    CapCutAaStyle("Classic", Color.White, Color.Black, 0f, false, Color(0xA6000000)),
+                                    CapCutAaStyle("Yellow", Color(0xFFFFD60A), Color.Black, 3f, false, Color(0xA6000000)),
+                                    CapCutAaStyle("Outline", Color.White, Color.Black, 3.5f, false, Color(0xA6000000)),
+                                    CapCutAaStyle("Neon", Color(0xFF00F0FF), Color(0xFF003B46), 3.5f, false, Color(0xA6000000)),
+                                    CapCutAaStyle("Sunset", Color(0xFFFF5E3A), Color.Black, 2f, false, Color(0xA6000000), Color(0xFFFF2A68)),
+                                    CapCutAaStyle("Gold", Color(0xFFFFDF00), Color(0xFF5C3A00), 2.5f, false, Color(0xA6000000), Color(0xFFD4AF37)),
+                                    CapCutAaStyle("Box", Color.White, Color.Black, 0f, true, Color(0xCC000000)),
+                                    CapCutAaStyle("Sticker", Color.Black, Color.White, 3f, true, Color(0xFFE6FF00))
+                                )
+                            }
+                            FieldLabel("Styles", value = "${activeLayer.fontSizeSp.toInt()} pt")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                aaStyles.forEach { st ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 46.dp, height = 38.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (st.pill) st.pillColor else CapCutColors.ElevatedBg)
+                                            .border(0.6.dp, colors.glassBorder, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onUpdateLayer(
+                                                    activeLayer.copy(
+                                                        textColor = st.fill,
+                                                        isGradientText = st.grad != null,
+                                                        secondaryTextColor = st.grad ?: activeLayer.secondaryTextColor,
+                                                        strokeWidthDp = st.strokeW,
+                                                        strokeColor = st.stroke,
+                                                        hasBackgroundPill = st.pill,
+                                                        backgroundPillColor = st.pillColor
+                                                    )
+                                                )
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (st.strokeW > 0f) {
+                                            Text(
+                                                text = "Aa",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Black,
+                                                style = TextStyle(
+                                                    color = st.stroke,
+                                                    drawStyle = Stroke(width = 3.5f, join = StrokeJoin.Round)
+                                                )
+                                            )
+                                        }
+                                        Text(
+                                            text = "Aa",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Black,
+                                            style = if (st.grad != null) {
+                                                TextStyle(brush = Brush.linearGradient(listOf(st.fill, st.grad)))
+                                            } else {
+                                                TextStyle(color = st.fill)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Quick Size Chips (- / S / M / L / XL / +) + Alignment
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(colors.inputBg)
+                                        .clickable {
+                                            onUpdateLayer(activeLayer.copy(fontSizeSp = (activeLayer.fontSizeSp - 2f).coerceIn(8f, 120f)))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("-", color = colors.textMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
+                                listOf("S" to 14f, "M" to 24f, "L" to 38f, "XL" to 58f).forEach { (tag, sz) ->
+                                    val close = kotlin.math.abs(activeLayer.fontSizeSp - sz) < 2.5f
+                                    Box(
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (close) colors.primary else colors.inputBg)
+                                            .clickable { onUpdateLayer(activeLayer.copy(fontSizeSp = sz)) }
+                                            .padding(horizontal = 9.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(tag, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = if (close) colors.onPrimary else colors.textMain)
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(colors.inputBg)
+                                        .clickable {
+                                            onUpdateLayer(activeLayer.copy(fontSizeSp = (activeLayer.fontSizeSp + 2f).coerceIn(8f, 120f)))
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("+", color = colors.textMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                listOf("Left", "Center", "Right").forEach { al ->
+                                    val isAl = activeLayer.textAlignMode == al
+                                    Box(
+                                        modifier = Modifier
+                                            .height(28.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (isAl) colors.primary else colors.inputBg)
+                                            .clickable { onUpdateLayer(activeLayer.copy(textAlignMode = al)) }
+                                            .padding(horizontal = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(al, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (isAl) colors.onPrimary else colors.textMuted)
+                                    }
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -11921,7 +12159,7 @@ internal fun TitlesTabContent(
                                         text = m,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isSel) Color.White else colors.textMain
+                                        color = if (isSel) colors.onPrimary else colors.textMain
                                     )
                                 }
                             }
@@ -12318,7 +12556,7 @@ internal fun TitlesTabContent(
                                                 },
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(Lucide.Plus, contentDescription = "Add Preset", tint = Color.White, modifier = Modifier.size(11.dp))
+                                            Icon(Lucide.Plus, contentDescription = "Add Preset", tint = colors.onPrimary, modifier = Modifier.size(11.dp))
                                         }
                                     }
                                     Text(
@@ -12353,7 +12591,7 @@ internal fun TitlesTabContent(
                                 .padding(vertical = 11.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Add Text to Pick Font", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Add Text to Pick Font", color = colors.onPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 } else {

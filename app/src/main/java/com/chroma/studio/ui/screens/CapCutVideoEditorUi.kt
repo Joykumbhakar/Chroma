@@ -173,7 +173,7 @@ internal fun CapCutTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Close (X), Aspect Ratio pill, clip count, >1m alert
+            // Left: Close (X), compact Aspect Ratio pill, >1m alert (no redundant clip-count clutter)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -189,25 +189,25 @@ internal fun CapCutTopBar(
                         imageVector = Lucide.X,
                         contentDescription = "Close editor",
                         tint = CapCutColors.TextPrimary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
                 Box {
                     Row(
                         modifier = Modifier
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
                             .background(CapCutColors.CardBg)
                             .clickable { showAspectMenu = true }
-                            .padding(horizontal = 9.dp),
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             text = shortAspect,
-                            color = CapCutColors.TextPrimary,
-                            fontSize = 11.5.sp,
+                            color = CapCutColors.TextSecondary,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false
@@ -216,7 +216,7 @@ internal fun CapCutTopBar(
                             imageVector = Lucide.ChevronDown,
                             contentDescription = "Aspect ratio",
                             tint = CapCutColors.TextMuted,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                     }
                     DropdownMenu(
@@ -241,17 +241,6 @@ internal fun CapCutTopBar(
                             )
                         }
                     }
-                }
-
-                if (clipsCount > 0) {
-                    Text(
-                        text = "$clipsCount ${if (clipsCount == 1) "clip" else "clips"}",
-                        color = CapCutColors.TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                 }
 
                 if (isOverOneMinute) {
@@ -407,35 +396,24 @@ internal fun CapCutTopBar(
                     }
                 }
 
-                // CapCut Cyan Export Button (32dp height, 8dp corners)
+                // CapCut Cyan Export Button (clean rounded pill, high-contrast label)
                 Box(
                     modifier = Modifier
                         .height(32.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(CapCutColors.CyanAccent)
                         .clickable { onExportClick() }
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 15.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Lucide.Upload,
-                            contentDescription = "Export video",
-                            tint = CapCutColors.OnCyanDark,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Export",
-                            color = CapCutColors.OnCyanDark,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Text(
+                        text = "Export",
+                        color = CapCutColors.OnCyanDark,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -494,11 +472,10 @@ internal fun CapCutPlayerControlBar(
     onRedo: () -> Unit,
     onToggleFullscreen: () -> Unit
 ) {
-    val curTime = currentTimeSecProvider()
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(40.dp)
             .background(CapCutColors.PlayBarBg)
     ) {
         Row(
@@ -508,28 +485,28 @@ internal fun CapCutPlayerControlBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Live Timecode (00:02 / 00:15) + loop toggle
+            // Left: Fullscreen Preview + subtle Loop toggle (matching CapCut left expand icon)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = capCutShortTime(curTime),
-                    color = CapCutColors.TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = "/ ${capCutShortTime(totalDurationSec)}",
-                    color = CapCutColors.TextMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    fontFamily = FontFamily.Monospace
-                )
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onToggleFullscreen() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.Maximize2,
+                        contentDescription = if (isFullscreen) "Exit Fullscreen" else "Fullscreen Preview",
+                        tint = if (isFullscreen) CapCutColors.CyanAccent else CapCutColors.TextPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { onAutoReplayToggle() },
                     contentAlignment = Alignment.Center
@@ -537,13 +514,13 @@ internal fun CapCutPlayerControlBar(
                     Icon(
                         imageVector = Lucide.Repeat,
                         contentDescription = "Loop playback",
-                        tint = if (isAutoReplay) CapCutColors.CyanAccent else CapCutColors.TextMuted.copy(alpha = 0.55f),
-                        modifier = Modifier.size(13.dp)
+                        tint = if (isAutoReplay) CapCutColors.CyanAccent else CapCutColors.TextMuted.copy(alpha = 0.45f),
+                        modifier = Modifier.size(13.5.dp)
                     )
                 }
             }
 
-            // Right: Keyframe Stepper (< ◇ >), Undo, Redo, Fullscreen Preview button
+            // Right: Keyframe Stepper (< ◇ >), Undo, Redo
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -628,20 +605,6 @@ internal fun CapCutPlayerControlBar(
                         contentDescription = "Redo",
                         tint = if (redoEmpty) CapCutColors.TextMuted.copy(alpha = 0.30f) else CapCutColors.TextPrimary,
                         modifier = Modifier.size(17.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onToggleFullscreen() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Lucide.Maximize2,
-                        contentDescription = if (isFullscreen) "Exit Fullscreen" else "Fullscreen Preview",
-                        tint = if (isFullscreen) CapCutColors.CyanAccent else CapCutColors.TextPrimary,
-                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -777,6 +740,7 @@ internal fun CapCutMultiTrackTimeline(
     textLayers: List<FcpTextLayer>,
     selectedTextLayerId: String?,
     selectedClip: FcpClip?,
+    isClipEditMode: Boolean = false,
     isOriginalMuted: Boolean,
     coverBitmap: Bitmap?,
     currentTimeSecProvider: () -> Float,
@@ -932,22 +896,22 @@ internal fun CapCutMultiTrackTimeline(
                     startOffsetDp = startSpacerDp
                 )
 
-                // ── 2. Left Utility Rail just before 0.0s (Mute clip audio + Cover) ─
+                // ── 2. Left Utility Rail just before 0.0s (Mute clip, Cover, + Quick Track Icons) ─
                 Column(
                     modifier = Modifier
                         .offset(x = (startSpacerDp - 96.dp).coerceAtLeast(4.dp), y = 26.dp)
-                        .width(86.dp),
+                        .width(88.dp),
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Mute Clip Audio pill (tvMuteLayout from 0x7f0c052d)
+                        // Mute Clip Audio pill (two-line CapCut style)
                         Column(
                             modifier = Modifier
-                                .width(34.dp)
+                                .width(36.dp)
                                 .height(50.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(CapCutColors.CardBg)
@@ -960,28 +924,30 @@ internal fun CapCutMultiTrackTimeline(
                             verticalArrangement = Arrangement.Center
                         ) {
                             Icon(
-                                imageVector = if (isOriginalMuted) Lucide.EyeOff else Lucide.Volume2,
+                                imageVector = if (isOriginalMuted) Lucide.VolumeX else Lucide.Volume2,
                                 contentDescription = "Mute clip audio",
                                 tint = if (isOriginalMuted) CapCutColors.DangerRed else CapCutColors.TextSecondary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = if (isOriginalMuted) "Muted" else "Mute",
+                                text = if (isOriginalMuted) "Muted" else "Mute\nclip",
                                 color = if (isOriginalMuted) CapCutColors.DangerRed else CapCutColors.TextSecondary,
-                                fontSize = 8.sp,
+                                fontSize = 7.5.sp,
+                                lineHeight = 9.sp,
                                 fontWeight = FontWeight.Medium,
-                                maxLines = 1
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                maxLines = 2
                             )
                         }
 
-                        // Cover thumbnail square (ivCoverLayout 46.dp x 50.dp from 0x7f0c052d)
+                        // Cover thumbnail square (46.dp x 50.dp with CapCut edit pencil + Cover footer)
                         Box(
                             modifier = Modifier
                                 .size(width = 46.dp, height = 50.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(RoundedCornerShape(5.dp))
                                 .background(CapCutColors.CardBg)
-                                .border(0.6.dp, CapCutColors.HairlineStrong, RoundedCornerShape(6.dp))
+                                .border(0.6.dp, CapCutColors.HairlineStrong, RoundedCornerShape(5.dp))
                                 .clickable {
                                     SoundManager.playTap(context)
                                     onOpenCoverOrCanvas()
@@ -1002,6 +968,15 @@ internal fun CapCutMultiTrackTimeline(
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
+                            Icon(
+                                imageVector = Lucide.Pencil,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.92f),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .offset(y = (-5).dp)
+                                    .size(12.dp)
+                            )
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
@@ -1019,6 +994,52 @@ internal fun CapCutMultiTrackTimeline(
                             }
                         }
                     }
+
+                    // Compact stacked sub-track icon tiles in left gutter (matching CapCut)
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(CapCutColors.CardBg)
+                                .clickable {
+                                    SoundManager.playTap(context)
+                                    actions.onOpenAudioTab()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Lucide.Music, contentDescription = "Audio track", tint = CapCutColors.TextSecondary, modifier = Modifier.size(12.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(CapCutColors.CardBg)
+                                .clickable {
+                                    SoundManager.playTap(context)
+                                    onOpenTextTab(null)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Lucide.Type, contentDescription = "Text track", tint = CapCutColors.TextSecondary, modifier = Modifier.size(12.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(CapCutColors.CardBg)
+                                .clickable {
+                                    SoundManager.playTap(context)
+                                    onOpenEffectsTab()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Lucide.Sparkles, contentDescription = "Effects track", tint = CapCutColors.TextSecondary, modifier = Modifier.size(11.dp))
+                        }
+                    }
                 }
 
                 // ── 3. Main Video Clips Track (multiTrack, 52.dp height) ─────────────
@@ -1034,7 +1055,7 @@ internal fun CapCutMultiTrackTimeline(
                         key(clip.id) {
                             TimelineClipCard(
                                 span = span,
-                                isSelected = clip.id == state.selectedId,
+                                isSelected = isClipEditMode && clip.id == state.selectedId,
                                 isClipDragging = draggingClipId == clip.id,
                                 dragCumulativeOffsetPx = dragCumulativeOffsetPx,
                                 pixelsPerSec = state.pixelsPerSec,
@@ -1091,14 +1112,13 @@ internal fun CapCutMultiTrackTimeline(
                         }
                     }
 
-                    // Trailing CapCut '+' Add Media Button (ivAdd 36.dp x 36.dp from 0x7f0c052d)
+                    // Trailing CapCut '+' Add Media Button (bright white crisp square matching CapCut)
                     Box(
                         modifier = Modifier
-                            .padding(start = 10.dp)
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(CapCutColors.ElevatedBg)
-                            .border(0.6.dp, CapCutColors.HairlineStrong, RoundedCornerShape(8.dp))
+                            .padding(start = 8.dp)
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color.White)
                             .clickable {
                                 SoundManager.playTap(context)
                                 actions.onAddClip()
@@ -1108,7 +1128,7 @@ internal fun CapCutMultiTrackTimeline(
                         Icon(
                             imageVector = Lucide.Plus,
                             contentDescription = "Add clip",
-                            tint = CapCutColors.TextPrimary,
+                            tint = CapCutColors.OnCyanDark,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1124,8 +1144,10 @@ internal fun CapCutMultiTrackTimeline(
                     topYOffsetDp = 39.dp
                 )
 
+                val subLaneWidthDp = trackClipsWidthDp.coerceAtLeast(220.dp)
+
                 // ── 4. Stacked Multi-Track Secondary Lanes (TopTrackContainer) ───────
-                // 4a. Audio Track (TopAudioTrack, y = 84.dp)
+                // 4a. Audio Track (y = 82.dp, full-length sleek dark strip matching CapCut)
                 if (state.customAudio != null) {
                     TimelineAudioTrackLane(
                         customAudio = state.customAudio,
@@ -1141,69 +1163,54 @@ internal fun CapCutMultiTrackTimeline(
                         onTrimEnd = { actions.onScrubEnd(currentTimeSecProvider()) },
                         onCutAtPlayhead = actions.onTrimAudioToPlayhead,
                         currentTimeSec = currentTimeSecProvider(),
-                        offsetYDp = 84.dp,
+                        offsetYDp = 82.dp,
                         waveformPeaks = decodedWaveformPeaks
                     )
                 } else {
                     Row(
                         modifier = Modifier
-                            .offset(x = startSpacerDp, y = 84.dp)
-                            .height(28.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .offset(x = startSpacerDp, y = 82.dp)
+                            .width(subLaneWidthDp)
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(CapCutColors.CardBg)
+                            .clickable {
+                                SoundManager.playTap(context)
+                                actions.onOpenAudioTab()
+                            }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
-                            modifier = Modifier
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CapCutColors.CardBg)
-                                .border(0.5.dp, CapCutColors.HairlineStrong, RoundedCornerShape(6.dp))
-                                .clickable {
-                                    SoundManager.playTap(context)
-                                    actions.onOpenAudioTab()
-                                }
-                                .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(
-                                imageVector = Lucide.Music,
-                                contentDescription = "Add audio",
-                                tint = CapCutColors.AudioTrackTint,
-                                modifier = Modifier.size(12.dp)
-                            )
                             Text(
-                                text = "+ Add audio",
-                                color = CapCutColors.TextSecondary,
-                                fontSize = 10.5.sp,
+                                text = "+  Add audio",
+                                color = CapCutColors.TextMuted,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )
                         }
-
-                        Row(
+                        Text(
+                            text = "Extract",
+                            color = CapCutColors.TextMuted.copy(alpha = 0.72f),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
                             modifier = Modifier
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CapCutColors.CardBg)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CapCutColors.ElevatedBg)
                                 .clickable {
                                     SoundManager.playTap(context)
                                     onExtractAudio()
                                 }
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Extract audio",
-                                color = CapCutColors.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
                     }
                 }
 
-                // 4b. Text / Titles Track (TopTextTrack, y = 116.dp with inline trim handles)
+                // 4b. Text / Titles Track (y = 112.dp)
                 if (textLayers.isNotEmpty()) {
                     textLayers.forEachIndexed { idx, layer ->
                         val startSec = layer.timelineStartSec.coerceIn(0f, state.totalDurationSec)
@@ -1214,7 +1221,7 @@ internal fun CapCutMultiTrackTimeline(
                         var activeTextTrimSide by remember(layer.id) { mutableStateOf<Boolean?>(null) }
                         Box(
                             modifier = Modifier
-                                .offset(x = startSpacerDp + (startSec * state.pixelsPerSec).dp, y = 116.dp)
+                                .offset(x = startSpacerDp + (startSec * state.pixelsPerSec).dp, y = 112.dp)
                                 .width(spanW)
                                 .height(26.dp)
                         ) {
@@ -1363,129 +1370,91 @@ internal fun CapCutMultiTrackTimeline(
                         }
                     }
                 }
-                // 4c. Effects & Color Filter indicator lane (visible regardless of text layers)
+                // 4c. Empty Text Strip (+ Add text) & Effects Strip matching full-width CapCut tracks
+                if (textLayers.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .offset(x = startSpacerDp, y = 112.dp)
+                            .width(subLaneWidthDp)
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(CapCutColors.CardBg)
+                            .clickable {
+                                SoundManager.playTap(context)
+                                onOpenTextTab(null)
+                            }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "+  Add text",
+                            color = CapCutColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
                 val hasEffectOrLut = (selectedClip?.effect ?: FcpVisualEffect.NONE) != FcpVisualEffect.NONE ||
                     (selectedClip?.lut ?: FcpLutPreset.NONE) != FcpLutPreset.NONE ||
                     (selectedClip?.animationEffect ?: FcpClipAnimation.NONE) != FcpClipAnimation.NONE
-                if (hasEffectOrLut || textLayers.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .offset(x = startSpacerDp, y = 144.dp)
-                            .height(22.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .height(22.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (hasEffectOrLut) CapCutColors.EffectTrackTint.copy(alpha = 0.22f) else CapCutColors.CardBg)
-                                .clickable { onOpenEffectsTab() }
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Lucide.Sparkles,
-                                contentDescription = "Effects",
-                                tint = CapCutColors.EffectTrackTint,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = if (selectedClip?.effect != null && selectedClip.effect != FcpVisualEffect.NONE) selectedClip.effect.label else "+ Effects",
-                                color = if (hasEffectOrLut) Color.White else CapCutColors.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        if (selectedClip != null && selectedClip.lut != FcpLutPreset.NONE) {
-                            Row(
-                                modifier = Modifier
-                                    .height(22.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(CapCutColors.CyanAccent.copy(alpha = 0.18f))
-                                    .clickable { onOpenColorTab() }
-                                    .padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Lucide.Palette,
-                                    contentDescription = "Filter",
-                                    tint = CapCutColors.CyanAccent,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = selectedClip.lut.label,
-                                    color = CapCutColors.CyanAccent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .offset(x = startSpacerDp, y = 116.dp)
-                            .height(24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CapCutColors.CardBg)
-                                .clickable { onOpenTextTab(null) }
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Lucide.Type,
-                                contentDescription = "Add text",
-                                tint = CapCutColors.TextTrackTint,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = "+ Add text",
-                                color = CapCutColors.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CapCutColors.CardBg)
-                                .clickable { onOpenEffectsTab() }
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Lucide.Sparkles,
-                                contentDescription = "Effects",
-                                tint = CapCutColors.EffectTrackTint,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = "+ Effects",
-                                color = CapCutColors.TextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                Row(
+                    modifier = Modifier
+                        .offset(x = startSpacerDp, y = 142.dp)
+                        .width(subLaneWidthDp)
+                        .height(24.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (hasEffectOrLut) CapCutColors.EffectTrackTint.copy(alpha = 0.22f) else CapCutColors.CardBg)
+                        .clickable { onOpenEffectsTab() }
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (selectedClip?.effect != null && selectedClip.effect != FcpVisualEffect.NONE) selectedClip.effect.label else "+  Effects",
+                        color = if (hasEffectOrLut) Color.White else CapCutColors.TextMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    if (selectedClip != null && selectedClip.lut != FcpLutPreset.NONE) {
+                        Text(
+                            text = "• ${selectedClip.lut.label}",
+                            color = CapCutColors.CyanAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { onOpenColorTab() }
+                        )
                     }
                 }
             }
         }
 
-        // ── Fixed Centered White Playhead (TimeCursorView ivPlayHead) ──────────────
+        // ── Top-Left Fixed Live Timecode Badge (matching CapCut ruler: 00:00 / 00:20) ──
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .background(CapCutColors.DockBg.copy(alpha = 0.92f))
+                .padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 3.dp)
+                .zIndex(70f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = capCutShortTime(currentTimeSecProvider()),
+                color = CapCutColors.TextPrimary,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace
+            )
+            Text(
+                text = " / ${capCutShortTime(state.totalDurationSec)}",
+                color = CapCutColors.TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
+        // ── Fixed Centered White Playhead (clean CapCut thin white cursor) ──────
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -1497,13 +1466,13 @@ internal fun CapCutMultiTrackTimeline(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
-                        .size(width = 7.dp, height = 10.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .size(width = 4.dp, height = 5.dp)
+                        .clip(RoundedCornerShape(1.dp))
                         .background(Color.White)
                 )
                 Box(
                     modifier = Modifier
-                        .width(2.dp)
+                        .width(1.75.dp)
                         .fillMaxHeight()
                         .background(Color.White)
                 )
@@ -1919,7 +1888,7 @@ internal fun CapCutContextualBottomDock(
                 modifier = Modifier
                     .fillMaxSize()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
@@ -1927,9 +1896,9 @@ internal fun CapCutContextualBottomDock(
                 CapCutDockToolButton("Audio", Lucide.Music) { onOpenTab(FcpWorkspaceTab.AUDIO) }
                 CapCutDockToolButton("Text", Lucide.Type) { onOpenTab(FcpWorkspaceTab.TITLES) }
                 CapCutDockToolButton("Effects", Lucide.Sparkles) { onOpenTab(FcpWorkspaceTab.EFFECTS) }
+                CapCutDockToolButton("Overlay", Lucide.Layers) { onAddOverlayOrMedia() }
                 CapCutDockToolButton("Filters", Lucide.Palette) { onOpenColorFilters() }
                 CapCutDockToolButton("Adjust", Lucide.SlidersHorizontal) { onOpenColorAdjust() }
-                CapCutDockToolButton("Overlay", Lucide.Layers) { onAddOverlayOrMedia() }
                 CapCutDockToolButton("Ratio", Lucide.Maximize) { onOpenTab(FcpWorkspaceTab.CANVAS) }
                 CapCutDockToolButton("Canvas", Lucide.LayoutGrid) { onOpenTab(FcpWorkspaceTab.CANVAS) }
             }
@@ -2039,14 +2008,14 @@ private fun CapCutDockToolButton(
     )
     Column(
         modifier = Modifier
-            .widthIn(min = 56.dp)
+            .widthIn(min = 52.dp)
             .fillMaxHeight()
             .clip(RoundedCornerShape(8.dp))
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
