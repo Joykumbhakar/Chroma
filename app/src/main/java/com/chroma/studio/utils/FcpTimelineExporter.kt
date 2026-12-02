@@ -474,7 +474,8 @@ object FcpTimelineExporter {
 
         if (layer.hasBackgroundPill) {
             val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = AndroidColor.argb((alphaInt * 0.55f).toInt(), 0, 0, 0)
+                color = layer.backgroundPillColor.toArgb()
+                alpha = ((layer.backgroundPillColor.alpha * alphaInt).toInt()).coerceIn(0, 255)
                 style = Paint.Style.FILL
             }
             val pillStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {

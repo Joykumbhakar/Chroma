@@ -65,6 +65,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -377,6 +378,9 @@ data class FcpTextLayer(
     val letterSpacingSp: Float = 1.0f,
     val hasDropShadow: Boolean = true,
     val hasBackgroundPill: Boolean = false,
+    val strokeWidthDp: Float = 0f,
+    val strokeColor: Color = Color.Black,
+    val backgroundPillColor: Color = Color(0xA6000000),
     val blendMode: String = "Normal",
     val isExpanded: Boolean = true,
     // Animations
@@ -815,6 +819,68 @@ internal fun evaluateClipTransformAt(clip: FcpClip?, clipElapsedSec: Float): Fcp
         panY = a.panY + (b.panY - a.panY) * t,
         rotationAngle = a.rotationAngle + (b.rotationAngle - a.rotationAngle) * t
     )
+}
+
+internal fun applyTransformToClipAtPlayhead(
+    clip: FcpClip,
+    clipElapsedSec: Float,
+    newScale: Float,
+    newPanX: Float,
+    newPanY: Float,
+    newRotation: Float
+): FcpClip {
+    if (clip.keyframes.isEmpty()) {
+        return clip.copy(
+            scale = newScale,
+            panX = newPanX,
+            panY = newPanY,
+            rotationAngle = newRotation
+        )
+    }
+    val existingIdx = clip.keyframes.indexOfFirst { abs(it.timeOffsetSec - clipElapsedSec) < 0.18f }
+    val updatedKf = FcpKeyframe(
+        timeOffsetSec = if (existingIdx >= 0) clip.keyframes[existingIdx].timeOffsetSec else clipElapsedSec.coerceIn(0f, clip.trimmedDurationSec),
+        scale = newScale,
+        panX = newPanX,
+        panY = newPanY,
+        rotationAngle = newRotation
+    )
+    val nextKfs = clip.keyframes.toMutableList().apply {
+        if (existingIdx >= 0) set(existingIdx, updatedKf) else add(updatedKf)
+    }.sortedBy { it.timeOffsetSec }
+    return clip.copy(keyframes = nextKfs)
+}
+
+@Composable
+internal fun Modifier.timelineTrimDragGesture(
+    vararg keys: Any?,
+    onStart: () -> Unit,
+    onDragDeltaPx: (Float) -> Unit,
+    onEnd: () -> Unit = {}
+): Modifier {
+    val latestOnStart by rememberUpdatedState(onStart)
+    val latestOnDrag by rememberUpdatedState(onDragDeltaPx)
+    val latestOnEnd by rememberUpdatedState(onEnd)
+    return this.pointerInput(*keys) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            down.consume()
+            latestOnStart()
+            var lastX = down.position.x
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                if (change == null || !change.pressed) break
+                val dx = change.position.x - lastX
+                lastX = change.position.x
+                change.consume()
+                if (kotlin.math.abs(dx) > 0.2f) {
+                    latestOnDrag(dx)
+                }
+            }
+            latestOnEnd()
+        }
+    }
 }
 data class FcpTimelineClipSpan(
     val clip: FcpClip,
@@ -2797,9 +2863,21 @@ fun FinalCutProVideoEditorScreen(
                     timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec < it.timelineEndSec }
                 }
                 val activeClip = activePlayingSpan?.clip ?: selectedClip ?: clips.firstOrNull()
-                val activeScale = activeClip?.scale ?: 1f
-                val activePanX = activeClip?.panX ?: 0f
-                val activePanY = activeClip?.panY ?: 0f
+                val activeClipSpan = activePlayingSpan ?: timelineSpans.firstOrNull { it.clip.id == activeClip?.id }
+                val activeClipElapsed = if (activeClipSpan != null) {
+                    (currentTimeSec - activeClipSpan.timelineStartSec).coerceIn(0f, activeClipSpan.durationSec)
+                } else 0f
+                val activeEvalTransform = remember(activeClip, activeClipElapsed) {
+                    evaluateClipTransformAt(activeClip, activeClipElapsed)
+                }
+                val activeScale = activeEvalTransform.scale
+                val activePanX = activeEvalTransform.panX
+                val activePanY = activeEvalTransform.panY
+                val activeRotation = activeEvalTransform.rotationAngle
+                val hasCustomTransform = abs(activeScale - 1f) > 0.01f ||
+                    abs(activePanX) > 0.5f ||
+                    abs(activePanY) > 0.5f ||
+                    abs(((activeRotation + 180f) % 360f + 360f) % 360f - 180f) > 0.5f
                 var activeTextureView by remember { mutableStateOf<TextureView?>(null) }
                 var lastTapTimestamp by remember { mutableLongStateOf(0L) }
                 var pendingTapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -2817,11 +2895,13 @@ fun FinalCutProVideoEditorScreen(
                     }
                 }
                 val sliderEndPadding by animateDpAsState(
-                    targetValue = if (activeScale != 1f || activePanX != 0f || activePanY != 0f) 86.dp else 20.dp,
+                    targetValue = if (hasCustomTransform) 86.dp else 20.dp,
                     animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
                     label = "zoomSliderEndPadding"
                 )
                 val currentClips by rememberUpdatedState(clips)
+                val currentTimelineSpans by rememberUpdatedState(timelineSpans)
+                val currentTimeLatest by rememberUpdatedState(currentTimeSec)
                 val currentSelectedId by rememberUpdatedState(selectedId)
                 val currentIsPlaying by rememberUpdatedState(isPlaying)
                 val currentTotalDuration by rememberUpdatedState(totalDurationSec)
@@ -3037,6 +3117,7 @@ fun FinalCutProVideoEditorScreen(
                                             }
                                             val zoomChange = event.calculateZoom()
                                             val panChange = event.calculatePan()
+                                            val rotationChange = event.calculateRotation()
                                             if (pointerCount >= 2) {
                                                 currentKeepZoomSliderAlive()
                                                 val active = currentClips.firstOrNull { it.id == currentSelectedId } ?: currentClips.firstOrNull()
@@ -3045,14 +3126,19 @@ fun FinalCutProVideoEditorScreen(
                                                         saveStateForUndo()
                                                         undoSaved = true
                                                     }
-                                                    val newScale = (active.scale * zoomChange).coerceIn(0.5f, 5.0f)
+                                                    val activeSpan = currentTimelineSpans.firstOrNull { it.clip.id == active.id }
+                                                    val elapsed = if (activeSpan != null) (currentTimeLatest - activeSpan.timelineStartSec).coerceIn(0f, activeSpan.durationSec) else 0f
+                                                    val curT = evaluateClipTransformAt(active, elapsed)
+                                                    val newScale = (curT.scale * zoomChange).coerceIn(0.5f, 5.0f)
                                                     val maxPanX = kotlin.math.max(100f, (newScale - 0.7f).coerceAtLeast(0f) * 600f)
                                                     val maxPanY = kotlin.math.max(100f, (newScale - 0.7f).coerceAtLeast(0f) * 800f)
-                                                    val newPanX = (active.panX + panChange.x).coerceIn(-maxPanX, maxPanX)
-                                                    val newPanY = (active.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                                    val newPanX = (curT.panX + panChange.x).coerceIn(-maxPanX, maxPanX)
+                                                    val newPanY = (curT.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                                    val rawRot = curT.rotationAngle + rotationChange
+                                                    val snappedRot = if (abs(rawRot % 90f) < 1.2f) (rawRot / 90f).roundToInt() * 90f else rawRot
                                                     clips = clips.map {
                                                         if (it.id == active.id) {
-                                                            it.copy(scale = newScale, panX = newPanX, panY = newPanY)
+                                                            applyTransformToClipAtPlayhead(it, elapsed, newScale, newPanX, newPanY, snappedRot)
                                                         } else it
                                                     }
                                                     gestureConsumed = true
@@ -3064,26 +3150,29 @@ fun FinalCutProVideoEditorScreen(
                                                 }
                                             } else if (pointerCount == 1) {
                                                 val active = currentClips.firstOrNull { it.id == currentSelectedId } ?: currentClips.firstOrNull()
-                                                val isZoomed = (active?.scale ?: 1f) > 1.05f
+                                                val activeSpan = active?.let { a -> currentTimelineSpans.firstOrNull { it.clip.id == a.id } }
+                                                val elapsed = if (activeSpan != null) (currentTimeLatest - activeSpan.timelineStartSec).coerceIn(0f, activeSpan.durationSec) else 0f
+                                                val curT = evaluateClipTransformAt(active, elapsed)
+                                                val isTransformable = curT.scale > 1.04f || abs(curT.panX) > 1f || abs(curT.panY) > 1f || abs(curT.rotationAngle % 360f) > 0.5f
                                                 pan += panChange
                                                 if (!pastTouchSlop) {
                                                     if (pan.getDistance() > touchSlop) {
                                                         pastTouchSlop = true
                                                     }
                                                 }
-                                                if (pastTouchSlop && isZoomed && active != null) {
+                                                if (pastTouchSlop && isTransformable && active != null) {
                                                     currentKeepZoomSliderAlive()
                                                     if (!undoSaved) {
                                                         saveStateForUndo()
                                                         undoSaved = true
                                                     }
-                                                    val maxPanX = kotlin.math.max(100f, (active.scale - 0.7f).coerceAtLeast(0f) * 600f)
-                                                    val maxPanY = kotlin.math.max(100f, (active.scale - 0.7f).coerceAtLeast(0f) * 800f)
-                                                    val newPanX = (active.panX + panChange.x).coerceIn(-maxPanX, maxPanX)
-                                                    val newPanY = (active.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
+                                                    val maxPanX = kotlin.math.max(100f, (curT.scale - 0.7f).coerceAtLeast(0f) * 600f)
+                                                    val maxPanY = kotlin.math.max(100f, (curT.scale - 0.7f).coerceAtLeast(0f) * 800f)
+                                                    val newPanX = (curT.panX + panChange.x).coerceIn(-maxPanX, maxPanX)
+                                                    val newPanY = (curT.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
                                                     clips = clips.map {
                                                         if (it.id == active.id) {
-                                                            it.copy(panX = newPanX, panY = newPanY)
+                                                            applyTransformToClipAtPlayhead(it, elapsed, curT.scale, newPanX, newPanY, curT.rotationAngle)
                                                         } else it
                                                     }
                                                     gestureConsumed = true
@@ -3109,11 +3198,14 @@ fun FinalCutProVideoEditorScreen(
                                                 val active = currentClips.firstOrNull { it.id == currentSelectedId } ?: currentClips.firstOrNull()
                                                 if (active != null) {
                                                     saveStateForUndo()
-                                                    val nextScale = if (active.scale > 1.15f) 1.0f else 1.35f
-                                                    val nextPanX = if (nextScale == 1.0f) 0f else active.panX
-                                                    val nextPanY = if (nextScale == 1.0f) 0f else active.panY
+                                                    val activeSpan = currentTimelineSpans.firstOrNull { it.clip.id == active.id }
+                                                    val elapsed = if (activeSpan != null) (currentTimeLatest - activeSpan.timelineStartSec).coerceIn(0f, activeSpan.durationSec) else 0f
+                                                    val curT = evaluateClipTransformAt(active, elapsed)
+                                                    val nextScale = if (curT.scale > 1.15f) 1.0f else 1.35f
+                                                    val nextPanX = if (nextScale == 1.0f) 0f else curT.panX
+                                                    val nextPanY = if (nextScale == 1.0f) 0f else curT.panY
                                                     clips = clips.map { c ->
-                                                        if (c.id == active.id) c.copy(scale = nextScale, panX = nextPanX, panY = nextPanY) else c
+                                                        if (c.id == active.id) applyTransformToClipAtPlayhead(c, elapsed, nextScale, nextPanX, nextPanY, curT.rotationAngle) else c
                                                     }
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     ToastManager.showToast(if (nextScale == 1.0f) "Zoom: 1.0x (Fit)" else "Zoom: 1.35x (Fill)")
@@ -3178,7 +3270,7 @@ fun FinalCutProVideoEditorScreen(
                             ) {
                                 FcpTextLayerOverlay(
                                     layer = layer,
-                                    isSelected = layer.id == selectedTextLayerId && activeTab == FcpWorkspaceTab.TITLES,
+                                    isSelected = layer.id == selectedTextLayerId && !isPlaying && activeTab == FcpWorkspaceTab.TITLES,
                                     currentTimeSecProvider = { currentTimeSec },
                                     isPlaying = isPlaying,
                                     onSelect = {
@@ -3191,7 +3283,7 @@ fun FinalCutProVideoEditorScreen(
                                     onTransform = { dxDp, dyDp, zoomChange, rotationDelta ->
                                         textLayers = textLayers.map {
                                             if (it.id == layer.id) {
-                                                val newSize = (it.fontSizeSp * zoomChange).coerceIn(12f, 80f)
+                                                val newSize = (it.fontSizeSp * zoomChange).coerceIn(8f, 120f)
                                                 val newRot = it.rotationDeg + rotationDelta
                                                 val snappedRot = if (abs(newRot % 90f) < 4f) {
                                                     round(newRot / 90f) * 90f
@@ -3273,13 +3365,15 @@ fun FinalCutProVideoEditorScreen(
                             value = activeScale.coerceIn(0.5f, 4.0f),
                             onValueChange = { newScale ->
                                 currentKeepZoomSliderAlive()
-                                val active = selectedClip ?: return@FcpPreviewZoomSlider
+                                val active = activeClip ?: return@FcpPreviewZoomSlider
                                 val maxPanX = kotlin.math.max(100f, (newScale - 0.7f).coerceAtLeast(0f) * 600f)
                                 val maxPanY = kotlin.math.max(100f, (newScale - 0.7f).coerceAtLeast(0f) * 800f)
-                                val newPanX = if (newScale <= 1.02f) 0f else active.panX.coerceIn(-maxPanX, maxPanX)
-                                val newPanY = if (newScale <= 1.02f) 0f else active.panY.coerceIn(-maxPanY, maxPanY)
+                                val newPanX = if (newScale <= 1.02f) 0f else activePanX.coerceIn(-maxPanX, maxPanX)
+                                val newPanY = if (newScale <= 1.02f) 0f else activePanY.coerceIn(-maxPanY, maxPanY)
                                 clips = clips.map {
-                                    if (it.id == active.id) it.copy(scale = newScale, panX = newPanX, panY = newPanY) else it
+                                    if (it.id == active.id) {
+                                        applyTransformToClipAtPlayhead(it, activeClipElapsed, newScale, newPanX, newPanY, activeRotation)
+                                    } else it
                                 }
                             },
                             onValueChangeFinished = {
@@ -3301,9 +3395,37 @@ fun FinalCutProVideoEditorScreen(
                                 .height(26.dp)
                         )
                     }
-                    // Reset Zoom Button anchored to the very bottom right side corner of the preview screen
+                    // Live Transform Badge (Bottom-Start) when zoomed/tilted or actively adjusting
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = (activeScale != 1f || activePanX != 0f || activePanY != 0f) && clips.isNotEmpty(),
+                        visible = hasCustomTransform && clips.isNotEmpty() && !showZoomCropSlider,
+                        enter = fadeIn(tween(160)),
+                        exit = fadeOut(tween(200)),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .editorChromeFadeOnScrub()
+                            .padding(start = 12.dp, bottom = 10.dp)
+                            .zIndex(46f)
+                    ) {
+                        val normDeg = ((((activeRotation + 180f) % 360f) + 360f) % 360f - 180f).roundToInt()
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                                .clickable { currentKeepZoomSliderAlive() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (normDeg != 0) "${"%.2f".format(activeScale)}x • ${normDeg}°" else "${"%.2f".format(activeScale)}x",
+                                color = CapCutColors.CyanAccent,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    // Reset Transform Button anchored to the bottom-right corner of the preview screen
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = hasCustomTransform && clips.isNotEmpty(),
                         enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
                         exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.85f),
                         modifier = Modifier
@@ -3318,13 +3440,13 @@ fun FinalCutProVideoEditorScreen(
                                 .background(Color.Black.copy(alpha = 0.65f))
                                 .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
                                 .clickable {
-                                    val active = selectedClip ?: return@clickable
+                                    val active = activeClip ?: return@clickable
                                     saveStateForUndo()
                                     clips = clips.map {
-                                        if (it.id == active.id) it.copy(scale = 1f, panX = 0f, panY = 0f) else it
+                                        if (it.id == active.id) applyTransformToClipAtPlayhead(it, activeClipElapsed, 1f, 0f, 0f, 0f) else it
                                     }
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    ToastManager.showToast("Zoom reset to 1.0x")
+                                    ToastManager.showToast("Transform reset")
                                 }
                                 .padding(horizontal = 9.dp, vertical = 5.dp),
                             contentAlignment = Alignment.Center
@@ -3450,13 +3572,25 @@ fun FinalCutProVideoEditorScreen(
                 onZoomChange = { pixelsPerSec = it.coerceIn(FCP_MIN_PPS, FCP_MAX_PPS) },
                 onAudioTrimChange = { s, e ->
                     customAudio?.let { a ->
-                        val dur = a.durationSec.coerceAtLeast(FCP_MIN_AUDIO_TRIM_SEC)
-                        val ns = s.coerceIn(0f, (dur - FCP_MIN_AUDIO_TRIM_SEC).coerceAtLeast(0f))
-                        val ne = e.coerceIn(ns + FCP_MIN_AUDIO_TRIM_SEC, dur)
+                        val maxDur = if (a.durationSec > FCP_MIN_AUDIO_TRIM_SEC) a.durationSec else maxOf(totalDurationSec, a.effectiveTrimEndSec, 60f)
+                        val ns = s.coerceIn(0f, (maxDur - FCP_MIN_AUDIO_TRIM_SEC).coerceAtLeast(0f))
+                        val ne = e.coerceIn(ns + FCP_MIN_AUDIO_TRIM_SEC, maxDur)
                         customAudio = a.copy(trimStartSec = ns, trimEndSec = ne)
                     }
                 },
                 onAudioTrimCommit = { saveStateForUndo() },
+                onTrimAudioToPlayhead = {
+                    val a = customAudio
+                    if (a != null) {
+                        val maxDur = if (a.durationSec > FCP_MIN_AUDIO_TRIM_SEC) a.durationSec else maxOf(totalDurationSec, a.effectiveTrimEndSec, 60f)
+                        val targetEnd = (a.trimStartSec + currentTimeSec).coerceIn(a.trimStartSec + FCP_MIN_AUDIO_TRIM_SEC, maxDur)
+                        saveStateForUndo()
+                        customAudio = a.copy(trimEndSec = targetEnd)
+                        SoundManager.playTap(context)
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        ToastManager.showToast("Music trimmed to ${capCutShortTime(targetEnd - a.trimStartSec)}")
+                    }
+                },
                 onAutoReplayToggle = {
                     isAutoReplay = !isAutoReplay
                     SoundManager.playTap(context)
@@ -3498,9 +3632,28 @@ fun FinalCutProVideoEditorScreen(
                 onTrimLeft = { clipId, deltaSec ->
                     clips = clips.map { c ->
                         if (c.id == clipId) {
-                            val deltaMediaSec = deltaSec * c.speed.coerceAtLeast(0.1f)
-                            val newStart = (c.trimStartSec + deltaMediaSec).coerceIn(0f, c.trimEndSec - 0.25f)
-                            c.copy(trimStartSec = newStart)
+                            val spd = c.speed.coerceAtLeast(0.1f)
+                            val deltaMediaSec = deltaSec * spd
+                            val isPhoto = isClipPhoto(c)
+                            if (isPhoto && c.trimStartSec <= 0.01f && deltaMediaSec < 0f) {
+                                val expandedEnd = (c.trimEndSec - deltaMediaSec).coerceIn(c.trimStartSec + 0.25f, 60f)
+                                c.copy(
+                                    trimEndSec = expandedEnd,
+                                    durationSec = maxOf(c.durationSec, expandedEnd)
+                                )
+                            } else {
+                                val maxStart = (c.trimEndSec - 0.25f).coerceAtLeast(0f)
+                                val newStart = (c.trimStartSec + deltaMediaSec).coerceIn(0f, maxStart)
+                                val trimmedShiftSec = (newStart - c.trimStartSec) / spd
+                                val oldTrimmedDur = ((c.trimEndSec - newStart) / spd).coerceAtLeast(0.2f)
+                                val shiftedKfs = if (c.keyframes.isEmpty()) emptyList() else {
+                                    c.keyframes.mapNotNull { kf ->
+                                        val nextT = kf.timeOffsetSec - trimmedShiftSec
+                                        if (nextT in -0.05f..oldTrimmedDur) kf.copy(timeOffsetSec = nextT.coerceAtLeast(0f)) else null
+                                    }
+                                }
+                                c.copy(trimStartSec = newStart, keyframes = shiftedKfs)
+                            }
                         } else c
                     }
                     val clipIdx = clips.indexOfFirst { it.id == clipId }
@@ -3512,9 +3665,21 @@ fun FinalCutProVideoEditorScreen(
                 onTrimRight = { clipId, deltaSec ->
                     clips = clips.map { c ->
                         if (c.id == clipId) {
-                            val deltaMediaSec = deltaSec * c.speed.coerceAtLeast(0.1f)
-                            val newEnd = (c.trimEndSec + deltaMediaSec).coerceIn(c.trimStartSec + 0.25f, c.durationSec)
-                            c.copy(trimEndSec = newEnd)
+                            val spd = c.speed.coerceAtLeast(0.1f)
+                            val deltaMediaSec = deltaSec * spd
+                            val isPhoto = isClipPhoto(c)
+                            val maxMediaEnd = if (isPhoto) 60f else maxOf(c.durationSec, c.trimEndSec)
+                            val newEnd = (c.trimEndSec + deltaMediaSec).coerceIn(c.trimStartSec + 0.25f, maxMediaEnd)
+                            val newTrimmedDur = ((newEnd - c.trimStartSec) / spd).coerceAtLeast(0.2f)
+                            val clampedKfs = if (c.keyframes.isEmpty()) emptyList() else {
+                                c.keyframes.filter { it.timeOffsetSec <= newTrimmedDur + 0.05f }
+                                    .map { it.copy(timeOffsetSec = it.timeOffsetSec.coerceAtMost(newTrimmedDur)) }
+                            }
+                            c.copy(
+                                trimEndSec = newEnd,
+                                durationSec = if (isPhoto) maxOf(c.durationSec, newEnd) else c.durationSec,
+                                keyframes = clampedKfs
+                            )
                         } else c
                     }
                     val clipIdx = clips.indexOfFirst { it.id == clipId }
@@ -3553,9 +3718,15 @@ fun FinalCutProVideoEditorScreen(
                         saveStateForUndo()
                         val active = span.clip
                         val splitMediaSec = getMediaTimeForGlobal(span, currentTimeSec)
+                        val splitClipElapsed = ((splitMediaSec - active.trimStartSec) / active.speed.coerceAtLeast(0.1f)).coerceAtLeast(0.05f)
+                        val firstKfs = active.keyframes.filter { it.timeOffsetSec <= splitClipElapsed + 0.04f }
+                            .map { it.copy(timeOffsetSec = it.timeOffsetSec.coerceAtMost(splitClipElapsed)) }
+                        val secondKfs = active.keyframes.filter { it.timeOffsetSec >= splitClipElapsed - 0.04f }
+                            .map { it.copy(timeOffsetSec = (it.timeOffsetSec - splitClipElapsed).coerceAtLeast(0f)) }
                         val firstHalf = active.copy(
                             trimEndSec = splitMediaSec,
-                            transitionToNext = FcpTransitionType.NONE
+                            transitionToNext = FcpTransitionType.NONE,
+                            keyframes = firstKfs
                         )
                         val secondHalf = active.copy(
                             id = UUID.randomUUID().toString(),
@@ -3563,7 +3734,8 @@ fun FinalCutProVideoEditorScreen(
                             trimStartSec = splitMediaSec,
                             transitionToNext = active.transitionToNext,
                             transitionDurationSec = active.transitionDurationSec,
-                            transitionEasing = active.transitionEasing
+                            transitionEasing = active.transitionEasing,
+                            keyframes = secondKfs
                         )
                         val idx = clips.indexOfFirst { it.id == active.id }
                         if (idx >= 0) {
@@ -3683,8 +3855,14 @@ fun FinalCutProVideoEditorScreen(
                     val hasKeyframeAtPlayhead = activeClipForKf?.keyframes?.any {
                         abs(it.timeOffsetSec - activeClipElapsedForKf) < 0.18f
                     } == true
+                    val prevKeyframe = activeClipForKf?.keyframes
+                        ?.filter { it.timeOffsetSec < activeClipElapsedForKf - 0.18f }
+                        ?.maxByOrNull { it.timeOffsetSec }
+                    val nextKeyframe = activeClipForKf?.keyframes
+                        ?.filter { it.timeOffsetSec > activeClipElapsedForKf + 0.18f }
+                        ?.minByOrNull { it.timeOffsetSec }
 
-                    // 4a. CapCut Player Control Bar (00:02 / 00:15, Center Play, Keyframe/Undo/Redo/Fullscreen)
+                    // 4a. CapCut Player Control Bar (00:02 / 00:15, Center Play, Keyframe Stepper/Undo/Redo/Fullscreen)
                     Box(modifier = Modifier.graphicsLayer { alpha = drawerChromeAlpha }) {
                         CapCutPlayerControlBar(
                             currentTimeSecProvider = { currentTimeSec },
@@ -3696,6 +3874,20 @@ fun FinalCutProVideoEditorScreen(
                             isFullscreen = isFullscreenPreview,
                             canAddKeyframe = activeClipForKf != null,
                             hasKeyframeAtPlayhead = hasKeyframeAtPlayhead,
+                            hasPrevKeyframe = prevKeyframe != null,
+                            hasNextKeyframe = nextKeyframe != null,
+                            onPrevKeyframe = {
+                                val span = activeSpanForKf ?: return@CapCutPlayerControlBar
+                                val kf = prevKeyframe ?: return@CapCutPlayerControlBar
+                                seekToGlobalTime((span.timelineStartSec + kf.timeOffsetSec).coerceIn(0f, totalDurationSec), autoPlay = false)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            onNextKeyframe = {
+                                val span = activeSpanForKf ?: return@CapCutPlayerControlBar
+                                val kf = nextKeyframe ?: return@CapCutPlayerControlBar
+                                seekToGlobalTime((span.timelineStartSec + kf.timeOffsetSec).coerceIn(0f, totalDurationSec), autoPlay = false)
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
                             onPlayToggle = sharedTimelineActions.onPlayToggle,
                             onAutoReplayToggle = sharedTimelineActions.onAutoReplayToggle,
                             onToggleKeyframe = {
@@ -3919,9 +4111,9 @@ fun FinalCutProVideoEditorScreen(
                                     onSeekAudioPreview = { rel -> seekAudioPreview(rel) },
                                     onAudioTrimChange = { st, en ->
                                         customAudio?.let { a ->
-                                            val dur = a.durationSec.coerceAtLeast(FCP_MIN_AUDIO_TRIM_SEC)
-                                            val ns = st.coerceIn(0f, (dur - FCP_MIN_AUDIO_TRIM_SEC).coerceAtLeast(0f))
-                                            val ne = en.coerceIn(ns + FCP_MIN_AUDIO_TRIM_SEC, dur)
+                                            val maxDur = if (a.durationSec > FCP_MIN_AUDIO_TRIM_SEC) a.durationSec else maxOf(totalDurationSec, a.effectiveTrimEndSec, 60f)
+                                            val ns = st.coerceIn(0f, (maxDur - FCP_MIN_AUDIO_TRIM_SEC).coerceAtLeast(0f))
+                                            val ne = en.coerceIn(ns + FCP_MIN_AUDIO_TRIM_SEC, maxDur)
                                             customAudio = a.copy(trimStartSec = ns, trimEndSec = ne)
                                             // keep previewer inside the new window
                                             if (audioPreviewPosSec > ne - ns) audioPreviewPosSec = ne - ns
@@ -4047,10 +4239,19 @@ fun FinalCutProVideoEditorScreen(
                         }
                     }
 
-                    // 4c. CapCut Inline Quick-Adjust Bar (Speed / Volume / AI Cutout)
+                    // 4c. CapCut Inline Quick-Adjust Bar (Speed / Volume / Transform / AI Cutout)
+                    val quickTransformSpan = timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec < it.timelineEndSec }
+                        ?: timelineSpans.firstOrNull { it.clip.id == selectedClip?.id }
+                    val quickTransformTarget = selectedClip ?: quickTransformSpan?.clip
+                    val quickTransformElapsed = if (quickTransformSpan != null && quickTransformTarget?.id == quickTransformSpan.clip.id) {
+                        (currentTimeSec - quickTransformSpan.timelineStartSec).coerceIn(0f, quickTransformSpan.durationSec)
+                    } else 0f
+                    val quickTransformEval = evaluateClipTransformAt(quickTransformTarget, quickTransformElapsed)
                     CapCutQuickAdjustBar(
                         quickTool = capCutQuickTool,
                         selectedClip = selectedClip,
+                        activeScale = quickTransformEval.scale,
+                        activeRotation = quickTransformEval.rotationAngle,
                         dialogueGainDb = dialogueGainDb,
                         customAudio = customAudio,
                         isOriginalMuted = isOriginalAudioMuted,
@@ -4059,6 +4260,35 @@ fun FinalCutProVideoEditorScreen(
                         onSpeedChange = { newSpeed ->
                             selectedClip?.let { cur ->
                                 clips = clips.map { if (it.id == cur.id) it.copy(speed = newSpeed) else it }
+                            }
+                        },
+                        onTransformScaleChange = { newScale ->
+                            quickTransformTarget?.let { cur ->
+                                val maxPanX = kotlin.math.max(100f, (newScale - 0.7f).coerceAtLeast(0f) * 600f)
+                                val maxPanY = kotlin.math.max(100f, (newScale - 0.7f).coerceAtLeast(0f) * 800f)
+                                val clampedPanX = if (newScale <= 1.02f) 0f else quickTransformEval.panX.coerceIn(-maxPanX, maxPanX)
+                                val clampedPanY = if (newScale <= 1.02f) 0f else quickTransformEval.panY.coerceIn(-maxPanY, maxPanY)
+                                clips = clips.map {
+                                    if (it.id == cur.id) applyTransformToClipAtPlayhead(it, quickTransformElapsed, newScale, clampedPanX, clampedPanY, quickTransformEval.rotationAngle) else it
+                                }
+                            }
+                        },
+                        onTransformRotationChange = { newRot ->
+                            quickTransformTarget?.let { cur ->
+                                clips = clips.map {
+                                    if (it.id == cur.id) applyTransformToClipAtPlayhead(it, quickTransformElapsed, quickTransformEval.scale, quickTransformEval.panX, quickTransformEval.panY, newRot) else it
+                                }
+                            }
+                        },
+                        onTransformPreset = { presetScale, presetRot ->
+                            quickTransformTarget?.let { cur ->
+                                saveStateForUndo()
+                                val nextPanX = if (presetScale <= 1.02f && presetRot == 0f) 0f else quickTransformEval.panX
+                                val nextPanY = if (presetScale <= 1.02f && presetRot == 0f) 0f else quickTransformEval.panY
+                                clips = clips.map {
+                                    if (it.id == cur.id) applyTransformToClipAtPlayhead(it, quickTransformElapsed, presetScale, nextPanX, nextPanY, presetRot) else it
+                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
                         onDialogueGainChange = { dialogueGainDb = it },
@@ -4198,7 +4428,7 @@ fun FinalCutProVideoEditorScreen(
                             onSelectQuickTool = { tool ->
                                 activeTab = FcpWorkspaceTab.TIMELINE
                                 val opening = capCutQuickTool != tool
-                                if (opening && (tool == CapCutQuickTool.SPEED || tool == CapCutQuickTool.VOLUME)) {
+                                if (opening && (tool == CapCutQuickTool.SPEED || tool == CapCutQuickTool.VOLUME || tool == CapCutQuickTool.TRANSFORM)) {
                                     saveStateForUndo()
                                 }
                                 capCutQuickTool = if (opening) tool else CapCutQuickTool.NONE
@@ -4229,8 +4459,13 @@ fun FinalCutProVideoEditorScreen(
                             onRotate90 = {
                                 selectedClip?.let { cur ->
                                     saveStateForUndo()
-                                    val nextAngle = ((cur.rotationAngle + 90f) % 360f)
-                                    clips = clips.map { if (it.id == cur.id) it.copy(rotationAngle = nextAngle) else it }
+                                    val rotSpan = timelineSpans.firstOrNull { it.clip.id == cur.id }
+                                    val elapsed = if (rotSpan != null) (currentTimeSec - rotSpan.timelineStartSec).coerceIn(0f, rotSpan.durationSec) else 0f
+                                    val curT = evaluateClipTransformAt(cur, elapsed)
+                                    val nextAngle = ((curT.rotationAngle + 90f) % 360f)
+                                    clips = clips.map {
+                                        if (it.id == cur.id) applyTransformToClipAtPlayhead(it, elapsed, curT.scale, curT.panX, curT.panY, nextAngle) else it
+                                    }
                                     ToastManager.showToast("Rotated to ${nextAngle.toInt()}°")
                                 }
                             },
@@ -4677,7 +4912,8 @@ data class FcpTimelineActions(
     val onOpenAudioTab: () -> Unit = {},
     val onZoomToFit: () -> Unit = {},
     val onAudioTrimChange: (startSec: Float, endSec: Float) -> Unit = { _, _ -> },
-    val onAudioTrimCommit: () -> Unit = {}
+    val onAudioTrimCommit: () -> Unit = {},
+    val onTrimAudioToPlayhead: () -> Unit = {}
 )
 @Composable
 private fun TimelineTopBar(
@@ -4853,7 +5089,16 @@ internal fun TimelineClipCard(
     val colors = LocalOscellionColors.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current.density
+    val latestPps by rememberUpdatedState(pixelsPerSec)
+    val latestOnTrimLeft by rememberUpdatedState(onTrimLeft)
+    val latestOnTrimRight by rememberUpdatedState(onTrimRight)
+    val latestOnScrubStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+    val latestOnTrimStart by rememberUpdatedState(onTrimStart)
+    val latestCurrentTimeProvider by rememberUpdatedState(currentTimeSecProvider)
     val clip = span.clip
+    var activeTrimSide by remember(clip.id) { mutableStateOf<String?>(null) }
+    var lastHapticHalfSec by remember(clip.id) { mutableIntStateOf(-1) }
     val clipWidthDp = (span.durationSec * pixelsPerSec).dp
     val clipBg = if (capCutStyle) {
         if (isSelected) Color(0xFF1F2329) else Color(0xFF1C1C1C)
@@ -4863,6 +5108,7 @@ internal fun TimelineClipCard(
         if (colors.isDark) Color(0xFF1E293B) else Color(0xFFE2E8F0)
     }
     val clipBorderColor = when {
+        activeTrimSide != null -> Color(0xFF00CAE0)
         capCutStyle && isClipDragging -> Color(0xFF00CAE0)
         capCutStyle && isSelected -> Color.White
         capCutStyle -> Color.White.copy(alpha = 0.16f)
@@ -4879,58 +5125,62 @@ internal fun TimelineClipCard(
             .fillMaxHeight()
             .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
             .scale(if (isClipDragging) 1.05f else 1f)
-            .shadow(
-                elevation = if (isClipDragging) 16.dp else if (isSelected) 2.dp else 0.dp,
-                shape = RoundedCornerShape(6.dp),
-                spotColor = Color(0xFF60A5FA)
-            )
-            .zIndex(if (isClipDragging) 100f else 1f)
-            .clip(RoundedCornerShape(6.dp))
-            .background(clipBg)
-            .border(
-                width = if (isClipDragging) 2.dp else if (isSelected) 1.5.dp else 0.5.dp,
-                color = clipBorderColor,
-                shape = RoundedCornerShape(6.dp)
-            )
-            .pointerInput(clip.id) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        onDragStart(clip.id)
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        onDragMove(clip.id, dragAmount.x)
-                    },
-                    onDragEnd = {
-                        onDragEnd()
-                    },
-                    onDragCancel = {
-                        onDragEnd()
-                    }
-                )
-            }
-            .pointerInput(clip.id, span.timelineStartSec, span.durationSec, pixelsPerSec, density) {
-                detectTapGestures(
-                    onTap = { offset ->
-                        onSelectClip(clip.id)
-                        val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, totalDurationSec)
-                        onScrubStart()
-                        onScrubSec(tappedSec)
-                        onScrubEnd(tappedSec)
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    },
-                    onDoubleTap = { offset ->
-                        onSelectClip(clip.id)
-                        val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, totalDurationSec)
-                        onScrubStart()
-                        onScrubSec(tappedSec)
-                        onScrubEnd(tappedSec)
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDoubleTapClip(clip.id)
-                    }
-                )
-            }
+            .zIndex(if (isClipDragging || activeTrimSide != null) 100f else 1f)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .shadow(
+                    elevation = if (isClipDragging) 16.dp else if (isSelected) 2.dp else 0.dp,
+                    shape = RoundedCornerShape(6.dp),
+                    spotColor = Color(0xFF60A5FA)
+                )
+                .clip(RoundedCornerShape(6.dp))
+                .background(clipBg)
+                .border(
+                    width = if (isClipDragging || activeTrimSide != null) 2.dp else if (isSelected) 1.5.dp else 0.5.dp,
+                    color = clipBorderColor,
+                    shape = RoundedCornerShape(6.dp)
+                )
+                .pointerInput(clip.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            onDragStart(clip.id)
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDragMove(clip.id, dragAmount.x)
+                        },
+                        onDragEnd = {
+                            onDragEnd()
+                        },
+                        onDragCancel = {
+                            onDragEnd()
+                        }
+                    )
+                }
+                .pointerInput(clip.id, span.timelineStartSec, span.durationSec, pixelsPerSec, density) {
+                    detectTapGestures(
+                        onTap = { offset ->
+                            onSelectClip(clip.id)
+                            val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, totalDurationSec)
+                            onScrubStart()
+                            onScrubSec(tappedSec)
+                            onScrubEnd(tappedSec)
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDoubleTap = { offset ->
+                            onSelectClip(clip.id)
+                            val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, totalDurationSec)
+                            onScrubStart()
+                            onScrubSec(tappedSec)
+                            onScrubEnd(tappedSec)
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDoubleTapClip(clip.id)
+                        }
+                    )
+                }
+        ) {
         // 1. Live Video Preview Thumbnails Filmstrip
         FcpClipFilmstrip(
             clip = clip,
@@ -4992,7 +5242,7 @@ internal fun TimelineClipCard(
         }
         val handleWidth = if (clipWidthDp < 36.dp) 10.dp else 14.dp
         val touchHandleWidth = 36.dp
-        // Left Trim Handle (Amber bracket on active clip)
+        // Left Trim Handle (Immediate Initial-Pass drag — immune to horizontalScroll stealing)
         if (isSelected && !isClipDragging) {
             Box(
                 modifier = Modifier
@@ -5000,27 +5250,30 @@ internal fun TimelineClipCard(
                     .width(touchHandleWidth)
                     .fillMaxHeight()
                     .zIndex(25f)
-                    .pointerInput(clip.id, density, pixelsPerSec) {
-                        detectDragGestures(
-                            onDragStart = {
-                                onScrubStart()
-                                onTrimStart()
+                    .timelineTrimDragGesture(
+                        clip.id,
+                        "left",
+                        onStart = {
+                            activeTrimSide = "LEFT"
+                            lastHapticHalfSec = (span.durationSec * 2f).roundToInt()
+                            latestOnScrubStart()
+                            latestOnTrimStart()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDragDeltaPx = { dragX ->
+                            val deltaSec = dragX / (latestPps * density)
+                            latestOnTrimLeft(clip.id, deltaSec)
+                            val curHalf = (clip.trimmedDurationSec * 2f).roundToInt()
+                            if (curHalf != lastHapticHalfSec) {
+                                lastHapticHalfSec = curHalf
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val deltaSec = dragAmount.x / (pixelsPerSec * density)
-                                onTrimLeft(clip.id, deltaSec)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
-                            onDragEnd = {
-                                onScrubEnd(currentTimeSecProvider())
-                            },
-                            onDragCancel = {
-                                onScrubEnd(currentTimeSecProvider())
                             }
-                        )
-                    },
+                        },
+                        onEnd = {
+                            activeTrimSide = null
+                            latestOnScrubEnd(latestCurrentTimeProvider())
+                        }
+                    ),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Box(
@@ -5028,7 +5281,13 @@ internal fun TimelineClipCard(
                         .width(handleWidth)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(topStart = if (capCutStyle) 6.dp else 4.dp, bottomStart = if (capCutStyle) 6.dp else 4.dp))
-                        .background(if (capCutStyle) Color.White else Color(0xFFF59E0B)),
+                        .background(
+                            when {
+                                activeTrimSide == "LEFT" -> Color(0xFF00CAE0)
+                                capCutStyle -> Color.White
+                                else -> Color(0xFFF59E0B)
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (capCutStyle) {
@@ -5165,7 +5424,7 @@ internal fun TimelineClipCard(
                 )
             }
         }
-        // Right Trim Handle (Amber bracket on active clip)
+        // Right Trim Handle (Immediate Initial-Pass drag — immune to horizontalScroll stealing)
         if (isSelected && !isClipDragging) {
             Box(
                 modifier = Modifier
@@ -5173,27 +5432,30 @@ internal fun TimelineClipCard(
                     .width(touchHandleWidth)
                     .fillMaxHeight()
                     .zIndex(25f)
-                    .pointerInput(clip.id, density, pixelsPerSec) {
-                        detectDragGestures(
-                            onDragStart = {
-                                onScrubStart()
-                                onTrimStart()
+                    .timelineTrimDragGesture(
+                        clip.id,
+                        "right",
+                        onStart = {
+                            activeTrimSide = "RIGHT"
+                            lastHapticHalfSec = (span.durationSec * 2f).roundToInt()
+                            latestOnScrubStart()
+                            latestOnTrimStart()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDragDeltaPx = { dragX ->
+                            val deltaSec = dragX / (latestPps * density)
+                            latestOnTrimRight(clip.id, deltaSec)
+                            val curHalf = (clip.trimmedDurationSec * 2f).roundToInt()
+                            if (curHalf != lastHapticHalfSec) {
+                                lastHapticHalfSec = curHalf
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val deltaSec = dragAmount.x / (pixelsPerSec * density)
-                                onTrimRight(clip.id, deltaSec)
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            },
-                            onDragEnd = {
-                                onScrubEnd(currentTimeSecProvider())
-                            },
-                            onDragCancel = {
-                                onScrubEnd(currentTimeSecProvider())
                             }
-                        )
-                    },
+                        },
+                        onEnd = {
+                            activeTrimSide = null
+                            latestOnScrubEnd(latestCurrentTimeProvider())
+                        }
+                    ),
                 contentAlignment = Alignment.CenterEnd
             ) {
                 Box(
@@ -5201,7 +5463,13 @@ internal fun TimelineClipCard(
                         .width(handleWidth)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(topEnd = if (capCutStyle) 6.dp else 4.dp, bottomEnd = if (capCutStyle) 6.dp else 4.dp))
-                        .background(if (capCutStyle) Color.White else Color(0xFFF59E0B)),
+                        .background(
+                            when {
+                                activeTrimSide == "RIGHT" -> Color(0xFF00CAE0)
+                                capCutStyle -> Color.White
+                                else -> Color(0xFFF59E0B)
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (capCutStyle) {
@@ -5213,6 +5481,27 @@ internal fun TimelineClipCard(
                         }
                     }
                 }
+            }
+        }
+        }
+        // Floating Live Duration Pill when actively expanding/trimming either edge
+        if (activeTrimSide != null && !isClipDragging) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-18).dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color(0xFF00CAE0))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .zIndex(150f)
+            ) {
+                Text(
+                    text = "${"%.1f".format(span.durationSec)}s",
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF090C14),
+                    fontFamily = FontFamily.Monospace
+                )
             }
         }
     }
@@ -5285,6 +5574,9 @@ internal fun TimelineAudioTrackLane(
     onOpenAudioTab: () -> Unit,
     onTrimChange: (Float, Float) -> Unit = { _, _ -> },
     onTrimStart: () -> Unit = {},
+    onTrimEnd: () -> Unit = {},
+    onCutAtPlayhead: (() -> Unit)? = null,
+    currentTimeSec: Float = 0f,
     offsetYDp: Dp = 78.dp,
     waveformPeaks: FloatArray? = null
 ) {
@@ -5292,140 +5584,279 @@ internal fun TimelineAudioTrackLane(
     val haptic = LocalHapticFeedback.current
     val latestAudio by rememberUpdatedState(customAudio)
     val latestPps by rememberUpdatedState(pixelsPerSec)
+    val latestOnTrimChange by rememberUpdatedState(onTrimChange)
+    val latestOnTrimStart by rememberUpdatedState(onTrimStart)
+    val latestOnTrimEnd by rememberUpdatedState(onTrimEnd)
+    var activeAudioTrimSide by remember(customAudio.uri) { mutableStateOf<String?>(null) }
+    var lastAudioHalfSec by remember(customAudio.uri) { mutableIntStateOf(-1) }
     // Lane shows only the trimmed segment; it always starts at timeline 0 (soundtrack in-point = trimStart)
-    val audioTrackWidthDp = (customAudio.trimmedLengthSec * pixelsPerSec).dp.coerceAtLeast(28.dp)
+    val audioTrackWidthDp = (customAudio.trimmedLengthSec * pixelsPerSec).dp.coerceAtLeast(36.dp)
     val colors = LocalOscellionColors.current
     val trackAccent = colors.primary
-    Box(
+    val handleVisualWidth = 9.dp
+    Row(
         modifier = Modifier
             .offset(x = timelineStartPaddingDp, y = offsetYDp)
-            .width(audioTrackWidthDp)
-            .height(24.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (colors.isDark) colors.primary.copy(alpha = 0.22f) else colors.primary.copy(alpha = 0.14f))
-            .border(1.dp, trackAccent.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
-            .clickable { onOpenAudioTab() }
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.CenterStart
+            .zIndex(if (activeAudioTrimSide != null) 90f else 10f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Real decoded PCM waveform peaks (falls back smoothly to synthetic wave if remote/unavailable)
-        val fallbackFactors = remember {
-            FloatArray(120) { i ->
-                ((Math.sin(i * 0.45) * 0.45 + Math.cos(i * 0.22) * 0.35 + 0.8).toFloat()).coerceIn(0.2f, 1.0f)
-            }
-        }
-        val activePeaks = waveformPeaks?.takeIf { it.isNotEmpty() } ?: fallbackFactors
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val barWidth = 2.dp.toPx()
-            val barGap = 2.dp.toPx()
-            val totalBarStep = barWidth + barGap
-            val count = (size.width / totalBarStep).toInt().coerceAtLeast(1)
-            val centerY = size.height / 2f
-            val maxBarHeight = size.height * 0.76f
-            val factorCount = activePeaks.size
-            val totalDur = customAudio.durationSec.coerceAtLeast(0.5f)
-            val startFrac = (customAudio.trimStartSec / totalDur).coerceIn(0f, 1f)
-            val endFrac = (customAudio.trimEndSec / totalDur).coerceIn(startFrac, 1f)
-            for (i in 0 until count) {
-                val factor = if (waveformPeaks != null && waveformPeaks.isNotEmpty()) {
-                    val sampleFrac = startFrac + ((i.toFloat() / count) * (endFrac - startFrac))
-                    activePeaks[(sampleFrac * (factorCount - 1)).toInt().coerceIn(0, factorCount - 1)]
-                } else {
-                    val trimShift = ((customAudio.trimStartSec * pixelsPerSec * density) / totalBarStep).toInt()
-                    activePeaks[(i + trimShift) % factorCount]
-                }
-                val barH = (maxBarHeight * factor).coerceAtLeast(2.dp.toPx())
-                val x = i * totalBarStep + barGap
-                drawRoundRect(
-                    color = trackAccent.copy(alpha = 0.44f),
-                    topLeft = Offset(x, centerY - barH / 2f),
-                    size = Size(barWidth, barH),
-                    cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .width(audioTrackWidthDp)
+                .height(26.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f, fill = false)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (colors.isDark) colors.primary.copy(alpha = 0.22f) else colors.primary.copy(alpha = 0.14f))
+                    .border(
+                        width = if (activeAudioTrimSide != null) 1.5.dp else 1.dp,
+                        color = if (activeAudioTrimSide != null) Color(0xFF00CAE0) else trackAccent.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(6.dp)
+                    )
+                    .clickable { onOpenAudioTab() }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart
             ) {
-                Icon(
-                    imageVector = if (customAudio.isExtractedFromVideo) Lucide.Film else Lucide.Music,
-                    contentDescription = "Audio track",
-                    tint = Color(0xFF60A5FA),
-                    modifier = Modifier.size(11.dp)
-                )
-                Text(
-                    text = customAudio.name,
-                    fontSize = 9.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (customAudio.muteOriginalVideo) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "Muted Video",
-                            fontSize = 7.5.sp,
-                            color = Color(0xFF93C5FD),
-                            fontWeight = FontWeight.Bold
+                // Real decoded PCM waveform peaks (falls back smoothly to synthetic wave if remote/unavailable)
+                val fallbackFactors = remember {
+                    FloatArray(120) { i ->
+                        ((Math.sin(i * 0.45) * 0.45 + Math.cos(i * 0.22) * 0.35 + 0.8).toFloat()).coerceIn(0.2f, 1.0f)
+                    }
+                }
+                val activePeaks = waveformPeaks?.takeIf { it.isNotEmpty() } ?: fallbackFactors
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val barWidth = 2.dp.toPx()
+                    val barGap = 2.dp.toPx()
+                    val totalBarStep = barWidth + barGap
+                    val count = (size.width / totalBarStep).toInt().coerceAtLeast(1)
+                    val centerY = size.height / 2f
+                    val maxBarHeight = size.height * 0.76f
+                    val factorCount = activePeaks.size
+                    val totalDur = customAudio.durationSec.coerceAtLeast(0.5f)
+                    val startFrac = (customAudio.trimStartSec / totalDur).coerceIn(0f, 1f)
+                    val endFrac = (customAudio.effectiveTrimEndSec / totalDur).coerceIn(startFrac, 1f)
+                    for (i in 0 until count) {
+                        val factor = if (waveformPeaks != null && waveformPeaks.isNotEmpty()) {
+                            val sampleFrac = startFrac + ((i.toFloat() / count) * (endFrac - startFrac))
+                            activePeaks[(sampleFrac * (factorCount - 1)).toInt().coerceIn(0, factorCount - 1)]
+                        } else {
+                            val trimShift = ((customAudio.trimStartSec * pixelsPerSec * density) / totalBarStep).toInt()
+                            activePeaks[(i + trimShift) % factorCount]
+                        }
+                        val barH = (maxBarHeight * factor).coerceAtLeast(2.dp.toPx())
+                        val x = i * totalBarStep + barGap
+                        drawRoundRect(
+                            color = trackAccent.copy(alpha = 0.44f),
+                            topLeft = Offset(x, centerY - barH / 2f),
+                            size = Size(barWidth, barH),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        Icon(
+                            imageVector = if (customAudio.isExtractedFromVideo) Lucide.Film else Lucide.Music,
+                            contentDescription = "Audio track",
+                            tint = Color(0xFF60A5FA),
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = customAudio.name,
+                            fontSize = 9.sp,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (customAudio.muteOriginalVideo) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "Muted Video",
+                                    fontSize = 7.5.sp,
+                                    color = Color(0xFF93C5FD),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${(customAudio.volume * 100f).toInt()}%",
+                            fontSize = 8.sp,
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+
+            // ── Full-height Unclipped Trim Handles (24.dp touch target, immediate drag capture) ──
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .zIndex(25f)
+                    .timelineTrimDragGesture(
+                        customAudio.uri,
+                        "audio_left",
+                        onStart = {
+                            activeAudioTrimSide = "LEFT"
+                            lastAudioHalfSec = (latestAudio.trimmedLengthSec * 2f).roundToInt()
+                            latestOnTrimStart()
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDragDeltaPx = { dragX ->
+                            val dSec = dragX / (latestPps * density)
+                            val a = latestAudio
+                            latestOnTrimChange(a.trimStartSec + dSec, a.effectiveTrimEndSec)
+                            val curHalf = (latestAudio.trimmedLengthSec * 2f).roundToInt()
+                            if (curHalf != lastAudioHalfSec) {
+                                lastAudioHalfSec = curHalf
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onEnd = {
+                            activeAudioTrimSide = null
+                            latestOnTrimEnd()
+                        }
+                    ),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(handleVisualWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp))
+                        .background(if (activeAudioTrimSide == "LEFT") Color.White else trackAccent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .width(1.5.dp)
+                            .height(10.dp)
+                            .background(if (activeAudioTrimSide == "LEFT") Color(0xFF090C14) else Color.White, RoundedCornerShape(1.dp))
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(24.dp)
+                    .fillMaxHeight()
+                    .zIndex(25f)
+                    .timelineTrimDragGesture(
+                        customAudio.uri,
+                        "audio_right",
+                        onStart = {
+                            activeAudioTrimSide = "RIGHT"
+                            lastAudioHalfSec = (latestAudio.trimmedLengthSec * 2f).roundToInt()
+                            latestOnTrimStart()
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDragDeltaPx = { dragX ->
+                            val dSec = dragX / (latestPps * density)
+                            val a = latestAudio
+                            latestOnTrimChange(a.trimStartSec, a.effectiveTrimEndSec + dSec)
+                            val curHalf = (latestAudio.trimmedLengthSec * 2f).roundToInt()
+                            if (curHalf != lastAudioHalfSec) {
+                                lastAudioHalfSec = curHalf
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onEnd = {
+                            activeAudioTrimSide = null
+                            latestOnTrimEnd()
+                        }
+                    ),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(handleVisualWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
+                        .background(if (activeAudioTrimSide == "RIGHT") Color.White else trackAccent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier
+                            .width(1.5.dp)
+                            .height(10.dp)
+                            .background(if (activeAudioTrimSide == "RIGHT") Color(0xFF090C14) else Color.White, RoundedCornerShape(1.dp))
+                    )
+                }
+            }
+
+            // Floating Live Audio Trim Readout Pill while dragging Left or Right edge
+            if (activeAudioTrimSide != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-17).dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFF00CAE0))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .zIndex(120f)
+                ) {
+                    Text(
+                        text = "${"%.1f".format(customAudio.trimStartSec)}s–${"%.1f".format(customAudio.effectiveTrimEndSec)}s (${"%.1f".format(customAudio.trimmedLengthSec)}s)",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF090C14),
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+
+        // Quick 1-Tap Cut/Trim Audio at Playhead button right beside trailing edge
+        if (onCutAtPlayhead != null && currentTimeSec > 0.45f && kotlin.math.abs(customAudio.trimmedLengthSec - currentTimeSec) > 0.25f) {
+            Row(
+                modifier = Modifier
+                    .height(24.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF272727))
+                    .clickable { onCutAtPlayhead() }
+                    .padding(horizontal = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = Lucide.Scissors,
+                    contentDescription = "Cut music at playhead",
+                    tint = Color(0xFF00CAE0),
+                    modifier = Modifier.size(10.dp)
+                )
                 Text(
-                    text = "${(customAudio.volume * 100f).toInt()}%",
-                    fontSize = 8.sp,
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontFamily = FontFamily.Monospace
+                    text = "Cut",
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
-        // ── Trim handles: left = in-point, right = out-point ──────────────────
-        @Composable
-        fun TrimHandle(modifier: Modifier, isLeft: Boolean) {
-            Box(
-                modifier = modifier
-                    .width(14.dp)
-                    .fillMaxHeight()
-                    .background(trackAccent, RoundedCornerShape(4.dp))
-                    .pointerInput(isLeft) {
-                        detectDragGestures(
-                            onDragStart = {
-                                onTrimStart()
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            },
-                            onDrag = { change, drag ->
-                                change.consume()
-                                val dSec = drag.x / (latestPps * density)
-                                val a = latestAudio
-                                if (isLeft) onTrimChange(a.trimStartSec + dSec, a.effectiveTrimEndSec)
-                                else onTrimChange(a.trimStartSec, a.effectiveTrimEndSec + dSec)
-                            }
-                        )
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.width(2.dp).height(10.dp).background(Color.White, RoundedCornerShape(1.dp)))
-            }
-        }
-        TrimHandle(Modifier.align(Alignment.CenterStart).offset(x = (-6).dp), isLeft = true)
-        TrimHandle(Modifier.align(Alignment.CenterEnd).offset(x = 6.dp), isLeft = false)
     }
 }
 @Composable
@@ -7904,8 +8335,53 @@ private fun FcpTextLayerOverlay(
     } else {
         layer.primaryText
     }
+    var overlaySizePx by remember(layer.id) { mutableStateOf(androidx.compose.ui.unit.IntSize(200, 80)) }
+    var isCornerResizing by remember(layer.id) { mutableStateOf(false) }
+    val latestOnTransform by rememberUpdatedState(onTransform)
+    val strokePx = remember(layer.strokeWidthDp, density) {
+        with(density) { layer.strokeWidthDp.coerceIn(0f, 10f).dp.toPx() }
+    }
+
+    @Composable
+    fun CapCutStrokeFillText(
+        text: String,
+        fontFamily: FontFamily,
+        fontWeight: FontWeight,
+        fontSize: androidx.compose.ui.unit.TextUnit,
+        letterSpacing: androidx.compose.ui.unit.TextUnit,
+        fillStyle: TextStyle,
+        textAlign: TextAlign = TextAlign.Center
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (strokePx > 0.5f) {
+                Text(
+                    text = text,
+                    fontFamily = fontFamily,
+                    fontWeight = fontWeight,
+                    fontSize = fontSize,
+                    letterSpacing = letterSpacing,
+                    textAlign = textAlign,
+                    style = TextStyle(
+                        color = layer.strokeColor,
+                        drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
+                    )
+                )
+            }
+            Text(
+                text = text,
+                fontFamily = fontFamily,
+                fontWeight = fontWeight,
+                fontSize = fontSize,
+                letterSpacing = letterSpacing,
+                textAlign = textAlign,
+                style = fillStyle
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
+            .onSizeChanged { overlaySizePx = it }
             .pointerInput(layer.id) {
                 detectTapGestures(
                     onTap = { onSelect() }
@@ -7916,7 +8392,7 @@ private fun FcpTextLayerOverlay(
                     onSelect()
                     val dxDp = with(density) { pan.x.toDp().value }
                     val dyDp = with(density) { pan.y.toDp().value }
-                    onTransform(dxDp, dyDp, zoom, rotation)
+                    latestOnTransform(dxDp, dyDp, zoom, rotation)
                 }
             }
             .graphicsLayer {
@@ -8052,20 +8528,20 @@ private fun FcpTextLayerOverlay(
                 if (layer.hasBackgroundPill && layer.presetType != FcpTitlePresetType.SUBTITLE_CARD) {
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.58f))
+                        .background(layer.backgroundPillColor)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 } else Modifier
             )
             .then(
                 if (isSelected) {
                     Modifier
-                        .padding(10.dp)
+                        .padding(12.dp)
                         .border(
-                            width = 1.25.dp,
-                            color = Color(0xFF0A84FF),
+                            width = if (isCornerResizing) 1.6.dp else 1.25.dp,
+                            color = if (isCornerResizing) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.92f),
                             shape = RoundedCornerShape(6.dp)
                         )
-                        .padding(6.dp)
+                        .padding(8.dp)
                 } else Modifier.padding(6.dp)
             ),
         contentAlignment = Alignment.Center
@@ -8077,17 +8553,16 @@ private fun FcpTextLayerOverlay(
                     modifier = Modifier.padding(6.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
+                        CapCutStrokeFillText(
                             text = displayedPrimaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
                             fontSize = layer.fontSizeSp.sp,
-                            style = TextStyle(
+                            letterSpacing = layer.letterSpacingSp.sp,
+                            fillStyle = TextStyle(
                                 brush = headlineBrush,
                                 shadow = shadowStyle
-                            ),
-                            letterSpacing = layer.letterSpacingSp.sp,
-                            textAlign = TextAlign.Center
+                            )
                         )
                         if (layer.scriptText.isNotBlank()) {
                             Text(
@@ -8176,13 +8651,13 @@ private fun FcpTextLayerOverlay(
                             modifier = Modifier.offset(x = 1.5.dp, y = 1.5.dp)
                         )
                         // Front Metallic Gold / Gradient text
-                        Text(
+                        CapCutStrokeFillText(
                             text = layer.primaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
                             fontSize = layer.fontSizeSp.sp,
                             letterSpacing = layer.letterSpacingSp.sp,
-                            style = TextStyle(brush = if (layer.isGradientText) headlineBrush else goldGrad, shadow = shadowStyle)
+                            fillStyle = TextStyle(brush = if (layer.isGradientText) headlineBrush else goldGrad, shadow = shadowStyle)
                         )
                         // Signature crossover script
                         if (layer.scriptText.isNotBlank()) {
@@ -8234,13 +8709,13 @@ private fun FcpTextLayerOverlay(
                             letterSpacing = layer.letterSpacingSp.sp,
                             modifier = Modifier.offset(x = 2.dp, y = 3.dp)
                         )
-                        Text(
+                        CapCutStrokeFillText(
                             text = layer.primaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
                             fontSize = layer.fontSizeSp.sp,
                             letterSpacing = layer.letterSpacingSp.sp,
-                            style = TextStyle(brush = headlineBrush, shadow = shadowStyle)
+                            fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                         )
                     }
                     if (layer.subtitleText.isNotBlank()) {
@@ -8261,13 +8736,13 @@ private fun FcpTextLayerOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(6.dp)
                 ) {
-                    Text(
+                    CapCutStrokeFillText(
                         text = layer.primaryText.uppercase(),
                         fontFamily = primaryFont,
                         fontWeight = FontWeight.Black,
                         fontSize = layer.fontSizeSp.sp,
                         letterSpacing = (layer.letterSpacingSp + 1f).sp,
-                        style = TextStyle(brush = headlineBrush, shadow = shadowStyle)
+                        fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                     )
                     if (layer.scriptText.isNotBlank()) {
                         Text(
@@ -8293,13 +8768,13 @@ private fun FcpTextLayerOverlay(
                             .padding(horizontal = 18.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
+                        CapCutStrokeFillText(
                             text = layer.primaryText.uppercase(),
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
                             fontSize = layer.fontSizeSp.sp,
                             letterSpacing = (layer.letterSpacingSp * 2f).sp,
-                            style = TextStyle(brush = headlineBrush, shadow = shadowStyle)
+                            fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                         )
                     }
                     if (layer.subtitleText.isNotBlank()) {
@@ -8414,13 +8889,13 @@ private fun FcpTextLayerOverlay(
                             .background(layer.accentColor)
                     )
                     Column {
-                        Text(
+                        CapCutStrokeFillText(
                             text = displayedPrimaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = (layer.fontSizeSp * 0.75f).sp,
                             letterSpacing = layer.letterSpacingSp.sp,
-                            style = TextStyle(brush = headlineBrush, shadow = shadowStyle)
+                            fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                         )
                         if (layer.subtitleText.isNotBlank()) {
                             Text(
@@ -8513,13 +8988,13 @@ private fun FcpTextLayerOverlay(
                             modifier = Modifier.offset(y = 4.dp).rotate(-5f)
                         )
                     }
-                    Text(
+                    CapCutStrokeFillText(
                         text = displayedPrimaryText.uppercase(),
                         fontFamily = primaryFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = layer.fontSizeSp.sp,
                         letterSpacing = (layer.letterSpacingSp * 3.5f + 2f).sp,
-                        style = TextStyle(brush = headlineBrush, shadow = shadowStyle)
+                        fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                     )
                     if (layer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
@@ -8581,30 +9056,52 @@ private fun FcpTextLayerOverlay(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
+                        .background(layer.backgroundPillColor)
                         .padding(horizontal = 16.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
+                    CapCutStrokeFillText(
                         text = displayedPrimaryText,
                         fontFamily = primaryFont,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = (layer.fontSizeSp * 0.72f).coerceAtLeast(14f).sp,
-                        color = Color.White,
-                        textAlign = TextAlign.Center
+                        letterSpacing = layer.letterSpacingSp.sp,
+                        fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                     )
                 }
             }
         }
-        // ── Floating Corner Interactive Badges When Selected (Clean Non-Overlapping Anchors) ──
+        // ── CapCut Selection Corner Controls + Drag-to-Resize Handles ──
         if (isSelected) {
-            // Top-Right: Delete [X]
+            // Live Size Readout Pill when resizing by corner drag
+            if (isCornerResizing) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-26).dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.82f))
+                        .border(0.75.dp, Color(0xFF00E5FF), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "${layer.fontSizeSp.toInt()} pt",
+                        color = Color(0xFF00E5FF),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Top-Left: Delete [X]
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFFFF3B30))
+                    .align(Alignment.TopStart)
+                    .offset(x = (-10).dp, y = (-10).dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(1.dp, Color.Black.copy(alpha = 0.18f), CircleShape)
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onDelete()
@@ -8614,17 +9111,20 @@ private fun FcpTextLayerOverlay(
                 Icon(
                     Lucide.X,
                     contentDescription = "Delete Title",
-                    tint = Color.White,
+                    tint = Color(0xFF111827),
                     modifier = Modifier.size(12.dp)
                 )
             }
-            // Top-Left: Duplicate
+
+            // Top-Right: Duplicate
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF0A84FF))
+                    .align(Alignment.TopEnd)
+                    .offset(x = 10.dp, y = (-10).dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(1.dp, Color.Black.copy(alpha = 0.18f), CircleShape)
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onDuplicate()
@@ -8634,30 +9134,96 @@ private fun FcpTextLayerOverlay(
                 Icon(
                     Lucide.Copy,
                     contentDescription = "Duplicate Title",
-                    tint = Color.White,
+                    tint = Color(0xFF111827),
                     modifier = Modifier.size(11.dp)
                 )
             }
-            // Bottom-Right: Clean Corner Pin
+
+            // Bottom-Right: CapCut Drag-to-Resize Handle (Drag outward = increase size, inward = decrease size)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = 3.dp, y = 3.dp)
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White)
-                    .border(1.25.dp, Color(0xFF0A84FF), RoundedCornerShape(2.dp))
-            )
-            // Bottom-Left: Clean Corner Pin
+                    .offset(x = 12.dp, y = 12.dp)
+                    .size(28.dp)
+                    .pointerInput(layer.id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isCornerResizing = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            onDragEnd = { isCornerResizing = false },
+                            onDragCancel = { isCornerResizing = false },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val halfW = (overlaySizePx.width / 2f).coerceAtLeast(44f)
+                                val halfH = (overlaySizePx.height / 2f).coerceAtLeast(24f)
+                                val diag = kotlin.math.hypot(halfW, halfH)
+                                val ux = halfW / diag
+                                val uy = halfH / diag
+                                val radialDelta = dragAmount.x * ux + dragAmount.y * uy
+                                val scaleFactor = ((diag + radialDelta) / diag).coerceIn(0.84f, 1.18f)
+                                latestOnTransform(0f, 0f, scaleFactor, 0f)
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (isCornerResizing) Color(0xFF00E5FF) else Color.White)
+                        .border(1.25.dp, Color(0xFF00E5FF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.Maximize2,
+                        contentDescription = "Drag to resize text",
+                        tint = Color(0xFF0F172A),
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+
+            // Bottom-Left: Symmetric Drag-to-Resize Handle
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = (-3).dp, y = 3.dp)
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White)
-                    .border(1.25.dp, Color(0xFF0A84FF), RoundedCornerShape(2.dp))
-            )
+                    .offset(x = (-12).dp, y = 12.dp)
+                    .size(28.dp)
+                    .pointerInput(layer.id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelect()
+                                isCornerResizing = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            },
+                            onDragEnd = { isCornerResizing = false },
+                            onDragCancel = { isCornerResizing = false },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val halfW = (overlaySizePx.width / 2f).coerceAtLeast(44f)
+                                val halfH = (overlaySizePx.height / 2f).coerceAtLeast(24f)
+                                val diag = kotlin.math.hypot(halfW, halfH)
+                                val ux = -halfW / diag
+                                val uy = halfH / diag
+                                val radialDelta = dragAmount.x * ux + dragAmount.y * uy
+                                val scaleFactor = ((diag + radialDelta) / diag).coerceIn(0.84f, 1.18f)
+                                latestOnTransform(0f, 0f, scaleFactor, 0f)
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.5.dp, Color(0xFF00E5FF), CircleShape)
+                )
+            }
         }
     }
 }
@@ -9986,9 +10552,10 @@ private fun FcpTitleLayerCard(
 // TITLES SUB-SECTIONS (Layers, Presets, Animations)
 // ─────────────────────────────────────────────────────────────────────────────
 enum class TitlesSubSection(val label: String, val icon: ImageVector) {
-    LAYERS("Layers", Lucide.Layers),
+    STYLE("Style", Lucide.Palette),
     PRESETS("Presets", Lucide.Sparkles),
-    ANIMATIONS("Animations", Lucide.Film)
+    FONTS("Fonts", Lucide.Type),
+    ANIMATIONS("Animation", Lucide.Film)
 }
 // ─────────────────────────────────────────────────────────────────────────────
 // MINI PRESET VISUAL RENDER (Renders actual styled typography for presets)
@@ -10920,312 +11487,754 @@ internal fun TitlesTabContent(
     onAddCustomLayer: (FcpTextLayer) -> Unit = {}
 ) {
     val colors = LocalOscellionColors.current
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    var currentSubSection by remember { mutableStateOf(TitlesSubSection.LAYERS) }
+    var currentSubSection by remember { mutableStateOf(TitlesSubSection.STYLE) }
     var selectedCategoryFilter by remember { mutableStateOf("All") }
+    var selectedStylePill by remember { mutableStateOf("Color") }
+    var showColorWheel by remember { mutableStateOf(false) }
+    var showTimelineRange by remember { mutableStateOf(false) }
     val activeLayer = textLayers.find { it.id == selectedLayerId } ?: textLayers.firstOrNull()
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ── 1. Top Sub-Section Segmented Bar ──────────────────────────────────
+        // ── 1. CapCut Header Bar: 4 Style Tabs + Quick Add Text ───────────────
         item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.inputBg)
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                TitlesSubSection.values().forEach { sub ->
-                    val isActive = currentSubSection == sub
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isActive) colors.cardSurfaceElevated else Color.Transparent)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                currentSubSection = sub
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.inputBg)
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    TitlesSubSection.values().forEach { sub ->
+                        val isActive = currentSubSection == sub
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isActive) colors.cardSurfaceElevated else Color.Transparent)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    currentSubSection = sub
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = sub.icon,
-                                contentDescription = sub.label,
-                                tint = if (isActive) colors.primary else colors.textMuted,
-                                modifier = Modifier.size(13.dp)
-                            )
                             Text(
                                 text = sub.label,
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isActive) colors.textMain else colors.textMuted
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isActive) colors.textMain else colors.textMuted,
+                                maxLines = 1
                             )
-                            if (sub == TitlesSubSection.LAYERS && textLayers.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(if (isActive) colors.primary.copy(alpha = 0.14f) else colors.textMuted.copy(alpha = 0.14f))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = "${textLayers.size}",
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isActive) colors.primary else colors.textMuted
-                                    )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.primary)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAddLayer(null)
+                        }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Lucide.Plus, contentDescription = "Add Text", tint = Color.White, modifier = Modifier.size(14.dp))
+                        Text("Add", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // ── 2. Active Text Layer Selector Strip (Clean Single Row) ─────────────
+        if (textLayers.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    textLayers.forEachIndexed { idx, l ->
+                        val isSel = l.id == activeLayer?.id
+                        Row(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(if (isSel) colors.primary.copy(alpha = 0.16f) else colors.inputBg)
+                                .border(
+                                    width = if (isSel) 1.dp else 0.5.dp,
+                                    color = if (isSel) colors.primary else colors.glassBorder,
+                                    shape = CircleShape
+                                )
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectLayer(l.id)
                                 }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = l.primaryText.ifBlank { "Text ${idx + 1}" },
+                                fontSize = 11.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSel) colors.primary else colors.textMain,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 88.dp)
+                            )
+                            if (isSel) {
+                                Icon(
+                                    imageVector = if (l.isVisible) Lucide.Eye else Lucide.EyeOff,
+                                    contentDescription = "Toggle Visibility",
+                                    tint = if (l.isVisible) colors.primary else colors.textMuted,
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clickable { onUpdateLayer(l.copy(isVisible = !l.isVisible)) }
+                                )
+                                Icon(
+                                    imageVector = Lucide.Copy,
+                                    contentDescription = "Duplicate",
+                                    tint = colors.textMuted,
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clickable { onDuplicateLayer(l.id) }
+                                )
+                                Icon(
+                                    imageVector = Lucide.Trash2,
+                                    contentDescription = "Delete",
+                                    tint = colors.error,
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clickable { onDeleteLayer(l.id) }
+                                )
                             }
+                        }
+                    }
+
+                    if (activeLayer != null) {
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(CircleShape)
+                                .background(if (showTimelineRange) colors.primary.copy(alpha = 0.16f) else colors.inputBg)
+                                .clickable { showTimelineRange = !showTimelineRange }
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Range",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (showTimelineRange) colors.primary else colors.textMuted
+                            )
                         }
                     }
                 }
             }
         }
-        // ── 2. Top Action Banner: Add Text and Presets Gallery (Layers view) ───
-        if (currentSubSection == TitlesSubSection.LAYERS) {
+
+        if (showTimelineRange && activeLayer != null) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Primary Add Text button (Borderless Apple System Blue)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(colors.primary)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onAddLayer(null)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Lucide.Plus, contentDescription = "Add", tint = Color.White, modifier = Modifier.size(14.dp))
-                            Text("Add Text", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    // Quick Browse Presets button (Borderless flat tint)
-                    Box(
-                        modifier = Modifier
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(colors.inputBg)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                currentSubSection = TitlesSubSection.PRESETS
-                            }
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Lucide.Sparkles, contentDescription = "Add title effect", tint = colors.primary, modifier = Modifier.size(13.dp))
-                            Text("Presets Gallery", color = colors.textMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-            item {
-                FcpQuickStickerStrip(
-                    onAddSticker = { sticker ->
-                        val staggeredY = -80f + ((textLayers.size % 3) * 32f)
-                        val newLayer = FcpTextLayer(
-                            name = sticker.label,
-                            presetType = FcpTitlePresetType.SUBTITLE_CARD,
-                            primaryText = sticker.label,
-                            scriptText = "",
-                            subtitleText = "",
-                            badgeText = "",
-                            fontSizeSp = 15f,
-                            accentColor = sticker.badgeColor,
-                            textColor = Color.White,
-                            secondaryTextColor = sticker.badgeColor,
-                            offsetY = staggeredY,
-                            hasBackgroundPill = true
-                        )
-                        onAddCustomLayer(newLayer)
-                        ToastManager.showToast("${sticker.label} badge added")
+                FcpTextTimelineRangeCard(
+                    layerName = activeLayer.name,
+                    timelineStartSec = activeLayer.timelineStartSec,
+                    timelineEndSec = activeLayer.timelineEndSec,
+                    totalDurationSec = totalDurationSec,
+                    onRangeChange = { newSt, newEn ->
+                        onUpdateLayer(activeLayer.copy(timelineStartSec = newSt, timelineEndSec = newEn))
                     }
                 )
             }
         }
-        // ── 3. Content Routing by Selected Sub-Section ─────────────────────────
+
+        // ── 3. Content Routing by CapCut Sub-Section ──────────────────────────
         when (currentSubSection) {
-            TitlesSubSection.LAYERS -> {
-                if (textLayers.isEmpty()) {
+            TitlesSubSection.STYLE -> {
+                if (activeLayer == null) {
                     item {
-                        WorkspaceSectionCard(
-                            title = "Title Styling",
-                            icon = Lucide.Type
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.primary.copy(alpha = 0.12f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Lucide.Type,
-                                        contentDescription = "Text style",
-                                        tint = colors.primary,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "No Text on Video",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textMain
-                                )
-                                Text(
-                                    text = "Tap 'Add Text' above or choose a stylized preset below to add titles on your video canvas.",
-                                    fontSize = 11.sp,
-                                    color = colors.textMuted,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                PrimaryGradientButton(
-                                    onClick = {
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.primary)
+                                    .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onAddLayer(null)
                                     },
-                                    height = 34.dp,
-                                    contentPadding = PaddingValues(horizontal = 16.dp)
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Lucide.Plus, contentDescription = "Add", tint = Color.White, modifier = Modifier.size(13.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("Add Text Layer", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    Icon(Lucide.Plus, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Text("Add Text", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    // Quick CapCut Style Presets Strip directly accessible
+                    item {
+                        FieldLabel("Tap Preset to Add")
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FcpTitlePresetType.values().forEach { preset ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(104.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.inputBg)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onAddLayer(preset)
+                                        }
+                                        .padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    MiniPresetVisualRender(
+                                        preset = preset,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(54.dp)
+                                    )
+                                    Text(
+                                        text = preset.title,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textMain,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
                     }
                 } else {
-                    itemsIndexed(textLayers, key = { _, l -> l.id }) { index, layer ->
-                        val isSelected = layer.id == (activeLayer?.id ?: "")
-                        FcpTitleLayerCard(
-                            layer = layer,
-                            index = index,
-                            totalLayers = textLayers.size,
-                            totalDurationSec = totalDurationSec,
-                            isSelected = isSelected,
-                            onSelect = { onSelectLayer(layer.id) },
-                            onToggleExpand = {
-                                onUpdateLayer(layer.copy(isExpanded = !layer.isExpanded))
-                            },
-                            onToggleVisibility = {
-                                onUpdateLayer(layer.copy(isVisible = !layer.isVisible))
-                            },
-                            onUpdate = { updated ->
-                                onUpdateLayer(updated)
-                            },
-                            onDuplicate = {
-                                onDuplicateLayer(layer.id)
-                            },
-                            onDelete = {
-                                onDeleteLayer(layer.id)
-                            },
-                            onMoveUp = {
-                                if (index > 0) onMoveLayer(index, index - 1)
-                            },
-                            onMoveDown = {
-                                if (index < textLayers.size - 1) onMoveLayer(index, index + 1)
-                            },
-                            onOpenAnimationStudio = {
-                                onSelectLayer(layer.id)
-                                currentSubSection = TitlesSubSection.ANIMATIONS
-                            }
-                        )
-                    }
-                }
-                // Quick Presets Row at bottom of Layers tab
-                item {
-                    WorkspaceSectionCard(title = "Title Presets", icon = Lucide.Sparkles) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = "Tap any preset below to add another styled title layer:",
-                                fontSize = 10.sp,
-                                color = colors.textMuted
+                    // Live Text Inputs (Single clean row/stack, no card wrapper)
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FcpTextInput(
+                                value = activeLayer.primaryText,
+                                placeholder = "Enter text...",
+                                onValueChange = { onUpdateLayer(activeLayer.copy(primaryText = it)) }
                             )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                FcpTitlePresetType.values().forEach { preset ->
-                                    Box(
-                                        modifier = Modifier
-                                            .width(135.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(colors.bg)
-                                            .border(0.5.dp, colors.glassBorder, RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onAddLayer(preset)
-                                            }
-                                            .padding(8.dp)
-                                    ) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            MiniPresetVisualRender(
-                                                preset = preset,
-                                                modifier = Modifier.fillMaxWidth().height(60.dp)
+                            val usesScript = activeLayer.presetType in listOf(
+                                FcpTitlePresetType.SCRIPT_HEADLINE,
+                                FcpTitlePresetType.GOLD_3D,
+                                FcpTitlePresetType.DESIGN_CONTRAST,
+                                FcpTitlePresetType.RETRO_VHS,
+                                FcpTitlePresetType.LUXURY_SERIF,
+                                FcpTitlePresetType.KINETIC_PUNCH
+                            )
+                            if (usesScript || activeLayer.presetType != FcpTitlePresetType.SUBTITLE_CARD) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (usesScript) {
+                                        Box(Modifier.weight(1f)) {
+                                            FcpTextInput(
+                                                value = activeLayer.scriptText,
+                                                placeholder = "Script accent...",
+                                                onValueChange = { onUpdateLayer(activeLayer.copy(scriptText = it)) }
                                             )
-                                            Text(
-                                                text = preset.title,
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = colors.textMain,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                        }
+                                    }
+                                    if (activeLayer.presetType != FcpTitlePresetType.DESIGN_CONTRAST) {
+                                        Box(Modifier.weight(1f)) {
+                                            FcpTextInput(
+                                                value = activeLayer.subtitleText,
+                                                placeholder = "Subtitle...",
+                                                onValueChange = { onUpdateLayer(activeLayer.copy(subtitleText = it)) }
                                             )
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                            ) {
-                                                Icon(Lucide.Plus, contentDescription = "Add", tint = colors.primary, modifier = Modifier.size(11.dp))
-                                                Text(
-                                                    text = "Add Preset",
-                                                    fontSize = 9.sp,
-                                                    color = colors.primary,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
+
+                    // 1-Tap Horizontal CapCut Presets Strip (Live-apply on active text!)
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FieldLabel("Text Presets", value = activeLayer.presetType.title)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FcpTitlePresetType.values().forEach { preset ->
+                                    val isPresetActive = activeLayer.presetType == preset
+                                    Column(
+                                        modifier = Modifier
+                                            .width(98.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isPresetActive) colors.primary.copy(alpha = 0.14f) else colors.inputBg)
+                                            .border(
+                                                width = if (isPresetActive) 1.25.dp else 0.5.dp,
+                                                color = if (isPresetActive) colors.primary else colors.glassBorder,
+                                                shape = RoundedCornerShape(10.dp)
+                                            )
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onUpdateLayer(applyFcpTitlePreset(activeLayer, preset))
+                                            }
+                                            .padding(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        MiniPresetVisualRender(
+                                            preset = preset,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(50.dp)
+                                        )
+                                        Text(
+                                            text = preset.title,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isPresetActive) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isPresetActive) colors.primary else colors.textMain,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Size (8..120 pt synced with canvas corner drag) + Tracking
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .focusSliderContainer(
+                                            sliderId = "CapCutTextSize_${activeLayer.id}",
+                                            isDark = colors.isDark,
+                                            cornerRadius = 12.dp,
+                                            horizontalPadding = 8.dp,
+                                            verticalPadding = 4.dp
+                                        )
+                                ) {
+                                    FieldLabel("Size (Drag Corner)", value = "${activeLayer.fontSizeSp.toInt()} pt")
+                                    AppleSlider(
+                                        value = activeLayer.fontSizeSp,
+                                        sliderId = "CapCutTextSize_${activeLayer.id}",
+                                        onValueChange = { onUpdateLayer(activeLayer.copy(fontSizeSp = it)) },
+                                        valueRange = 8f..120f
+                                    )
+                                }
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .focusSliderContainer(
+                                            sliderId = "CapCutTextTrack_${activeLayer.id}",
+                                            isDark = colors.isDark,
+                                            cornerRadius = 12.dp,
+                                            horizontalPadding = 8.dp,
+                                            verticalPadding = 4.dp
+                                        )
+                                ) {
+                                    FieldLabel("Spacing", value = "${String.format("%.1f", activeLayer.letterSpacingSp)} sp")
+                                    AppleSlider(
+                                        value = activeLayer.letterSpacingSp,
+                                        sliderId = "CapCutTextTrack_${activeLayer.id}",
+                                        onValueChange = { onUpdateLayer(activeLayer.copy(letterSpacingSp = it)) },
+                                        valueRange = 0f..10f
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // CapCut Style Sub-Pills: Text | Stroke | Backdrop | Effects
+                    item {
+                        val styleModes = listOf("Color", "Stroke", "Backdrop", "Effects")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            styleModes.forEach { m ->
+                                val isSel = selectedStylePill == m
+                                Box(
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSel) colors.primary else colors.inputBg)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedStylePill = m
+                                        }
+                                        .padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = m,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isSel) Color.White else colors.textMain
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.inputBg)
+                                    .clickable {
+                                        onUpdateLayer(activeLayer.copy(offsetX = 0f, offsetY = 0f, rotationDeg = 0f))
+                                        ToastManager.showToast("Centered on canvas")
+                                    }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Center", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.textMuted)
+                            }
+                        }
+                    }
+
+                    // Active Style Sub-Panel
+                    item {
+                        when (selectedStylePill) {
+                            "Color" -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    // 1-Tap Color Swatch Strip + Solid/Gradient + Custom Wheel
+                                    val swatches = listOf(
+                                        Color(0xFFFFFFFF),
+                                        Color(0xFF000000),
+                                        Color(0xFFFFD60A),
+                                        Color(0xFF00E5FF),
+                                        Color(0xFFFF3B30),
+                                        Color(0xFF0A84FF),
+                                        Color(0xFF34C759),
+                                        Color(0xFFFF2D55),
+                                        Color(0xFFFF9F0A),
+                                        Color(0xFFBF5AF2)
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        swatches.forEach { c ->
+                                            val isCur = !activeLayer.isGradientText && (c.toArgb() and 0xFFFFFF) == (activeLayer.textColor.toArgb() and 0xFFFFFF)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(c)
+                                                    .border(
+                                                        width = if (isCur) 2.dp else 1.dp,
+                                                        color = if (isCur) colors.primary else colors.glassBorder,
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        onUpdateLayer(activeLayer.copy(isGradientText = false, textColor = c))
+                                                    }
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .height(28.dp)
+                                                .clip(CircleShape)
+                                                .background(if (showColorWheel) colors.primary.copy(alpha = 0.16f) else colors.inputBg)
+                                                .border(0.75.dp, if (showColorWheel) colors.primary else colors.glassBorder, CircleShape)
+                                                .clickable { showColorWheel = !showColorWheel }
+                                                .padding(horizontal = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("Wheel", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textMain)
+                                        }
+                                    }
+
+                                    if (showColorWheel) {
+                                        InlineColorPicker(
+                                            initialColor = activeLayer.textColor,
+                                            onColorChange = { onUpdateLayer(activeLayer.copy(isGradientText = false, textColor = it)) }
+                                        )
+                                    }
+
+                                    // Gradient Presets Strip
+                                    val gradientPresets = listOf(
+                                        "Sunset" to Pair(Color(0xFFFF5E3A), Color(0xFFFF2A68)),
+                                        "Cyber" to Pair(Color(0xFF00F2FE), Color(0xFF4FACFE)),
+                                        "Aurora" to Pair(Color(0xFF00FF87), Color(0xFF60EFFF)),
+                                        "Gold" to Pair(Color(0xFFFFDF00), Color(0xFFD4AF37)),
+                                        "Royal" to Pair(Color(0xFF8A2387), Color(0xFFE94057)),
+                                        "Ocean" to Pair(Color(0xFF2E3192), Color(0xFF1BFFFF))
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        gradientPresets.forEach { (name, pair) ->
+                                            val isGradActive = activeLayer.isGradientText && activeLayer.textColor == pair.first && activeLayer.secondaryTextColor == pair.second
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Brush.linearGradient(listOf(pair.first, pair.second)))
+                                                    .border(if (isGradActive) 2.dp else 0.5.dp, if (isGradActive) Color.White else Color.Transparent, CircleShape)
+                                                    .clickable {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onUpdateLayer(activeLayer.copy(isGradientText = true, textColor = pair.first, secondaryTextColor = pair.second))
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(name, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            "Stroke" -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val strokeSwatches = listOf(
+                                        Color(0xFF000000),
+                                        Color(0xFFFFFFFF),
+                                        Color(0xFF00E5FF),
+                                        Color(0xFFFFD60A),
+                                        Color(0xFFFF3B30),
+                                        Color(0xFF0A84FF),
+                                        Color(0xFFBF5AF2)
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .height(28.dp)
+                                                .clip(CircleShape)
+                                                .background(if (activeLayer.strokeWidthDp <= 0.1f) colors.primary.copy(alpha = 0.16f) else colors.inputBg)
+                                                .border(0.75.dp, if (activeLayer.strokeWidthDp <= 0.1f) colors.primary else colors.glassBorder, CircleShape)
+                                                .clickable { onUpdateLayer(activeLayer.copy(strokeWidthDp = 0f)) }
+                                                .padding(horizontal = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("Off", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textMain)
+                                        }
+                                        strokeSwatches.forEach { sc ->
+                                            val isCur = activeLayer.strokeWidthDp > 0.1f && (sc.toArgb() and 0xFFFFFF) == (activeLayer.strokeColor.toArgb() and 0xFFFFFF)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(sc)
+                                                    .border(if (isCur) 2.dp else 1.dp, if (isCur) colors.primary else colors.glassBorder, CircleShape)
+                                                    .clickable {
+                                                        val nextW = if (activeLayer.strokeWidthDp <= 0.1f) 3f else activeLayer.strokeWidthDp
+                                                        onUpdateLayer(activeLayer.copy(strokeColor = sc, strokeWidthDp = nextW))
+                                                    }
+                                            )
+                                        }
+                                    }
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .focusSliderContainer(
+                                                sliderId = "CapCutStrokeW_${activeLayer.id}",
+                                                isDark = colors.isDark,
+                                                cornerRadius = 12.dp,
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 4.dp
+                                            )
+                                    ) {
+                                        FieldLabel("Stroke Thickness", value = "${String.format("%.1f", activeLayer.strokeWidthDp)} dp")
+                                        AppleSlider(
+                                            value = activeLayer.strokeWidthDp,
+                                            sliderId = "CapCutStrokeW_${activeLayer.id}",
+                                            onValueChange = { onUpdateLayer(activeLayer.copy(strokeWidthDp = it)) },
+                                            valueRange = 0f..8f
+                                        )
+                                    }
+                                }
+                            }
+                            "Backdrop" -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Pill Backdrop", color = colors.textMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        SmallSwitch(
+                                            checked = activeLayer.hasBackgroundPill,
+                                            onCheckedChange = { onUpdateLayer(activeLayer.copy(hasBackgroundPill = it)) }
+                                        )
+                                    }
+                                    val pillColors = listOf(
+                                        Color(0xA6000000),
+                                        Color(0xE6FFFFFF),
+                                        Color(0xD90A84FF),
+                                        Color(0xD9FF3B30),
+                                        Color(0xD9FF9F0A),
+                                        Color(0xD910B981)
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        pillColors.forEach { pc ->
+                                            val isCur = activeLayer.hasBackgroundPill && activeLayer.backgroundPillColor == pc
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(pc)
+                                                    .border(if (isCur) 2.dp else 1.dp, if (isCur) colors.primary else colors.glassBorder, CircleShape)
+                                                    .clickable {
+                                                        onUpdateLayer(activeLayer.copy(hasBackgroundPill = true, backgroundPillColor = pc))
+                                                    }
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            FieldLabel("Opacity", value = "${(activeLayer.opacity * 100).toInt()}%")
+                                            AppleSlider(
+                                                value = activeLayer.opacity,
+                                                sliderId = "CapCutOpacity_${activeLayer.id}",
+                                                onValueChange = { onUpdateLayer(activeLayer.copy(opacity = it)) },
+                                                valueRange = 0.1f..1f
+                                            )
+                                        }
+                                        Column(Modifier.weight(1f)) {
+                                            FieldLabel("Rotation", value = "${activeLayer.rotationDeg.toInt()}°")
+                                            AppleSlider(
+                                                value = activeLayer.rotationDeg,
+                                                sliderId = "CapCutRot_${activeLayer.id}",
+                                                onValueChange = { onUpdateLayer(activeLayer.copy(rotationDeg = it)) },
+                                                valueRange = -180f..180f
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Drop Shadow", color = colors.textMain, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        SmallSwitch(
+                                            checked = activeLayer.hasDropShadow,
+                                            onCheckedChange = { onUpdateLayer(activeLayer.copy(hasDropShadow = it)) }
+                                        )
+                                    }
+                                    FieldLabel("Blend Mode", value = activeLayer.blendMode)
+                                    val blendModes = listOf("Normal", "Screen", "Overlay", "Multiply", "Add")
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        blendModes.forEach { mode ->
+                                            ShapePill(
+                                                label = mode,
+                                                active = activeLayer.blendMode == mode,
+                                                onClick = { onUpdateLayer(activeLayer.copy(blendMode = mode)) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick Sticker / Tag Badges
+                    item {
+                        FcpQuickStickerStrip(
+                            onAddSticker = { sticker ->
+                                val staggeredY = -80f + ((textLayers.size % 3) * 32f)
+                                val newLayer = FcpTextLayer(
+                                    name = sticker.label,
+                                    presetType = FcpTitlePresetType.SUBTITLE_CARD,
+                                    primaryText = sticker.label,
+                                    scriptText = "",
+                                    subtitleText = "",
+                                    badgeText = "",
+                                    fontSizeSp = 16f,
+                                    accentColor = sticker.badgeColor,
+                                    textColor = Color.White,
+                                    secondaryTextColor = sticker.badgeColor,
+                                    offsetY = staggeredY,
+                                    hasBackgroundPill = true,
+                                    backgroundPillColor = sticker.badgeColor.copy(alpha = 0.85f)
+                                )
+                                onAddCustomLayer(newLayer)
+                                ToastManager.showToast("${sticker.label} added")
+                            }
+                        )
+                    }
                 }
             }
+
             TitlesSubSection.PRESETS -> {
-                // Category Filter Row
+                // Category Filter Capsules
                 item {
                     val categories = listOf("All", "Editorial", "Cinematic", "3D Titles", "Minimal", "Modern", "Retro", "Luxury", "Social", "Captions", "VFX")
                     Row(
@@ -11238,9 +12247,8 @@ internal fun TitlesTabContent(
                             val isSel = selectedCategoryFilter == cat
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSel) colors.primary else colors.glassBg)
-                                    .border(0.5.dp, if (isSel) colors.primary else colors.glassBorder, RoundedCornerShape(8.dp))
+                                    .clip(CircleShape)
+                                    .background(if (isSel) colors.primary else colors.inputBg)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         selectedCategoryFilter = cat
@@ -11250,50 +12258,165 @@ internal fun TitlesTabContent(
                                 Text(
                                     text = cat,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = if (isSel) colors.onPrimary else colors.textMuted
                                 )
                             }
                         }
                     }
                 }
-                // Presets Cards List
+
+                // Clean CapCut 3-Column Visual Presets Grid (1-tap Apply / + Add)
                 val allPresets = FcpTitlePresetType.values().toList()
                 val filteredPresets = if (selectedCategoryFilter == "All") allPresets else allPresets.filter { it.category.equals(selectedCategoryFilter, ignoreCase = true) }
-                items(filteredPresets, key = { it.name }) { preset ->
-                    val isSelectedPreset = activeLayer?.presetType == preset
-                    FcpTitlePresetPreviewCard(
-                        preset = preset,
-                        isSelectedPreset = isSelectedPreset,
-                        onAddAsNew = {
-                            onAddLayer(preset)
-                            currentSubSection = TitlesSubSection.LAYERS
-                        },
-                        onApplyToSelected = {
-                            if (activeLayer != null) {
-                                onUpdateLayer(applyFcpTitlePreset(activeLayer, preset))
-                                ToastManager.showToast("Applied ${preset.title} style")
-                            } else {
-                                onAddLayer(preset)
+                items(filteredPresets.chunked(3), key = { row -> row.joinToString("_") { it.name } }) { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            val isSel = activeLayer?.presetType == preset
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) colors.primary.copy(alpha = 0.12f) else colors.inputBg)
+                                    .border(
+                                        width = if (isSel) 1.5.dp else 0.5.dp,
+                                        color = if (isSel) colors.primary else colors.glassBorder,
+                                        shape = RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (activeLayer != null) {
+                                            onUpdateLayer(applyFcpTitlePreset(activeLayer, preset))
+                                            ToastManager.showToast("Applied ${preset.title}")
+                                        } else {
+                                            onAddLayer(preset)
+                                        }
+                                    }
+                                    .padding(6.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box {
+                                        MiniPresetVisualRender(
+                                            preset = preset,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(58.dp)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(3.dp)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.primary)
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onAddLayer(preset)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Lucide.Plus, contentDescription = "Add Preset", tint = Color.White, modifier = Modifier.size(11.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.title,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSel) colors.primary else colors.textMain,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
                         }
-                    )
+                        repeat(3 - rowPresets.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
+
+            TitlesSubSection.FONTS -> {
+                if (activeLayer == null) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.primary)
+                                .clickable { onAddLayer(null) }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Add Text to Pick Font", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    items(AllFcpFonts.chunked(3), key = { row -> row.joinToString("_") { it.fileName } }) { rowFonts ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowFonts.forEach { fontItem ->
+                                val isSel = activeLayer.primaryFontAsset == fontItem.fileName
+                                val family = remember(fontItem.fileName) { getFcpFontFamily(context, fontItem.fileName) }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isSel) colors.primary.copy(alpha = 0.14f) else colors.inputBg)
+                                        .border(
+                                            width = if (isSel) 1.5.dp else 0.5.dp,
+                                            color = if (isSel) colors.primary else colors.glassBorder,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onUpdateLayer(activeLayer.copy(primaryFontAsset = fontItem.fileName))
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Aa",
+                                        fontFamily = family,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSel) colors.primary else colors.textMain
+                                    )
+                                    Text(
+                                        text = fontItem.name,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSel) colors.primary else colors.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            repeat(3 - rowFonts.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
             TitlesSubSection.ANIMATIONS -> {
                 item {
-                    WorkspaceSectionCard(
-                        title = "Text Animations",
-                        icon = Lucide.Film
-                    ) {
-                        FcpTextAnimationStudio(
-                            layer = activeLayer,
-                            allLayers = textLayers,
-                            onSelectLayer = onSelectLayer,
-                            onUpdateLayer = onUpdateLayer,
-                            onAddText = { onAddLayer(null) }
-                        )
-                    }
+                    FcpTextAnimationStudio(
+                        layer = activeLayer,
+                        allLayers = textLayers,
+                        onSelectLayer = onSelectLayer,
+                        onUpdateLayer = onUpdateLayer,
+                        onAddText = { onAddLayer(null) }
+                    )
                 }
             }
         }

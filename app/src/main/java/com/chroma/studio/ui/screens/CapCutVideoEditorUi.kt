@@ -128,6 +128,7 @@ internal enum class CapCutQuickTool(val title: String) {
     NONE(""),
     SPEED("Speed"),
     VOLUME("Volume & Mute"),
+    TRANSFORM("Transform & Crop"),
     AI_CUTOUT("Cutout & Bokeh")
 }
 
@@ -482,6 +483,10 @@ internal fun CapCutPlayerControlBar(
     isFullscreen: Boolean,
     canAddKeyframe: Boolean = false,
     hasKeyframeAtPlayhead: Boolean = false,
+    hasPrevKeyframe: Boolean = false,
+    hasNextKeyframe: Boolean = false,
+    onPrevKeyframe: () -> Unit = {},
+    onNextKeyframe: () -> Unit = {},
     onPlayToggle: () -> Unit,
     onAutoReplayToggle: () -> Unit,
     onToggleKeyframe: () -> Unit = {},
@@ -538,15 +543,31 @@ internal fun CapCutPlayerControlBar(
                 }
             }
 
-            // Right: Keyframe Diamond (ivKeyframe), Undo, Redo, Fullscreen Preview button
+            // Right: Keyframe Stepper (< ◇ >), Undo, Redo, Fullscreen Preview button
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (canAddKeyframe) {
+                    if (hasPrevKeyframe || hasNextKeyframe) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = hasPrevKeyframe) { onPrevKeyframe() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Lucide.ChevronLeft,
+                                contentDescription = "Previous keyframe",
+                                tint = if (hasPrevKeyframe) CapCutColors.TextPrimary else CapCutColors.TextMuted.copy(alpha = 0.28f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onToggleKeyframe() },
                         contentAlignment = Alignment.Center
@@ -563,6 +584,22 @@ internal fun CapCutPlayerControlBar(
                                     shape = RoundedCornerShape(2.dp)
                                 )
                         )
+                    }
+                    if (hasPrevKeyframe || hasNextKeyframe) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = hasNextKeyframe) { onNextKeyframe() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Lucide.ChevronRight,
+                                contentDescription = "Next keyframe",
+                                tint = if (hasNextKeyframe) CapCutColors.TextPrimary else CapCutColors.TextMuted.copy(alpha = 0.28f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
                 Box(
@@ -1097,7 +1134,13 @@ internal fun CapCutMultiTrackTimeline(
                         timelineStartPaddingDp = startSpacerDp,
                         onOpenAudioTab = actions.onOpenAudioTab,
                         onTrimChange = actions.onAudioTrimChange,
-                        onTrimStart = actions.onAudioTrimCommit,
+                        onTrimStart = {
+                            actions.onScrubStart()
+                            actions.onAudioTrimCommit()
+                        },
+                        onTrimEnd = { actions.onScrubEnd(currentTimeSecProvider()) },
+                        onCutAtPlayhead = actions.onTrimAudioToPlayhead,
+                        currentTimeSec = currentTimeSecProvider(),
                         offsetYDp = 84.dp,
                         waveformPeaks = decodedWaveformPeaks
                     )
@@ -1168,115 +1211,153 @@ internal fun CapCutMultiTrackTimeline(
                         val spanW = ((endSec - startSec) * state.pixelsPerSec).dp.coerceAtLeast(52.dp)
                         val isTextSelected = layer.id == selectedTextLayerId
                         val latestLayer by rememberUpdatedState(layer)
+                        var activeTextTrimSide by remember(layer.id) { mutableStateOf<Boolean?>(null) }
                         Box(
                             modifier = Modifier
                                 .offset(x = startSpacerDp + (startSec * state.pixelsPerSec).dp, y = 116.dp)
                                 .width(spanW)
                                 .height(26.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CapCutColors.TextTrackTint.copy(alpha = if (isTextSelected) 0.30f else 0.20f))
-                                .border(
-                                    width = if (isTextSelected) 1.5.dp else 0.8.dp,
-                                    color = if (isTextSelected) Color.White else CapCutColors.TextTrackTint.copy(alpha = 0.75f),
-                                    shape = RoundedCornerShape(6.dp)
-                                )
-                                .clickable { onOpenTextTab(layer.id) }
                         ) {
-                            // Left inline text trim handle
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .width(16.dp)
-                                    .fillMaxHeight()
-                                    .pointerInput(layer.id, state.pixelsPerSec, state.totalDurationSec) {
-                                        detectDragGestures(
-                                            onDragStart = {
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(CapCutColors.TextTrackTint.copy(alpha = if (isTextSelected) 0.30f else 0.20f))
+                                    .border(
+                                        width = if (activeTextTrimSide != null || isTextSelected) 1.5.dp else 0.8.dp,
+                                        color = when {
+                                            activeTextTrimSide != null -> CapCutColors.CyanAccent
+                                            isTextSelected -> Color.White
+                                            else -> CapCutColors.TextTrackTint.copy(alpha = 0.75f)
+                                        },
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .clickable { onOpenTextTab(layer.id) }
+                            ) {
+                                // Left inline text trim handle (Immediate Initial-Pass drag)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .width(22.dp)
+                                        .fillMaxHeight()
+                                        .timelineTrimDragGesture(
+                                            layer.id,
+                                            onStart = {
+                                                activeTextTrimSide = true
+                                                actions.onScrubStart()
                                                 onTextTrimStart()
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                val deltaSec = dragAmount.x / (ppsLatest * density)
+                                            onDragDeltaPx = { dragX ->
+                                                val deltaSec = dragX / (ppsLatest * density)
                                                 val curEnd = if (latestLayer.timelineEndSec > latestLayer.timelineStartSec) latestLayer.timelineEndSec else totalDurLatest.coerceAtLeast(latestLayer.timelineStartSec + 0.5f)
                                                 val nextStart = (latestLayer.timelineStartSec + deltaSec).coerceIn(0f, (curEnd - 0.35f).coerceAtLeast(0f))
                                                 onUpdateTextLayer(latestLayer.copy(timelineStartSec = nextStart, timelineEndSec = curEnd))
+                                            },
+                                            onEnd = {
+                                                activeTextTrimSide = null
+                                                actions.onScrubEnd(currentTimeSecProvider())
                                             }
-                                        )
-                                    },
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (isTextSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(7.dp)
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
-                                            .background(Color.White),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(Modifier.width(1.5.dp).height(10.dp).background(Color(0xFF141414)))
+                                        ),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (isTextSelected || activeTextTrimSide != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(8.dp)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
+                                                .background(if (activeTextTrimSide == true) CapCutColors.CyanAccent else Color.White),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(Modifier.width(1.5.dp).height(10.dp).background(Color(0xFF141414)))
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = if (isTextSelected) 12.dp else 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.Type,
+                                        contentDescription = "Text layer",
+                                        tint = CapCutColors.TextTrackTint,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = layer.primaryText.ifBlank { "Text ${idx + 1}" },
+                                        color = Color.White,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                // Right inline text trim handle (Immediate Initial-Pass drag)
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .width(22.dp)
+                                        .fillMaxHeight()
+                                        .timelineTrimDragGesture(
+                                            layer.id,
+                                            onStart = {
+                                                activeTextTrimSide = false
+                                                actions.onScrubStart()
+                                                onTextTrimStart()
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            },
+                                            onDragDeltaPx = { dragX ->
+                                                val deltaSec = dragX / (ppsLatest * density)
+                                                val curStart = latestLayer.timelineStartSec.coerceIn(0f, totalDurLatest)
+                                                val baseEnd = if (latestLayer.timelineEndSec > curStart) latestLayer.timelineEndSec else totalDurLatest.coerceAtLeast(curStart + 0.5f)
+                                                val maxAllowedEnd = maxOf(totalDurLatest, baseEnd, curStart + 0.5f)
+                                                val nextEnd = (baseEnd + deltaSec).coerceIn(curStart + 0.35f, maxAllowedEnd)
+                                                onUpdateTextLayer(latestLayer.copy(timelineStartSec = curStart, timelineEndSec = nextEnd))
+                                            },
+                                            onEnd = {
+                                                activeTextTrimSide = null
+                                                actions.onScrubEnd(currentTimeSecProvider())
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    if (isTextSelected || activeTextTrimSide != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(8.dp)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
+                                                .background(if (activeTextTrimSide == false) CapCutColors.CyanAccent else Color.White),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(Modifier.width(1.5.dp).height(10.dp).background(Color(0xFF141414)))
+                                        }
                                     }
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = if (isTextSelected) 10.dp else 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Lucide.Type,
-                                    contentDescription = "Text layer",
-                                    tint = CapCutColors.TextTrackTint,
-                                    modifier = Modifier.size(10.dp)
-                                )
-                                Text(
-                                    text = layer.primaryText.ifBlank { "Text ${idx + 1}" },
-                                    color = Color.White,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            // Right inline text trim handle
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .width(16.dp)
-                                    .fillMaxHeight()
-                                    .pointerInput(layer.id, state.pixelsPerSec, state.totalDurationSec) {
-                                        detectDragGestures(
-                                            onDragStart = {
-                                                onTextTrimStart()
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                val deltaSec = dragAmount.x / (ppsLatest * density)
-                                                val curStart = latestLayer.timelineStartSec.coerceIn(0f, totalDurLatest)
-                                                val baseEnd = if (latestLayer.timelineEndSec > curStart) latestLayer.timelineEndSec else totalDurLatest.coerceAtLeast(curStart + 0.5f)
-                                                val nextEnd = (baseEnd + deltaSec).coerceIn(curStart + 0.35f, totalDurLatest.coerceAtLeast(curStart + 0.35f))
-                                                onUpdateTextLayer(latestLayer.copy(timelineStartSec = curStart, timelineEndSec = nextEnd))
-                                            }
-                                        )
-                                    },
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                if (isTextSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(7.dp)
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
-                                            .background(Color.White),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(Modifier.width(1.5.dp).height(10.dp).background(Color(0xFF141414)))
-                                    }
+                            if (activeTextTrimSide != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .offset(y = (-16).dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CapCutColors.CyanAccent)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        .zIndex(120f)
+                                ) {
+                                    Text(
+                                        text = "${"%.1f".format(endSec - startSec)}s",
+                                        color = CapCutColors.OnCyanDark,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -1490,12 +1571,17 @@ private fun CapCutRulerStrip(
 internal fun CapCutQuickAdjustBar(
     quickTool: CapCutQuickTool,
     selectedClip: FcpClip?,
+    activeScale: Float = selectedClip?.scale ?: 1f,
+    activeRotation: Float = selectedClip?.rotationAngle ?: 0f,
     dialogueGainDb: Float,
     customAudio: FcpCustomAudio?,
     isOriginalMuted: Boolean,
     aiMaskEnabled: Boolean,
     bokehAperture: Float,
     onSpeedChange: (Float) -> Unit,
+    onTransformScaleChange: (Float) -> Unit = {},
+    onTransformRotationChange: (Float) -> Unit = {},
+    onTransformPreset: (scale: Float, rotation: Float) -> Unit = { _, _ -> },
     onDialogueGainChange: (Float) -> Unit,
     onAudioVolumeChange: (Float) -> Unit,
     onToggleMuteOriginal: () -> Unit,
@@ -1704,6 +1790,86 @@ internal fun CapCutQuickAdjustBar(
                     }
                 }
 
+                CapCutQuickTool.TRANSFORM -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val isFit = abs(activeScale - 1f) < 0.04f && abs(activeRotation % 360f) < 0.5f
+                        val isFill = abs(activeScale - 1.35f) < 0.05f
+                        listOf(
+                            Triple("Fit 1.0x", isFit) { onTransformPreset(1f, 0f) },
+                            Triple("Fill 1.35x", isFill) { onTransformPreset(1.35f, activeRotation) },
+                            Triple("+90°", false) { onTransformRotationChange(((activeRotation + 90f + 180f) % 360f + 360f) % 360f - 180f) },
+                            Triple("Reset", false) { onTransformPreset(1f, 0f) }
+                        ).forEach { (label, active, action) ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (active) CapCutColors.CyanAccent else CapCutColors.ElevatedBg)
+                                    .clickable { action() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (active) CapCutColors.OnCyanDark else CapCutColors.TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Zoom ${"%.2f".format(activeScale)}x",
+                            color = CapCutColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(68.dp)
+                        )
+                        AppleSlider(
+                            value = activeScale.coerceIn(0.5f, 4.0f),
+                            sliderId = "CapCutQuickScale",
+                            onValueChange = onTransformScaleChange,
+                            valueRange = 0.5f..4.0f,
+                            gradientColors = listOf(CapCutColors.CyanAccent, Color(0xFF38BDF8)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(26.dp)
+                        )
+                    }
+                    val normalizedAngle = (((activeRotation + 180f) % 360f) + 360f) % 360f - 180f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Tilt ${normalizedAngle.roundToInt()}°",
+                            color = CapCutColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(68.dp)
+                        )
+                        AppleSlider(
+                            value = normalizedAngle.coerceIn(-180f, 180f),
+                            sliderId = "CapCutQuickRotate",
+                            onValueChange = { onTransformRotationChange(it.roundToInt().toFloat()) },
+                            valueRange = -180f..180f,
+                            gradientColors = listOf(CapCutColors.CyanAccent, Color(0xFFA855F7)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(26.dp)
+                        )
+                    }
+                }
+
                 CapCutQuickTool.NONE -> Unit
             }
         }
@@ -1821,6 +1987,11 @@ internal fun CapCutContextualBottomDock(
                     if (hasMultipleClips) {
                         CapCutDockToolButton("Transition", Lucide.ArrowLeftRight) { onOpenTransition() }
                     }
+                    CapCutDockToolButton(
+                        label = "Transform",
+                        icon = Lucide.Crop,
+                        isSelected = activeQuickTool == CapCutQuickTool.TRANSFORM
+                    ) { onSelectQuickTool(CapCutQuickTool.TRANSFORM) }
                     CapCutDockToolButton("Effects", Lucide.Sparkles) { onOpenTab(FcpWorkspaceTab.EFFECTS) }
                     CapCutDockToolButton("Filters", Lucide.Palette) { onOpenColorFilters() }
                     CapCutDockToolButton("Adjust", Lucide.SlidersHorizontal) { onOpenColorAdjust() }

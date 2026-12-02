@@ -1060,9 +1060,9 @@ fun SearchScreen(
         SoundManager.playReaction()
     }
 
-    // ── Samsung One UI 6/7 Expanded Header Metrics (Compact & Balanced) ────
-    val maxViewingHeight = 118.dp
-    val maxCollapsePx = remember(density) { with(density) { maxViewingHeight.toPx() } }
+    // ── Samsung One UI 7 Collapsing Header Engine (Cloned from OneUiCollapsingConversationsScreen) ──
+    val expandedHeightDp = 240.dp
+    val maxCollapsePx = remember(density) { with(density) { expandedHeightDp.toPx() } }
 
     // Restore exact collapsed/expanded fraction from SharedPreferences (default: expanded = 0f)
     var collapseOffsetPx by remember(maxCollapsePx) {
@@ -1078,28 +1078,37 @@ fun SearchScreen(
         }
     }
 
-    val collapseProgress by remember {
-        derivedStateOf {
-            if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx).coerceIn(0f, 1f)
-        }
+    val collapseProgress = remember(collapseOffsetPx, maxCollapsePx) {
+        if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx).coerceIn(0f, 1f)
     }
 
-    // Samsung One UI 6/7 Expanded Header Metrics (Collapses smoothly on scroll)
-    val currentViewingHeight = (maxViewingHeight * (1f - collapseProgress)).coerceAtLeast(0.dp)
-    val largeTitleAlpha = (1f - (collapseProgress / 0.40f)).coerceIn(0f, 1f)
-    val subtitleAlpha = (1f - (collapseProgress / 0.30f)).coerceIn(0f, 1f)
-    val compactTitleAlpha = ((collapseProgress - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    // Authentic Samsung One UI Two-Stage Title Crossfade + Expanded Gradient Alpha
+    val currentViewingHeight = (maxCollapsePx - collapseOffsetPx).let { px ->
+        with(density) { px.coerceAtLeast(0f).toDp() }
+    }
+    val largeTitleAlpha = (1f - (collapseProgress / 0.45f)).coerceIn(0f, 1f)
+    val subtitleAlpha = (1f - (collapseProgress / 0.35f)).coerceIn(0f, 1f)
+    val compactTitleAlpha = ((collapseProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
+    val gradientAlpha = if (gradientStyle == OneUiGradientStyle.SOLID) {
+        0f
+    } else {
+        (1f - (collapseProgress / 0.85f)).coerceIn(0f, 1f)
+    }
+    val toolbarBgAlpha = (collapseProgress * 0.94f).coerceIn(0f, 0.94f)
+
+    var snapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun animateSnapTo(targetFraction: Float) {
         val clamped = targetFraction.coerceIn(0f, 1f)
         val targetPx = clamped * maxCollapsePx
         prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", clamped).apply()
-        coroutineScope.launch {
+        snapJob?.cancel()
+        snapJob = coroutineScope.launch {
             animate(
                 initialValue = collapseOffsetPx,
                 targetValue = targetPx,
                 animationSpec = spring(
-                    dampingRatio = 0.85f,
+                    dampingRatio = 0.86f,
                     stiffness = Spring.StiffnessMediumLow
                 )
             ) { value, _ ->
@@ -1108,8 +1117,8 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(isSearchActive) {
-        if (isSearchActive) {
+    LaunchedEffect(searchQuery.isNotBlank()) {
+        if (searchQuery.isNotBlank()) {
             animateSnapTo(1f)
         }
     }
@@ -1117,7 +1126,6 @@ fun SearchScreen(
     val gridState = rememberLazyListState()
 
     // NestedScrollConnection with One UI Magnetic Auto-Snap Physics
-    var snapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val nestedScrollConnection = remember(maxCollapsePx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -1125,7 +1133,7 @@ fun SearchScreen(
                     snapJob?.cancel()
                 }
                 val deltaY = available.y
-                // When user scrolls down (finger moves up -> deltaY < 0): collapse viewing area first
+                // Scrolling UP (finger moves up -> deltaY < 0): collapse header first
                 if (deltaY < 0f && collapseOffsetPx < maxCollapsePx) {
                     val newOffset = (collapseOffsetPx - deltaY).coerceIn(0f, maxCollapsePx)
                     val consumedY = -(newOffset - collapseOffsetPx)
@@ -1145,7 +1153,7 @@ fun SearchScreen(
                 }
                 val deltaY = available.y
                 val isAtTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
-                // When user scrolls up (finger moves down -> deltaY > 0) and list is at the very top: expand header
+                // Scrolling DOWN at top of list (deltaY > 0): expand header smoothly
                 if (deltaY > 0f && collapseOffsetPx > 0f && isAtTop) {
                     val newOffset = (collapseOffsetPx - deltaY).coerceIn(0f, maxCollapsePx)
                     val consumedY = -(newOffset - collapseOffsetPx)
@@ -1164,7 +1172,7 @@ fun SearchScreen(
                             initialValue = collapseOffsetPx,
                             targetValue = maxCollapsePx,
                             animationSpec = spring(
-                                dampingRatio = 0.85f,
+                                dampingRatio = 0.86f,
                                 stiffness = Spring.StiffnessMediumLow
                             )
                         ) { value, _ ->
@@ -1181,9 +1189,9 @@ fun SearchScreen(
                 if (progress > 0.01f && progress < 0.99f) {
                     val isAtTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
                     val targetPx = when {
-                        available.y < -250f -> maxCollapsePx
-                        available.y > 250f && isAtTop -> 0f
-                        progress >= 0.45f -> maxCollapsePx
+                        available.y < -300f -> maxCollapsePx
+                        available.y > 300f && isAtTop -> 0f
+                        progress >= 0.5f -> maxCollapsePx
                         else -> 0f
                     }
                     val targetFraction = if (maxCollapsePx <= 0f) 0f else (targetPx / maxCollapsePx).coerceIn(0f, 1f)
@@ -1194,7 +1202,7 @@ fun SearchScreen(
                             initialValue = collapseOffsetPx,
                             targetValue = targetPx,
                             animationSpec = spring(
-                                dampingRatio = 0.85f,
+                                dampingRatio = 0.86f,
                                 stiffness = Spring.StiffnessMediumLow
                             )
                         ) { value, _ ->
@@ -1247,9 +1255,8 @@ fun SearchScreen(
         }
     }
     val targetHeaderDividerAlpha = when {
-        isSearchActive -> 1f
         hasScrolledGrid -> 1f
-        collapseProgress > 0.80f -> ((collapseProgress - 0.80f) / 0.20f).coerceIn(0f, 1f)
+        collapseProgress > 0.85f -> ((collapseProgress - 0.85f) / 0.15f).coerceIn(0f, 1f)
         else -> 0f
     }
     val animatedHeaderDividerAlpha by animateFloatAsState(
@@ -1262,18 +1269,18 @@ fun SearchScreen(
     val resolvedHeaderTitle = remember(isSearchActive, searchQuery, useDynamicTitle, filteredArtworks.size, selectedCategory) {
         when {
             searchQuery.isNotBlank() -> "Results for \"${searchQuery.trim()}\""
-            isSearchActive -> "Search Chroma"
+            isSearchActive -> "Search"
             useDynamicTitle -> "${filteredArtworks.size} creations in $selectedCategory"
             else -> "Explore"
         }
     }
 
-    // Auto-resize font size when title text is long (per One UI Title specification)
+    // Auto-resize font size when title text is long (clean scaled One UI heading)
     val extendedTitleFontSize = remember(resolvedHeaderTitle) {
         when {
-            resolvedHeaderTitle.length > 28 -> 24.sp
-            resolvedHeaderTitle.length > 18 -> 28.sp
-            else -> 34.sp
+            resolvedHeaderTitle.length > 28 -> 22.sp
+            resolvedHeaderTitle.length > 18 -> 26.sp
+            else -> 30.sp
         }
     }
 
@@ -1284,93 +1291,91 @@ fun SearchScreen(
             .nestedScroll(nestedScrollConnection)
             .nestedScroll(pullToRefreshState.nestedScrollConnection)
     ) {
+        // Exact Chroma Studio System Header Backdrop
+        ChromaOneUiHeaderBackdrop(
+            expandedHeightDp = expandedHeightDp,
+            collapseProgress = collapseProgress,
+            gradientAlpha = gradientAlpha,
+            isDark = isDark,
+            screenBgColor = screenBgColor
+        )
+
         Column(modifier = Modifier.fillMaxSize()) {
-            // ── Samsung One UI Header (Exact same layout & styling as Community Tab) ──
+            // Top Status Bar Spacer blending smoothly with the One UI toolbar background
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                    .background(screenBgColor.copy(alpha = toolbarBgAlpha))
+            )
+
+            // 1. EXPANDED VIEWING AREA (Collapses smoothly on scroll: 240dp -> 0dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(currentViewingHeight)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = { snapJob?.cancel() },
+                            onDragEnd = {
+                                val progress = if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx)
+                                val targetFraction = if (progress >= 0.5f) 1f else 0f
+                                animateSnapTo(targetFraction)
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                collapseOffsetPx = (collapseOffsetPx - dragAmount).coerceIn(0f, maxCollapsePx)
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (largeTitleAlpha > 0.01f) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .graphicsLayer {
+                                alpha = largeTitleAlpha
+                                translationY = -collapseProgress * with(density) { 20.dp.toPx() }
+                                val scale = 1f - (collapseProgress * 0.05f)
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                    ) {
+                        Text(
+                            text = resolvedHeaderTitle,
+                            fontSize = extendedTitleFontSize,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                            color = textPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // 2. STICKY COMPACT ONE UI TOOLBAR + SEARCH BAR
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(headerBgColor)
-                    .statusBarsPadding()
+                    .background(screenBgColor.copy(alpha = toolbarBgAlpha))
             ) {
-                // 1. EXPANDED VIEWING AREA (Matches Samsung One UI Settings & Community Tab reference geometry)
-                if (currentViewingHeight > 0.dp && !isSearchActive) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(currentViewingHeight)
-                            .pointerInput(Unit) {
-                                detectVerticalDragGestures(
-                                    onDragStart = { snapJob?.cancel() },
-                                    onDragEnd = {
-                                        val progress = if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx)
-                                        val targetFraction = if (progress >= 0.45f) 1f else 0f
-                                        animateSnapTo(targetFraction)
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        collapseOffsetPx = (collapseOffsetPx - dragAmount).coerceIn(0f, maxCollapsePx)
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (largeTitleAlpha > 0.01f) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 24.dp)
-                                    .graphicsLayer {
-                                        alpha = largeTitleAlpha
-                                        translationY = -collapseProgress * with(density) { 24.dp.toPx() }
-                                        val scale = 1f - (collapseProgress * 0.06f)
-                                        scaleX = scale
-                                        scaleY = scale
-                                    }
-                            ) {
-                                Text(
-                                    text = resolvedHeaderTitle,
-                                    fontSize = extendedTitleFontSize,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.8).sp,
-                                    color = textPrimary,
-                                    textAlign = TextAlign.Center
-                                )
-
-                                val subtitleText = if (isSearchActive) "Search creations & creators"
-                                else if (useDynamicTitle) "${selectedCategory.lowercase().replaceFirstChar { it.uppercase() }} creations"
-                                else "Curated community creations & artists"
-
-                                if (subtitleText.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = subtitleText,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Normal,
-                                        color = textMuted,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.graphicsLayer { alpha = subtitleAlpha }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2. COMPACT ACTION BAR (Pinned 52dp height, One UI 16dp keyline)
+                // Compact Action Bar (Pinned 56dp height matching OneUiCollapsingConversationsScreen)
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp)
+                        .height(56.dp)
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    // LEFT: Compact title (fades in when collapsing, matching One UI)
+                    // LEFT: Always-visible Back chevron (in search mode) + Two-stage Compact Title
                     Row(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .graphicsLayer { alpha = if (isSearchActive) 1f else compactTitleAlpha },
+                        modifier = Modifier.align(Alignment.CenterStart),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isSearchActive) {
@@ -1384,23 +1389,27 @@ fun SearchScreen(
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
-                                    imageVector = Lucide.ArrowLeft,
+                                    imageVector = Lucide.ChevronLeft,
                                     contentDescription = "Exit search",
                                     tint = textPrimary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(4.dp))
+                            Spacer(modifier = Modifier.width(2.dp))
                         }
 
                         Text(
                             text = resolvedHeaderTitle,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp,
                             color = textPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer {
+                                alpha = compactTitleAlpha
+                                translationY = (1f - compactTitleAlpha) * with(density) { 4.dp.toPx() }
+                            }
                         )
                     }
 
@@ -1627,11 +1636,11 @@ fun SearchScreen(
                 }
             }
 
-            // ── 5. Main Apple HIG Grouped Content (Borderless Capsules, Apple Cards, HR Lines, 3 * N Tables) ──
+            // ── 5. Main Content: One UI Search Cards & Instagram-Style 3 * N Media Grid ──
             LazyColumn(
                 state = gridState,
-                contentPadding = PaddingValues(top = 10.dp, bottom = 120.dp, start = 16.dp, end = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 120.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -1647,167 +1656,248 @@ fun SearchScreen(
                                     selectedScope = it
                                 }
                             },
-                            modifier = Modifier.padding(vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
                         )
                     }
 
-                    // ── Search Mode: Recent Searches & Suggested Prompts 3 * N Table Card ──
+                    // ── Search Mode: Single Unified List Container (Recent + Topics, 1-line text only) ──
                     if (searchQuery.isBlank()) {
                         item {
                             OneUiHigFocusBlock(
-                                cornerRadius = 20.dp,
-                                contentPadding = PaddingValues(0.dp)
+                                cornerRadius = 26.dp,
+                                contentPadding = PaddingValues(vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             ) {
                                 if (searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()) {
-                                    Column(
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Text(
+                                            text = "Recent searches",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textMuted,
+                                            fontFamily = InterFontFamily
+                                        )
+                                        Text(
+                                            text = "Clear all",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = activeAccent,
+                                            fontFamily = InterFontFamily,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { showClearHistoryConfirmDialog = true }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+
+                                    // Recent Text Queries (1-line topic rows)
+                                    recentTextQueries.forEachIndexed { index, recentQuery ->
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "RECENT SEARCHES",
-                                                fontSize = 11.5.sp,
-                                                letterSpacing = 0.6.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = textMuted,
-                                                fontFamily = InterFontFamily
-                                            )
-                                            Text(
-                                                text = "Clear All",
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = activeAccent,
-                                                fontFamily = InterFontFamily,
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .clickable { showClearHistoryConfirmDialog = true }
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        Spacer(Modifier.height(10.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(recentTextQueries, key = { "q_$it" }) { recentQuery ->
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(higColors.fillTertiary)
-                                                        .clickable {
-                                                            searchQuery = recentQuery
-                                                            recordTextQuery(recentQuery)
-                                                        }
-                                                        .padding(start = 11.dp, end = 9.dp, top = 7.dp, bottom = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Lucide.Clock,
-                                                        contentDescription = null,
-                                                        tint = textMuted,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    Text(
-                                                        text = recentQuery,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = textDark,
-                                                        fontFamily = InterFontFamily
-                                                    )
-                                                    Icon(
-                                                        imageVector = Lucide.X,
-                                                        contentDescription = "Remove query",
-                                                        tint = textMuted,
-                                                        modifier = Modifier
-                                                            .size(14.dp)
-                                                            .clickable { removeTextQuery(recentQuery) }
-                                                    )
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 46.dp)
+                                                .clickable {
+                                                    searchQuery = recentQuery
+                                                    recordTextQuery(recentQuery)
                                                 }
+                                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Lucide.Clock,
+                                                    contentDescription = null,
+                                                    tint = textMuted,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = recentQuery,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Normal,
+                                                    color = textPrimary,
+                                                    fontFamily = InterFontFamily,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                            items(searchHistory, key = { "hist_${it.uid}" }) { recentUser ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(higColors.fillTertiary)
+                                                    .clickable { removeTextQuery(recentQuery) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Lucide.X,
+                                                    contentDescription = "Remove query",
+                                                    tint = textMuted,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                        if (index < recentTextQueries.lastIndex || searchHistory.isNotEmpty()) {
+                                            OscellionHairlineDivider(insetStart = 18.dp)
+                                        }
+                                    }
+
+                                    // Recent Creators (Single-line name + verified badge)
+                                    searchHistory.forEachIndexed { index, recentUser ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 50.dp)
+                                                .clickable { handleUserClick(recentUser) }
+                                                .padding(horizontal = 18.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                IosAvatarView(
+                                                    name = recentUser.displayName.ifBlank { recentUser.username },
+                                                    avatarUrl = recentUser.avatarUrl,
+                                                    size = 36.dp
+                                                )
                                                 Row(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(higColors.fillTertiary)
-                                                        .clickable { handleUserClick(recentUser) }
-                                                        .padding(start = 5.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier.weight(1f)
                                                 ) {
-                                                    IosAvatarView(
-                                                        name = recentUser.displayName.ifBlank { recentUser.username },
-                                                        avatarUrl = recentUser.avatarUrl,
-                                                        size = 24.dp
-                                                    )
                                                     Text(
-                                                        text = recentUser.displayName.ifBlank { "@${recentUser.username}" },
-                                                        fontSize = 13.sp,
+                                                        text = recentUser.displayName.ifBlank { recentUser.username },
+                                                        fontSize = 14.5.sp,
                                                         fontWeight = FontWeight.Medium,
-                                                        color = textDark,
-                                                        fontFamily = InterFontFamily
+                                                        color = textPrimary,
+                                                        fontFamily = InterFontFamily,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                     if (recentUser.verified) {
                                                         VerifiedBadge(
-                                                            size = 12.dp,
+                                                            size = 13.dp,
                                                             tone = recentUser.verifiedTone,
                                                             userId = recentUser.uid
                                                         )
                                                     }
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    historyManager.removeSearch(recentUser.uid)
+                                                    searchHistory = historyManager.getSearchHistory()
+                                                },
+                                                modifier = Modifier.size(30.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Lucide.X,
+                                                    contentDescription = "Remove",
+                                                    tint = textMuted,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                        if (index < searchHistory.lastIndex) {
+                                            OscellionHairlineDivider(insetStart = 66.dp)
+                                        }
+                                    }
+
+                                    Box(modifier = Modifier.padding(vertical = 6.dp)) {
+                                        OscellionHairlineDivider(insetStart = 18.dp)
+                                    }
+                                }
+
+                                // Topics Section Header + Clean 2-Column Topic Labels
+                                Text(
+                                    text = "Topics",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textMuted,
+                                    fontFamily = InterFontFamily,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 6.dp)
+                                )
+
+                                val topicEntries = remember(matchingTags) {
+                                    val baseTopics = listOf(
+                                        "Popular" to Lucide.Crown,
+                                        "Videos" to Lucide.Film,
+                                        "Gradients" to Lucide.Palette,
+                                        "Photos" to Lucide.Image,
+                                        "3D Meshes" to Lucide.Box,
+                                        "Minimal" to Lucide.Sparkles,
+                                        "Aurora" to Lucide.Sun,
+                                        "Cyberpunk" to Lucide.Zap,
+                                        "Neon" to Lucide.Flame,
+                                        "Abstract" to Lucide.Layers
+                                    )
+                                    val extraTagEntries = matchingTags
+                                        .map { it.removePrefix("#").replaceFirstChar { ch -> ch.uppercase() } }
+                                        .filter { tag -> baseTopics.none { it.first.equals(tag, ignoreCase = true) } }
+                                        .take(4)
+                                        .map { it to Lucide.Compass }
+                                    (baseTopics + extraTagEntries).take(10)
+                                }
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    topicEntries.chunked(2).forEach { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            pair.forEach { (label, iconVector) ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable {
+                                                            searchQuery = label
+                                                            recordTextQuery(label)
+                                                        }
+                                                        .padding(horizontal = 10.dp, vertical = 11.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
                                                     Icon(
-                                                        imageVector = Lucide.X,
-                                                        contentDescription = "Remove",
-                                                        tint = textMuted,
-                                                        modifier = Modifier
-                                                            .size(14.dp)
-                                                            .clickable {
-                                                                historyManager.removeSearch(recentUser.uid)
-                                                                searchHistory = historyManager.getSearchHistory()
-                                                            }
+                                                        imageVector = iconVector,
+                                                        contentDescription = null,
+                                                        tint = textPrimary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Normal,
+                                                        color = textPrimary,
+                                                        fontFamily = InterFontFamily,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
+                                            if (pair.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
                                     }
-                                    OscellionHairlineDivider(insetStart = 0.dp)
                                 }
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "SUGGESTED PROMPTS",
-                                        fontSize = 11.5.sp,
-                                        letterSpacing = 0.6.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textMuted,
-                                        fontFamily = InterFontFamily
-                                    )
-                                    Text(
-                                        text = "${SUGGESTED_SEARCH_PROMPTS.size}",
-                                        fontSize = 11.5.sp,
-                                        color = textMuted,
-                                        fontFamily = InterFontFamily,
-                                        style = TextStyle(fontFeatureSettings = "tnum")
-                                    )
-                                }
-                                OscellionHairlineDivider(insetStart = 0.dp)
-                                AppleThreeColumnTagTable(
-                                    items = SUGGESTED_SEARCH_PROMPTS,
-                                    accentColor = activeAccent,
-                                    prefixHash = false,
-                                    leadingIcon = Lucide.Sparkles,
-                                    onItemClick = { suggestion ->
-                                        searchQuery = suggestion
-                                        recordTextQuery(suggestion)
-                                    }
-                                )
                             }
                         }
                     }
@@ -1834,7 +1924,7 @@ fun SearchScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 6.dp, top = 4.dp, bottom = 2.dp, end = 6.dp),
+                                        .padding(start = 20.dp, top = 4.dp, bottom = 2.dp, end = 20.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -1857,8 +1947,9 @@ fun SearchScreen(
                             }
                             item(key = "search_users_inset_group") {
                                 OneUiHigFocusBlock(
-                                    cornerRadius = 20.dp,
-                                    contentPadding = PaddingValues(0.dp)
+                                    cornerRadius = 24.dp,
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp)
                                 ) {
                                     userResults.forEachIndexed { index, user ->
                                         CreatorSearchResultCard(
@@ -1894,16 +1985,17 @@ fun SearchScreen(
                     }
 
                     // ── Search Mode: Matching Tags (3 * N Apple Table Card + HR Lines) ──
-                    if ((selectedScope == SearchScope.ALL || selectedScope == SearchScope.TAGS) && matchingTags.isNotEmpty()) {
+                    if ((selectedScope == SearchScope.ALL || selectedScope == SearchScope.TAGS) && matchingTags.isNotEmpty() && searchQuery.isNotBlank()) {
                         item {
                             OneUiHigFocusBlock(
-                                cornerRadius = 20.dp,
-                                contentPadding = PaddingValues(0.dp)
+                                cornerRadius = 22.dp,
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -1938,103 +2030,100 @@ fun SearchScreen(
                         }
                     }
 
-                    // ── Search Mode: Artworks Header & 3 * N Table Grid ──
-                    if (selectedScope == SearchScope.ALL || selectedScope == SearchScope.ARTWORKS) {
+                    // ── Search Mode: Artworks Header & 3 * N Instagram Grid ──
+                    if ((selectedScope == SearchScope.ALL || selectedScope == SearchScope.ARTWORKS) && (searchQuery.isNotBlank() || selectedScope == SearchScope.ARTWORKS)) {
                         item {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OscellionHairlineDivider(insetStart = 0.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Artworks (${filteredArtworks.size})",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = textMuted,
-                                            fontFamily = InterFontFamily
-                                        )
-                                        if (selectedCategory != "All") {
-                                            Row(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(activeAccent.copy(alpha = if (isDark) 0.18f else 0.10f))
-                                                    .clickable { selectedCategory = "All" }
-                                                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(
-                                                    text = selectedCategory,
-                                                    color = activeAccent,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                                Icon(
-                                                    imageVector = Lucide.X,
-                                                    contentDescription = "Clear category",
-                                                    tint = activeAccent,
-                                                    modifier = Modifier.size(11.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Box {
+                                    Text(
+                                        text = "Artworks (${filteredArtworks.size})",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textMuted,
+                                        fontFamily = InterFontFamily
+                                    )
+                                    if (selectedCategory != "All") {
                                         Row(
                                             modifier = Modifier
                                                 .clip(CircleShape)
-                                                .background(higColors.fillTertiary)
-                                                .clickable { showSortMenu = true }
-                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                                .background(activeAccent.copy(alpha = if (isDark) 0.18f else 0.10f))
+                                                .clickable { selectedCategory = "All" }
+                                                .padding(horizontal = 9.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Lucide.ArrowUpDown,
-                                                contentDescription = "Sort order",
-                                                tint = activeAccent,
-                                                modifier = Modifier.size(12.dp)
-                                            )
                                             Text(
-                                                text = sortOrder.label,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                                text = selectedCategory,
                                                 color = activeAccent,
-                                                fontFamily = InterFontFamily
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Icon(
+                                                imageVector = Lucide.X,
+                                                contentDescription = "Clear category",
+                                                tint = activeAccent,
+                                                modifier = Modifier.size(11.dp)
                                             )
                                         }
-                                        DropdownMenu(
-                                            expanded = showSortMenu,
-                                            onDismissRequest = { showSortMenu = false },
-                                            modifier = Modifier.background(higColors.bgElevated, RoundedCornerShape(16.dp))
-                                        ) {
-                                            OneUiSortOrder.entries.forEach { order ->
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            text = order.label,
-                                                            color = if (order == sortOrder) activeAccent else textPrimary,
-                                                            fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Medium,
-                                                            fontSize = 13.sp
-                                                        )
-                                                    },
-                                                    trailingIcon = if (order == sortOrder) {
-                                                        { Icon(Lucide.Check, null, tint = activeAccent, modifier = Modifier.size(15.dp)) }
-                                                    } else null,
-                                                    onClick = {
-                                                        sortOrder = order
-                                                        prefs.edit().putString("oneui_search_sort_order", order.name).apply()
-                                                        showSortMenu = false
-                                                    }
-                                                )
-                                            }
+                                    }
+                                }
+                                Box {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(higColors.fillTertiary)
+                                            .clickable { showSortMenu = true }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Lucide.ArrowUpDown,
+                                            contentDescription = "Sort order",
+                                            tint = activeAccent,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = sortOrder.label,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = activeAccent,
+                                            fontFamily = InterFontFamily
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false },
+                                        modifier = Modifier.background(higColors.bgElevated, RoundedCornerShape(16.dp))
+                                    ) {
+                                        OneUiSortOrder.entries.forEach { order ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = order.label,
+                                                        color = if (order == sortOrder) activeAccent else textPrimary,
+                                                        fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Medium,
+                                                        fontSize = 13.sp
+                                                    )
+                                                },
+                                                trailingIcon = if (order == sortOrder) {
+                                                    { Icon(Lucide.Check, null, tint = activeAccent, modifier = Modifier.size(15.dp)) }
+                                                } else null,
+                                                onClick = {
+                                                    sortOrder = order
+                                                    prefs.edit().putString("oneui_search_sort_order", order.name).apply()
+                                                    showSortMenu = false
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -2096,6 +2185,7 @@ fun SearchScreen(
                     // ── 5B. In Explore Mode: Borderless Category Capsules ────
                     item {
                         LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(bottom = 2.dp)
                         ) {
@@ -2150,202 +2240,94 @@ fun SearchScreen(
                         }
                     }
 
-                    // ── Explore Mode: Featured Creators Carousel (Borderless Apple Cards) ──
-                    if (trendingWorks.isNotEmpty() && selectedCategory == "All") {
-                        val featuredPosts = trendingWorks.filter { it.creatorId.isNotBlank() }.distinctBy { it.creatorId }.take(5)
-                        if (featuredPosts.size <= 1) {
-                            val topPost = trendingWorks.first()
-                            item {
-                                SpotlightCreatorBanner(
-                                    post = topPost,
-                                    colors = colors,
-                                    accentColor = activeAccent,
-                                    onClick = {
-                                        handleUserClick(
-                                            UserProfile(
-                                                uid = topPost.creatorId,
-                                                username = topPost.authorUsername,
-                                                displayName = topPost.authorDisplayName,
-                                                avatarUrl = topPost.authorAvatarUrl,
-                                                verified = topPost.authorVerified
-                                            )
-                                        )
-                                    }
+                    // ── Explore Mode: Creations Subheader & Borderless Sort Capsule ──
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (selectedCategory == "Trending") {
+                                    AppleTrendingFireIcon(modifier = Modifier.size(15.dp))
+                                }
+                                Text(
+                                    text = if (selectedCategory == "All") "EXPLORE" else selectedCategory.uppercase(),
+                                    fontSize = 11.5.sp,
+                                    letterSpacing = 0.6.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textMuted,
+                                    fontFamily = InterFontFamily
+                                )
+                                Text(
+                                    text = "• ${filteredArtworks.size}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = textMuted.copy(alpha = 0.78f),
+                                    fontFamily = InterFontFamily,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
                                 )
                             }
-                        } else {
-                            item {
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(featuredPosts, key = { "feat_${it.creatorId}" }) { topPost ->
-                                        Box(modifier = Modifier.width(300.dp)) {
-                                            SpotlightCreatorBanner(
-                                                post = topPost,
-                                                colors = colors,
-                                                accentColor = activeAccent,
-                                                onClick = {
-                                                    handleUserClick(
-                                                        UserProfile(
-                                                            uid = topPost.creatorId,
-                                                            username = topPost.authorUsername,
-                                                            displayName = topPost.authorDisplayName,
-                                                            avatarUrl = topPost.authorAvatarUrl,
-                                                            verified = topPost.authorVerified
-                                                        )
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // ── Explore Mode: Community Trending Topics (3 * N Apple Table Card + HR Lines) ──
-                    if (matchingTags.isNotEmpty()) {
-                        item {
-                            OneUiHigFocusBlock(
-                                cornerRadius = 20.dp,
-                                contentPadding = PaddingValues(0.dp)
-                            ) {
+                            Box {
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "TRENDING TOPICS",
-                                        fontSize = 11.sp,
-                                        letterSpacing = 0.6.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = textMuted,
-                                        fontFamily = InterFontFamily
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(higColors.fillTertiary)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "${matchingTags.size}",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = textMuted,
-                                            fontFamily = InterFontFamily,
-                                            style = TextStyle(fontFeatureSettings = "tnum")
-                                        )
-                                    }
-                                }
-                                OscellionHairlineDivider(insetStart = 0.dp)
-                                AppleThreeColumnTagTable(
-                                    items = matchingTags.take(9),
-                                    accentColor = activeAccent,
-                                    prefixHash = true,
-                                    onItemClick = { cleanTag ->
-                                        searchQuery = cleanTag
-                                        recordTextQuery(cleanTag)
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // ── Explore Mode: Creations Subheader with HR Line & Borderless Sort Capsule ──
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OscellionHairlineDivider(insetStart = 0.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 2.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
+                                        .clip(CircleShape)
+                                        .background(higColors.fillTertiary)
+                                        .clickable { showSortMenu = true }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (selectedCategory == "Trending") {
-                                        AppleTrendingFireIcon(modifier = Modifier.size(15.dp))
-                                    }
+                                    Icon(
+                                        imageVector = Lucide.ArrowUpDown,
+                                        contentDescription = "Sort order",
+                                        tint = activeAccent,
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                     Text(
-                                        text = if (selectedCategory == "All") "EXPLORE CREATIONS" else "${selectedCategory.uppercase()} CREATIONS",
-                                        fontSize = 11.5.sp,
-                                        letterSpacing = 0.6.sp,
+                                        text = sortOrder.label,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = textMuted,
+                                        color = activeAccent,
                                         fontFamily = InterFontFamily
                                     )
-                                    Text(
-                                        text = "• ${filteredArtworks.size}",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = textMuted.copy(alpha = 0.78f),
-                                        fontFamily = InterFontFamily,
-                                        style = TextStyle(fontFeatureSettings = "tnum")
-                                    )
                                 }
-                                Box {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(higColors.fillTertiary)
-                                            .clickable { showSortMenu = true }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.ArrowUpDown,
-                                            contentDescription = "Sort order",
-                                            tint = activeAccent,
-                                            modifier = Modifier.size(12.dp)
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                    modifier = Modifier.background(higColors.bgElevated, RoundedCornerShape(16.dp))
+                                ) {
+                                    OneUiSortOrder.entries.forEach { order ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = order.label,
+                                                    color = if (order == sortOrder) activeAccent else textPrimary,
+                                                    fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Medium,
+                                                    fontSize = 13.sp
+                                                )
+                                            },
+                                            trailingIcon = if (order == sortOrder) {
+                                                { Icon(Lucide.Check, null, tint = activeAccent, modifier = Modifier.size(15.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                sortOrder = order
+                                                prefs.edit().putString("oneui_search_sort_order", order.name).apply()
+                                                showSortMenu = false
+                                            }
                                         )
-                                        Text(
-                                            text = sortOrder.label,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = activeAccent,
-                                            fontFamily = InterFontFamily
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = showSortMenu,
-                                        onDismissRequest = { showSortMenu = false },
-                                        modifier = Modifier.background(higColors.bgElevated, RoundedCornerShape(16.dp))
-                                    ) {
-                                        OneUiSortOrder.entries.forEach { order ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = order.label,
-                                                        color = if (order == sortOrder) activeAccent else textPrimary,
-                                                        fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Medium,
-                                                        fontSize = 13.sp
-                                                    )
-                                                },
-                                                trailingIcon = if (order == sortOrder) {
-                                                    { Icon(Lucide.Check, null, tint = activeAccent, modifier = Modifier.size(15.dp)) }
-                                                } else null,
-                                                onClick = {
-                                                    sortOrder = order
-                                                    prefs.edit().putString("oneui_search_sort_order", order.name).apply()
-                                                    showSortMenu = false
-                                                }
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // ── Explore Mode: 3 * N Table Grid Items ───────────────────
+                    // ── Explore Mode: Instagram-Style 3 * N Media Grid ───────────────────
                     if (isWorksLoading && filteredArtworks.isEmpty()) {
                         item {
                             ExploreSkeletonGrid()
@@ -2584,43 +2566,25 @@ private fun CreatorSearchResultCard(
                     isOnline = searchUserIsOnline
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = rememberHighlightedText(displayName, searchQuery, accentColor),
-                            color = higColors.labelPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            lineHeight = 18.sp,
-                            fontFamily = InterFontFamily,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (user.verified) {
-                            Spacer(Modifier.width(4.dp))
-                            VerifiedBadge(
-                                size = 14.dp,
-                                tone = user.verifiedTone,
-                                userId = user.uid
-                            )
-                        }
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
-                        text = rememberHighlightedText("@${user.username}", searchQuery, accentColor),
-                        color = higColors.labelSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 16.sp,
-                        fontFamily = InterFontFamily
+                        text = rememberHighlightedText(displayName, searchQuery, accentColor),
+                        color = higColors.labelPrimary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        lineHeight = 18.sp,
+                        fontFamily = InterFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (user.bio.isNotBlank()) {
-                        Spacer(Modifier.height(1.dp))
-                        Text(
-                            text = rememberHighlightedText(user.bio, searchQuery, accentColor),
-                            color = higColors.labelSecondary.copy(alpha = 0.85f),
-                            fontSize = 11.5.sp,
-                            fontFamily = InterFontFamily,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    if (user.verified) {
+                        VerifiedBadge(
+                            size = 14.dp,
+                            tone = user.verifiedTone,
+                            userId = user.uid
                         )
                     }
                 }
@@ -3770,7 +3734,14 @@ private fun AppleThreeColumnTagTable(
     }
 }
 
-// ── Reusable 3 * N Artworks Table Rows with Hairline <hr> Separators ──────────
+// ── Compact Metric Formatter (e.g. 913, 1.2K, 16.6M) ─────────────────────────
+private fun formatCompactMetric(count: Int): String = when {
+    count >= 1_000_000 -> String.format("%.1fM", count / 1_000_000f).replace(".0M", "M")
+    count >= 1_000 -> String.format("%.1fK", count / 1_000f).replace(".0K", "K")
+    else -> count.toString()
+}
+
+// ── Instagram-Style 3 * N Media-First Table Rows ─────────────────────────────
 private fun androidx.compose.foundation.lazy.LazyListScope.exploreArtworkTableRows(
     keyPrefix: String,
     artworks: List<DiscoverPost>,
@@ -3786,39 +3757,38 @@ private fun androidx.compose.foundation.lazy.LazyListScope.exploreArtworkTableRo
         items = rows,
         key = { rowIndex, row -> "${keyPrefix}_row_${rowIndex}_${row.firstOrNull()?.id ?: "empty"}" }
     ) { rowIndex, rowWorks ->
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                rowWorks.forEach { work ->
-                    Box(modifier = Modifier.weight(1f)) {
-                        ExploreWorkGridCard(
-                            work = work,
-                            aspectRatio = 0.88f,
-                            repository = repository,
-                            isLiked = likedWorkIds.contains(work.id),
-                            searchQuery = searchQuery,
-                            accentColor = accentColor,
-                            onClick = { onCardClick(work) },
-                            onDoubleTapLike = { onDoubleTapLike(work) }
-                        )
-                    }
-                }
-                repeat(3 - rowWorks.size) {
-                    Spacer(modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            rowWorks.forEach { work ->
+                Box(modifier = Modifier.weight(1f)) {
+                    ExploreWorkGridCard(
+                        work = work,
+                        aspectRatio = 0.76f,
+                        repository = repository,
+                        isLiked = likedWorkIds.contains(work.id),
+                        searchQuery = searchQuery,
+                        accentColor = accentColor,
+                        onClick = { onCardClick(work) },
+                        onDoubleTapLike = { onDoubleTapLike(work) }
+                    )
                 }
             }
-            if (rowIndex < rows.lastIndex) {
-                Spacer(modifier = Modifier.height(10.dp))
-                OscellionHairlineDivider(insetStart = 0.dp)
+            repeat(3 - rowWorks.size) {
+                Spacer(modifier = Modifier.weight(1f))
             }
+        }
+        if (rowIndex < rows.lastIndex) {
+            Spacer(modifier = Modifier.height(2.dp))
         }
     }
 }
 
-// ── Skeleton Loader for 3 * 3 Table Explore Grid ──────────────────────────────
+// ── Skeleton Loader for Instagram-Style 3 * 3 Grid ───────────────────────────
 @Composable
 private fun ExploreSkeletonGrid() {
     val higColors = OscellionHigTheme.colors
@@ -3832,54 +3802,28 @@ private fun ExploreSkeletonGrid() {
         ),
         label = "sk_alpha"
     )
-    val cardShape = RoundedCornerShape(14.dp)
+    val tileShape = RoundedCornerShape(2.dp)
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        repeat(3) { rowIndex ->
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        repeat(3) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 repeat(3) {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(cardShape)
-                            .background(higColors.bgSurface)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(0.88f)
-                                .background(higColors.fillTertiary.copy(alpha = alpha))
-                        )
-                        OscellionHairlineDivider(insetStart = 0.dp)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 7.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.78f)
-                                    .height(10.dp)
-                                    .clip(CircleShape)
-                                    .background(higColors.fillTertiary.copy(alpha = alpha))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.52f)
-                                    .height(9.dp)
-                                    .clip(CircleShape)
-                                    .background(higColors.fillTertiary.copy(alpha = alpha * 0.8f))
-                            )
-                        }
-                    }
+                            .aspectRatio(0.76f)
+                            .clip(tileShape)
+                            .background(higColors.fillTertiary.copy(alpha = alpha))
+                    )
                 }
-            }
-            if (rowIndex < 2) {
-                OscellionHairlineDivider(insetStart = 0.dp)
             }
         }
     }
@@ -3928,29 +3872,18 @@ fun ExploreWorkGridCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(14.dp)
+    val tileShape = RoundedCornerShape(2.dp)
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .aspectRatio(aspectRatio)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .then(
-                if (!higColors.isDark) {
-                    Modifier.shadow(
-                        elevation = 1.5.dp,
-                        shape = cardShape,
-                        ambientColor = Color.Black.copy(alpha = 0.05f),
-                        spotColor = Color.Black.copy(alpha = 0.05f)
-                    )
-                } else {
-                    Modifier
-                }
-            )
-            .clip(cardShape)
-            .background(higColors.bgSurface)
+            .clip(tileShape)
+            .background(higColors.fillTertiary)
             .pointerInput(work.id) {
                 detectTapGestures(
                     onPress = {
@@ -3970,194 +3903,159 @@ fun ExploreWorkGridCard(
                 )
             }
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(aspectRatio)
-                .background(higColors.fillTertiary)
-        ) {
-            if (isVideo && !thumbUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(thumbUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = work.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (work.postType == "image" && !thumbUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(thumbUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = work.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (layers != null && layers!!.isNotEmpty()) {
-                CanvasPreview(
-                    layers = layers!!,
-                    shape = "full",
-                    borderColor = Color.Transparent,
-                    isStatic = true,
-                    timeMillisOverride = 5000L,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (!thumbUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(thumbUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = work.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(colors.primary.copy(alpha = 0.55f), Color(0xFF5856D6).copy(alpha = 0.55f))
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AiWaveSphereIcon(modifier = Modifier.size(28.dp))
-                }
-            }
-
-            // Minimal Top-Right Media Type Indicator (Video / Carousel only)
-            if (isVideo) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Lucide.Play,
-                        contentDescription = "Flash Video",
-                        tint = Color.White,
-                        modifier = Modifier.size(11.dp)
-                    )
-                }
-            } else if (work.imageUrls.size > 1 || work.workUrls.size > 1) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.45f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Lucide.Layers,
-                        contentDescription = "Carousel",
-                        tint = Color.White,
-                        modifier = Modifier.size(11.dp)
-                    )
-                }
-            }
-
-            FlatDoubleTapHeartOverlay(
-                state = doubleTapLikeState,
-                modifier = Modifier.fillMaxSize(),
-                heartSize = 62.dp
+        if (isVideo && !thumbUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(thumbUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = work.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
+        } else if (work.postType == "image" && !thumbUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(thumbUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = work.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (layers != null && layers!!.isNotEmpty()) {
+            CanvasPreview(
+                layers = layers!!,
+                shape = "full",
+                borderColor = Color.Transparent,
+                isStatic = true,
+                timeMillisOverride = 5000L,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (!thumbUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(thumbUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = work.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(colors.primary.copy(alpha = 0.55f), Color(0xFF5856D6).copy(alpha = 0.55f))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                AiWaveSphereIcon(modifier = Modifier.size(28.dp))
+            }
         }
 
-        OscellionHairlineDivider(insetStart = 0.dp)
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = rememberHighlightedText(work.title.ifBlank { "Untitled Creation" }, searchQuery, accentColor),
-                color = higColors.labelPrimary,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = InterFontFamily,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        // Top-right media indicator (Video / Carousel)
+        if (isVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    IosAvatarView(
-                        name = work.authorDisplayName.ifBlank { work.authorUsername },
-                        avatarUrl = work.authorAvatarUrl,
-                        size = 14.dp
+                Icon(
+                    imageVector = Lucide.Play,
+                    contentDescription = "Flash Video",
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+        } else if (work.imageUrls.size > 1 || work.workUrls.size > 1) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Lucide.Layers,
+                    contentDescription = "Carousel",
+                    tint = Color.White,
+                    modifier = Modifier.size(10.dp)
+                )
+            }
+        }
+
+        // Subtle bottom-left Instagram-style metric / search highlight scrim overlay
+        val currentUserId = remember { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid }
+        val effectiveLikes = remember(work.likesCount, work.likedBy, localIsLiked, currentUserId) {
+            val hasUserLikedInPost = !currentUserId.isNullOrBlank() && work.likedBy.contains(currentUserId)
+            val delta = when {
+                localIsLiked && !hasUserLikedInPost -> 1
+                !localIsLiked && hasUserLikedInPost -> -1
+                else -> 0
+            }
+            maxOf(0, work.likesCount + delta)
+        }
+
+        if (effectiveLikes > 0 || localIsLiked || searchQuery.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f))
+                        )
                     )
+                    .padding(horizontal = 6.dp, vertical = 5.dp)
+            ) {
+                if (searchQuery.isNotBlank()) {
                     Text(
-                        text = rememberHighlightedText("@${work.authorUsername.ifBlank { "creator" }}", searchQuery, accentColor),
-                        color = higColors.labelSecondary,
-                        fontSize = 10.sp,
+                        text = work.title.ifBlank { "@${work.authorUsername.ifBlank { "creator" }}" },
+                        color = Color.White,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         fontFamily = InterFontFamily,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (work.authorVerified) {
-                        VerifiedBadge(
-                            size = 9.5.dp,
-                            tone = work.authorVerifiedTone,
-                            userId = work.creatorId
-                        )
-                    }
-                }
-
-                val currentUserId = remember { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid }
-                val effectiveLikes = remember(work.likesCount, work.likedBy, localIsLiked, currentUserId) {
-                    val hasUserLikedInPost = !currentUserId.isNullOrBlank() && work.likedBy.contains(currentUserId)
-                    val delta = when {
-                        localIsLiked && !hasUserLikedInPost -> 1
-                        !localIsLiked && hasUserLikedInPost -> -1
-                        else -> 0
-                    }
-                    maxOf(0, work.likesCount + delta)
-                }
-                if (effectiveLikes > 0 || localIsLiked) {
+                } else {
                     Row(
-                        modifier = Modifier.padding(start = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
                             imageVector = if (localIsLiked) ChromaIcons.HeartFilled else Lucide.Heart,
                             contentDescription = null,
-                            tint = if (localIsLiked) Color(0xFFFF2D55) else higColors.labelSecondary,
-                            modifier = Modifier.size(9.5.dp)
+                            tint = if (localIsLiked) Color(0xFFFF2D55) else Color.White,
+                            modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = effectiveLikes.toString(),
-                            color = if (localIsLiked) Color(0xFFFF2D55) else higColors.labelSecondary,
-                            fontSize = 9.5.sp,
+                            text = formatCompactMetric(effectiveLikes),
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.Medium,
                             style = TextStyle(fontFeatureSettings = "tnum")
                         )
                     }
                 }
             }
         }
+
+        FlatDoubleTapHeartOverlay(
+            state = doubleTapLikeState,
+            modifier = Modifier.fillMaxSize(),
+            heartSize = 56.dp
+        )
     }
 }
