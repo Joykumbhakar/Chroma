@@ -2966,14 +2966,17 @@ fun FinalCutProVideoEditorScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(
+                        horizontal = if (isFullscreenPreview) 0.dp else 12.dp,
+                        vertical = if (isFullscreenPreview) 0.dp else 8.dp
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 val targetRatio = aspectRatio.ratio.coerceAtLeast(0.25f)
                 val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else targetRatio
                 val fittedWidth = if (containerRatio > targetRatio) maxHeight * targetRatio else maxWidth
                 val fittedHeight = if (containerRatio > targetRatio) maxHeight else maxWidth / targetRatio
-                val previewShape = RoundedCornerShape(0.dp)
+                val previewShape = RoundedCornerShape(if (isFullscreenPreview) 0.dp else 14.dp)
                 val activePlayingSpan = remember(currentTimeSec, timelineSpans) {
                     timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec < it.timelineEndSec }
                 }
@@ -3026,7 +3029,12 @@ fun FinalCutProVideoEditorScreen(
                         .size(fittedWidth.coerceAtLeast(1.dp), fittedHeight.coerceAtLeast(1.dp))
                         .onSizeChanged { previewViewportSize = it }
                         .clip(previewShape)
-                        .background(Color.Black),
+                        .background(Color.Black)
+                        .border(
+                            width = if (isFullscreenPreview) 0.dp else 0.75.dp,
+                            color = if (isFullscreenPreview) Color.Transparent else CapCutColors.HairlineStrong,
+                            shape = previewShape
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -3968,10 +3976,10 @@ fun FinalCutProVideoEditorScreen(
 
             val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
             val workspaceZoneHeight by animateDpAsState(
-                targetValue = if (activeTab == FcpWorkspaceTab.TIMELINE) {
-                    (screenHeightDp * 0.25f).coerceIn(168.dp, 206.dp)
-                } else {
-                    (screenHeightDp * 0.42f).coerceIn(270.dp, 380.dp)
+                targetValue = when {
+                    activeTab != FcpWorkspaceTab.TIMELINE -> (screenHeightDp * 0.44f).coerceIn(270.dp, 380.dp)
+                    capCutQuickTool != CapCutQuickTool.NONE -> (screenHeightDp * 0.22f).coerceIn(160.dp, 190.dp)
+                    else -> (screenHeightDp * 0.27f).coerceIn(184.dp, 224.dp)
                 },
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
                 label = "capCutWorkspaceHeight"
@@ -4468,9 +4476,14 @@ fun FinalCutProVideoEditorScreen(
                         onDone = { capCutQuickTool = CapCutQuickTool.NONE }
                     )
 
-                    // 4d. CapCut Contextual Bottom Dock (Root Toolbar vs Clip-Edit Sub-Toolbar)
-                    Box(modifier = Modifier.graphicsLayer { alpha = drawerChromeAlpha }) {
-                        CapCutContextualBottomDock(
+                    // 4d. CapCut Contextual Bottom Dock (shown only in timeline mode to avoid double toolbars)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = activeTab == FcpWorkspaceTab.TIMELINE && capCutQuickTool == CapCutQuickTool.NONE,
+                        enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
+                    ) {
+                        Box(modifier = Modifier.graphicsLayer { alpha = drawerChromeAlpha }) {
+                            CapCutContextualBottomDock(
                             dockMode = capCutDockMode,
                             activeQuickTool = capCutQuickTool,
                             hasMultipleClips = clips.size > 1,
@@ -4631,6 +4644,7 @@ fun FinalCutProVideoEditorScreen(
                             onDuplicateClip = sharedTimelineActions.onDuplicateClip,
                             onDeleteClip = sharedTimelineActions.onDeleteClip
                         )
+                        }
                     }
                 }
             }
@@ -4638,9 +4652,19 @@ fun FinalCutProVideoEditorScreen(
         if (!isFullscreenPreview && showToolFinder) {
             Box(
                 modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showToolFinder = false }
+                    .zIndex(119f)
+            )
+            Box(
+                modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 48.dp)
+                    .padding(top = 52.dp)
                     .zIndex(120f)
             ) {
                 CapCutQuickToolFinderBar(

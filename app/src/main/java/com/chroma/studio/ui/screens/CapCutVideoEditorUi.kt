@@ -29,6 +29,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -170,20 +171,21 @@ internal fun CapCutTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 10.dp),
+                .height(52.dp)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             // Left: Close (X), Quick Tool Finder (Search), compact Aspect Ratio pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(CapCutColors.CardBg.copy(alpha = 0.65f))
                         .clickable { onBackClick() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -191,14 +193,15 @@ internal fun CapCutTopBar(
                         imageVector = Lucide.X,
                         contentDescription = "Close editor",
                         tint = CapCutColors.TextPrimary,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(CapCutColors.CardBg.copy(alpha = 0.65f))
                         .clickable { onOpenToolFinder() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -206,20 +209,21 @@ internal fun CapCutTopBar(
                         imageVector = Lucide.Search,
                         contentDescription = "Find editor tool",
                         tint = CapCutColors.TextSecondary,
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
                 Box {
                     Row(
                         modifier = Modifier
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(7.dp))
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
                             .background(CapCutColors.CardBg)
+                            .border(0.6.dp, CapCutColors.Hairline, RoundedCornerShape(9.dp))
                             .clickable { showAspectMenu = true }
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
                             text = shortAspect,
@@ -296,8 +300,9 @@ internal fun CapCutTopBar(
                     Row(
                         modifier = Modifier
                             .height(32.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(9.dp))
                             .background(CapCutColors.CardBg)
+                            .border(0.6.dp, CapCutColors.Hairline, RoundedCornerShape(9.dp))
                             .clickable {
                                 SoundManager.playTap(context)
                                 showExportConfigMenu = true
@@ -428,7 +433,7 @@ internal fun CapCutTopBar(
                 Box(
                     modifier = Modifier
                         .height(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(CapCutColors.CyanAccent)
                         .clickable { onExportClick() }
                         .padding(horizontal = 15.dp),
@@ -472,6 +477,7 @@ internal fun CapCutTopBar(
                 )
             }
         }
+        HorizontalDivider(thickness = 0.5.dp, color = CapCutColors.Hairline)
     }
 }
 
@@ -504,9 +510,14 @@ internal fun CapCutPlayerControlBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(44.dp)
             .background(CapCutColors.PlayBarBg)
     ) {
+        HorizontalDivider(
+            modifier = Modifier.align(Alignment.TopCenter),
+            thickness = 0.5.dp,
+            color = CapCutColors.Hairline
+        )
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -663,6 +674,8 @@ internal fun CapCutPlayerControlBar(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
+                    .background(CapCutColors.ElevatedBg)
+                    .border(0.6.dp, CapCutColors.HairlineStrong, CircleShape)
                     .clickable { onPlayToggle() },
                 contentAlignment = Alignment.Center
             ) {
@@ -670,7 +683,7 @@ internal fun CapCutPlayerControlBar(
                     imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
                     contentDescription = if (isPlaying) "Pause" else "Play",
                     tint = CapCutColors.TextPrimary,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
             Box(
@@ -945,11 +958,12 @@ internal fun CapCutMultiTrackTimeline(
                     }
                 }
                 .horizontalScroll(timelineScrollState)
+                .verticalScroll(rememberScrollState())
         ) {
             Box(
                 modifier = Modifier
                     .width(totalContentWidthDp)
-                    .fillMaxHeight()
+                    .height(178.dp)
             ) {
                 // ── 1. TrackFlexibleRuler (20.dp height) ─────────────────────────────
                 CapCutRulerStrip(
@@ -1547,8 +1561,11 @@ private fun CapCutLiveTimecodeBadge(
 ) {
     Row(
         modifier = modifier
-            .background(CapCutColors.DockBg.copy(alpha = 0.92f))
-            .padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 3.dp),
+            .padding(start = 8.dp, top = 2.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(CapCutColors.CardBg.copy(alpha = 0.92f))
+            .border(0.5.dp, CapCutColors.Hairline, RoundedCornerShape(7.dp))
+            .padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -2007,9 +2024,9 @@ internal fun CapCutContextualBottomDock(
                 modifier = Modifier
                     .fillMaxSize()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 CapCutDockToolButton("Edit", Lucide.Scissors) { onEnterEditDock() }
                 CapCutDockToolButton("Audio", Lucide.Music) { onOpenTab(FcpWorkspaceTab.AUDIO) }
@@ -2018,7 +2035,6 @@ internal fun CapCutContextualBottomDock(
                 CapCutDockToolButton("Overlay", Lucide.Layers) { onAddOverlayOrMedia() }
                 CapCutDockToolButton("Filters", Lucide.Palette) { onOpenColorFilters() }
                 CapCutDockToolButton("Adjust", Lucide.SlidersHorizontal) { onOpenColorAdjust() }
-                CapCutDockToolButton("Ratio", Lucide.Maximize) { onOpenTab(FcpWorkspaceTab.CANVAS) }
                 CapCutDockToolButton("Canvas", Lucide.LayoutGrid) { onOpenTab(FcpWorkspaceTab.CANVAS) }
             }
         } else {
@@ -2127,14 +2143,14 @@ private fun CapCutDockToolButton(
     )
     Column(
         modifier = Modifier
-            .widthIn(min = 52.dp)
+            .widthIn(min = 56.dp)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
