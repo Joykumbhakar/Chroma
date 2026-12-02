@@ -1014,8 +1014,12 @@ fun PostCreationFlowScreen(
         }
     }
 
-    // Back handling
-    BackHandler {
+    val isVideoEditorActive = currentStep == PostCreationStep.IMAGE_EDITOR &&
+        currentPostType == PostType.FLASH &&
+        (rawPhotoUri != null || selectedPhotoUris.isNotEmpty())
+
+    // Back handling (yield to FinalCutProVideoEditorScreen's own BackHandler while video editor is active)
+    BackHandler(enabled = !isVideoEditorActive) {
         when (currentStep) {
             PostCreationStep.POST_DETAILS -> {
                 if (selectedPhotoUris.isNotEmpty() || selectedLocalWork != null || useGradientCanvas) {
@@ -1025,7 +1029,7 @@ fun PostCreationFlowScreen(
                 }
             }
             PostCreationStep.IMAGE_EDITOR -> {
-                if (effectiveInitialUri != null) requestCloseFlow()
+                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
                 else currentStep = PostCreationStep.MEDIA_PICKER
             }
             PostCreationStep.MEDIA_PICKER -> requestCloseFlow()
@@ -1033,10 +1037,12 @@ fun PostCreationFlowScreen(
     }
 
     // Stage 2: Render Tailored Editor depending on PostType
+    var handledByStage2 = false
     if (currentStep == PostCreationStep.IMAGE_EDITOR) {
         when (currentPostType) {
             PostType.PHOTO -> {
                 if (rawPhotoUri != null || selectedPhotoUris.isNotEmpty()) {
+                    handledByStage2 = true
                     val allUris = if (selectedPhotoUris.isNotEmpty()) selectedPhotoUris else listOfNotNull(rawPhotoUri)
                     val targetUri = editedPhotoUri ?: allUris.getOrElse(currentPhotoIndex) { allUris.first() }
                     ChromaPhotoEditorScreen(
@@ -1062,16 +1068,16 @@ fun PostCreationFlowScreen(
                             currentStep = PostCreationStep.POST_DETAILS
                         },
                         onBack = {
-                            if (effectiveInitialUri != null) requestCloseFlow()
+                            if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
                             else currentStep = PostCreationStep.MEDIA_PICKER
                         }
                     )
-                    return
                 }
             }
 
             PostType.FLASH -> {
                 if (rawPhotoUri != null || selectedPhotoUris.isNotEmpty()) {
+                    handledByStage2 = true
                     val activeOriginalRaw = rawPhotoUri ?: selectedPhotoUris.first()
                     FinalCutProVideoEditorScreen(
                         initialUri = activeOriginalRaw,
@@ -1097,15 +1103,16 @@ fun PostCreationFlowScreen(
                             }
                         },
                         onBack = {
-                            if (effectiveInitialUris.isNotEmpty()) requestCloseFlow()
+                            // FinalCutProVideoEditorScreen already confirmed Save/Discard via FcpExitConfirmationDialog.
+                            if (effectiveInitialUris.isNotEmpty()) onClose()
                             else currentStep = PostCreationStep.MEDIA_PICKER
                         }
                     )
-                    return
                 }
             }
 
             PostType.WORK -> {
+                handledByStage2 = true
                 Scaffold(
                     containerColor = colors.bg,
                     contentWindowInsets = WindowInsets(0.dp),
@@ -1114,7 +1121,7 @@ fun PostCreationFlowScreen(
                             postType = currentPostType,
                             currentStep = currentStep,
                             onBack = {
-                                if (effectiveInitialUri != null) requestCloseFlow()
+                                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
                                 else currentStep = PostCreationStep.MEDIA_PICKER
                             },
                             onNext = {
@@ -1144,16 +1151,16 @@ fun PostCreationFlowScreen(
                                 currentStep = PostCreationStep.POST_DETAILS
                             },
                             onBack = {
-                                if (effectiveInitialUri != null) requestCloseFlow()
+                                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
                                 else currentStep = PostCreationStep.MEDIA_PICKER
                             }
                         )
                     }
                 }
-                return
             }
 
             PostType.STORY -> {
+                handledByStage2 = true
                 Scaffold(
                     containerColor = colors.bg,
                     contentWindowInsets = WindowInsets(0.dp),
@@ -1162,7 +1169,7 @@ fun PostCreationFlowScreen(
                             postType = currentPostType,
                             currentStep = currentStep,
                             onBack = {
-                                if (effectiveInitialUri != null) requestCloseFlow()
+                                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
                                 else currentStep = PostCreationStep.MEDIA_PICKER
                             },
                             onNext = {
@@ -1189,18 +1196,18 @@ fun PostCreationFlowScreen(
                                 currentStep = PostCreationStep.POST_DETAILS
                             },
                             onBack = {
-                                if (effectiveInitialUri != null) requestCloseFlow()
+                                if (effectiveInitialUri != null || effectiveInitialUris.isNotEmpty()) requestCloseFlow()
                                 else currentStep = PostCreationStep.MEDIA_PICKER
                             }
                         )
                     }
                 }
-                return
             }
         }
     }
 
-    Scaffold(
+    if (!handledByStage2) {
+        Scaffold(
         containerColor = colors.bg,
         contentWindowInsets = WindowInsets(0.dp),
         topBar = {
@@ -1501,6 +1508,8 @@ fun PostCreationFlowScreen(
                 }
             }
         }
+        }
+    }
 
         if (showAddPhotoPicker) {
             val addSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1595,7 +1604,6 @@ fun PostCreationFlowScreen(
                 }
             )
         }
-    }
 }
 
 /**

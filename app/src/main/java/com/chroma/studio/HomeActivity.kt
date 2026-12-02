@@ -2011,7 +2011,9 @@ private fun AuthenticatedRoute(
                                     flashTrimEnd = 0L
                                     activePostDraftId = null
                                     flashOpenAtDetails = false
-                                    navController.popBackStack()
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("main") { popUpTo(0) { inclusive = true } }
+                                    }
                                 }
                             )
                         }
@@ -2084,7 +2086,9 @@ private fun AuthenticatedRoute(
                                     flashRemixPostId = null
                                     flashRemixAuthorUsername = null
                                     flashInitialCaption = ""
-                                    navController.popBackStack()
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("main") { popUpTo(0) { inclusive = true } }
+                                    }
                                 }
                             )
                         }
@@ -2150,7 +2154,9 @@ private fun AuthenticatedRoute(
                                     flashTrimEnd = 0L
                                     activePostDraftId = null
                                     flashOpenAtDetails = false
-                                    navController.popBackStack()
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("main") { popUpTo(0) { inclusive = true } }
+                                    }
                                 }
                             )
                         }
@@ -2789,7 +2795,7 @@ private fun AuthenticatedRoute(
                         if (uri == null) {
                             androidx.compose.runtime.LaunchedEffect(Unit) {
                                 navController.navigate("flash_projects_hub") {
-                                    popUpTo("flash_video_editor") { inclusive = true }
+                                    popUpTo("flash_video_editor?draftId={draftId}") { inclusive = true }
                                 }
                             }
                             return@composable
@@ -2820,12 +2826,15 @@ private fun AuthenticatedRoute(
                                     "create_post/flash"
                                 }
                                 navController.navigate(targetRoute) {
-                                    popUpTo("flash_video_editor") { inclusive = true }
+                                    popUpTo("flash_video_editor?draftId={draftId}") { inclusive = true }
                                 }
                             },
                             onBack = {
                                 flashImportedMediaUris = emptyList()
-                                navController.popBackStack()
+                                flashPickerVideoUri = null
+                                if (!navController.popBackStack()) {
+                                    navController.navigate("main") { popUpTo(0) { inclusive = true } }
+                                }
                             }
                         )
                     }

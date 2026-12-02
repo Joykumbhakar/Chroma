@@ -1323,21 +1323,26 @@ fun FinalCutProVideoEditorScreen(
     var hasShownOneMinuteWarning by remember { mutableStateOf(false) }
     var flashOverlayIcon by remember { mutableStateOf<FlatPlaybackIconType?>(null) }
     var flashOverlayVisible by remember { mutableStateOf(false) }
-    BackHandler(
-        enabled = isFullscreenPreview ||
-            activeTab != FcpWorkspaceTab.TIMELINE ||
-            capCutQuickTool != CapCutQuickTool.NONE ||
-            capCutDockMode != CapCutDockMode.ROOT ||
-            clips.isNotEmpty()
-    ) {
+    BackHandler(enabled = true) {
         when {
+            isExporting -> ToastManager.showToast("Export in progress — tap Cancel to stop")
+            showDurationWarningDialog -> showDurationWarningDialog = false
+            showExportSheet -> showExportSheet = false
+            showExitConfirmationDialog -> showExitConfirmationDialog = false
+            editingTransitionClipId != null -> editingTransitionClipId = null
+            showAnimationQuickSheet -> {
+                showAnimationQuickSheet = false
+                animationEditingClipId = null
+            }
+            showToolFinder -> showToolFinder = false
             isFullscreenPreview -> isFullscreenPreview = false
             activeTab != FcpWorkspaceTab.TIMELINE -> {
                 activeTab = FcpWorkspaceTab.TIMELINE
             }
             capCutQuickTool != CapCutQuickTool.NONE -> capCutQuickTool = CapCutQuickTool.NONE
             capCutDockMode != CapCutDockMode.ROOT -> capCutDockMode = CapCutDockMode.ROOT
-            else -> showExitConfirmationDialog = true
+            clips.isNotEmpty() -> showExitConfirmationDialog = true
+            else -> onBack()
         }
     }
     fun triggerOverlayFlash(playing: Boolean) {
