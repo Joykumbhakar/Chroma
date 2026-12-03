@@ -543,7 +543,17 @@ fun ChatListScreen(
     }
 }
 
-// Utility Time Formatter (copied from original to preserve logic)
+private val chatTimeTodayFormat = ThreadLocal.withInitial {
+    java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+}
+private val chatTimeWeekFormat = ThreadLocal.withInitial {
+    java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault())
+}
+private val chatTimeDateFormat = ThreadLocal.withInitial {
+    java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault())
+}
+
+// Utility Time Formatter
 fun smartTimeAgo(timestamp: Long): String {
     if (timestamp == 0L) return ""
     val now = System.currentTimeMillis()
@@ -554,10 +564,11 @@ fun smartTimeAgo(timestamp: Long): String {
         cal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR)
     val isYesterday = cal.get(Calendar.DAY_OF_YEAR) - msgCal.get(Calendar.DAY_OF_YEAR) == 1 &&
         cal.get(Calendar.YEAR) == msgCal.get(Calendar.YEAR)
+    val date = java.util.Date(timestamp)
     return when {
-        isToday -> java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
+        isToday -> chatTimeTodayFormat.get()?.format(date).orEmpty()
         isYesterday -> "Yesterday"
-        diff < 7 * 24 * 60 * 60 * 1000L -> java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
-        else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(timestamp))
+        diff < 7 * 24 * 60 * 60 * 1000L -> chatTimeWeekFormat.get()?.format(date).orEmpty()
+        else -> chatTimeDateFormat.get()?.format(date).orEmpty()
     }
 }

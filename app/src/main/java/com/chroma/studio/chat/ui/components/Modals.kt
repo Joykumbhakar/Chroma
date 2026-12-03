@@ -1176,7 +1176,6 @@ private fun ContactInfoMembersSection(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(9999.dp))
                                     .background(colors.iosBlueSubtle)
-                                    .border(0.5.dp, colors.iosBlue.copy(alpha = 0.25f), RoundedCornerShape(9999.dp))
                                     .padding(horizontal = 8.dp, vertical = 2.5.dp)
                             ) {
                                 Text(

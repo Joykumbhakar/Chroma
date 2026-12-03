@@ -122,12 +122,10 @@ fun UserProfileStatusSection(
         ) {
             if (statusText.isNotBlank()) {
                 val pillBg = if (isDark) Color(0xFF1B2231) else Color(0xFFEFF1F6)
-                val pillBorder = if (isDark) Color(0xFF283247) else Color(0xFFE2E8F0)
                 Row(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(pillBg)
-                        .border(0.75.dp, pillBorder, CircleShape)
                         .clickable(enabled = isCurrentUser) {
                             SoundManager.playReaction()
                             showEditDialog = true

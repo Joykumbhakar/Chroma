@@ -6,8 +6,16 @@
 
 package com.chroma.studio.ui.screens
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.chroma.studio.chat.media.SpeechRecognitionManager
+import com.chroma.studio.ui.components.AppleHigSearchBar
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -49,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -854,9 +863,6 @@ fun SearchScreen(
     var useTextActionButtons by remember {
         mutableStateOf(prefs.getBoolean("oneui_search_text_actions", false))
     }
-    var useGalaxyAiSearchBar by remember {
-        mutableStateOf(prefs.getBoolean("oneui_search_galaxy_ai_bar", false))
-    }
     var sortOrder by remember {
         val savedSort = prefs.getString("oneui_search_sort_order", OneUiSortOrder.POPULAR.name)
         mutableStateOf(
@@ -1065,8 +1071,8 @@ fun SearchScreen(
         SoundManager.playReaction()
     }
 
-    // ── Samsung One UI 7 Collapsing Header Engine (Cloned from OneUiCollapsingConversationsScreen) ──
-    val expandedHeightDp = 240.dp
+    // ── Samsung One UI 7 Collapsing Header Engine ──
+    val expandedHeightDp = 196.dp
     val maxCollapsePx = remember(density) { with(density) { expandedHeightDp.toPx() } }
 
     // Restore exact collapsed/expanded fraction from SharedPreferences (default: expanded = 0f)
@@ -1075,11 +1081,13 @@ fun SearchScreen(
         mutableFloatStateOf(savedFraction * maxCollapsePx)
     }
 
-    // Persist state whenever the user leaves the screen or finishes snapping
+    // Persist state whenever the user leaves the screen (only when not temporarily collapsed by Search focus)
     DisposableEffect(Unit) {
         onDispose {
-            val fraction = if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx).coerceIn(0f, 1f)
-            prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", fraction).apply()
+            if (!isSearchActive) {
+                val fraction = if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx).coerceIn(0f, 1f)
+                prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", fraction).apply()
+            }
         }
     }
 
@@ -1103,10 +1111,12 @@ fun SearchScreen(
 
     var snapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    fun animateSnapTo(targetFraction: Float) {
+    fun animateSnapTo(targetFraction: Float, persistPreference: Boolean = true) {
         val clamped = targetFraction.coerceIn(0f, 1f)
         val targetPx = clamped * maxCollapsePx
-        prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", clamped).apply()
+        if (persistPreference) {
+            prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", clamped).apply()
+        }
         snapJob?.cancel()
         snapJob = coroutineScope.launch {
             animate(
@@ -1122,13 +1132,18 @@ fun SearchScreen(
         }
     }
 
-    LaunchedEffect(searchQuery.isNotBlank()) {
-        if (searchQuery.isNotBlank()) {
-            animateSnapTo(1f)
+    val gridState = rememberLazyListState()
+
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive) {
+            animateSnapTo(1f, persistPreference = false)
+        } else if (gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0) {
+            val savedFraction = prefs.getFloat("oneui_search_appbar_collapse_fraction", 0f).coerceIn(0f, 1f)
+            if (savedFraction < 0.5f) {
+                animateSnapTo(0f, persistPreference = false)
+            }
         }
     }
-
-    val gridState = rememberLazyListState()
 
     // NestedScrollConnection with One UI Magnetic Auto-Snap Physics
     val nestedScrollConnection = remember(maxCollapsePx) {
@@ -1158,7 +1173,7 @@ fun SearchScreen(
                 }
                 val deltaY = available.y
                 val isAtTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
-                // Scrolling DOWN at top of list (deltaY > 0): expand header smoothly
+                // Scrolling DOWN at top of list (deltaY > 0): expand header smoothly before pull-to-refresh
                 if (deltaY > 0f && collapseOffsetPx > 0f && isAtTop) {
                     val newOffset = (collapseOffsetPx - deltaY).coerceIn(0f, maxCollapsePx)
                     val consumedY = -(newOffset - collapseOffsetPx)
@@ -1171,19 +1186,7 @@ fun SearchScreen(
             override suspend fun onPreFling(available: Velocity): Velocity {
                 val progress = if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx)
                 if (available.y < -300f && progress < 0.99f && progress > 0.05f) {
-                    snapJob?.cancel()
-                    snapJob = coroutineScope.launch {
-                        animate(
-                            initialValue = collapseOffsetPx,
-                            targetValue = maxCollapsePx,
-                            animationSpec = spring(
-                                dampingRatio = 0.86f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        ) { value, _ ->
-                            collapseOffsetPx = value
-                        }
-                    }
+                    animateSnapTo(1f)
                     return Velocity(0f, available.y)
                 }
                 return Velocity.Zero
@@ -1193,27 +1196,16 @@ fun SearchScreen(
                 val progress = if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx)
                 if (progress > 0.01f && progress < 0.99f) {
                     val isAtTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
-                    val targetPx = when {
-                        available.y < -300f -> maxCollapsePx
+                    val targetFraction = when {
+                        available.y < -300f -> 1f
                         available.y > 300f && isAtTop -> 0f
-                        progress >= 0.5f -> maxCollapsePx
+                        progress >= 0.5f -> 1f
                         else -> 0f
                     }
-                    val targetFraction = if (maxCollapsePx <= 0f) 0f else (targetPx / maxCollapsePx).coerceIn(0f, 1f)
-                    prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", targetFraction).apply()
-                    snapJob?.cancel()
-                    snapJob = coroutineScope.launch {
-                        animate(
-                            initialValue = collapseOffsetPx,
-                            targetValue = targetPx,
-                            animationSpec = spring(
-                                dampingRatio = 0.86f,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        ) { value, _ ->
-                            collapseOffsetPx = value
-                        }
-                    }
+                    animateSnapTo(targetFraction)
+                } else {
+                    val snappedFraction = if (progress >= 0.5f) 1f else 0f
+                    prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", snappedFraction).apply()
                 }
                 return Velocity.Zero
             }
@@ -1232,6 +1224,72 @@ fun SearchScreen(
         val dividerColor = higColors.separator
         val activeAccent = if (gradientStyle == OneUiGradientStyle.SOLID) higColors.accent else gradientStyle.primaryColor
         val keyboardController = LocalSoftwareKeyboardController.current
+        var isVoiceListening by remember { mutableStateOf(false) }
+        var voiceSessionActive by remember { mutableStateOf(false) }
+        val speechMgrListening by SpeechRecognitionManager.isListening.collectAsState()
+        val speechMgrError by SpeechRecognitionManager.errorMessage.collectAsState()
+
+        LaunchedEffect(speechMgrListening) {
+            if (speechMgrListening) {
+                voiceSessionActive = true
+            } else if (voiceSessionActive) {
+                isVoiceListening = false
+                voiceSessionActive = false
+            }
+        }
+        LaunchedEffect(speechMgrError) {
+            val err = speechMgrError
+            if (!err.isNullOrBlank() && (isVoiceListening || voiceSessionActive)) {
+                isVoiceListening = false
+                voiceSessionActive = false
+                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose {
+                if (isVoiceListening) {
+                    SpeechRecognitionManager.stopListening()
+                }
+            }
+        }
+
+        fun beginVoiceRecognition() {
+            if (!SpeechRecognitionManager.isAvailable(context)) {
+                Toast.makeText(context, "Voice search is unavailable on this device.", Toast.LENGTH_SHORT).show()
+                isVoiceListening = false
+                return
+            }
+            isVoiceListening = true
+            SpeechRecognitionManager.startListening(
+                context = context,
+                onLivePartial = { partial ->
+                    if (partial.isNotBlank()) {
+                        searchQuery = partial
+                    }
+                },
+                onFinalResult = { recognized ->
+                    isVoiceListening = false
+                    voiceSessionActive = false
+                    if (recognized.isNotBlank()) {
+                        searchQuery = recognized
+                        recordTextQuery(recognized)
+                        keyboardController?.hide()
+                        focusManager.clearFocus()
+                    }
+                }
+            )
+        }
+
+        val voicePermissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                beginVoiceRecognition()
+            } else {
+                isVoiceListening = false
+                Toast.makeText(context, "Microphone permission is needed for voice search.", Toast.LENGTH_SHORT).show()
+            }
+        }
     val hasScrolledGrid by remember {
         derivedStateOf {
             gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 8
@@ -1279,13 +1337,39 @@ fun SearchScreen(
             else -> "Explore"
         }
     }
+    val resolvedHeaderSubtitle = remember(filteredArtworks.size, selectedCategory, useDynamicTitle) {
+        if (useDynamicTitle) "Trending & recent creations"
+        else "${filteredArtworks.size} creations • $selectedCategory"
+    }
 
-    // Auto-resize font size when title text is long (clean scaled One UI heading)
+    // Auto-resize font size when title text is long (matches OneUiCollapsingHeaderLayout 38.sp)
     val extendedTitleFontSize = remember(resolvedHeaderTitle) {
         when {
-            resolvedHeaderTitle.length > 28 -> 22.sp
-            resolvedHeaderTitle.length > 18 -> 26.sp
-            else -> 30.sp
+            resolvedHeaderTitle.length > 28 -> 24.sp
+            resolvedHeaderTitle.length > 18 -> 30.sp
+            else -> 38.sp
+        }
+    }
+
+    // Only allow pull-to-refresh once the One UI header is fully expanded
+    val gatedPullToRefreshConnection = remember(pullToRefreshState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                if (collapseOffsetPx <= 1f || pullToRefreshState.progress > 0f) {
+                    pullToRefreshState.nestedScrollConnection.onPreScroll(available, source)
+                } else Offset.Zero
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (collapseOffsetPx <= 1f) pullToRefreshState.nestedScrollConnection.onPostScroll(consumed, available, source)
+                else Offset.Zero
+
+            override suspend fun onPreFling(available: Velocity): Velocity =
+                if (collapseOffsetPx <= 1f) pullToRefreshState.nestedScrollConnection.onPreFling(available)
+                else Velocity.Zero
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                if (collapseOffsetPx <= 1f) pullToRefreshState.nestedScrollConnection.onPostFling(consumed, available)
+                else Velocity.Zero
         }
     }
 
@@ -1293,8 +1377,8 @@ fun SearchScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(screenBgColor)
+            .nestedScroll(gatedPullToRefreshConnection)
             .nestedScroll(nestedScrollConnection)
-            .nestedScroll(pullToRefreshState.nestedScrollConnection)
     ) {
         // Exact Chroma Studio System Header Backdrop
         ChromaOneUiHeaderBackdrop(
@@ -1314,11 +1398,12 @@ fun SearchScreen(
                     .background(screenBgColor.copy(alpha = toolbarBgAlpha))
             )
 
-            // 1. EXPANDED VIEWING AREA (Collapses smoothly on scroll: 240dp -> 0dp)
+            // 1. EXPANDED VIEWING AREA (Collapses smoothly on scroll: 196dp -> 0dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(currentViewingHeight)
+                    .clipToBounds()
                     .pointerInput(Unit) {
                         detectVerticalDragGestures(
                             onDragStart = { snapJob?.cancel() },
@@ -1354,11 +1439,24 @@ fun SearchScreen(
                             text = resolvedHeaderTitle,
                             fontSize = extendedTitleFontSize,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.5).sp,
+                            letterSpacing = (-0.6).sp,
                             color = textPrimary,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            fontFamily = InterFontFamily
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = resolvedHeaderSubtitle,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = textMuted,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontFamily = InterFontFamily,
+                            modifier = Modifier.graphicsLayer { alpha = subtitleAlpha }
                         )
                     }
                 }
@@ -1469,19 +1567,6 @@ fun SearchScreen(
                             ) {
                                 IosDropdownSectionHeader(title = "EXPLORE OPTIONS")
 
-                                OneUiMenuCheckboxItem(
-                                    title = "Aurora glowing search bar",
-                                    checked = useGalaxyAiSearchBar,
-                                    accentColor = activeAccent,
-                                    isDark = isDark,
-                                    onCheckedChange = { checked ->
-                                        useGalaxyAiSearchBar = checked
-                                        prefs.edit().putBoolean("oneui_search_galaxy_ai_bar", checked).apply()
-                                    }
-                                )
-
-                                IosDropdownMenuDivider()
-
                                 IosDropdownMenuItem(
                                     text = "Refresh Feed",
                                     icon = Lucide.RotateCw,
@@ -1529,57 +1614,47 @@ fun SearchScreen(
                     }
                 }
 
-                // 3. PINNED SEARCH BAR (One UI Interaction Dock under compact bar)
+                // 3. PINNED SEARCH BAR (Apple HIG Tactile Horizon Capsule)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (useGalaxyAiSearchBar) {
-                        GalaxyAiAuroraSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            onSearchAction = {
-                                recordTextQuery(searchQuery)
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                            },
-                            isDark = isDark,
-                            placeholder = "Search creations, styles, creators...",
-                            focusRequester = searchFocusRequester,
-                            onFocusChange = { focused ->
-                                isSearchFieldFocused = focused
+                    AppleHigSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onSearch = { submittedQuery ->
+                            recordTextQuery(submittedQuery)
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        },
+                        placeholder = "Search creations, styles, creators...",
+                        isListening = isVoiceListening,
+                        onListeningChange = { active ->
+                            if (active) {
+                                val hasMicPermission = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMicPermission) {
+                                    beginVoiceRecognition()
+                                } else {
+                                    voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            } else {
+                                SpeechRecognitionManager.stopListening()
+                                isVoiceListening = false
+                                voiceSessionActive = false
                             }
-                        )
-                    } else {
-                        OneUiSearchBarPill(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            onSearchAction = {
-                                recordTextQuery(searchQuery)
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                            },
-                            isFocusedMode = isSearchFieldFocused || searchQuery.isNotBlank(),
-                            onExitFocusMode = {
-                                searchQuery = ""
-                                isSearchFieldFocused = false
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                            },
-                            isDark = isDark,
-                            accentColor = activeAccent,
-                            placeholder = "Search artworks, styles, creators...",
-                            focusRequester = searchFocusRequester,
-                            onFocusChange = { focused ->
-                                isSearchFieldFocused = focused
-                            },
-                            onQuickAiToggle = {
-                                useGalaxyAiSearchBar = true
-                                prefs.edit().putBoolean("oneui_search_galaxy_ai_bar", true).apply()
-                            }
-                        )
-                    }
+                        },
+                        showSuggestions = false,
+                        isDark = isDark,
+                        focusRequester = searchFocusRequester,
+                        onFocusChange = { focused ->
+                            isSearchFieldFocused = focused
+                        }
+                    )
                 }
 
                 // 4. ONE UI × APPLE HIG HEADER HAIRLINE DIVIDER

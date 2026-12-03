@@ -210,11 +210,6 @@ fun LiveVoiceBubblePreview(
                         modifier = Modifier
                             .clip(speedPreviewShape)
                             .background(if (isOutgoing) Color.White.copy(alpha = 0.22f) else colors.surfaceSecondary)
-                            .border(
-                                0.5.dp,
-                                if (isOutgoing) Color.White.copy(alpha = 0.45f) else colors.iosBlue.copy(alpha = 0.25f),
-                                speedPreviewShape
-                            )
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                         contentAlignment = Alignment.Center
                     ) {

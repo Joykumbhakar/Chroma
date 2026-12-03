@@ -1788,7 +1788,6 @@ fun UserProfileActionsStoriesSection(
                             .height(43.dp)
                             .clip(CircleShape)
                             .background(if (isDark) Color(0xFF182030) else Color(0xFFF4F7FD))
-                            .border(1.dp, if (isDark) Color(0xFF283247) else Color(0xFFE6EDF8), CircleShape)
                             .clickable {
                                 com.chroma.studio.chat.sound.SoundManager.playReaction()
                                 onShowShareCard()
@@ -1824,7 +1823,6 @@ fun UserProfileActionsStoriesSection(
                                 .height(43.dp)
                                 .clip(CircleShape)
                                 .background(if (isDark) Color(0xFF182030) else Color(0xFFF4F7FD))
-                                .border(1.dp, if (isDark) Color(0xFF283247) else Color(0xFFDCE5F4), CircleShape)
                                 .clickable {
                                     com.chroma.studio.chat.sound.SoundManager.playReaction()
                                     onToggleFollow()
@@ -1857,7 +1855,6 @@ fun UserProfileActionsStoriesSection(
                                 .height(43.dp)
                                 .clip(CircleShape)
                                 .background(if (isDark) Color(0xFF182030) else Color(0xFFF4F7FD))
-                                .border(1.dp, if (isDark) Color(0xFF283247) else Color(0xFFDCE5F4), CircleShape)
                                 .clickable {
                                     com.chroma.studio.chat.sound.SoundManager.playReaction()
                                     onToggleFollow()
@@ -1914,7 +1911,6 @@ fun UserProfileActionsStoriesSection(
                             .height(43.dp)
                             .clip(CircleShape)
                             .background(OscellionProfilePalette.elevatedCard(isDark))
-                            .border(1.dp, OscellionProfilePalette.ringInactive(isDark), CircleShape)
                             .clickable {
                                 com.chroma.studio.chat.sound.SoundManager.playReaction()
                                 onNavigateToChat?.invoke(userId)
@@ -1946,7 +1942,6 @@ fun UserProfileActionsStoriesSection(
                             .height(43.dp)
                             .clip(CircleShape)
                             .background(OscellionProfilePalette.pillSurface(isDark))
-                            .border(1.dp, if (isDark) Color(0xFF283247) else Color(0xFFE6EDF8), CircleShape)
                             .clickable {
                                 com.chroma.studio.chat.sound.SoundManager.playReaction()
                                 onShowShareCard()

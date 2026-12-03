@@ -34,8 +34,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import com.chroma.studio.ui.components.IosAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -369,62 +369,44 @@ fun ArchivesScreen(
     }
 
     pendingDeleteStory?.let { story ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteStory = null },
-            containerColor = colors.cardSurface,
-            title = { Text("Delete Archived Story?", color = colors.textMain, fontWeight = FontWeight.Bold) },
-            text = { Text("This permanently removes the story from your archive.", color = colors.textMuted) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val targetId = story.id
-                        pendingDeleteStory = null
-                        scope.launch {
-                            runCatching { storyRepo.deleteStory(targetId) }
-                            archivedStories = archivedStories.filterNot { it.id == targetId }
-                            ToastManager.showToast("Story deleted")
-                        }
-                    }
-                ) {
-                    Text("Delete", color = Color(0xFFFF3B30), fontWeight = FontWeight.Bold)
+        IosAlertDialog(
+            title = "Delete Archived Story?",
+            message = "This permanently removes the story from your archive.",
+            confirmText = "Delete",
+            onConfirm = {
+                val targetId = story.id
+                pendingDeleteStory = null
+                scope.launch {
+                    runCatching { storyRepo.deleteStory(targetId) }
+                    archivedStories = archivedStories.filterNot { it.id == targetId }
+                    ToastManager.showToast("Story deleted")
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteStory = null }) {
-                    Text("Cancel", color = colors.textMain)
-                }
-            }
+            dismissText = "Cancel",
+            onDismiss = { pendingDeleteStory = null },
+            isDestructive = true
         )
     }
 
     pendingDeleteFlash?.let { flash ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteFlash = null },
-            containerColor = colors.cardSurface,
-            title = { Text("Delete Flash?", color = colors.textMain, fontWeight = FontWeight.Bold) },
-            text = { Text("This permanently deletes the archived Flash video.", color = colors.textMuted) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val targetId = flash.id
-                        pendingDeleteFlash = null
-                        scope.launch {
-                            val ok = flashRepo.deleteFlash(targetId)
-                            if (ok) {
-                                archivedFlashes = archivedFlashes.filterNot { it.id == targetId }
-                                ToastManager.showToast("Flash deleted")
-                            }
-                        }
+        IosAlertDialog(
+            title = "Delete Flash?",
+            message = "This permanently deletes the archived Flash video.",
+            confirmText = "Delete",
+            onConfirm = {
+                val targetId = flash.id
+                pendingDeleteFlash = null
+                scope.launch {
+                    val ok = flashRepo.deleteFlash(targetId)
+                    if (ok) {
+                        archivedFlashes = archivedFlashes.filterNot { it.id == targetId }
+                        ToastManager.showToast("Flash deleted")
                     }
-                ) {
-                    Text("Delete", color = Color(0xFFFF3B30), fontWeight = FontWeight.Bold)
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteFlash = null }) {
-                    Text("Cancel", color = colors.textMain)
-                }
-            }
+            dismissText = "Cancel",
+            onDismiss = { pendingDeleteFlash = null },
+            isDestructive = true
         )
     }
 }

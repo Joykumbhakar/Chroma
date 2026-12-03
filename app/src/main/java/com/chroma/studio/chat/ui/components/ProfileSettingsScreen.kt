@@ -88,18 +88,23 @@ fun ProfileSettingsScreen(
 
     var isEditProfileModalOpen by remember { mutableStateOf(false) }
     var isBlockedUsersModalOpen by remember { mutableStateOf(false) }
-    var isPrivacyModalOpen by remember { mutableStateOf(false) }
-    var isDataStorageModalOpen by remember { mutableStateOf(false) }
     var isAboutModalOpen by remember { mutableStateOf(false) }
 
     val chatSecurityPrefs = remember(context) {
         context.getSharedPreferences("chroma_chat_security_prefs", android.content.Context.MODE_PRIVATE)
     }
 
-    // Toggle states
+    // Persisted toggle & storage states
     var soundsEnabled by remember { mutableStateOf(SoundManager.isSoundsEnabled) }
-    var hapticsEnabled by remember { mutableStateOf(true) }
-    var readReceiptsEnabled by remember { mutableStateOf(true) }
+    var hapticsEnabled by remember {
+        mutableStateOf(chatSecurityPrefs.getBoolean("haptics_enabled", true))
+    }
+    var readReceiptsEnabled by remember {
+        mutableStateOf(chatSecurityPrefs.getBoolean("read_receipts_enabled", true))
+    }
+    var autoDownloadMode by remember {
+        mutableStateOf(chatSecurityPrefs.getString("auto_download_media", "Wi-Fi and Cellular") ?: "Wi-Fi and Cellular")
+    }
     var screenLockEnabled by remember {
         mutableStateOf(chatSecurityPrefs.getBoolean("chat_screen_lock_enabled", false))
     }
@@ -111,8 +116,22 @@ fun ProfileSettingsScreen(
     }
     var showPinSetupDialog by remember { mutableStateOf(false) }
 
-    // Cache calculation
-    var cacheSizeMb by remember { mutableFloatStateOf(14.8f) }
+    // Real cache size computed off main thread
+    var cacheSizeMb by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val measuredMb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                var totalBytes = 0L
+                context.cacheDir.walkBottomUp().forEach { f ->
+                    if (f.isFile) totalBytes += f.length()
+                }
+                totalBytes / (1024f * 1024f)
+            } catch (_: Exception) {
+                0f
+            }
+        }
+        cacheSizeMb = measuredMb
+    }
 
     val blockedChats = remember(chats) { chats.filter { it.isBlocked } }
 
@@ -383,6 +402,7 @@ fun ProfileSettingsScreen(
                         checked = hapticsEnabled,
                         onCheckedChange = {
                             hapticsEnabled = it
+                            chatSecurityPrefs.edit().putBoolean("haptics_enabled", it).apply()
                             onShowToast(if (it) "Haptics enabled" else "Haptics disabled")
                         }
                     )
@@ -411,6 +431,7 @@ fun ProfileSettingsScreen(
                         checked = readReceiptsEnabled,
                         onCheckedChange = {
                             readReceiptsEnabled = it
+                            chatSecurityPrefs.edit().putBoolean("read_receipts_enabled", it).apply()
                             onShowToast(if (it) "Read receipts enabled" else "Read receipts disabled")
                         }
                     )
@@ -507,8 +528,14 @@ fun ProfileSettingsScreen(
                     SettingsActionRow(
                         icon = { LucideDownload(tint = Color(0xFF5856D6), size = 18.dp) },
                         title = "Auto-Download Media",
-                        value = "Wi-Fi and Cellular",
-                        onClick = { onShowToast("Media auto-download set to Wi-Fi & Cellular") }
+                        value = autoDownloadMode,
+                        onClick = {
+                            val options = listOf("Wi-Fi and Cellular", "Wi-Fi Only", "Never")
+                            val next = options[(options.indexOf(autoDownloadMode) + 1) % options.size]
+                            autoDownloadMode = next
+                            chatSecurityPrefs.edit().putString("auto_download_media", next).apply()
+                            onShowToast("Auto-download set to $next")
+                        }
                     )
 
                     SettingsDivider()

@@ -1294,7 +1294,6 @@ fun UserProfileScreen(
                                     .height(32.dp)
                                     .clip(CircleShape)
                                     .background(topIconBg)
-                                    .border(0.75.dp, topIconRim, CircleShape)
                                     .clickable {
                                         com.chroma.studio.chat.sound.SoundManager.playReaction()
                                         onNavigateToEditProfile()
@@ -1345,7 +1344,6 @@ fun UserProfileScreen(
                                         .height(32.dp)
                                         .clip(CircleShape)
                                         .background(topIconBg)
-                                        .border(0.75.dp, topIconRim, CircleShape)
                                         .clickable {
                                             if (currentUserId == null) onRequireLogin()
                                             else {

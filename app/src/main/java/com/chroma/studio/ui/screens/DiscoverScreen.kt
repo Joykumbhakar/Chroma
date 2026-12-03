@@ -394,6 +394,13 @@ enum class CommunitySortOrder(val label: String, val icon: ImageVector, val acti
 
 }
 
+private val refreshTodayTimeFormat = ThreadLocal.withInitial {
+    java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+}
+private val refreshDateTimeFormat = ThreadLocal.withInitial {
+    java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
+}
+
 @Composable
 private fun CommunityRefreshTimestamp(
     lastRefreshedTimestamp: Long,
@@ -404,18 +411,13 @@ private fun CommunityRefreshTimestamp(
     val colors = LocalOscellionColors.current
     val now = System.currentTimeMillis()
     val diffMs = (now - lastRefreshedTimestamp).coerceAtLeast(0L)
-    val timeText = remember(lastRefreshedTimestamp, diffMs) {
+    val minuteBucket = diffMs / 60_000L
+    val timeText = remember(lastRefreshedTimestamp, minuteBucket) {
         when {
-            diffMs < 60_000L -> "Just now"
-            diffMs < 3600_000L -> "${diffMs / 60_000L}m ago"
-            diffMs < 86400_000L -> {
-                val sdf = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
-                "Today at ${sdf.format(java.util.Date(lastRefreshedTimestamp))}"
-            }
-            else -> {
-                val sdf = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
-                sdf.format(java.util.Date(lastRefreshedTimestamp))
-            }
+            minuteBucket < 1L -> "Just now"
+            minuteBucket < 60L -> "${minuteBucket}m ago"
+            diffMs < 86_400_000L -> "Today at ${refreshTodayTimeFormat.get()?.format(java.util.Date(lastRefreshedTimestamp)).orEmpty()}"
+            else -> refreshDateTimeFormat.get()?.format(java.util.Date(lastRefreshedTimestamp)).orEmpty()
         }
     }
 
@@ -532,17 +534,17 @@ fun DiscoverScreen(
 
     val stories by (storyViewModel?.storyGroups ?: chatViewModel.stories).collectAsState()
 
-    val myStories by (storyViewModel?.myStories ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
+    val myStories by (storyViewModel?.myStories ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }).collectAsState()
 
-    val likedStoryIds by (storyViewModel?.likedStoryIds ?: kotlinx.coroutines.flow.MutableStateFlow(emptySet())).collectAsState()
+    val likedStoryIds by (storyViewModel?.likedStoryIds ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptySet()) }).collectAsState()
 
-    val isUploadingStory by (storyViewModel?.isUploading ?: kotlinx.coroutines.flow.MutableStateFlow(false)).collectAsState()
+    val isUploadingStory by (storyViewModel?.isUploading ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
 
-    val failedStoryUpload by (storyViewModel?.failedStoryUpload ?: kotlinx.coroutines.flow.MutableStateFlow(null)).collectAsState()
+    val failedStoryUpload by (storyViewModel?.failedStoryUpload ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
 
-    val trendingWorks by (discoverViewModel?.trendingWorks ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
+    val trendingWorks by (discoverViewModel?.trendingWorks ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }).collectAsState()
 
-    val trendingConfig by (discoverViewModel?.trendingConfig ?: kotlinx.coroutines.flow.MutableStateFlow(com.chroma.studio.model.TrendingConfig())).collectAsState()
+    val trendingConfig by (discoverViewModel?.trendingConfig ?: remember { kotlinx.coroutines.flow.MutableStateFlow(com.chroma.studio.model.TrendingConfig()) }).collectAsState()
 
     val context = LocalContext.current
 
@@ -874,8 +876,8 @@ fun DiscoverScreen(
 
 
     val followingUserIds by (discoverViewModel?.followingUserIds ?: com.chroma.studio.data.mutation.OptimisticFollowManager.followingUserIds).collectAsState()
-    val feedRefreshSeed by (discoverViewModel?.feedRefreshSeed ?: kotlinx.coroutines.flow.MutableStateFlow(0L)).collectAsState()
-    val seenPostIdsSnapshot by (discoverViewModel?.seenPostIdsSnapshot ?: kotlinx.coroutines.flow.MutableStateFlow(emptySet())).collectAsState()
+    val feedRefreshSeed by (discoverViewModel?.feedRefreshSeed ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0L) }).collectAsState()
+    val seenPostIdsSnapshot by (discoverViewModel?.seenPostIdsSnapshot ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptySet()) }).collectAsState()
 
     var selectedFeedTab by remember { mutableStateOf(CommunityFeedTab.ALL) }
 
@@ -2050,7 +2052,7 @@ fun DiscoverScreen(
 
         if (showShareStoryAudienceSheet && pendingUploadStoryUri != null) {
 
-            val onlyFriends by (storyViewModel?.onlyFriendsIds ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList())).collectAsState()
+            val onlyFriends by (storyViewModel?.onlyFriendsIds ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }).collectAsState()
 
             ShareStoryAudienceSheet(
 
@@ -6838,11 +6840,6 @@ private fun FeedPostMetadata(
                         .weight(1f, fill = false)
                         .clip(pillShape)
                         .background(if (colors.isDark) Color(0xFF1D1D24) else Color(0xFFF3F4F6))
-                        .border(
-                            0.5.dp,
-                            if (colors.isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f),
-                            pillShape
-                        )
                         .clickable { onMusicClick?.invoke() }
                         .padding(horizontal = 9.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -6879,11 +6876,6 @@ private fun FeedPostMetadata(
                             .background(
                                 if (isPreviewPlaying) Color(0xFFFA2D48)
                                 else if (colors.isDark) Color(0xFF1D1D24) else Color(0xFFF3F4F6)
-                            )
-                            .border(
-                                0.5.dp,
-                                if (colors.isDark) Color.White.copy(alpha = 0.1f) else Color.Black.copy(alpha = 0.08f),
-                                CircleShape
                             )
                             .clickable {
                                 if (onToggleExternalMusicPlayPause != null) {

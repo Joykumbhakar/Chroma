@@ -2161,7 +2161,6 @@ fun IosDynamicIslandHost(
                                                 .height(30.dp)
                                                 .clip(RoundedCornerShape(9999.dp))
                                                 .background(Color(0xFF232326))
-                                                .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(9999.dp))
                                                 .clickable {
                                                     try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
                                                     if (event.onQuickReact != null) {

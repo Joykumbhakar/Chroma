@@ -244,7 +244,7 @@ fun AppUpdateModalSheet(
 
                 Text(
                     text = if (isInstalling) {
-                        (stage as AppUpdateInstallStage.Installing).statusText
+                        stage.statusText
                     } else {
                         "Verified package (${release.sizeLabel.ifBlank { "APK" }}) is ready. Tap Install below to update directly without leaving Oscellion."
                     },
