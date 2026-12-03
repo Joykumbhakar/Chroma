@@ -1866,6 +1866,7 @@ private fun AuthenticatedRoute(
                             },
                             onRemixWork = onRemixCommunityPost,
                             onOpenQrScanner = { navController.navigate("qr_scanner") },
+                            onOpenVideoTemplateEditor = { navController.navigate("flash_video_editor") },
                             onRequireLogin = { navController.navigate("login") },
                             onBack = {
                                 navigateToTab(0)
@@ -2874,13 +2875,17 @@ private fun AuthenticatedRoute(
                         val draftId = backStackEntry.arguments?.getString("draftId")
                         val draft = draftId?.let { com.chroma.studio.data.DraftPostRepository(this@HomeActivity).getDraftById(it) }
                         val flashDraft = draftId?.let { id -> flashVm.drafts.value.find { it.id == id } }
-                        val toLoadUris = if (flashImportedMediaUris.isNotEmpty()) {
-                            flashImportedMediaUris
-                        } else {
-                            val singleUri = draft?.videoUri?.let { Uri.parse(it) }
-                                ?: flashDraft?.localUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
-                                ?: flashPickerVideoUri
-                            if (singleUri != null) listOf(singleUri) else emptyList()
+                        val pendingTemplate = com.chroma.studio.data.VideoTemplateHandoffStore.peek()
+                        val toLoadUris = when {
+                            pendingTemplate != null && pendingTemplate.selections.isNotEmpty() ->
+                                pendingTemplate.selections.map { Uri.parse(it.uriString) }
+                            flashImportedMediaUris.isNotEmpty() -> flashImportedMediaUris
+                            else -> {
+                                val singleUri = draft?.videoUri?.let { Uri.parse(it) }
+                                    ?: flashDraft?.localUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                                    ?: flashPickerVideoUri
+                                if (singleUri != null) listOf(singleUri) else emptyList()
+                            }
                         }
                         val uri = toLoadUris.firstOrNull()
                         if (uri == null) {

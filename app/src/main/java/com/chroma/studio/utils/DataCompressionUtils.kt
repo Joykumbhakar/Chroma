@@ -58,7 +58,7 @@ object DataCompressionUtils {
             }
             val compressedBytes = byteOut.toByteArray()
             if (compressedBytes.size < bytes.size) {
-                GZIP_PREFIX + Base64.encodeToString(compressedBytes, Base64.NO_WRAP)
+                GZIP_PREFIX + encodeBase64(compressedBytes)
             } else {
                 minified
             }
@@ -76,7 +76,7 @@ object DataCompressionUtils {
 
         return try {
             val base64Data = compressedOrRaw.substring(GZIP_PREFIX.length)
-            val compressedBytes = Base64.decode(base64Data, Base64.NO_WRAP)
+            val compressedBytes = decodeBase64(base64Data)
             val byteIn = ByteArrayInputStream(compressedBytes)
             val byteOut = ByteArrayOutputStream()
             GZIPInputStream(byteIn).use { gzip ->
@@ -90,5 +90,17 @@ object DataCompressionUtils {
         } catch (_: Exception) {
             compressedOrRaw
         }
+    }
+
+    private fun encodeBase64(bytes: ByteArray): String = try {
+        Base64.encodeToString(bytes, Base64.NO_WRAP)
+    } catch (_: Throwable) {
+        java.util.Base64.getEncoder().encodeToString(bytes)
+    }
+
+    private fun decodeBase64(encoded: String): ByteArray = try {
+        Base64.decode(encoded, Base64.NO_WRAP)
+    } catch (_: Throwable) {
+        java.util.Base64.getDecoder().decode(encoded)
     }
 }

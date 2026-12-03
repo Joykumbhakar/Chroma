@@ -109,8 +109,10 @@ import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.chat.ui.components.OneUiGradientStyle
 import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.SearchHistoryManager
+import com.chroma.studio.data.VideoTemplateRepository
 import com.chroma.studio.data.WorkRepository
 import com.chroma.studio.data.mutation.OptimisticFollowManager
+import com.chroma.studio.model.VideoTemplateRecord
 import com.google.firebase.auth.FirebaseAuth
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.GradientLayer
@@ -768,6 +770,7 @@ private fun rememberHighlightedText(
 private enum class SearchScope(val label: String) {
     ALL("All"),
     CREATORS("Creators"),
+    TEMPLATES("Templates"),
     ARTWORKS("Artworks"),
     TAGS("Tags")
 }
@@ -789,6 +792,7 @@ private val SUGGESTED_SEARCH_PROMPTS = listOf(
 
 private val EXPLORE_CATEGORIES = listOf(
     "All",
+    "Templates",
     "Trending",
     "Videos",
     "Gradients",
@@ -963,6 +967,99 @@ private fun androidx.compose.foundation.lazy.LazyListScope.accountsSuggestionsSe
     }
 }
 
+private fun androidx.compose.foundation.lazy.LazyListScope.videoTemplatesSection(
+    keyPrefix: String,
+    templates: List<VideoTemplateRecord>,
+    isDark: Boolean,
+    textMuted: Color,
+    activeAccent: Color,
+    showAsGrid: Boolean,
+    onSeeAllClick: (() -> Unit)? = null,
+    onTemplateClick: (VideoTemplateRecord) -> Unit
+) {
+    if (templates.isEmpty()) return
+
+    item(key = "${keyPrefix}_header") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "VIDEO TEMPLATES",
+                fontSize = 11.5.sp,
+                letterSpacing = 0.6.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textMuted,
+                fontFamily = InterFontFamily
+            )
+            if (onSeeAllClick != null) {
+                Text(
+                    text = "See all",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = activeAccent,
+                    fontFamily = InterFontFamily,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onSeeAllClick)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+
+    if (showAsGrid) {
+        val rows = templates.chunked(2)
+        items(
+            count = rows.size,
+            key = { rowIdx -> "${keyPrefix}_row_${rows[rowIdx].first().id}" }
+        ) { rowIdx ->
+            val pair = rows[rowIdx]
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                pair.forEach { tpl ->
+                    VideoTemplateExploreCard(
+                        template = tpl,
+                        isDark = isDark,
+                        onClick = { onTemplateClick(tpl) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    } else {
+        item(key = "${keyPrefix}_carousel") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(
+                    items = templates,
+                    key = { tpl -> "${keyPrefix}_card_${tpl.id}" }
+                ) { tpl ->
+                    VideoTemplateExploreCard(
+                        template = tpl,
+                        isDark = isDark,
+                        onClick = { onTemplateClick(tpl) },
+                        modifier = Modifier.width(196.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SearchScreen(
     repository: WorkRepository? = null,
@@ -971,6 +1068,7 @@ fun SearchScreen(
     onNavigateToPost: ((creatorId: String, postId: String) -> Unit)? = null,
     onRemixWork: ((DiscoverPost) -> Unit)? = null,
     onOpenQrScanner: (() -> Unit)? = null,
+    onOpenVideoTemplateEditor: () -> Unit = {},
     onRequireLogin: () -> Unit = {},
     onBack: () -> Unit
 ) {
@@ -1050,6 +1148,9 @@ fun SearchScreen(
     }
     val followingUserIds by OptimisticFollowManager.followingUserIds.collectAsState()
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid }
+    val templateRepo = remember { VideoTemplateRepository.getInstance() }
+    val allTemplates by templateRepo.templates.collectAsState()
+    var selectedTemplateForUse by remember { mutableStateOf<VideoTemplateRecord?>(null) }
 
     // Initial load
     LaunchedEffect(Unit) {
@@ -1061,11 +1162,27 @@ fun SearchScreen(
             discoverVm.loadTrending()
         }
         launch(Dispatchers.IO) {
+            runCatching { templateRepo.loadTemplates(limit = 30) }
             val loaded = runCatching { discoverVm.repository.getSuggestedCreators(limit = 16) }.getOrDefault(emptyList())
             if (loaded.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
                     suggestedAccounts = loaded
                 }
+            }
+        }
+    }
+
+    val filteredTemplates = remember(allTemplates, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) {
+            allTemplates
+        } else {
+            allTemplates.filter { tpl ->
+                tpl.title.contains(q, ignoreCase = true) ||
+                    tpl.description.contains(q, ignoreCase = true) ||
+                    tpl.category.contains(q, ignoreCase = true) ||
+                    tpl.authorDisplayName.contains(q, ignoreCase = true) ||
+                    tpl.tags.any { it.contains(q, ignoreCase = true) }
             }
         }
     }
@@ -2117,6 +2234,32 @@ fun SearchScreen(
                                 onRemoveClick = ::handleDismissSuggestion
                             )
                         }
+                        if (selectedScope == SearchScope.ALL || selectedScope == SearchScope.TEMPLATES) {
+                            videoTemplatesSection(
+                                keyPrefix = "search_empty_templates",
+                                templates = filteredTemplates,
+                                isDark = isDark,
+                                textMuted = textMuted,
+                                activeAccent = activeAccent,
+                                showAsGrid = (selectedScope == SearchScope.TEMPLATES),
+                                onSeeAllClick = if (selectedScope == SearchScope.ALL) {
+                                    { selectedScope = SearchScope.TEMPLATES }
+                                } else null,
+                                onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
+                            )
+                        }
+                    }
+
+                    if (searchQuery.isNotBlank() && (selectedScope == SearchScope.ALL || selectedScope == SearchScope.TEMPLATES)) {
+                        videoTemplatesSection(
+                            keyPrefix = "search_query_templates",
+                            templates = filteredTemplates,
+                            isDark = isDark,
+                            textMuted = textMuted,
+                            activeAccent = activeAccent,
+                            showAsGrid = (selectedScope == SearchScope.TEMPLATES),
+                            onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
+                        )
                     }
 
                     // ── Search Mode: Creators Section (Borderless Apple Card + HR Lines) ──
@@ -2422,6 +2565,13 @@ fun SearchScreen(
                                     ) {
                                         if (filter == "Trending") {
                                             AppleTrendingFireIcon(modifier = Modifier.size(14.dp))
+                                        } else if (filter == "Templates") {
+                                            Icon(
+                                                imageVector = Lucide.Layers,
+                                                contentDescription = null,
+                                                tint = if (isSelected) Color.White else activeAccent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
                                         } else if (filter == "Videos") {
                                             Icon(
                                                 imageVector = Lucide.Film,
@@ -2468,6 +2618,22 @@ fun SearchScreen(
                         )
                     }
 
+                    if (selectedCategory == "All" || selectedCategory == "Trending" || selectedCategory == "Templates") {
+                        videoTemplatesSection(
+                            keyPrefix = "explore_templates",
+                            templates = allTemplates,
+                            isDark = isDark,
+                            textMuted = textMuted,
+                            activeAccent = activeAccent,
+                            showAsGrid = (selectedCategory == "Templates"),
+                            onSeeAllClick = if (selectedCategory != "Templates") {
+                                { selectedCategory = "Templates" }
+                            } else null,
+                            onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
+                        )
+                    }
+
+                    if (selectedCategory != "Templates") {
                     // ── Explore Mode: Creations Subheader & Borderless Sort Capsule ──
                     item {
                         Row(
@@ -2595,6 +2761,7 @@ fun SearchScreen(
                             }
                         )
                     }
+                    }
                 }
             }
         }
@@ -2656,6 +2823,18 @@ fun SearchScreen(
                 },
                 dismissText = "Cancel",
                 onDismiss = { showClearHistoryConfirmDialog = false }
+            )
+        }
+
+        selectedTemplateForUse?.let { tpl ->
+            VideoTemplateUseDialog(
+                template = tpl,
+                isDark = isDark,
+                onDismiss = { selectedTemplateForUse = null },
+                onApplyAndOpenEditor = {
+                    selectedTemplateForUse = null
+                    onOpenVideoTemplateEditor()
+                }
             )
         }
 

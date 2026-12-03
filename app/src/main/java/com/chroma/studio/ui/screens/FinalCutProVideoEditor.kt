@@ -1440,6 +1440,7 @@ fun FinalCutProVideoEditorScreen(
     // ── Export & Transitions State ────────────────────────────────────────
     var editingTransitionClipId by remember { mutableStateOf<String?>(null) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var showCreateTemplateDialog by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableFloatStateOf(0f) }
     var exportStageText by remember { mutableStateOf("Rendering frames...") }
@@ -2898,9 +2899,34 @@ fun FinalCutProVideoEditorScreen(
     }
 
     val videoPicker = fallbackContentPicker
-    // Initialize with initialUri, initialUris, or draftId if provided
+    // Initialize with template handoff, initialUri, initialUris, or draftId if provided
     LaunchedEffect(initialUri, initialUris, draftId) {
         if (clips.isEmpty()) {
+            val pendingTemplate = com.chroma.studio.data.VideoTemplateHandoffStore.consume()
+            if (pendingTemplate != null) {
+                val hydratedClips = buildFcpClipsFromTemplate(pendingTemplate)
+                if (hydratedClips.isNotEmpty()) {
+                    clips = hydratedClips
+                    selectedId = hydratedClips.first().id
+                    textLayers = buildFcpTextLayersFromTemplate(pendingTemplate.document)
+                    selectedTextLayerId = textLayers.firstOrNull()?.id.orEmpty()
+                    aspectRatio = enumValueOrDefault(
+                        pendingTemplate.document.aspectRatioName,
+                        FcpAspectRatio.VERTICAL_9_16
+                    )
+                    canvasBackground = buildFcpCanvasBackgroundFromTemplate(pendingTemplate.document)
+                    dialogueGainDb = pendingTemplate.document.dialogueGainDb
+                    voiceIsolation = pendingTemplate.document.voiceIsolation
+                    aiMaskEnabled = pendingTemplate.document.aiMaskEnabled
+                    bokehAperture = pendingTemplate.document.bokehAperture
+                    buildFcpCustomAudioFromTemplate(pendingTemplate.document)?.let { tplAudio ->
+                        customAudio = tplAudio
+                    }
+                    ToastManager.showToast("Loaded template: ${pendingTemplate.templateRecord.title}")
+                    return@LaunchedEffect
+                }
+            }
+
             val draft = draftId?.let { DraftPostRepository(context).getDraftById(it) }
             val draftVideoUri = draft?.videoUri?.let { Uri.parse(it) }
             val toLoad = when {
@@ -4987,6 +5013,10 @@ fun FinalCutProVideoEditorScreen(
                 saveProjectDraft()
                 showExportSheet = false
             },
+            onCreateTemplate = {
+                showExportSheet = false
+                showCreateTemplateDialog = true
+            },
             onCancelExport = { cancelExport() },
             onDismissExport = {
                 // Back/scrim must never kill a running render; only the explicit Cancel button does.
@@ -5085,6 +5115,22 @@ fun FinalCutProVideoEditorScreen(
                 ToastManager.showToast("Applied device audio: $name")
             },
             onDismiss = { showLocalDeviceMusicPicker = false }
+        )
+    }
+    if (showCreateTemplateDialog) {
+        CreateVideoTemplateDialog(
+            clips = clips,
+            textLayers = textLayers,
+            customAudio = customAudio,
+            aspectRatio = aspectRatio,
+            canvasBackground = canvasBackground,
+            dialogueGainDb = dialogueGainDb,
+            voiceIsolation = voiceIsolation,
+            aiMaskEnabled = aiMaskEnabled,
+            bokehAperture = bokehAperture,
+            previewBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
+            onDismiss = { showCreateTemplateDialog = false },
+            onPublished = { showCreateTemplateDialog = false }
         )
     }
 }
@@ -15112,6 +15158,7 @@ fun FcpExportSheet(
     onShareVideo: (String, String) -> Unit = { _, _ -> },
     onExportToStudio: (String, String) -> Unit,
     onSaveDraftOnly: () -> Unit,
+    onCreateTemplate: () -> Unit = {},
     onCancelExport: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -15682,6 +15729,26 @@ fun FcpExportSheet(
                                         Icon(Lucide.Share2, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
                                         Text("Share", color = CapCutColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                                     }
+                                }
+                            }
+
+                            // Create CapCut-Style Video Template CTA
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CapCutColors.CyanAccent.copy(alpha = 0.14f))
+                                    .border(1.dp, CapCutColors.CyanAccent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                                    .clickable { onCreateTemplate() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Icon(Lucide.Layers, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
+                                    Text("Create Video Template (.json)", color = CapCutColors.CyanAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -17018,6 +17085,7 @@ private fun FcpEditorDialogs(
     onShareVideo: (String, String) -> Unit = { _, _ -> },
     onExportToStudio: (String, String) -> Unit,
     onSaveDraftOnly: () -> Unit,
+    onCreateTemplate: () -> Unit = {},
     onCancelExport: () -> Unit,
     onDismissExport: () -> Unit,
     onAutoTrimTo1Min: () -> Unit,
@@ -17069,6 +17137,7 @@ private fun FcpEditorDialogs(
             onShareVideo = onShareVideo,
             onExportToStudio = onExportToStudio,
             onSaveDraftOnly = onSaveDraftOnly,
+            onCreateTemplate = onCreateTemplate,
             onCancelExport = onCancelExport,
             onDismiss = onDismissExport
         )
