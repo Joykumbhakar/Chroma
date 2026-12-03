@@ -183,3 +183,46 @@ fun computeGalleryTrackFraction(
     if (travelPx <= 0f) return 0f
     return ((pointerY - grabOffsetPx) / travelPx).coerceIn(0f, 1f)
 }
+
+/**
+ * Resolves grid column count from a two-finger pinch zoom delta.
+ * Zooming out (> 1.22f) expands cards by reducing columns; zooming in (< 0.80f) increases density.
+ */
+fun resolvePinchGridColumns(
+    currentColumns: Int,
+    zoomFactor: Float,
+    minColumns: Int = 2,
+    maxColumns: Int = 5
+): Int {
+    val clampedCurrent = currentColumns.coerceIn(minColumns, maxColumns)
+    return when {
+        zoomFactor > 1.22f -> (clampedCurrent - 1).coerceAtLeast(minColumns)
+        zoomFactor < 0.80f -> (clampedCurrent + 1).coerceAtMost(maxColumns)
+        else -> clampedCurrent
+    }
+}
+
+/**
+ * Returns proportional cell corner radius (dp) matched to grid column density.
+ */
+fun galleryCellCornerRadiusDp(gridColumns: Int): Int = when {
+    gridColumns <= 2 -> 14
+    gridColumns == 3 -> 10
+    gridColumns == 4 -> 7
+    else -> 5
+}
+
+/**
+ * Formats video duration cleanly as `m:ss` or `h:mm:ss` when >= 1 hour.
+ */
+fun formatGalleryDuration(durationMs: Long): String {
+    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+    val hours = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hours > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hours, mins, secs)
+    } else {
+        String.format(java.util.Locale.US, "%d:%02d", mins, secs)
+    }
+}

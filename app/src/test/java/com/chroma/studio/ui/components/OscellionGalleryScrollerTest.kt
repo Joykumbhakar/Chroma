@@ -73,4 +73,30 @@ class OscellionGalleryScrollerTest {
         )
         assertEquals(40f, tapOutside, 0.001f)
     }
+
+    @Test
+    fun `resolvePinchGridColumns scales columns directionally without wrap-around`() {
+        // Pinch out -> fewer, larger columns
+        assertEquals(2, resolvePinchGridColumns(currentColumns = 3, zoomFactor = 1.35f))
+        assertEquals(2, resolvePinchGridColumns(currentColumns = 2, zoomFactor = 1.40f))
+
+        // Pinch in -> more, denser columns
+        assertEquals(4, resolvePinchGridColumns(currentColumns = 3, zoomFactor = 0.72f))
+        assertEquals(5, resolvePinchGridColumns(currentColumns = 5, zoomFactor = 0.70f))
+
+        // Neutral zoom stays unchanged
+        assertEquals(3, resolvePinchGridColumns(currentColumns = 3, zoomFactor = 1.05f))
+    }
+
+    @Test
+    fun `galleryCellCornerRadiusDp and formatGalleryDuration format cleanly`() {
+        assertEquals(14, galleryCellCornerRadiusDp(2))
+        assertEquals(10, galleryCellCornerRadiusDp(3))
+        assertEquals(7, galleryCellCornerRadiusDp(4))
+        assertEquals(5, galleryCellCornerRadiusDp(5))
+
+        assertEquals("0:42", formatGalleryDuration(42_000L))
+        assertEquals("2:05", formatGalleryDuration(125_000L))
+        assertEquals("1:01:05", formatGalleryDuration(3_665_000L))
+    }
 }

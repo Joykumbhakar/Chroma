@@ -19,6 +19,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,10 +59,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -1513,145 +1519,163 @@ fun PostCreationFlowScreen(
         ) {
             when (currentStep) {
                 PostCreationStep.MEDIA_PICKER -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        // 1. Segmented Tab Bar for switching Post Types
-                        PostTypeSegmentedBar(
-                            selectedType = currentPostType,
-                            onSelectType = { newType ->
-                                if (currentPostType != newType) {
-                                    SoundManager.playReaction()
-                                    currentPostType = newType
-                                    selectedPhotoUris = emptyList()
-                                    editedPhotoUris = emptyMap()
-                                    currentPhotoIndex = 0
-                                    selectedLocalWork = null
-                                    useGradientCanvas = false
-                                    editingWorkPhoto = false
-                                    validationError = null
-                                    selectedAspectRatio = when (newType) {
-                                        PostType.PHOTO -> "4:5"
-                                        PostType.FLASH -> "9:16"
-                                        PostType.WORK -> "4:3"
-                                        PostType.STORY -> "9:16"
-                                    }
-                                }
-                            }
-                        )
-
-                        // Quick Drafts Strip if user has pending drafts
-                        if (allDrafts.isNotEmpty() && onNavigateToDrafts != null) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    .clip(RoundedCornerShape(colors.cardCornerRadius))
-                                    .background(colors.cardSurface)
-                                    .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(colors.cardCornerRadius))
-                                    .clickable {
-                                        SoundManager.playReaction()
-                                        onNavigateToDrafts()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Quick Drafts Strip if user has pending drafts
+                            if (allDrafts.isNotEmpty() && onNavigateToDrafts != null) {
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                                        .clip(RoundedCornerShape(colors.cardCornerRadius))
+                                        .background(colors.cardSurface)
+                                        .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(colors.cardCornerRadius))
+                                        .clickable {
+                                            SoundManager.playReaction()
+                                            onNavigateToDrafts()
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(Lucide.FileText, null, tint = colors.primary, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        text = "Resume from Drafts (${allDrafts.size})",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colors.textMain,
-                                        fontFamily = InterFontFamily
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Lucide.FileText, null, tint = colors.primary, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = "Resume from Drafts (${allDrafts.size})",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textMain,
+                                            fontFamily = InterFontFamily
+                                        )
+                                    }
+                                    Icon(Lucide.ChevronRight, null, tint = colors.textMuted, modifier = Modifier.size(15.dp))
                                 }
-                                Icon(Lucide.ChevronRight, null, tint = colors.textMuted, modifier = Modifier.size(15.dp))
                             }
-                        }
 
-                        // 2. Extra quick actions for WORK or STORY
-                        if (currentPostType == PostType.WORK && userSavedWorks.isNotEmpty()) {
-                            WorkSavedProjectsQuickStrip(
-                                works = userSavedWorks,
-                                workRepo = workRepo,
-                                selectedWork = selectedLocalWork,
-                                onSelectWork = { w ->
-                                    selectedLocalWork = w
-                                    selectedPhotoUris = emptyList()
-                                    editedPhotoUris = emptyMap()
-                                    currentPhotoIndex = 0
-                                    useGradientCanvas = false
-                                    editingWorkPhoto = false
-                                    validationError = null
-                                    workTitle = w.name
-                                    if (caption.isBlank()) caption = w.description
-                                    SoundManager.playReaction()
-                                    currentStep = PostCreationStep.IMAGE_EDITOR
-                                }
-                            )
-                        }
+                            // 2. Extra quick actions for WORK or STORY
+                            if (currentPostType == PostType.WORK && userSavedWorks.isNotEmpty()) {
+                                WorkSavedProjectsQuickStrip(
+                                    works = userSavedWorks,
+                                    workRepo = workRepo,
+                                    selectedWork = selectedLocalWork,
+                                    onSelectWork = { w ->
+                                        selectedLocalWork = w
+                                        selectedPhotoUris = emptyList()
+                                        editedPhotoUris = emptyMap()
+                                        currentPhotoIndex = 0
+                                        useGradientCanvas = false
+                                        editingWorkPhoto = false
+                                        validationError = null
+                                        workTitle = w.name
+                                        if (caption.isBlank()) caption = w.description
+                                        SoundManager.playReaction()
+                                        currentStep = PostCreationStep.IMAGE_EDITOR
+                                    }
+                                )
+                            }
 
-                        if (currentPostType == PostType.STORY) {
-                            StoryGradientPromptCard(
-                                onSelectGradient = {
-                                    useGradientCanvas = true
-                                    SoundManager.playReaction()
-                                    currentStep = PostCreationStep.IMAGE_EDITOR
-                                }
-                            )
-                        }
+                            if (currentPostType == PostType.STORY) {
+                                StoryGradientPromptCard(
+                                    onSelectGradient = {
+                                        useGradientCanvas = true
+                                        SoundManager.playReaction()
+                                        currentStep = PostCreationStep.IMAGE_EDITOR
+                                    }
+                                )
+                            }
 
-                        // 3. Media Picker Gallery with filter tailored to PostType
-                        val mediaFilter = when (currentPostType) {
-                            PostType.PHOTO -> GalleryMediaTypeFilter.PHOTOS
-                            PostType.FLASH -> GalleryMediaTypeFilter.ALL
-                            PostType.WORK -> GalleryMediaTypeFilter.PHOTOS
-                            PostType.STORY -> GalleryMediaTypeFilter.ALL
-                        }
+                            // 3. Media Picker Gallery with filter tailored to PostType
+                            val mediaFilter = when (currentPostType) {
+                                PostType.PHOTO -> GalleryMediaTypeFilter.PHOTOS
+                                PostType.FLASH -> GalleryMediaTypeFilter.ALL
+                                PostType.WORK -> GalleryMediaTypeFilter.PHOTOS
+                                PostType.STORY -> GalleryMediaTypeFilter.ALL
+                            }
 
-                        val maxMediaCount = when (currentPostType) {
-                            PostType.PHOTO -> 10
-                            PostType.FLASH -> 20
-                            PostType.WORK -> 4
-                            PostType.STORY -> 1
-                        }
+                            val maxMediaCount = when (currentPostType) {
+                                PostType.PHOTO -> 10
+                                PostType.FLASH -> 20
+                                PostType.WORK -> 4
+                                PostType.STORY -> 1
+                            }
 
-                        OscellionGalleryLayout(
-                            title = currentPostType.title,
-                            badgeText = if (currentPostType == PostType.FLASH) "Multi-Clip Video" else "",
-                            maxSelection = maxMediaCount,
-                            allowedMediaFilter = mediaFilter,
-                            showCameraTile = true,
-                            showAlbumsTab = false,
-                            showHeader = false,
-                            onSelectionChanged = { uris ->
-                                selectedPhotoUris = uris
-                                if (uris.isNotEmpty()) {
-                                    selectedLocalWork = null
-                                    currentPhotoIndex = 0
-                                    editedPhotoUris = emptyMap()
-                                    useGradientCanvas = false
-                                    validationError = null
-                                }
-                            },
-                            onPhotosSelected = { uris ->
-                                if (uris.isNotEmpty()) {
+                            OscellionGalleryLayout(
+                                title = currentPostType.title,
+                                badgeText = if (currentPostType == PostType.FLASH) "Multi-Clip Video" else "",
+                                maxSelection = maxMediaCount,
+                                allowedMediaFilter = mediaFilter,
+                                showCameraTile = true,
+                                showAlbumsTab = false,
+                                showHeader = false,
+                                onSelectionChanged = { uris ->
                                     selectedPhotoUris = uris
-                                    selectedLocalWork = null
-                                    currentPhotoIndex = 0
-                                    editedPhotoUris = emptyMap()
-                                    useGradientCanvas = false
-                                    editingWorkPhoto = false
-                                    validationError = null
-                                    SoundManager.playReaction()
-                                    currentStep = PostCreationStep.IMAGE_EDITOR
+                                    if (uris.isNotEmpty()) {
+                                        selectedLocalWork = null
+                                        currentPhotoIndex = 0
+                                        editedPhotoUris = emptyMap()
+                                        useGradientCanvas = false
+                                        validationError = null
+                                    }
+                                },
+                                onPhotosSelected = { uris ->
+                                    if (uris.isNotEmpty()) {
+                                        selectedPhotoUris = uris
+                                        selectedLocalWork = null
+                                        currentPhotoIndex = 0
+                                        editedPhotoUris = emptyMap()
+                                        useGradientCanvas = false
+                                        editingWorkPhoto = false
+                                        validationError = null
+                                        SoundManager.playReaction()
+                                        currentStep = PostCreationStep.IMAGE_EDITOR
+                                    }
+                                },
+                                onClose = { requestCloseFlow() }
+                            )
+                        }
+
+                        // Floating Rounded Icon-Only Navigation Dock Panel (Post, Flash, Story, Work)
+                        AnimatedVisibility(
+                            visible = selectedPhotoUris.isEmpty(),
+                            enter = slideInVertically(
+                                initialOffsetY = { it / 2 },
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+                            ) + fadeIn(tween(220)) + scaleIn(initialScale = 0.90f, animationSpec = tween(220)),
+                            exit = slideOutVertically(
+                                targetOffsetY = { it / 2 },
+                                animationSpec = tween(180)
+                            ) + fadeOut(tween(160)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 18.dp)
+                        ) {
+                            PostTypeSegmentedBar(
+                                selectedType = currentPostType,
+                                onSelectType = { newType ->
+                                    if (currentPostType != newType) {
+                                        SoundManager.playReaction()
+                                        currentPostType = newType
+                                        selectedPhotoUris = emptyList()
+                                        editedPhotoUris = emptyMap()
+                                        currentPhotoIndex = 0
+                                        selectedLocalWork = null
+                                        useGradientCanvas = false
+                                        editingWorkPhoto = false
+                                        validationError = null
+                                        selectedAspectRatio = when (newType) {
+                                            PostType.PHOTO -> "4:5"
+                                            PostType.FLASH -> "9:16"
+                                            PostType.WORK -> "4:3"
+                                            PostType.STORY -> "9:16"
+                                        }
+                                    }
                                 }
-                            },
-                            onClose = { requestCloseFlow() }
-                        )
+                            )
+                        }
                     }
                 }
 
@@ -2090,7 +2114,7 @@ private fun OneUiPostCreationTopBar(
 }
 
 /**
- * Top Segmented Bar to Switch Post Types (Photo, Flash, Work, Story)
+ * Floating Rounded Icon-Only Navigation Dock Panel for Switching Post Types (Post, Flash, Story, Work)
  */
 @Composable
 private fun PostTypeSegmentedBar(
@@ -2098,46 +2122,112 @@ private fun PostTypeSegmentedBar(
     onSelectType: (PostType) -> Unit
 ) {
     val colors = LocalOscellionColors.current
+    val isDark = colors.isDark
+    val haptic = LocalHapticFeedback.current
+    val types = PostType.entries
+    val selectedIndex = types.indexOf(selectedType).coerceAtLeast(0)
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(colors.pillCornerRadius))
-            .background(colors.cardSurfaceElevated)
-            .border(0.5.dp, colors.glassBorder, RoundedCornerShape(colors.pillCornerRadius))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    val dockSurface = if (isDark) Color(0xEB1A1A1E) else Color(0xF5FFFFFF)
+    val dockBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+
+    Surface(
+        shape = RoundedCornerShape(30.dp),
+        color = dockSurface,
+        shadowElevation = 18.dp,
+        border = BorderStroke(0.75.dp, dockBorder),
+        modifier = Modifier.width(244.dp)
     ) {
-        PostType.entries.forEach { type ->
-            val isSelected = type == selectedType
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(5.dp)
+                .height(48.dp)
+        ) {
+            val slotWidth = maxWidth / types.size
+            val indicatorOffset by animateDpAsState(
+                targetValue = slotWidth * selectedIndex,
+                animationSpec = spring(
+                    dampingRatio = 0.70f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "floatingDockSlideX"
+            )
+
+            // Animated sliding active rounded capsule
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(colors.pillCornerRadius))
-                    .background(if (isSelected) colors.primary else Color.Transparent)
-                    .clickable { onSelectType(type) }
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
+                    .offset(x = indicatorOffset)
+                    .width(slotWidth)
+                    .fillMaxHeight()
+                    .padding(horizontal = 2.dp)
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = RoundedCornerShape(24.dp),
+                        ambientColor = Color(0xFF0381FE).copy(alpha = 0.40f),
+                        spotColor = Color(0xFF0381FE).copy(alpha = 0.50f)
+                    )
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF0A84FF), Color(0xFF0066DF))
+                        )
+                    )
+            )
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = type.icon,
-                        contentDescription = type.title,
-                        tint = if (isSelected) colors.onPrimary else colors.textMuted,
-                        modifier = Modifier.size(13.5.dp)
+                types.forEach { type ->
+                    val isSelected = type == selectedType
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+
+                    val iconScale by animateFloatAsState(
+                        targetValue = when {
+                            isPressed -> 0.84f
+                            isSelected -> 1.15f
+                            else -> 1.0f
+                        },
+                        animationSpec = spring(
+                            dampingRatio = 0.58f,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "dockIconScale_${type.id}"
                     )
-                    Text(
-                        text = type.title,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) colors.onPrimary else colors.textMuted,
-                        fontFamily = InterFontFamily
+                    val iconTint by animateColorAsState(
+                        targetValue = if (isSelected) Color.White else colors.textMuted,
+                        animationSpec = tween(durationMillis = 200),
+                        label = "dockIconTint_${type.id}"
                     )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(24.dp))
+                            .semantics {
+                                contentDescription = type.title
+                            }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                role = Role.Tab
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectType(type)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = type.icon,
+                            contentDescription = type.title,
+                            tint = iconTint,
+                            modifier = Modifier
+                                .size(21.dp)
+                                .scale(iconScale)
+                        )
+                    }
                 }
             }
         }

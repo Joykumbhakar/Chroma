@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.chroma.studio.ui.components
 
 import android.Manifest
@@ -6,6 +7,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -15,6 +18,7 @@ import android.util.LruCache
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOutSine
@@ -35,9 +39,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -58,6 +64,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -86,6 +93,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -118,12 +126,16 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.chroma.studio.ui.theme.InterFontFamily
@@ -137,10 +149,12 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Repeat
 import com.composables.icons.lucide.Scissors
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Shuffle
+import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.Volume1
 import com.composables.icons.lucide.Volume2
 import com.composables.icons.lucide.VolumeX
@@ -154,6 +168,7 @@ import java.util.Random
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // ── Apple Music Design Tokens ──────────────────────────────────────────────
@@ -261,20 +276,99 @@ private fun extractAmbientColor(bitmap: Bitmap?, trackId: Long): Pair<Color, Col
     }
 }
 
+private object DeviceTrackWaveformCache {
+    private val cache = LruCache<Long, List<Float>>(32)
+
+    fun getCachedOrDefault(trackId: Long, barCount: Int = 56): List<Float> =
+        cache.get(trackId) ?: generateTrackWaveform(trackId, barCount)
+
+    suspend fun loadOrExtract(context: Context, track: DeviceAudioTrack, barCount: Int = 56): List<Float> {
+        cache.get(track.id)?.let { return it }
+
+        val extracted = withContext(Dispatchers.IO) {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(context, track.uri, null)
+                var audioTrackIndex = -1
+                var durationUs = track.durationMs * 1000L
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/")) {
+                        audioTrackIndex = i
+                        if (durationUs <= 0L && fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                            durationUs = fmt.getLong(MediaFormat.KEY_DURATION)
+                        }
+                        break
+                    }
+                }
+                if (audioTrackIndex == -1 || durationUs <= 0L) {
+                    return@withContext null
+                }
+                extractor.selectTrack(audioTrackIndex)
+                val samplesCount = barCount * 2
+                val rawMagnitudes = FloatArray(samplesCount)
+                val buf = java.nio.ByteBuffer.allocate(16 * 1024)
+                for (i in 0 until samplesCount) {
+                    val targetUs = ((i + 0.5) / samplesCount * durationUs).toLong().coerceIn(0L, durationUs)
+                    extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    var sum = 0f
+                    var frames = 0
+                    for (step in 0..2) {
+                        buf.clear()
+                        val bytesRead = extractor.readSampleData(buf, 0)
+                        if (bytesRead <= 0) break
+                        // Blend compressed frame energy with sampled PCM/byte variance
+                        var localSum = 0L
+                        val stride = max(1, bytesRead / 24)
+                        var pos = 0
+                        while (pos < bytesRead) {
+                            localSum += abs(buf.get(pos).toInt())
+                            pos += stride
+                        }
+                        val avgByte = localSum.toFloat() / max(1, bytesRead / stride)
+                        sum += bytesRead * 0.45f + avgByte * 6.5f
+                        frames++
+                        if (!extractor.advance()) break
+                    }
+                    rawMagnitudes[i] = if (frames > 0) sum / frames else 0f
+                }
+                val hasSignal = rawMagnitudes.any { it > 0.1f }
+                if (hasSignal) {
+                    DeviceMusicPlayerEngine.normalizeWaveformPeaks(rawMagnitudes, barCount)
+                } else {
+                    null
+                }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { extractor.release() }
+            }
+        }
+
+        val resolved = extracted ?: generateTrackWaveform(track.id, barCount)
+        cache.put(track.id, resolved)
+        return resolved
+    }
+}
+
 /**
  * Audio Track model fetched from Android device MediaStore or picked via file picker.
  */
 data class DeviceAudioTrack(
-    val id: Long,
-    val title: String,
-    val artist: String,
-    val durationMs: Long,
+    override val id: Long,
+    override val title: String,
+    override val artist: String,
+    override val durationMs: Long,
     val uri: Uri,
     val sizeBytes: Long = 0L,
-    val album: String = "",
-    val albumId: Long = -1L
-) {
-    val durationSec: Float get() = (durationMs / 1000f).coerceAtLeast(0.1f)
+    override val album: String = "",
+    val albumId: Long = -1L,
+    override val dateAddedSec: Long = 0L,
+    override val mimeType: String = "",
+    override val displayName: String = ""
+) : DeviceTrackMeta {
+    override val durationSec: Float get() = (durationMs / 1000f).coerceAtLeast(0.1f)
     val formattedDuration: String
         get() {
             val totalSec = (durationMs / 1000).coerceAtLeast(0L)
@@ -297,7 +391,9 @@ fun queryDeviceAudioFiles(context: Context): List<DeviceAudioTrack> {
         MediaStore.Audio.Media.SIZE,
         MediaStore.Audio.Media.DISPLAY_NAME,
         MediaStore.Audio.Media.ALBUM,
-        MediaStore.Audio.Media.ALBUM_ID
+        MediaStore.Audio.Media.ALBUM_ID,
+        MediaStore.Audio.Media.DATE_ADDED,
+        MediaStore.Audio.Media.MIME_TYPE
     )
     val selection =
         "(${MediaStore.Audio.Media.DURATION} >= 500 OR ${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} = 0) AND (${MediaStore.Audio.Media.SIZE} > 0 OR ${MediaStore.Audio.Media.SIZE} IS NULL)"
@@ -319,13 +415,15 @@ fun queryDeviceAudioFiles(context: Context): List<DeviceAudioTrack> {
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
             val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
             val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+            val dateAddedCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+            val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
                 var title = if (!cursor.isNull(titleCol)) cursor.getString(titleCol) else null
-                val displayName = if (!cursor.isNull(nameCol)) cursor.getString(nameCol) else null
+                val displayName = if (!cursor.isNull(nameCol)) cursor.getString(nameCol) else ""
                 if (title.isNullOrBlank() || title.contains("unknown", ignoreCase = true)) {
-                    title = displayName?.substringBeforeLast('.') ?: "Track $id"
+                    title = displayName.substringBeforeLast('.').ifBlank { "Track $id" }
                 }
                 val rawArtist = if (!cursor.isNull(artistCol)) cursor.getString(artistCol) else null
                 val artist = if (rawArtist.isNullOrBlank() || rawArtist.contains("unknown", ignoreCase = true)) {
@@ -338,6 +436,8 @@ fun queryDeviceAudioFiles(context: Context): List<DeviceAudioTrack> {
                 val albumId = if (albumIdCol != -1 && !cursor.isNull(albumIdCol)) cursor.getLong(albumIdCol) else -1L
                 val durationMs = if (!cursor.isNull(durationCol)) cursor.getLong(durationCol) else 0L
                 val sizeBytes = if (!cursor.isNull(sizeCol)) cursor.getLong(sizeCol) else 0L
+                val dateAddedSec = if (dateAddedCol != -1 && !cursor.isNull(dateAddedCol)) cursor.getLong(dateAddedCol) else 0L
+                val mimeType = if (mimeCol != -1 && !cursor.isNull(mimeCol)) cursor.getString(mimeCol) else ""
                 val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
 
                 audioList.add(
@@ -349,7 +449,10 @@ fun queryDeviceAudioFiles(context: Context): List<DeviceAudioTrack> {
                         uri = contentUri,
                         sizeBytes = sizeBytes,
                         album = album,
-                        albumId = albumId
+                        albumId = albumId,
+                        dateAddedSec = dateAddedSec,
+                        mimeType = mimeType,
+                        displayName = displayName
                     )
                 )
             }
@@ -364,14 +467,35 @@ fun queryDeviceAudioFiles(context: Context): List<DeviceAudioTrack> {
  * Helper to query file name and duration from content resolver and MediaMetadataRetriever.
  */
 fun queryAudioTrackInfo(context: Context, uri: Uri): Pair<String, Long> {
-    var name = "Imported Audio Track"
+    val rich = queryRichImportedTrackInfo(context, uri)
+    return Pair(rich.title, rich.durationMs)
+}
+
+private fun queryRichImportedTrackInfo(context: Context, uri: Uri): DeviceAudioTrack {
+    var displayName = ""
+    var title = "Imported Audio Track"
+    var artist = "Imported Audio"
+    var album = "Local Files"
+    var mimeType = runCatching { context.contentResolver.getType(uri).orEmpty() }.getOrDefault("")
     var durationMs = 0L
+    var sizeBytes = 0L
     try {
-        context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        context.contentResolver.query(
+            uri,
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val idx = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
-                if (idx != -1) {
-                    name = (cursor.getString(idx) ?: name).substringBeforeLast('.')
+                if (idx != -1 && !cursor.isNull(idx)) {
+                    displayName = cursor.getString(idx).orEmpty()
+                    title = displayName.substringBeforeLast('.').ifBlank { title }
+                }
+                val sizeIdx = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                if (sizeIdx != -1 && !cursor.isNull(sizeIdx)) {
+                    sizeBytes = cursor.getLong(sizeIdx)
                 }
             }
         }
@@ -380,22 +504,35 @@ fun queryAudioTrackInfo(context: Context, uri: Uri): Pair<String, Long> {
     val retriever = MediaMetadataRetriever()
     try {
         retriever.setDataSource(context, uri)
-        val extractedTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-        if (!extractedTitle.isNullOrBlank()) {
-            name = extractedTitle
-        }
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            ?.takeIf { it.isNotBlank() }?.let { title = it }
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            ?.takeIf { it.isNotBlank() }?.let { artist = it }
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            ?.takeIf { it.isNotBlank() }?.let { album = it }
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+            ?.takeIf { it.isNotBlank() }?.let { mimeType = it }
         val extractedDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
         if (extractedDur != null && extractedDur > 0L) {
             durationMs = extractedDur
         }
     } catch (_: Throwable) {
     } finally {
-        try {
-            retriever.release()
-        } catch (_: Throwable) {}
+        runCatching { retriever.release() }
     }
 
-    return Pair(name, if (durationMs > 0L) durationMs else 30000L)
+    return DeviceAudioTrack(
+        id = abs(uri.toString().hashCode().toLong()) + 1_000_000_000L,
+        title = title,
+        artist = artist,
+        durationMs = if (durationMs > 0L) durationMs else 30_000L,
+        uri = uri,
+        sizeBytes = sizeBytes,
+        album = album,
+        dateAddedSec = System.currentTimeMillis() / 1000L,
+        mimeType = mimeType,
+        displayName = displayName
+    )
 }
 
 /**
@@ -651,12 +788,19 @@ fun InteractiveAudioWaveform(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(52.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Color.White.copy(alpha = 0.08f))
             .pointerInput(maxDuration) {
                 detectTapGestures { offset ->
-                    val ratio = (offset.x / size.width).coerceIn(0f, 1f)
+                    val ratio = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    onSeek(ratio * maxDuration)
+                }
+            }
+            .pointerInput(maxDuration) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val ratio = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
                     onSeek(ratio * maxDuration)
                 }
             }
@@ -827,10 +971,12 @@ fun DeviceMusicTrimmerModal(
         )
     }
 
-    // Audio list & search query
+    // Audio list, search, filter & sort
     var audioTracks by remember { mutableStateOf<List<DeviceAudioTrack>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategoryTab by remember { mutableStateOf("All") }
+    var selectedFilter by remember { mutableStateOf(DeviceLibraryFilter.ALL) }
+    var sortOrder by remember { mutableStateOf(DeviceMusicSortOrder.TITLE_ASC) }
+    var showSortMenu by remember { mutableStateOf(false) }
     var isLoadingTracks by remember { mutableStateOf(false) }
 
     fun loadTracks() {
@@ -867,9 +1013,16 @@ fun DeviceMusicTrimmerModal(
         if (hasPermission) loadTracks()
     }
 
-    // Preview Player State
+    // Preview Player State with Media3 AudioFocus
     val previewPlayer = remember {
         ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
             .setLoadControl(com.chroma.studio.utils.DevicePerformanceManager.createOptimizedLoadControl(context, forEditor = true))
             .build().apply {
                 repeatMode = Player.REPEAT_MODE_OFF
@@ -879,40 +1032,55 @@ fun DeviceMusicTrimmerModal(
     var selectedTrack by remember { mutableStateOf<DeviceAudioTrack?>(null) }
     var isNowPlayingExpanded by remember { mutableStateOf(false) }
     var isTrimDrawerOpen by remember { mutableStateOf(false) }
+    var isQueueDrawerOpen by remember { mutableStateOf(false) }
     var showNowPlayingMenu by remember { mutableStateOf(false) }
 
     var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var currentPlaybackSec by remember { mutableFloatStateOf(0f) }
     var isPreviewingTrimOnly by remember { mutableStateOf(false) }
-    var isRepeatEnabled by remember { mutableStateOf(false) }
+    var repeatMode by remember { mutableStateOf(AppleRepeatMode.OFF) }
+    var isShuffleEnabled by remember { mutableStateOf(false) }
+    var shuffleSeed by remember { mutableLongStateOf(System.nanoTime()) }
     var currentSpeed by remember { mutableFloatStateOf(1.0f) }
     var playerVolume by remember { mutableFloatStateOf(1.0f) }
+    var playbackErrorText by remember { mutableStateOf<String?>(null) }
 
     // Trimming State
     var trimStartSec by remember { mutableFloatStateOf(0f) }
     var trimEndSec by remember { mutableFloatStateOf(30f) }
 
-    val filteredTracks = remember(audioTracks, searchQuery, selectedCategoryTab) {
-        var list = audioTracks
-        if (searchQuery.isNotBlank()) {
-            val q = searchQuery.trim().lowercase()
-            list = list.filter {
-                it.title.lowercase().contains(q) ||
-                    it.artist.lowercase().contains(q) ||
-                    it.album.lowercase().contains(q)
-            }
-        }
-        when (selectedCategoryTab) {
-            "Short" -> list.filter { it.durationSec <= 30f }
-            "Standard" -> list.filter { it.durationSec in 30f..120f }
-            "Long" -> list.filter { it.durationSec > 120f }
-            else -> list
-        }
+    val filteredTracks = remember(audioTracks, searchQuery, selectedFilter, sortOrder) {
+        DeviceMusicPlayerEngine.filterAndSortTracks(
+            tracks = audioTracks,
+            query = searchQuery,
+            filter = selectedFilter,
+            sortOrder = sortOrder
+        )
+    }
+
+    val activePool = remember(filteredTracks, audioTracks) {
+        if (filteredTracks.isNotEmpty()) filteredTracks else audioTracks
+    }
+
+    val activeQueueIds = remember(activePool, isShuffleEnabled, shuffleSeed, selectedTrack?.id) {
+        DeviceMusicPlayerEngine.buildPlaybackQueueIds(
+            poolIds = activePool.map { it.id },
+            shuffleEnabled = isShuffleEnabled,
+            anchorTrackId = selectedTrack?.id,
+            seed = shuffleSeed
+        )
+    }
+
+    val activeQueueTracks = remember(activeQueueIds, audioTracks, filteredTracks) {
+        val byId = (audioTracks + filteredTracks).associateBy { it.id }
+        activeQueueIds.mapNotNull { byId[it] }
     }
 
     fun selectTrack(track: DeviceAudioTrack, openNowPlaying: Boolean = true) {
         selectedTrack = track
+        playbackErrorText = null
         trimStartSec = 0f
         val defaultTrimLength = if (videoDurationSec > 0f) min(videoDurationSec, track.durationSec) else min(30f, track.durationSec)
         trimEndSec = defaultTrimLength.coerceAtLeast(1f)
@@ -931,6 +1099,8 @@ fun DeviceMusicTrimmerModal(
             isPreviewingTrimOnly = false
         } catch (e: Exception) {
             Log.e("DeviceMusicModal", "Error playing preview", e)
+            playbackErrorText = "Unable to load this audio file"
+            isPlaying = false
         }
         if (openNowPlaying) {
             isNowPlayingExpanded = true
@@ -939,17 +1109,20 @@ fun DeviceMusicTrimmerModal(
 
     fun skipToAdjacentTrack(delta: Int) {
         val current = selectedTrack ?: return
-        val pool = if (filteredTracks.isNotEmpty()) filteredTracks else audioTracks
-        if (pool.isEmpty()) return
+        if (activePool.isEmpty()) return
         // Apple Music behavior: pressing Previous after 3 seconds restarts the song first
         if (delta < 0 && currentPlaybackSec > 3f) {
             previewPlayer.seekTo(0L)
             currentPlaybackSec = 0f
             return
         }
-        val idx = pool.indexOfFirst { it.id == current.id }
-        val nextIdx = if (idx == -1) 0 else ((idx + delta) % pool.size + pool.size) % pool.size
-        selectTrack(pool[nextIdx], openNowPlaying = isNowPlayingExpanded)
+        val targetId = DeviceMusicPlayerEngine.resolveManualSkipTrackId(
+            queueIds = activeQueueIds,
+            currentTrackId = current.id,
+            delta = delta
+        ) ?: return
+        val targetTrack = activePool.firstOrNull { it.id == targetId } ?: return
+        selectTrack(targetTrack, openNowPlaying = isNowPlayingExpanded)
     }
 
     val customFilePickerLauncher = rememberLauncherForActivityResult(
@@ -963,65 +1136,94 @@ fun DeviceMusicTrimmerModal(
                 )
             } catch (_: Throwable) {}
 
-            val (trackName, trackDuration) = queryAudioTrackInfo(context, pickedUri)
-            val track = DeviceAudioTrack(
-                id = System.currentTimeMillis(),
-                title = trackName,
-                artist = "Imported Audio",
-                durationMs = trackDuration,
-                uri = pickedUri,
-                album = "Local Files"
-            )
+            val track = queryRichImportedTrackInfo(context, pickedUri)
             audioTracks = listOf(track) + audioTracks.filter { it.uri != pickedUri }
             selectTrack(track, openNowPlaying = true)
         }
     }
 
-    LaunchedEffect(selectedTrack, isPlaying, isScrubbing) {
-        while (isPlaying && selectedTrack != null) {
-            if (!isScrubbing) {
-                val posMs = previewPlayer.currentPosition
-                val trackDur = previewPlayer.duration
-                if (trackDur > 0 && selectedTrack?.durationMs == 60000L) {
-                    selectedTrack = selectedTrack?.copy(durationMs = trackDur)
-                    if (trimEndSec == 30f) {
-                        trimEndSec = min(trackDur / 1000f, if (videoDurationSec > 0f) videoDurationSec else 30f)
+    DisposableEffect(previewPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING && previewPlayer.playWhenReady
+                if (playbackState == Player.STATE_READY) {
+                    val resolvedDur = previewPlayer.duration
+                    val current = selectedTrack
+                    if (resolvedDur > 0L && current != null &&
+                        (current.durationMs <= 1000L || abs(resolvedDur - current.durationMs) > 1500L)
+                    ) {
+                        val updated = current.copy(durationMs = resolvedDur)
+                        selectedTrack = updated
+                        audioTracks = audioTracks.map { if (it.id == updated.id) updated else it }
+                        if (trimEndSec > updated.durationSec || trimEndSec == 30f) {
+                            trimEndSec = min(
+                                updated.durationSec,
+                                if (videoDurationSec > 0f) videoDurationSec else 30f
+                            ).coerceAtLeast(1f)
+                        }
                     }
-                }
-                currentPlaybackSec = posMs / 1000f
-            }
-
-            if (isPreviewingTrimOnly) {
-                val endTargetSec = trimEndSec.coerceAtLeast(trimStartSec + 0.5f)
-                if (currentPlaybackSec >= endTargetSec || previewPlayer.playbackState == Player.STATE_ENDED) {
-                    previewPlayer.seekTo((trimStartSec * 1000f).toLong())
-                    previewPlayer.play()
-                }
-            } else if (previewPlayer.playbackState == Player.STATE_ENDED) {
-                if (isRepeatEnabled) {
-                    previewPlayer.seekTo(0L)
-                    previewPlayer.play()
-                } else {
-                    val pool = if (filteredTracks.isNotEmpty()) filteredTracks else audioTracks
-                    val idx = pool.indexOfFirst { it.id == selectedTrack?.id }
-                    if (idx >= 0 && idx + 1 < pool.size) {
-                        selectTrack(pool[idx + 1], openNowPlaying = isNowPlayingExpanded)
-                    } else {
+                    isPlaying = previewPlayer.isPlaying || previewPlayer.playWhenReady
+                } else if (playbackState == Player.STATE_ENDED && !isPreviewingTrimOnly) {
+                    val nextId = DeviceMusicPlayerEngine.resolveTrackAfterCompletion(
+                        queueIds = activeQueueIds,
+                        currentTrackId = selectedTrack?.id,
+                        repeatMode = repeatMode
+                    )
+                    if (nextId == null) {
                         isPlaying = false
                         currentPlaybackSec = 0f
+                    } else if (nextId == selectedTrack?.id) {
+                        previewPlayer.seekTo(0L)
+                        previewPlayer.play()
+                        isPlaying = true
+                    } else {
+                        val nextTrack = activePool.firstOrNull { it.id == nextId }
+                        if (nextTrack != null) {
+                            selectTrack(nextTrack, openNowPlaying = isNowPlayingExpanded)
+                        } else {
+                            isPlaying = false
+                            currentPlaybackSec = 0f
+                        }
+                    }
+                }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                if (selectedTrack != null) {
+                    isPlaying = playing
+                    if (playing) isBuffering = false
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isPlaying = false
+                isBuffering = false
+                playbackErrorText = "Cannot play this file (${error.errorCodeName})"
+            }
+        }
+        previewPlayer.addListener(listener)
+        onDispose {
+            previewPlayer.removeListener(listener)
+            runCatching {
+                previewPlayer.stop()
+                previewPlayer.release()
+            }
+        }
+    }
+
+    LaunchedEffect(selectedTrack, isPlaying, isScrubbing, isPreviewingTrimOnly, trimStartSec, trimEndSec) {
+        while (selectedTrack != null) {
+            if (!isScrubbing && isPlaying) {
+                currentPlaybackSec = (previewPlayer.currentPosition / 1000f).coerceAtLeast(0f)
+                if (isPreviewingTrimOnly) {
+                    val endTargetSec = trimEndSec.coerceAtLeast(trimStartSec + 0.5f)
+                    if (currentPlaybackSec >= endTargetSec || previewPlayer.playbackState == Player.STATE_ENDED) {
+                        previewPlayer.seekTo((trimStartSec * 1000f).toLong())
+                        previewPlayer.play()
                     }
                 }
             }
             delay(50L)
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            try {
-                previewPlayer.stop()
-                previewPlayer.release()
-            } catch (_: Throwable) {}
         }
     }
 
@@ -1046,7 +1248,13 @@ fun DeviceMusicTrimmerModal(
             // ================================================================
             val track = selectedTrack!!
             val maxDuration = track.durationSec.coerceAtLeast(1f)
-            val trackWaveform = remember(track.id) { generateTrackWaveform(track.id) }
+            var trackWaveform by remember(track.id) {
+                mutableStateOf(DeviceTrackWaveformCache.getCachedOrDefault(track.id, 56))
+            }
+            LaunchedEffect(track.id) {
+                trackWaveform = DeviceTrackWaveformCache.loadOrExtract(context, track, 56)
+            }
+
             var nowPlayingBitmap by remember(track.id) { mutableStateOf(TrackArtworkCache.getCached(track.id)) }
             LaunchedEffect(track.id) {
                 if (nowPlayingBitmap == null) {
@@ -1068,6 +1276,19 @@ fun DeviceMusicTrimmerModal(
                 label = "ambientBottom"
             )
 
+            // Breathing Ambient Glow while active playback runs
+            val ambientBreathTransition = rememberInfiniteTransition(label = "appleAmbientBreath")
+            val breathPulse by ambientBreathTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(3600, easing = EaseInOutSine),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "ambientBreathPulse"
+            )
+            val ambientGlowAlpha = if (isPlaying) 0.24f + breathPulse * 0.16f else 0.10f
+
             // Iconic Apple Music Scale-on-Pause Physics
             val artworkScale by animateFloatAsState(
                 targetValue = if (isPlaying) 1.0f else 0.85f,
@@ -1081,11 +1302,23 @@ fun DeviceMusicTrimmerModal(
             )
 
             var nowPlayingDragY by remember { mutableFloatStateOf(0f) }
+            val animatedSheetOffsetY by animateFloatAsState(
+                targetValue = nowPlayingDragY,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                label = "nowPlayingDragOffset"
+            )
+            val formatBadge = remember(track.id, track.title, track.displayName, track.mimeType) {
+                DeviceMusicPlayerEngine.detectAudioFormatBadge(track.title, track.displayName, track.mimeType)
+            }
+            val isLossless = DeviceMusicPlayerEngine.isLosslessBadge(formatBadge)
 
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.94f)
+                    .graphicsLayer {
+                        translationY = animatedSheetOffsetY * 0.72f
+                    }
                     .background(
                         Brush.verticalGradient(
                             0.0f to topAmbient,
@@ -1093,267 +1326,931 @@ fun DeviceMusicTrimmerModal(
                             1.0f to Color(0xFF0A0A0C)
                         )
                     )
-                    .pointerInput(Unit) {
+                    .pointerInput(isTrimDrawerOpen, isQueueDrawerOpen) {
                         detectVerticalDragGestures(
                             onDragEnd = {
-                                if (nowPlayingDragY > 120f) {
+                                if (nowPlayingDragY > 180f) {
                                     isNowPlayingExpanded = false
                                 }
                                 nowPlayingDragY = 0f
                             },
                             onDragCancel = { nowPlayingDragY = 0f },
                             onVerticalDrag = { _, dragAmount ->
-                                if (dragAmount > 0f && !isTrimDrawerOpen) {
-                                    nowPlayingDragY += dragAmount
+                                if (!isTrimDrawerOpen && !isQueueDrawerOpen) {
+                                    nowPlayingDragY = (nowPlayingDragY + dragAmount).coerceAtLeast(0f)
                                 }
                             }
                         )
                     }
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp)
-                    .padding(top = 10.dp, bottom = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // 1. Grabber Pill + Minimal Top Actions
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.36f))
-                        .clickable { isNowPlayingExpanded = false }
-                )
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                isNowPlayingExpanded = false
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Lucide.ChevronDown,
-                            contentDescription = "Show Library",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(AppleMusicRedDark)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    try {
-                                        previewPlayer.stop()
-                                    } catch (_: Throwable) {}
-                                    onAudioSelected(
-                                        track.uri,
-                                        track.title,
-                                        track.durationSec,
-                                        trimStartSec,
-                                        trimEndSec
-                                    )
-                                }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Use Audio",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                fontFamily = InterFontFamily
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .clickable(onClick = onDismiss),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Lucide.X,
-                                contentDescription = "Close",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
+                // Subtle Breathing Radial Ambient Spotlight Behind Stage
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                topAmbient.copy(alpha = ambientGlowAlpha),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.30f),
+                            radius = size.width * 0.88f
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.30f),
+                        radius = size.width * 0.88f
+                    )
                 }
 
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp)
+                        .padding(top = 10.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Spacer(Modifier.height(14.dp))
+                    // 1. Grabber Pill + Minimal Top Actions
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.38f))
+                            .clickable { isNowPlayingExpanded = false }
+                    )
 
-                    // 2. Hero Square Album Artwork Stage (with Apple Music Pause Shrink + Shadow)
-                    BoxWithConstraints(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val artSize = minOf(maxWidth - 16.dp, if (isTrimDrawerOpen) 168.dp else 296.dp)
-                        AppleMusicArtwork(
-                            track = track,
-                            artworkBitmap = nowPlayingBitmap,
-                            cornerRadius = 14.dp,
-                            iconSize = if (isTrimDrawerOpen) 48.dp else 84.dp,
-                            isDark = true,
-                            modifier = Modifier
-                                .size(artSize)
-                                .graphicsLayer {
-                                    scaleX = artworkScale
-                                    scaleY = artworkScale
-                                }
-                                .shadow(
-                                    elevation = artworkShadowDp,
-                                    shape = RoundedCornerShape(14.dp),
-                                    ambientColor = Color.Black.copy(alpha = 0.65f),
-                                    spotColor = Color.Black.copy(alpha = 0.72f)
-                                )
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    if (isPlaying) {
-                                        previewPlayer.pause()
-                                        isPlaying = false
-                                    } else {
-                                        previewPlayer.play()
-                                        isPlaying = true
-                                    }
-                                }
-                        )
-                    }
+                    Spacer(Modifier.height(10.dp))
 
-                    Spacer(Modifier.height(22.dp))
-
-                    // 3. Track Title, Artist & Action Buttons Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    isNowPlayingExpanded = false
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = track.title,
-                                fontSize = 21.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = (-0.4).sp,
-                                color = Color.White,
-                                fontFamily = InterFontFamily,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (track.album.isNotBlank()) "${track.artist} — ${track.album}" else track.artist,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = Color.White.copy(alpha = 0.68f),
-                                fontFamily = InterFontFamily,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                imageVector = Lucide.ChevronDown,
+                                contentDescription = "Show Library",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(if (isTrimDrawerOpen) Color.White else Color.White.copy(alpha = 0.14f))
+                                    .background(AppleMusicRedDark)
                                     .clickable {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        isTrimDrawerOpen = !isTrimDrawerOpen
-                                    },
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        runCatching { previewPlayer.stop() }
+                                        onAudioSelected(
+                                            track.uri,
+                                            track.title,
+                                            track.durationSec,
+                                            trimStartSec,
+                                            trimEndSec
+                                        )
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Lucide.Scissors,
-                                    contentDescription = "Trim Audio",
-                                    tint = if (isTrimDrawerOpen) topAmbient else Color.White,
-                                    modifier = Modifier.size(14.dp)
+                                Text(
+                                    text = "Use Audio",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    fontFamily = InterFontFamily
                                 )
                             }
 
-                            Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .clickable(onClick = onDismiss),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.X,
+                                    contentDescription = "Close",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (playbackErrorText != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AppleMusicRedDark.copy(alpha = 0.24f))
+                                .border(0.5.dp, AppleMusicRedDark.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = playbackErrorText.orEmpty(),
+                                fontSize = 12.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    if (isQueueDrawerOpen) {
+                        // ====================================================
+                        // APPLE MUSIC IN-PLAYER "PLAYING NEXT" QUEUE DRAWER
+                        // ====================================================
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable { isQueueDrawerOpen = false }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppleMusicArtwork(
+                                track = track,
+                                artworkBitmap = nowPlayingBitmap,
+                                cornerRadius = 8.dp,
+                                iconSize = 20.dp,
+                                isDark = true,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.title,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = track.artist,
+                                    fontSize = 12.5.sp,
+                                    color = Color.White.copy(alpha = 0.68f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            MiniPlayingEqualizer(isPlaying = isPlaying, barColor = Color.White)
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Playing Next · ${activeQueueTracks.size}",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                fontFamily = InterFontFamily
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .clickable { showNowPlayingMenu = true },
-                                    contentAlignment = Alignment.Center
+                                        .background(if (isShuffleEnabled) AppleMusicRedDark else Color.White.copy(alpha = 0.14f))
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isShuffleEnabled = !isShuffleEnabled
+                                            if (isShuffleEnabled) shuffleSeed = System.nanoTime()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Lucide.Ellipsis,
-                                        contentDescription = "Track Options",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = if (isShuffleEnabled) "Shuffled" else "Shuffle",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (repeatMode != AppleRepeatMode.OFF) AppleMusicRedDark else Color.White.copy(alpha = 0.14f))
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            repeatMode = repeatMode.next()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = when (repeatMode) {
+                                            AppleRepeatMode.OFF -> "Repeat"
+                                            AppleRepeatMode.ALL -> "Repeat All"
+                                            AppleRepeatMode.ONE -> "Repeat 1"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 10.dp)
+                        ) {
+                            itemsIndexed(activeQueueTracks, key = { _, item -> item.id }) { qIdx, qTrack ->
+                                val isCurrentInQueue = qTrack.id == track.id
+                                var qArt by remember(qTrack.id) { mutableStateOf(TrackArtworkCache.getCached(qTrack.id)) }
+                                LaunchedEffect(qTrack.id) {
+                                    if (qArt == null) qArt = TrackArtworkCache.load(context, qTrack)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isCurrentInQueue) Color.White.copy(alpha = 0.12f) else Color.Transparent
+                                        )
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectTrack(qTrack, openNowPlaying = true)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AppleMusicArtwork(
+                                        track = qTrack,
+                                        artworkBitmap = qArt,
+                                        cornerRadius = 6.dp,
+                                        iconSize = 18.dp,
+                                        isDark = true,
+                                        modifier = Modifier.size(42.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = qTrack.title,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = if (isCurrentInQueue) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isCurrentInQueue) AppleMusicRedDark else Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = qTrack.artist,
+                                            fontSize = 12.sp,
+                                            color = Color.White.copy(alpha = 0.62f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = qTrack.formattedDuration,
+                                        fontSize = 12.sp,
+                                        color = Color.White.copy(alpha = 0.56f),
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                }
+                                if (qIdx < activeQueueTracks.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 60.dp),
+                                        thickness = 0.5.dp,
+                                        color = Color.White.copy(alpha = 0.10f)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Spacer(Modifier.height(14.dp))
+
+                            // 2. Hero Square Album Artwork Stage (with Apple Music Pause Shrink + Shadow)
+                            BoxWithConstraints(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val artSize = minOf(maxWidth - 16.dp, if (isTrimDrawerOpen) 168.dp else 296.dp)
+                                AppleMusicArtwork(
+                                    track = track,
+                                    artworkBitmap = nowPlayingBitmap,
+                                    cornerRadius = 14.dp,
+                                    iconSize = if (isTrimDrawerOpen) 48.dp else 84.dp,
+                                    isDark = true,
+                                    modifier = Modifier
+                                        .size(artSize)
+                                        .graphicsLayer {
+                                            scaleX = artworkScale
+                                            scaleY = artworkScale
+                                        }
+                                        .shadow(
+                                            elevation = artworkShadowDp,
+                                            shape = RoundedCornerShape(14.dp),
+                                            ambientColor = Color.Black.copy(alpha = 0.65f),
+                                            spotColor = Color.Black.copy(alpha = 0.72f)
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            if (isPlaying) {
+                                                previewPlayer.pause()
+                                                isPlaying = false
+                                            } else {
+                                                previewPlayer.play()
+                                                isPlaying = true
+                                            }
+                                        }
+                                )
+                            }
+
+                            Spacer(Modifier.height(22.dp))
+
+                            // 3. Track Title (Marquee), Artist & Action Buttons Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = track.title,
+                                        fontSize = 21.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = (-0.4).sp,
+                                        color = Color.White,
+                                        fontFamily = InterFontFamily,
+                                        maxLines = 1,
+                                        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                    )
+                                    Text(
+                                        text = if (track.album.isNotBlank()) "${track.artist} — ${track.album}" else track.artist,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = Color.White.copy(alpha = 0.70f),
+                                        fontFamily = InterFontFamily,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
-                                IosDropdownMenu(
-                                    expanded = showNowPlayingMenu,
-                                    onDismissRequest = { showNowPlayingMenu = false },
-                                    darkOverride = true
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { spd ->
-                                        IosDropdownMenuItem(
-                                            text = "Playback Speed: ${spd}x",
-                                            isSelected = currentSpeed == spd,
-                                            accentColor = AppleMusicRedDark,
-                                            darkOverride = true,
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isTrimDrawerOpen) Color.White else Color.White.copy(alpha = 0.14f))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                isTrimDrawerOpen = !isTrimDrawerOpen
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Lucide.Scissors,
+                                            contentDescription = "Trim Audio",
+                                            tint = if (isTrimDrawerOpen) topAmbient else Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+
+                                    Box {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.14f))
+                                                .clickable { showNowPlayingMenu = true },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Lucide.Ellipsis,
+                                                contentDescription = "Track Options",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+
+                                        IosDropdownMenu(
+                                            expanded = showNowPlayingMenu,
+                                            onDismissRequest = { showNowPlayingMenu = false },
+                                            darkOverride = true
+                                        ) {
+                                            listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { spd ->
+                                                IosDropdownMenuItem(
+                                                    text = "Playback Speed: ${spd}x",
+                                                    isSelected = currentSpeed == spd,
+                                                    accentColor = AppleMusicRedDark,
+                                                    darkOverride = true,
+                                                    onClick = {
+                                                        currentSpeed = spd
+                                                        previewPlayer.setPlaybackSpeed(spd)
+                                                        showNowPlayingMenu = false
+                                                    }
+                                                )
+                                                IosDropdownMenuDivider(darkOverride = true)
+                                            }
+                                            IosDropdownMenuItem(
+                                                text = "Import Audio File...",
+                                                icon = Lucide.Folder,
+                                                accentColor = AppleMusicRedDark,
+                                                darkOverride = true,
+                                                onClick = {
+                                                    showNowPlayingMenu = false
+                                                    customFilePickerLauncher.launch("audio/*")
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
+                            // 4. Apple Music Interactive Scrub Bar + Elapsed / Quality Badge / -Remaining
+                            val playFraction = (currentPlaybackSec / maxDuration).coerceIn(0f, 1f)
+                            AppleSlimScrubber(
+                                valueFraction = playFraction,
+                                onValueChangeFraction = { f ->
+                                    val targetSec = f * maxDuration
+                                    currentPlaybackSec = targetSec
+                                    previewPlayer.seekTo((targetSec * 1000f).toLong())
+                                },
+                                onDragStart = { isScrubbing = true },
+                                onDragEnd = { isScrubbing = false },
+                                highlightStartFraction = if (isTrimDrawerOpen) trimStartSec / maxDuration else null,
+                                highlightEndFraction = if (isTrimDrawerOpen) trimEndSec / maxDuration else null
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = formatAudioTime(currentPlaybackSec),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.64f),
+                                    fontFamily = InterFontFamily,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(
+                                            if (isLossless) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.09f)
+                                        )
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isBuffering -> "LOADING..."
+                                            currentSpeed != 1.0f -> "$formatBadge · ${currentSpeed}x"
+                                            else -> formatBadge
+                                        },
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.45.sp,
+                                        color = if (isLossless) Color.White.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.62f),
+                                        fontFamily = InterFontFamily
+                                    )
+                                }
+                                val remainingSec = (maxDuration - currentPlaybackSec).coerceAtLeast(0f)
+                                Text(
+                                    text = "-${formatAudioTime(remainingSec)}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.64f),
+                                    fontFamily = InterFontFamily,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
+
+                            Spacer(Modifier.height(20.dp))
+
+                            // 5. Iconic Apple Music Transport Strip (Shuffle · Prev · Play/Pause · Next · Repeat)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isShuffleEnabled) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isShuffleEnabled = !isShuffleEnabled
+                                            if (isShuffleEnabled) shuffleSeed = System.nanoTime()
+                                        }
+                                        .semantics { contentDescription = "Toggle Shuffle" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.Shuffle,
+                                        contentDescription = "Shuffle",
+                                        tint = if (isShuffleEnabled) AppleMusicRedDark else Color.White.copy(alpha = 0.58f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            role = Role.Button,
                                             onClick = {
-                                                currentSpeed = spd
-                                                previewPlayer.setPlaybackSpeed(spd)
-                                                showNowPlayingMenu = false
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                skipToAdjacentTrack(-1)
                                             }
                                         )
-                                        IosDropdownMenuDivider(darkOverride = true)
+                                        .semantics { contentDescription = "Previous track" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AppleSkipIcon(
+                                        forward = false,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(68.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (isPlaying) {
+                                                    previewPlayer.pause()
+                                                    isPlaying = false
+                                                } else {
+                                                    previewPlayer.play()
+                                                    isPlaying = true
+                                                }
+                                            }
+                                        )
+                                        .semantics { contentDescription = if (isPlaying) "Pause" else "Play" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    ApplePlayPauseGlyph(
+                                        isPlaying = isPlaying,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(46.dp)
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                skipToAdjacentTrack(1)
+                                            }
+                                        )
+                                        .semantics { contentDescription = "Next track" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AppleSkipIcon(
+                                        forward = true,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (repeatMode != AppleRepeatMode.OFF) Color.White.copy(alpha = 0.18f) else Color.Transparent)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            repeatMode = repeatMode.next()
+                                        }
+                                        .semantics { contentDescription = "Cycle Repeat" },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Lucide.Repeat,
+                                            contentDescription = "Repeat",
+                                            tint = if (repeatMode != AppleRepeatMode.OFF) AppleMusicRedDark else Color.White.copy(alpha = 0.58f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        if (repeatMode == AppleRepeatMode.ONE) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = 4.dp, y = (-3).dp)
+                                                    .size(12.dp)
+                                                    .clip(CircleShape)
+                                                    .background(AppleMusicRedDark),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "1",
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
                                     }
-                                    IosDropdownMenuItem(
-                                        text = "Import Audio File...",
-                                        icon = Lucide.Folder,
-                                        accentColor = AppleMusicRedDark,
-                                        darkOverride = true,
-                                        onClick = {
-                                            showNowPlayingMenu = false
-                                            customFilePickerLauncher.launch("audio/*")
+                                }
+                            }
+
+                            Spacer(Modifier.height(20.dp))
+
+                            // 6. Apple Music Volume Slider Row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (playerVolume <= 0.01f) Lucide.VolumeX else Lucide.Volume1,
+                                    contentDescription = "Mute",
+                                    tint = Color.White.copy(alpha = 0.60f),
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .clickable {
+                                            playerVolume = if (playerVolume > 0.01f) 0f else 1f
+                                            previewPlayer.volume = playerVolume
+                                        }
+                                )
+                                AppleSlimScrubber(
+                                    valueFraction = playerVolume,
+                                    onValueChangeFraction = { vol ->
+                                        playerVolume = vol.coerceIn(0f, 1f)
+                                        previewPlayer.volume = playerVolume
+                                    },
+                                    activeColor = Color.White.copy(alpha = 0.90f),
+                                    inactiveColor = Color.White.copy(alpha = 0.22f),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Lucide.Volume2,
+                                    contentDescription = "Max Volume",
+                                    tint = Color.White.copy(alpha = 0.60f),
+                                    modifier = Modifier
+                                        .size(17.dp)
+                                        .clickable {
+                                            playerVolume = 1f
+                                            previewPlayer.volume = 1f
+                                        }
+                                )
+                            }
+
+                            // 7. Collapsible Studio Trim Panel (Real Waveform + Presets)
+                            AnimatedVisibility(
+                                visible = isTrimDrawerOpen,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 14.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Color.White.copy(alpha = 0.09f))
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Trim Segment",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            fontFamily = InterFontFamily
+                                        )
+                                        val selectedDuration = (trimEndSec - trimStartSec).coerceAtLeast(0.1f)
+                                        Text(
+                                            text = "${formatPrecisionTime(trimStartSec)} – ${formatPrecisionTime(trimEndSec)} (${String.format(Locale.US, "%.1fs", selectedDuration)})",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = AppleMusicRedDark,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                    }
+
+                                    InteractiveAudioWaveform(
+                                        waveformBars = trackWaveform,
+                                        currentPlaybackSec = currentPlaybackSec,
+                                        maxDuration = maxDuration,
+                                        trimStartSec = trimStartSec,
+                                        trimEndSec = trimEndSec,
+                                        onSeek = { seekSec ->
+                                            currentPlaybackSec = seekSec
+                                            previewPlayer.seekTo((seekSec * 1000f).toLong())
                                         }
                                     )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text("Start", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(34.dp))
+                                        Slider(
+                                            value = trimStartSec,
+                                            onValueChange = { newStart ->
+                                                trimStartSec = min(newStart, trimEndSec - 0.5f)
+                                                currentPlaybackSec = trimStartSec
+                                                previewPlayer.seekTo((trimStartSec * 1000f).toLong())
+                                            },
+                                            valueRange = 0f..max(1f, maxDuration - 0.5f),
+                                            modifier = Modifier.weight(1f),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = AppleMusicRedDark,
+                                                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                                            )
+                                        )
+                                        Text(
+                                            text = formatPrecisionTime(trimStartSec),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.width(48.dp)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text("End", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(34.dp))
+                                        Slider(
+                                            value = trimEndSec,
+                                            onValueChange = { newEnd ->
+                                                trimEndSec = max(newEnd, trimStartSec + 0.5f)
+                                            },
+                                            valueRange = 0.5f..maxDuration,
+                                            modifier = Modifier.weight(1f),
+                                            colors = SliderDefaults.colors(
+                                                thumbColor = Color.White,
+                                                activeTrackColor = AppleMusicRedDark,
+                                                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+                                            )
+                                        )
+                                        Text(
+                                            text = formatPrecisionTime(trimEndSec),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.width(48.dp)
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (videoDurationSec > 0f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(AppleMusicRedDark.copy(alpha = 0.24f))
+                                                    .clickable {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        trimEndSec = min(maxDuration, trimStartSec + videoDurationSec)
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("Fit (${videoDurationSec.toInt()}s)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                            }
+                                        }
+                                        listOf(
+                                            "Intro 15s" to { trimStartSec = 0f; trimEndSec = min(maxDuration, 15f) },
+                                            "Hook 30s" to {
+                                                val mid = maxDuration / 2f
+                                                trimStartSec = max(0f, mid - 15f)
+                                                trimEndSec = min(maxDuration, mid + 15f)
+                                            },
+                                            "Full Track" to { trimStartSec = 0f; trimEndSec = maxDuration }
+                                        ).forEach { (label, action) ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(Color.White.copy(alpha = 0.12f))
+                                                    .clickable {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        action()
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isPreviewingTrimOnly && isPlaying) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
+                                                .clickable {
+                                                    isPreviewingTrimOnly = !isPreviewingTrimOnly || !isPlaying
+                                                    if (isPreviewingTrimOnly) {
+                                                        currentPlaybackSec = trimStartSec
+                                                        previewPlayer.seekTo((trimStartSec * 1000f).toLong())
+                                                        previewPlayer.play()
+                                                        isPlaying = true
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (isPreviewingTrimOnly && isPlaying) "Looping Trim" else "Preview Trim",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1.2f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(AppleMusicRedDark)
+                                                .clickable {
+                                                    runCatching { previewPlayer.stop() }
+                                                    onAudioSelected(
+                                                        track.uri,
+                                                        track.title,
+                                                        track.durationSec,
+                                                        trimStartSec,
+                                                        trimEndSec
+                                                    )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Use Trimmed Audio",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1361,441 +2258,76 @@ fun DeviceMusicTrimmerModal(
 
                     Spacer(Modifier.height(10.dp))
 
-                    // 4. Apple Music Interactive Scrub Bar + Elapsed / -Remaining Time
-                    val playFraction = (currentPlaybackSec / maxDuration).coerceIn(0f, 1f)
-                    AppleSlimScrubber(
-                        valueFraction = playFraction,
-                        onValueChangeFraction = { f ->
-                            val targetSec = f * maxDuration
-                            currentPlaybackSec = targetSec
-                            previewPlayer.seekTo((targetSec * 1000f).toLong())
-                        },
-                        onDragStart = { isScrubbing = true },
-                        onDragEnd = { isScrubbing = false },
-                        highlightStartFraction = if (isTrimDrawerOpen) trimStartSec / maxDuration else null,
-                        highlightEndFraction = if (isTrimDrawerOpen) trimEndSec / maxDuration else null
-                    )
-
+                    // 8. Apple Music Bottom Dock (Trim, Speed Pill, Playing Next Queue)
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = formatAudioTime(currentPlaybackSec),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.62f),
-                            fontFamily = InterFontFamily,
-                            style = TextStyle(fontFeatureSettings = "tnum")
-                        )
-                        Text(
-                            text = if (currentSpeed != 1.0f) "Local · ${currentSpeed}x" else "Local Audio",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.3.sp,
-                            color = Color.White.copy(alpha = 0.45f),
-                            fontFamily = InterFontFamily
-                        )
-                        val remainingSec = (maxDuration - currentPlaybackSec).coerceAtLeast(0f)
-                        Text(
-                            text = "-${formatAudioTime(remainingSec)}",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.62f),
-                            fontFamily = InterFontFamily,
-                            style = TextStyle(fontFeatureSettings = "tnum")
-                        )
-                    }
-
-                    Spacer(Modifier.height(22.dp))
-
-                    // 5. Iconic Apple Music Large Transport Controls (Previous / Play-Pause / Next)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Box(
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        skipToAdjacentTrack(-1)
-                                    }
-                                )
-                                .semantics { contentDescription = "Previous track" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AppleSkipIcon(
-                                forward = false,
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (isPlaying) {
-                                            previewPlayer.pause()
-                                            isPlaying = false
-                                        } else {
-                                            previewPlayer.play()
-                                            isPlaying = true
-                                        }
-                                    }
-                                )
-                                .semantics { contentDescription = if (isPlaying) "Pause" else "Play" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            ApplePlayPauseGlyph(
-                                isPlaying = isPlaying,
-                                tint = Color.White,
-                                modifier = Modifier.size(46.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        skipToAdjacentTrack(1)
-                                    }
-                                )
-                                .semantics { contentDescription = "Next track" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AppleSkipIcon(
-                                forward = true,
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(22.dp))
-
-                    // 6. Apple Music Volume Slider Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (playerVolume <= 0.01f) Lucide.VolumeX else Lucide.Volume1,
-                            contentDescription = "Mute",
-                            tint = Color.White.copy(alpha = 0.60f),
-                            modifier = Modifier
-                                .size(17.dp)
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isTrimDrawerOpen && !isQueueDrawerOpen) Color.White.copy(alpha = 0.22f) else Color.Transparent)
                                 .clickable {
-                                    playerVolume = if (playerVolume > 0.01f) 0f else 1f
-                                    previewPlayer.volume = playerVolume
-                                }
-                        )
-                        AppleSlimScrubber(
-                            valueFraction = playerVolume,
-                            onValueChangeFraction = { vol ->
-                                playerVolume = vol.coerceIn(0f, 1f)
-                                previewPlayer.volume = playerVolume
-                            },
-                            activeColor = Color.White.copy(alpha = 0.90f),
-                            inactiveColor = Color.White.copy(alpha = 0.22f),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            imageVector = Lucide.Volume2,
-                            contentDescription = "Max Volume",
-                            tint = Color.White.copy(alpha = 0.60f),
-                            modifier = Modifier
-                                .size(17.dp)
-                                .clickable {
-                                    playerVolume = 1f
-                                    previewPlayer.volume = 1f
-                                }
-                        )
-                    }
-
-                    // 7. Collapsible Studio Trim Panel (Preserves Audio Trimmer for Video/Story Editor)
-                    AnimatedVisibility(
-                        visible = isTrimDrawerOpen,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 14.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.09f))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    isQueueDrawerOpen = false
+                                    isTrimDrawerOpen = !isTrimDrawerOpen
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Trim Segment",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    fontFamily = InterFontFamily
-                                )
-                                val selectedDuration = (trimEndSec - trimStartSec).coerceAtLeast(0.1f)
-                                Text(
-                                    text = "${formatPrecisionTime(trimStartSec)} – ${formatPrecisionTime(trimEndSec)} (${String.format(Locale.US, "%.1fs", selectedDuration)})",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppleMusicRedDark,
-                                    style = TextStyle(fontFeatureSettings = "tnum")
-                                )
-                            }
-
-                            InteractiveAudioWaveform(
-                                waveformBars = trackWaveform,
-                                currentPlaybackSec = currentPlaybackSec,
-                                maxDuration = maxDuration,
-                                trimStartSec = trimStartSec,
-                                trimEndSec = trimEndSec,
-                                onSeek = { seekSec ->
-                                    previewPlayer.seekTo((seekSec * 1000f).toLong())
-                                }
+                            Icon(
+                                imageVector = Lucide.Scissors,
+                                contentDescription = "Trim",
+                                tint = if (isTrimDrawerOpen && !isQueueDrawerOpen) Color.White else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(20.dp)
                             )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("Start", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(34.dp))
-                                Slider(
-                                    value = trimStartSec,
-                                    onValueChange = { newStart ->
-                                        trimStartSec = min(newStart, trimEndSec - 0.5f)
-                                        previewPlayer.seekTo((trimStartSec * 1000f).toLong())
-                                    },
-                                    valueRange = 0f..max(1f, maxDuration - 0.5f),
-                                    modifier = Modifier.weight(1f),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = AppleMusicRedDark,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                                    )
-                                )
-                                Text(
-                                    text = formatPrecisionTime(trimStartSec),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                    modifier = Modifier.width(48.dp)
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("End", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(34.dp))
-                                Slider(
-                                    value = trimEndSec,
-                                    onValueChange = { newEnd ->
-                                        trimEndSec = max(newEnd, trimStartSec + 0.5f)
-                                    },
-                                    valueRange = 0.5f..maxDuration,
-                                    modifier = Modifier.weight(1f),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color.White,
-                                        activeTrackColor = AppleMusicRedDark,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                                    )
-                                )
-                                Text(
-                                    text = formatPrecisionTime(trimEndSec),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                    modifier = Modifier.width(48.dp)
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (videoDurationSec > 0f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(AppleMusicRedDark.copy(alpha = 0.22f))
-                                            .clickable {
-                                                trimEndSec = min(maxDuration, trimStartSec + videoDurationSec)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("Fit (${videoDurationSec.toInt()}s)", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                                    }
-                                }
-                                listOf(
-                                    "Intro 15s" to { trimStartSec = 0f; trimEndSec = min(maxDuration, 15f) },
-                                    "Hook 30s" to {
-                                        val mid = maxDuration / 2f
-                                        trimStartSec = max(0f, mid - 15f)
-                                        trimEndSec = min(maxDuration, mid + 15f)
-                                    },
-                                    "Full Track" to { trimStartSec = 0f; trimEndSec = maxDuration }
-                                ).forEach { (label, action) ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color.White.copy(alpha = 0.12f))
-                                            .clickable { action() }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = Color.White)
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .clickable {
-                                            isPreviewingTrimOnly = true
-                                            previewPlayer.seekTo((trimStartSec * 1000f).toLong())
-                                            previewPlayer.play()
-                                            isPlaying = true
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (isPreviewingTrimOnly && isPlaying) "Looping Trim" else "Preview Trim",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1.2f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(AppleMusicRedDark)
-                                        .clickable {
-                                            try {
-                                                previewPlayer.stop()
-                                            } catch (_: Throwable) {}
-                                            onAudioSelected(
-                                                track.uri,
-                                                track.title,
-                                                track.durationSec,
-                                                trimStartSec,
-                                                trimEndSec
-                                            )
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Use Trimmed Audio",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
                         }
-                    }
-                }
 
-                Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (currentSpeed != 1.0f) Color.White.copy(alpha = 0.20f) else Color.Transparent)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+                                    val nextSpeed = speeds[(speeds.indexOf(currentSpeed) + 1) % speeds.size]
+                                    currentSpeed = nextSpeed
+                                    previewPlayer.setPlaybackSpeed(nextSpeed)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${currentSpeed}x",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (currentSpeed != 1.0f) AppleMusicRedDark else Color.White.copy(alpha = 0.68f),
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
 
-                // 8. Apple Music Bottom Dock (Trim, Repeat Loop, Queue/Library List)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isTrimDrawerOpen) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                isTrimDrawerOpen = !isTrimDrawerOpen
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Lucide.Scissors,
-                            contentDescription = "Trim",
-                            tint = if (isTrimDrawerOpen) Color.White else Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isRepeatEnabled) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                isRepeatEnabled = !isRepeatEnabled
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Lucide.Repeat,
-                            contentDescription = "Repeat Track",
-                            tint = if (isRepeatEnabled) AppleMusicRedDark else Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                isNowPlayingExpanded = false
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Lucide.ListMusic,
-                            contentDescription = "Library Queue",
-                            tint = Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isQueueDrawerOpen) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    isQueueDrawerOpen = !isQueueDrawerOpen
+                                    if (isQueueDrawerOpen) isTrimDrawerOpen = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Lucide.ListMusic,
+                                contentDescription = "Playing Next Queue",
+                                tint = if (isQueueDrawerOpen) Color.White else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1858,22 +2390,53 @@ fun DeviceMusicTrimmerModal(
                                 )
                             }
 
-                            Text(
-                                text = "Done",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = appleAccent,
-                                fontFamily = InterFontFamily,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onDismiss)
-                                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (hasPermission) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(secondarySurface)
+                                            .clickable(enabled = !isLoadingTracks) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                loadTracks()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Lucide.RefreshCw,
+                                            contentDescription = "Rescan Library",
+                                            tint = appleAccent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = "Done",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = appleAccent,
+                                    fontFamily = InterFontFamily,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onDismiss)
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                )
+                            }
                         }
 
                         Spacer(Modifier.height(6.dp))
 
                         // Apple Music Large Title
+                        val totalLibraryDurationText = remember(filteredTracks) {
+                            DeviceMusicPlayerEngine.formatTotalLibraryDuration(
+                                filteredTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+                            )
+                        }
                         Text(
                             text = "Songs",
                             fontSize = 30.sp,
@@ -1885,7 +2448,7 @@ fun DeviceMusicTrimmerModal(
 
                         Text(
                             text = if (audioTracks.isEmpty()) "On This Device"
-                            else "On This Device · ${filteredTracks.size} ${if (filteredTracks.size == 1) "Song" else "Songs"}",
+                            else "On This Device · ${filteredTracks.size} ${if (filteredTracks.size == 1) "Song" else "Songs"} · $totalLibraryDurationText",
                             fontSize = 13.sp,
                             color = secondaryLabel,
                             fontFamily = InterFontFamily
@@ -1969,6 +2532,7 @@ fun DeviceMusicTrimmerModal(
                                     .clickable(enabled = filteredTracks.isNotEmpty()) {
                                         filteredTracks.firstOrNull()?.let {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isShuffleEnabled = false
                                             selectTrack(it, openNowPlaying = true)
                                         }
                                     },
@@ -1996,11 +2560,14 @@ fun DeviceMusicTrimmerModal(
                                     .weight(1f)
                                     .height(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(secondarySurface)
+                                    .background(if (isShuffleEnabled) appleAccent.copy(alpha = 0.14f) else secondarySurface)
                                     .clickable(enabled = filteredTracks.isNotEmpty()) {
                                         if (filteredTracks.isNotEmpty()) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            selectTrack(filteredTracks.random(), openNowPlaying = true)
+                                            isShuffleEnabled = true
+                                            shuffleSeed = System.nanoTime()
+                                            val firstRandom = filteredTracks.random()
+                                            selectTrack(firstRandom, openNowPlaying = true)
                                         }
                                     },
                                 horizontalArrangement = Arrangement.Center,
@@ -2014,7 +2581,7 @@ fun DeviceMusicTrimmerModal(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Shuffle",
+                                    text = if (isShuffleEnabled) "Shuffling" else "Shuffle",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = appleAccent,
@@ -2025,34 +2592,85 @@ fun DeviceMusicTrimmerModal(
 
                         Spacer(Modifier.height(10.dp))
 
-                        // Compact Duration Filter Chips
-                        val categoryTabs = listOf("All", "Short", "Standard", "Long")
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        // Filter Chips + Apple Sort Pill
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(categoryTabs) { tab ->
-                                val isSelected = selectedCategoryTab == tab
-                                val chipLabel = when (tab) {
-                                    "Short" -> "< 30s"
-                                    "Standard" -> "30s – 2m"
-                                    "Long" -> "> 2m"
-                                    else -> "All Songs"
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                items(DeviceLibraryFilter.entries) { tab ->
+                                    val isSelected = selectedFilter == tab
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) appleAccent else secondarySurface)
+                                            .clickable { selectedFilter = tab }
+                                            .padding(horizontal = 13.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelected) Color.White else primaryLabel,
+                                            fontFamily = InterFontFamily
+                                        )
+                                    }
                                 }
-                                Box(
+                            }
+
+                            Box {
+                                Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(if (isSelected) appleAccent else secondarySurface)
-                                        .clickable { selectedCategoryTab = tab }
-                                        .padding(horizontal = 13.dp, vertical = 6.dp)
+                                        .background(secondarySurface)
+                                        .clickable { showSortMenu = true }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = chipLabel,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSelected) Color.White else primaryLabel,
-                                        fontFamily = InterFontFamily
+                                    Icon(
+                                        imageVector = Lucide.SlidersHorizontal,
+                                        contentDescription = "Sort Songs",
+                                        tint = appleAccent,
+                                        modifier = Modifier.size(13.dp)
                                     )
+                                    Text(
+                                        text = when (sortOrder) {
+                                            DeviceMusicSortOrder.TITLE_ASC -> "A–Z"
+                                            DeviceMusicSortOrder.RECENTLY_ADDED -> "Newest"
+                                            DeviceMusicSortOrder.LONGEST -> "Longest"
+                                            DeviceMusicSortOrder.SHORTEST -> "Shortest"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = appleAccent
+                                    )
+                                }
+
+                                IosDropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false },
+                                    darkOverride = isDark
+                                ) {
+                                    DeviceMusicSortOrder.entries.forEachIndexed { idx, ord ->
+                                        IosDropdownMenuItem(
+                                            text = ord.label,
+                                            isSelected = sortOrder == ord,
+                                            accentColor = appleAccent,
+                                            darkOverride = isDark,
+                                            onClick = {
+                                                sortOrder = ord
+                                                showSortMenu = false
+                                            }
+                                        )
+                                        if (idx < DeviceMusicSortOrder.entries.lastIndex) {
+                                            IosDropdownMenuDivider(darkOverride = isDark)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2208,15 +2826,40 @@ fun DeviceMusicTrimmerModal(
                                         Spacer(Modifier.width(12.dp))
 
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = track.title,
-                                                fontSize = 15.5.sp,
-                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (isSelected) appleAccent else primaryLabel,
-                                                fontFamily = InterFontFamily,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                            val rowFormatBadge = remember(track.id, track.title, track.displayName, track.mimeType) {
+                                                DeviceMusicPlayerEngine.detectAudioFormatBadge(track.title, track.displayName, track.mimeType)
+                                            }
+                                            val rowLossless = DeviceMusicPlayerEngine.isLosslessBadge(rowFormatBadge)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = track.title,
+                                                    fontSize = 15.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (isSelected) appleAccent else primaryLabel,
+                                                    fontFamily = InterFontFamily,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (rowLossless) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(secondarySurface)
+                                                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "LOSSLESS",
+                                                            fontSize = 8.5.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = secondaryLabel
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             Text(
                                                 text = if (track.album.isNotBlank()) "${track.artist} · ${track.album}" else "${track.artist} · ${track.formattedDuration}",
                                                 fontSize = 13.sp,
@@ -2253,7 +2896,7 @@ fun DeviceMusicTrimmerModal(
                     }
                 }
 
-                // Floating Apple Music MiniPlayer Pill (docked cleanly at bottom when minimized from Now Playing)
+                // Floating Apple Music MiniPlayer Pill (Swipe left/right to skip track, tap to expand)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = selectedTrack != null,
                     enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
@@ -2270,20 +2913,48 @@ fun DeviceMusicTrimmerModal(
                                 miniArt = TrackArtworkCache.load(context, track)
                             }
                         }
-                        val miniBg = if (isDark) Color(0xFF28282B) else Color(0xFFFDFDFE)
+                        val miniBg = if (isDark) Color(0xFF28282C) else Color(0xFFFDFDFE)
                         val progressRatio = (currentPlaybackSec / track.durationSec.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        var miniSwipeX by remember { mutableFloatStateOf(0f) }
+                        val animatedMiniOffsetX by animateFloatAsState(
+                            targetValue = miniSwipeX,
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+                            label = "miniPlayerSwipeX"
+                        )
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = miniBg.copy(alpha = 0.96f),
-                            shadowElevation = 12.dp,
+                            shadowElevation = 14.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .offset { IntOffset(animatedMiniOffsetX.roundToInt(), 0) }
                                 .border(
                                     0.5.dp,
-                                    if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+                                    if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f),
                                     RoundedCornerShape(14.dp)
                                 )
+                                .pointerInput(track.id, activeQueueIds) {
+                                    detectHorizontalDragGestures(
+                                        onDragEnd = {
+                                            when {
+                                                miniSwipeX < -95f -> {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    skipToAdjacentTrack(1)
+                                                }
+                                                miniSwipeX > 95f -> {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    skipToAdjacentTrack(-1)
+                                                }
+                                            }
+                                            miniSwipeX = 0f
+                                        },
+                                        onDragCancel = { miniSwipeX = 0f },
+                                        onHorizontalDrag = { _, dragAmount ->
+                                            miniSwipeX = (miniSwipeX + dragAmount * 0.6f).coerceIn(-160f, 160f)
+                                        }
+                                    )
+                                }
                                 .clickable { isNowPlayingExpanded = true }
                         ) {
                             Column {
@@ -2312,7 +2983,7 @@ fun DeviceMusicTrimmerModal(
                                             color = primaryLabel,
                                             fontFamily = InterFontFamily,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
                                         )
                                         Text(
                                             text = track.artist,
@@ -2329,6 +3000,7 @@ fun DeviceMusicTrimmerModal(
                                             .size(36.dp)
                                             .clip(CircleShape)
                                             .clickable(role = Role.Button) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 if (isPlaying) {
                                                     previewPlayer.pause()
                                                     isPlaying = false
@@ -2350,7 +3022,10 @@ fun DeviceMusicTrimmerModal(
                                         modifier = Modifier
                                             .size(36.dp)
                                             .clip(CircleShape)
-                                            .clickable(role = Role.Button) { skipToAdjacentTrack(1) },
+                                            .clickable(role = Role.Button) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                skipToAdjacentTrack(1)
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
                                         AppleSkipIcon(
@@ -2367,9 +3042,7 @@ fun DeviceMusicTrimmerModal(
                                             .clip(CircleShape)
                                             .background(appleAccent)
                                             .clickable {
-                                                try {
-                                                    previewPlayer.stop()
-                                                } catch (_: Throwable) {}
+                                                runCatching { previewPlayer.stop() }
                                                 onAudioSelected(
                                                     track.uri,
                                                     track.title,

@@ -2,8 +2,10 @@
 
 package com.chroma.studio.ui.components
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -50,11 +53,13 @@ import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.GradientLayer
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.chroma.studio.ui.theme.OscellionPalette
+import com.chroma.studio.ui.screens.GradientFlashPlayPauseIcon
 import com.chroma.studio.ui.screens.LayerCache
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Zap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -487,7 +492,27 @@ fun PostVideoSlideView(
     var localMuted by remember { mutableStateOf(isMuted) }
     val effectiveMuted = if (onToggleMute != null) isMuted else localMuted
     var userPaused by remember(videoUrl) { mutableStateOf(false) }
+    var showPlayPauseOverlay by remember(videoUrl) { mutableStateOf(false) }
+    var overlayShowsPauseIcon by remember(videoUrl) { mutableStateOf(false) }
     var currentProgress by remember { mutableFloatStateOf(0f) }
+
+    val playPauseScale by animateFloatAsState(
+        targetValue = if (showPlayPauseOverlay) 1f else 0.6f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "communityFlashPlayPauseScale"
+    )
+    val playPauseAlpha by animateFloatAsState(
+        targetValue = if (showPlayPauseOverlay) 1f else 0f,
+        animationSpec = tween(260),
+        label = "communityFlashPlayPauseAlpha"
+    )
+
+    LaunchedEffect(showPlayPauseOverlay) {
+        if (showPlayPauseOverlay) {
+            delay(550)
+            showPlayPauseOverlay = false
+        }
+    }
 
     val player = remember(videoUrl) {
         androidx.media3.exoplayer.ExoPlayer.Builder(context)
@@ -603,22 +628,20 @@ fun PostVideoSlideView(
                         onDoubleTap?.invoke(offset)
                     },
                     onTap = {
-                        if (onVideoClick != null) {
-                            onVideoClick()
+                        val nextPaused = !userPaused && isPlaying
+                        userPaused = nextPaused
+                        overlayShowsPauseIcon = nextPaused
+                        if (nextPaused) {
+                            player.pause()
+                            player.playWhenReady = false
                         } else {
-                            if (isPlaying) {
-                                userPaused = true
-                                player.pause()
-                                player.playWhenReady = false
-                            } else {
-                                userPaused = false
-                                if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                                    player.seekTo(0L)
-                                }
-                                player.playWhenReady = true
-                                player.play()
+                            if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                                player.seekTo(0L)
                             }
+                            player.playWhenReady = true
+                            player.play()
                         }
+                        showPlayPauseOverlay = true
                     }
                 )
             },
@@ -691,17 +714,28 @@ fun PostVideoSlideView(
             )
         }
 
-        // Clean Solid White Play Icon (ONLY visible when paused, NO background overlay)
-        if (!isPlaying) {
-            Icon(
-                imageVector = Lucide.Play,
-                contentDescription = "Play Video",
-                tint = Color.White,
+        // Center Gradient Filled Circle Play / Pause Animated Feedback (matching Flash Feed)
+        val isPausedState = userPaused || (!isPlaying && !(isBuffering && isInViewport))
+        val showCenterControl = showPlayPauseOverlay || isPausedState
+        val centerAlpha by animateFloatAsState(
+            targetValue = if (showPlayPauseOverlay) playPauseAlpha else if (isPausedState) 0.94f else 0f,
+            animationSpec = tween(220),
+            label = "communityCenterPlayPauseAlpha"
+        )
+        val centerScale by animateFloatAsState(
+            targetValue = if (showPlayPauseOverlay) playPauseScale else if (isPausedState) 1f else 0.72f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+            label = "communityCenterPlayPauseScale"
+        )
+        if (showCenterControl && centerAlpha > 0.01f) {
+            val renderPauseIcon = if (showPlayPauseOverlay) overlayShowsPauseIcon else false
+            GradientFlashPlayPauseIcon(
+                isPause = renderPauseIcon,
                 modifier = Modifier
-                    .size(46.dp)
-                    .graphicsLayer {
-                        shadowElevation = 16f
-                    }
+                    .align(Alignment.Center)
+                    .size(72.dp)
+                    .scale(centerScale)
+                    .graphicsLayer { alpha = centerAlpha }
             )
         }
 

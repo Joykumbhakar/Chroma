@@ -54,8 +54,8 @@ import coil.size.Scale
 import coil.size.Size
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -70,6 +70,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -139,7 +144,8 @@ data class GalleryAlbumInfo(
     val name: String,
     val count: Int,
     val coverUri: Uri?,
-    val isVideoOnly: Boolean = false
+    val isVideoOnly: Boolean = false,
+    val previewUris: List<Uri> = emptyList()
 )
 
 /**
@@ -347,7 +353,8 @@ fun OscellionGalleryLayout(
                 name = name,
                 count = items.size,
                 coverUri = items.firstOrNull()?.uri,
-                isVideoOnly = items.all { it.isVideo }
+                isVideoOnly = items.all { it.isVideo },
+                previewUris = items.take(4).map { it.uri }
             )
         }.sortedByDescending { it.count }
     }
@@ -533,7 +540,7 @@ fun OscellionGalleryLayout(
                 // Header & Controls
                 GalleryTopBar(
                     title = title,
-                    badgeText = "${filteredMedia.size}",
+                    badgeText = if (selectedUris.isNotEmpty()) "${selectedUris.size}/$maxSelection" else "${filteredMedia.size}",
                     isBottomSheet = true,
                     isSearchVisible = isSearchVisible,
                     onToggleSearch = { isSearchVisible = !isSearchVisible },
@@ -612,8 +619,9 @@ fun OscellionGalleryLayout(
                                 else -> 2
                             }
                         },
+                        onSetColumns = { gridColumns = it.coerceIn(2, 5) },
                         onSearchQueryChange = { searchQuery = it },
-                        onToggleSearch = { isSearchVisible = !isSearchVisible },
+                        onToggleSearch = null,
                         onLaunchCamera = {
                             SoundManager.playTap(context)
                             if (onLaunchCamera != null) {
@@ -803,8 +811,9 @@ fun OscellionGalleryLayout(
                             else -> 2
                         }
                     },
+                    onSetColumns = { gridColumns = it.coerceIn(2, 5) },
                     onSearchQueryChange = { searchQuery = it },
-                    onToggleSearch = { isSearchVisible = !isSearchVisible },
+                    onToggleSearch = if (!showHeader) { { isSearchVisible = !isSearchVisible } } else null,
                     onLaunchCamera = {
                         SoundManager.playTap(context)
                         if (onLaunchCamera != null) {
@@ -931,56 +940,97 @@ private fun GalleryTopBar(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f, fill = false)
         ) {
             Text(
                 text = title,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
-                color = colors.textMain
+                color = colors.textMain,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+            if (badgeText.isNotBlank()) {
+                val isSelectionBadge = badgeText.contains("/")
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelectionBadge) Color(0xFF0381FE).copy(alpha = 0.16f) else colors.glassBg,
+                    border = BorderStroke(
+                        0.5.dp,
+                        if (isSelectionBadge) Color(0xFF0381FE).copy(alpha = 0.45f) else colors.glassBorder
+                    )
+                ) {
+                    Text(
+                        text = badgeText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isSelectionBadge) Color(0xFF0381FE) else colors.textMuted,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // System Picker icon
-            IconButton(
-                onClick = onOpenSystemPicker,
-                modifier = Modifier.size(32.dp)
+            // System Picker pill button
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.glassBg)
+                    .border(0.5.dp, colors.glassBorder, CircleShape)
+                    .clickable(onClick = onOpenSystemPicker),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Lucide.FolderOpen,
-                    contentDescription = "System",
+                    contentDescription = "System Picker",
                     tint = colors.textMain,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
 
-            // Search icon
-            IconButton(
-                onClick = onToggleSearch,
-                modifier = Modifier.size(32.dp)
+            // Search toggle pill button
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(if (isSearchVisible) Color(0xFF0381FE).copy(alpha = 0.16f) else colors.glassBg)
+                    .border(
+                        0.5.dp,
+                        if (isSearchVisible) Color(0xFF0381FE).copy(alpha = 0.5f) else colors.glassBorder,
+                        CircleShape
+                    )
+                    .clickable(onClick = onToggleSearch),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Lucide.Search,
                     contentDescription = "Search",
                     tint = if (isSearchVisible) Color(0xFF0381FE) else colors.textMain,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
 
             // Close button
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(32.dp)
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.glassBg)
+                    .border(0.5.dp, colors.glassBorder, CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Lucide.X,
                     contentDescription = "Close",
                     tint = colors.textMuted,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -1205,7 +1255,7 @@ private fun GalleryAlbumsGrid(
                         onSelectAlbum(album.name)
                     }
             ) {
-                // Cover preview card
+                // Cover preview card (2x2 Collage when >= 4 items, crisp single cover otherwise)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1214,7 +1264,59 @@ private fun GalleryAlbumsGrid(
                         .background(colors.glassBg)
                         .border(0.5.dp, colors.glassBorder, RoundedCornerShape(20.dp))
                 ) {
-                    if (album.coverUri != null) {
+                    if (album.previewUris.size >= 4) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                for (i in 0..1) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(album.previewUris[i])
+                                            .size(Size(180, 180))
+                                            .scale(Scale.FILL)
+                                            .crossfade(false)
+                                            .allowHardware(true)
+                                            .build(),
+                                        contentDescription = album.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                for (i in 2..3) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(album.previewUris[i])
+                                            .size(Size(180, 180))
+                                            .scale(Scale.FILL)
+                                            .crossfade(false)
+                                            .allowHardware(true)
+                                            .build(),
+                                        contentDescription = album.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
+                        }
+                    } else if (album.coverUri != null) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(album.coverUri)
@@ -1241,16 +1343,30 @@ private fun GalleryAlbumsGrid(
                         }
                     }
 
+                    // Bottom gradient scrim for count readability
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
+                                )
+                            )
+                    )
+
                     // Count Badge
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(8.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.Black.copy(alpha = 0.65f)
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
@@ -1326,6 +1442,7 @@ private fun GalleryMainBody(
     onTypeFilterChange: (GalleryMediaTypeFilter) -> Unit,
     onSortOrderChange: (GallerySortOrder) -> Unit,
     onToggleColumns: () -> Unit,
+    onSetColumns: (Int) -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onLaunchCamera: () -> Unit,
     onUpdateSelectedUris: (List<Uri>) -> Unit = {},
@@ -1391,15 +1508,38 @@ private fun GalleryMainBody(
 
             Spacer(Modifier.height(4.dp))
 
-            // Loading / Empty / Grid
+            // Shimmer Skeleton Loading Grid / Empty / Grid
             if (isLoading) {
-                Box(
+                val skeletonTransition = rememberInfiniteTransition(label = "gallerySkeleton")
+                val skeletonAlpha by skeletonTransition.animateFloat(
+                    initialValue = 0.28f,
+                    targetValue = 0.62f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(780, easing = EaseInOutSine),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "gallerySkeletonAlpha"
+                )
+                val cellCorner = galleryCellCornerRadiusDp(gridColumns).dp
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(gridColumns),
+                    userScrollEnabled = false,
+                    contentPadding = PaddingValues(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
                 ) {
-                    OscellionLoadingSpinner(color = colors.primary)
+                    items(gridColumns * 5) {
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(cellCorner))
+                                .background(colors.glassBg.copy(alpha = skeletonAlpha))
+                                .border(0.5.dp, colors.glassBorder.copy(alpha = skeletonAlpha), RoundedCornerShape(cellCorner))
+                        )
+                    }
                 }
             } else if (mediaItems.isEmpty() && !showCameraTile) {
                 GalleryEmptyState(
@@ -1438,21 +1578,32 @@ private fun GalleryMainBody(
                             end = 4.dp,
                             top = 4.dp,
                             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                                if (selectedUris.isNotEmpty()) 130.dp else 24.dp
+                                if (selectedUris.isNotEmpty()) 136.dp else 92.dp
                         ),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(gridColumns) {
-                                detectTransformGestures { _, _, zoom, _ ->
-                                    if (zoom > 1.25f && gridColumns > 2) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleColumns()
-                                    } else if (zoom < 0.75f && gridColumns < 5) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleColumns()
-                                    }
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    var cumulativeZoom = 1f
+                                    var didTrigger = false
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2 && !didTrigger) {
+                                            val zoomChange = event.calculateZoom()
+                                            cumulativeZoom *= zoomChange
+                                            val resolved = resolvePinchGridColumns(gridColumns, cumulativeZoom)
+                                            if (resolved != gridColumns) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSetColumns(resolved)
+                                                didTrigger = true
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } while (event.changes.any { it.pressed })
                                 }
                             }
                             .pointerInput(mediaItems, showCameraTile, maxSelection) {
@@ -1591,6 +1742,7 @@ private fun GalleryMainBody(
                                         isSelected = isSelected,
                                         selectionIndex = selectionIndex,
                                         hasAnySelection = selectedUris.isNotEmpty(),
+                                        gridColumns = gridColumns,
                                         onClick = { onMediaClick(item) },
                                         onLongClick = { onMediaLongClick(item) },
                                         onQuickPreview = { onQuickPreview(item) }
@@ -1612,6 +1764,7 @@ private fun GalleryMainBody(
                                     isSelected = isSelected,
                                     selectionIndex = selectionIndex,
                                     hasAnySelection = selectedUris.isNotEmpty(),
+                                    gridColumns = gridColumns,
                                     onClick = { onMediaClick(item) },
                                     onLongClick = { onMediaLongClick(item) },
                                     onQuickPreview = { onQuickPreview(item) }
@@ -1967,58 +2120,78 @@ private fun GalleryControlsBar(
             }
         }
 
-        // Right side: Search, System Picker, Sort Dropdown & Column Density Toggle
+        // Right side: Inline Search (when header hidden), Sort Dropdown & Grid Density Pill
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Search Icon Button
             if (onToggleSearch != null) {
-                IconButton(
-                    onClick = {
-                        SoundManager.playTap(context)
-                        onToggleSearch()
-                    },
-                    modifier = Modifier.size(34.dp)
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (isSearchVisible) Color(0xFF0381FE).copy(alpha = 0.16f) else colors.glassBg)
+                        .border(0.5.dp, colors.glassBorder, CircleShape)
+                        .clickable {
+                            SoundManager.playTap(context)
+                            onToggleSearch()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Lucide.Search,
                         contentDescription = "Search",
-                        tint = if (isSearchVisible) colors.primary else colors.textMain,
-                        modifier = Modifier.size(18.dp)
+                        tint = if (isSearchVisible) Color(0xFF0381FE) else colors.textMain,
+                        modifier = Modifier.size(14.dp)
                     )
+                }
+
+                if (onOpenSystemPicker != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(colors.glassBg)
+                            .border(0.5.dp, colors.glassBorder, CircleShape)
+                            .clickable {
+                                SoundManager.playTap(context)
+                                onOpenSystemPicker()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Lucide.FolderOpen,
+                            contentDescription = "System Picker",
+                            tint = colors.textMain,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
 
-            // System Picker Icon Button
-            if (onOpenSystemPicker != null) {
-                IconButton(
-                    onClick = {
-                        SoundManager.playTap(context)
-                        onOpenSystemPicker()
-                    },
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        Lucide.FolderOpen,
-                        contentDescription = "System Picker",
-                        tint = colors.textMain,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            // 3. Sort Order Dropdown
+            // 3. Sort Order Dropdown Pill
             Box {
-                IconButton(
-                    onClick = { sortMenuExpanded = true },
-                    modifier = Modifier.size(34.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.glassBg)
+                        .border(0.5.dp, colors.glassBorder, RoundedCornerShape(10.dp))
+                        .clickable { sortMenuExpanded = true }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
                         Lucide.ArrowUpDown,
                         contentDescription = "Sort",
-                        tint = colors.textMain,
-                        modifier = Modifier.size(18.dp)
+                        tint = Color(0xFF0381FE),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = sortOrder.label,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textMain
                     )
                 }
 
@@ -2052,10 +2225,19 @@ private fun GalleryControlsBar(
                 }
             }
 
-            // 4. Grid Density Toggle
-            IconButton(
-                onClick = onToggleColumns,
-                modifier = Modifier.size(34.dp)
+            // 4. Grid Density Toggle Pill
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.glassBg)
+                    .border(0.5.dp, colors.glassBorder, RoundedCornerShape(10.dp))
+                    .clickable {
+                        SoundManager.playTap(context)
+                        onToggleColumns()
+                    }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Icon(
                     when (gridColumns) {
@@ -2065,7 +2247,13 @@ private fun GalleryControlsBar(
                     },
                     contentDescription = "Grid density: $gridColumns columns",
                     tint = colors.textMain,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = "${gridColumns}×",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textMain
                 )
             }
         }
@@ -2206,18 +2394,21 @@ private fun GalleryMediaCard(
     isSelected: Boolean,
     selectionIndex: Int?,
     hasAnySelection: Boolean,
+    gridColumns: Int = 3,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onQuickPreview: () -> Unit
 ) {
     val colors = LocalOscellionColors.current
     val context = LocalContext.current
+    val thumbDim = if (gridColumns <= 2) 320 else 240
+    val cardCorner = galleryCellCornerRadiusDp(gridColumns).dp
 
     // Zero-latency hardware-accelerated image request
-    val imageRequest = remember(item.uri, item.isVideo) {
+    val imageRequest = remember(item.uri, item.isVideo, thumbDim) {
         ImageRequest.Builder(context)
             .data(item.uri)
-            .size(GALLERY_THUMB_SIZE)
+            .size(Size(thumbDim, thumbDim))
             .scale(Scale.FILL)
             .apply {
                 if (item.isVideo) {
@@ -2229,7 +2420,7 @@ private fun GalleryMediaCard(
             .allowHardware(true)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
-            .memoryCacheKey("thumb_${item.uri}")
+            .memoryCacheKey("thumb_${thumbDim}_${item.uri}")
             .diskCacheKey("thumb_${item.uri}")
             .build()
     }
@@ -2237,7 +2428,11 @@ private fun GalleryMediaCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1.0f,
+        targetValue = when {
+            isPressed -> 0.92f
+            isSelected -> 0.94f
+            else -> 1.0f
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "thumbScale"
     )
@@ -2246,7 +2441,7 @@ private fun GalleryMediaCard(
         modifier = Modifier
             .scale(scale)
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(cardCorner))
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -2254,9 +2449,9 @@ private fun GalleryMediaCard(
                 onLongClick = onLongClick
             )
             .border(
-                width = if (isSelected) 2.dp else 0.5.dp,
+                width = if (isSelected) 2.5.dp else 0.5.dp,
                 color = if (isSelected) Color(0xFF0381FE) else colors.glassBorder,
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(cardCorner)
             )
     ) {
         AsyncImage(
@@ -2268,17 +2463,14 @@ private fun GalleryMediaCard(
 
         // Video Duration Indicator (Border-less glass pill)
         if (item.isVideo) {
-            val totalSec = item.durationMs / 1000
-            val min = totalSec / 60
-            val sec = totalSec % 60
-            val durationText = "%d:%02d".format(min, sec)
+            val durationText = formatGalleryDuration(item.durationMs)
 
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(5.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.65f))
+                    .background(Color.Black.copy(alpha = 0.68f))
                     .padding(horizontal = 5.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -2294,6 +2486,28 @@ private fun GalleryMediaCard(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White
+                )
+            }
+        }
+
+        // Quick Lightbox / Zoom Preview Trigger
+        if (gridColumns <= 4) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.52f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                    .clickable(onClick = onQuickPreview),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Lucide.Eye,
+                    contentDescription = "Preview",
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp)
                 )
             }
         }
@@ -2761,7 +2975,7 @@ private fun SamsungMediaDetailsSheet(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Internal storage > DCIM > ${item.bucketName}",
+                    "Device Storage > ${item.bucketName.ifBlank { "Pictures" }}",
                     fontSize = 12.5.sp,
                     color = Color.White.copy(alpha = 0.7f)
                 )
@@ -2791,6 +3005,7 @@ private fun SamsungMediaDetailsSheet(
  * Modern Lightbox Multi-Item Swipe & Zoom Dialog with Details (ⓘ) sheet and Favorite heart
  */
 @OptIn(ExperimentalFoundationApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun GalleryLightboxDialog(
     mediaList: List<GalleryMediaItem>,
@@ -2808,8 +3023,33 @@ private fun GalleryLightboxDialog(
     ) { mediaList.size }
 
     var showInfoSheet by remember { mutableStateOf(false) }
-    var isFavorite by remember { mutableStateOf(false) }
+    val favoriteUris = remember { mutableStateListOf<Uri>() }
     val currentItem = mediaList.getOrNull(pagerState.currentPage)
+    val isFavorite = currentItem != null && favoriteUris.contains(currentItem.uri)
+
+    // Inline Lightbox Video Playback
+    var activeVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var isLightboxVideoPlaying by remember { mutableStateOf(false) }
+    val lightboxPlayer = remember {
+        ExoPlayer.Builder(context).build().apply {
+            repeatMode = Player.REPEAT_MODE_ONE
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                lightboxPlayer.stop()
+                lightboxPlayer.release()
+            }
+        }
+    }
+    LaunchedEffect(pagerState.currentPage) {
+        if (activeVideoUri != currentItem?.uri) {
+            runCatching { lightboxPlayer.pause() }
+            activeVideoUri = null
+            isLightboxVideoPlaying = false
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -2855,11 +3095,17 @@ private fun GalleryLightboxDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        // Favorite Heart toggle
+                        // Favorite Heart toggle (per item)
                         IconButton(
                             onClick = {
                                 SoundManager.playTap(context)
-                                isFavorite = !isFavorite
+                                currentItem?.uri?.let { favUri ->
+                                    if (favoriteUris.contains(favUri)) {
+                                        favoriteUris.remove(favUri)
+                                    } else {
+                                        favoriteUris.add(favUri)
+                                    }
+                                }
                             },
                             modifier = Modifier.size(36.dp)
                         ) {
@@ -2953,30 +3199,75 @@ private fun GalleryLightboxDialog(
                                 .transformable(state = transformableState),
                             contentAlignment = Alignment.Center
                         ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(item.uri)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = item.name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = zoomScale
-                                        scaleY = zoomScale
-                                        translationX = zoomOffset.x
-                                        translationY = zoomOffset.y
-                                    }
-                            )
+                            val isPlayingThisVideo = item.isVideo && activeVideoUri == item.uri && isLightboxVideoPlaying
+                            if (item.isVideo && activeVideoUri == item.uri) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        AspectRatioFrameLayout(ctx).apply {
+                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                            val tv = android.view.TextureView(ctx)
+                                            addView(tv)
+                                            tag = tv
+                                        }
+                                    },
+                                    update = { frame ->
+                                        val tv = frame.tag as? android.view.TextureView
+                                        if (item.width > 0 && item.height > 0) {
+                                            frame.setAspectRatio(item.width.toFloat() / item.height.toFloat())
+                                        }
+                                        if (tv != null) {
+                                            lightboxPlayer.setVideoTextureView(tv)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clickable {
+                                            if (lightboxPlayer.isPlaying) {
+                                                lightboxPlayer.pause()
+                                                isLightboxVideoPlaying = false
+                                            } else {
+                                                lightboxPlayer.play()
+                                                isLightboxVideoPlaying = true
+                                            }
+                                        }
+                                )
+                            } else {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(item.uri)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = item.name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = zoomScale
+                                            scaleY = zoomScale
+                                            translationX = zoomOffset.x
+                                            translationY = zoomOffset.y
+                                        }
+                                )
+                            }
 
-                            if (item.isVideo) {
+                            if (item.isVideo && !isPlayingThisVideo) {
                                 Box(
                                     modifier = Modifier
                                         .size(64.dp)
                                         .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+                                        .background(Color.Black.copy(alpha = 0.62f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+                                        .clickable {
+                                            SoundManager.playTap(context)
+                                            if (activeVideoUri != item.uri) {
+                                                activeVideoUri = item.uri
+                                                lightboxPlayer.setMediaItem(MediaItem.fromUri(item.uri))
+                                                lightboxPlayer.prepare()
+                                            }
+                                            lightboxPlayer.playWhenReady = true
+                                            lightboxPlayer.play()
+                                            isLightboxVideoPlaying = true
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
