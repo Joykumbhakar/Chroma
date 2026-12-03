@@ -110,6 +110,8 @@ import com.chroma.studio.chat.ui.components.OneUiGradientStyle
 import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.SearchHistoryManager
 import com.chroma.studio.data.WorkRepository
+import com.chroma.studio.data.mutation.OptimisticFollowManager
+import com.google.firebase.auth.FirebaseAuth
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.GradientLayer
 import com.chroma.studio.model.UserProfile
@@ -887,6 +889,80 @@ private fun SearchHistoryItemCard(
     }
 }
 
+private fun androidx.compose.foundation.lazy.LazyListScope.accountsSuggestionsSection(
+    keyPrefix: String,
+    accounts: List<UserProfile>,
+    followingUserIds: Set<String>,
+    isDark: Boolean,
+    textMuted: Color,
+    activeAccent: Color,
+    hasDismissed: Boolean,
+    onResetDismissed: () -> Unit,
+    onCardClick: (UserProfile) -> Unit,
+    onFollowClick: (UserProfile, Boolean) -> Unit,
+    onRemoveClick: (UserProfile) -> Unit
+) {
+    if (accounts.isEmpty() && !hasDismissed) return
+
+    item(key = "${keyPrefix}_header") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "ACCOUNTS SUGGESTIONS",
+                fontSize = 11.5.sp,
+                letterSpacing = 0.6.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textMuted,
+                fontFamily = InterFontFamily
+            )
+            if (hasDismissed) {
+                Text(
+                    text = if (accounts.isEmpty()) "Show again" else "Reset",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = activeAccent,
+                    fontFamily = InterFontFamily,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onResetDismissed)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+
+    if (accounts.isNotEmpty()) {
+        item(key = "${keyPrefix}_carousel") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(
+                    items = accounts,
+                    key = { user -> "${keyPrefix}_card_${user.uid}" }
+                ) { suggestedUser ->
+                    val isFollowing = followingUserIds.contains(suggestedUser.uid) ||
+                        OptimisticFollowManager.isFollowing(suggestedUser.uid)
+                    ExploreProfileSuggestionCard(
+                        user = suggestedUser,
+                        isFollowing = isFollowing,
+                        isDark = isDark,
+                        onCardClick = { onCardClick(suggestedUser) },
+                        onFollowClick = { onFollowClick(suggestedUser, isFollowing) },
+                        onRemoveClick = { onRemoveClick(suggestedUser) }
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SearchScreen(
     repository: WorkRepository? = null,
@@ -967,14 +1043,84 @@ fun SearchScreen(
     var selectedPreviewPost by remember { mutableStateOf<DiscoverPost?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
+    var suggestedAccounts by remember { mutableStateOf<List<UserProfile>>(emptyList()) }
+    var dismissedSuggestionIds by remember {
+        val raw = prefs.getString("explore_dismissed_suggested_uids", "") ?: ""
+        mutableStateOf(raw.split("\u001F").filter { it.isNotBlank() }.toSet())
+    }
+    val followingUserIds by OptimisticFollowManager.followingUserIds.collectAsState()
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid }
+
     // Initial load
     LaunchedEffect(Unit) {
+        OptimisticFollowManager.initialize(context)
         if (allWorks.isEmpty()) {
             discoverVm.loadWorks()
         }
         if (trendingWorks.isEmpty()) {
             discoverVm.loadTrending()
         }
+        launch(Dispatchers.IO) {
+            val loaded = runCatching { discoverVm.repository.getSuggestedCreators(limit = 16) }.getOrDefault(emptyList())
+            if (loaded.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    suggestedAccounts = loaded
+                }
+            }
+        }
+    }
+
+    val visibleSuggestedAccounts = remember(suggestedAccounts, allWorks, dismissedSuggestionIds, currentUid) {
+        val fromWorks = allWorks.asSequence()
+            .filter { it.creatorId.isNotBlank() && it.creatorId != currentUid }
+            .distinctBy { it.creatorId }
+            .map { work ->
+                UserProfile(
+                    uid = work.creatorId,
+                    username = work.authorUsername,
+                    displayName = work.authorDisplayName,
+                    avatarUrl = work.authorAvatarUrl,
+                    verified = work.authorVerified,
+                    bio = work.title.takeIf { it.isNotBlank() }.orEmpty()
+                )
+            }
+            .toList()
+        (suggestedAccounts + fromWorks)
+            .filter { it.uid.isNotBlank() && it.uid != currentUid && it.uid !in dismissedSuggestionIds }
+            .distinctBy { it.uid }
+            .take(12)
+    }
+
+    fun handleToggleSuggestionFollow(targetUser: UserProfile, currentlyFollowing: Boolean) {
+        val uid = currentUid ?: FirebaseAuth.getInstance().currentUser?.uid
+        if (uid.isNullOrBlank()) {
+            onRequireLogin()
+            return
+        }
+        SoundManager.playReaction()
+        OptimisticFollowManager.toggleFollow(
+            currentUserId = uid,
+            targetUserId = targetUser.uid,
+            baseFollowing = currentlyFollowing
+        )
+        val handle = targetUser.username.ifBlank { targetUser.displayName.ifBlank { "creator" } }
+        ToastManager.showToast(
+            if (currentlyFollowing) "Unfollowed @$handle" else "Following @$handle"
+        )
+    }
+
+    fun handleDismissSuggestion(targetUser: UserProfile) {
+        SoundManager.playReaction()
+        val updated = dismissedSuggestionIds + targetUser.uid
+        dismissedSuggestionIds = updated
+        prefs.edit().putString("explore_dismissed_suggested_uids", updated.joinToString("\u001F")).apply()
+        ToastManager.showToast("Profile suggestion removed")
+    }
+
+    fun handleResetSuggestions() {
+        SoundManager.playReaction()
+        dismissedSuggestionIds = emptySet()
+        prefs.edit().remove("explore_dismissed_suggested_uids").apply()
     }
 
     // Debounced User Search with instant local cache + parallel case-insensitive Firestore lookup
@@ -1955,6 +2101,22 @@ fun SearchScreen(
                                 }
                             }
                         }
+
+                        if (selectedScope == SearchScope.ALL || selectedScope == SearchScope.CREATORS) {
+                            accountsSuggestionsSection(
+                                keyPrefix = "search_suggestions",
+                                accounts = visibleSuggestedAccounts,
+                                followingUserIds = followingUserIds,
+                                isDark = isDark,
+                                textMuted = textMuted,
+                                activeAccent = activeAccent,
+                                hasDismissed = dismissedSuggestionIds.isNotEmpty(),
+                                onResetDismissed = ::handleResetSuggestions,
+                                onCardClick = ::handleUserClick,
+                                onFollowClick = ::handleToggleSuggestionFollow,
+                                onRemoveClick = ::handleDismissSuggestion
+                            )
+                        }
                     }
 
                     // ── Search Mode: Creators Section (Borderless Apple Card + HR Lines) ──
@@ -2288,6 +2450,22 @@ fun SearchScreen(
                                 }
                             }
                         }
+                    }
+
+                    if (selectedCategory == "All" || selectedCategory == "Trending") {
+                        accountsSuggestionsSection(
+                            keyPrefix = "explore_suggestions",
+                            accounts = visibleSuggestedAccounts,
+                            followingUserIds = followingUserIds,
+                            isDark = isDark,
+                            textMuted = textMuted,
+                            activeAccent = activeAccent,
+                            hasDismissed = dismissedSuggestionIds.isNotEmpty(),
+                            onResetDismissed = ::handleResetSuggestions,
+                            onCardClick = ::handleUserClick,
+                            onFollowClick = ::handleToggleSuggestionFollow,
+                            onRemoveClick = ::handleDismissSuggestion
+                        )
                     }
 
                     // ── Explore Mode: Creations Subheader & Borderless Sort Capsule ──
