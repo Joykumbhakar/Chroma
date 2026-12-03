@@ -1,8 +1,14 @@
 package com.chroma.studio.ui.theme
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.graphics.Typeface
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 
 /**
  * Metadata and loader for custom fonts located in `assets/fonts/`.
@@ -38,6 +44,80 @@ object StoryFonts {
 
     private val fontCache = mutableMapOf<String, FontFamily>()
 
+    @OptIn(ExperimentalTextApi::class)
+    private fun buildAssetFontFamily(assetManager: AssetManager, assetName: String): FontFamily {
+        val assetPath = "fonts/$assetName"
+        val resolvedPath = try {
+            assetManager.open(assetPath).close()
+            assetPath
+        } catch (_: Exception) {
+            val altPath = "fonts/${assetName.replace(" ", "")}"
+            try {
+                assetManager.open(altPath).close()
+                altPath
+            } catch (_: Exception) {
+                return InterFontFamily
+            }
+        }
+
+        // Variable fonts (e.g. Quicksand-Bold.ttf default 300, Nunito-Bold.ttf default 200)
+        // collapse to Light unless each FontWeight maps explicit 'wght' variation settings.
+        return try {
+            val isQuicksand = assetName.contains("Quicksand", ignoreCase = true)
+            val maxWeight = if (isQuicksand) 700 else 800
+            FontFamily(
+                Font(
+                    path = resolvedPath,
+                    assetManager = assetManager,
+                    weight = FontWeight.Light,
+                    style = FontStyle.Normal,
+                    variationSettings = FontVariation.Settings(FontVariation.weight(300))
+                ),
+                Font(
+                    path = resolvedPath,
+                    assetManager = assetManager,
+                    weight = FontWeight.Normal,
+                    style = FontStyle.Normal,
+                    variationSettings = FontVariation.Settings(FontVariation.weight(400))
+                ),
+                Font(
+                    path = resolvedPath,
+                    assetManager = assetManager,
+                    weight = FontWeight.Medium,
+                    style = FontStyle.Normal,
+                    variationSettings = FontVariation.Settings(FontVariation.weight(500))
+                ),
+                Font(
+                    path = resolvedPath,
+                    assetManager = assetManager,
+                    weight = FontWeight.SemiBold,
+                    style = FontStyle.Normal,
+                    variationSettings = FontVariation.Settings(FontVariation.weight(600))
+                ),
+                Font(
+                    path = resolvedPath,
+                    assetManager = assetManager,
+                    weight = FontWeight.Bold,
+                    style = FontStyle.Normal,
+                    variationSettings = FontVariation.Settings(FontVariation.weight(700))
+                ),
+                Font(
+                    path = resolvedPath,
+                    assetManager = assetManager,
+                    weight = FontWeight.ExtraBold,
+                    style = FontStyle.Normal,
+                    variationSettings = FontVariation.Settings(FontVariation.weight(maxWeight))
+                )
+            )
+        } catch (_: Exception) {
+            try {
+                FontFamily(Typeface.createFromAsset(assetManager, resolvedPath))
+            } catch (_: Exception) {
+                InterFontFamily
+            }
+        }
+    }
+
     fun getFontFamily(context: Context, fontIdOrName: String?): FontFamily {
         if (fontIdOrName.isNullOrBlank() || fontIdOrName == "Sans") return InterFontFamily
         if (fontIdOrName == "Serif") return FontFamily.Serif
@@ -50,19 +130,7 @@ object StoryFonts {
         if (assetName.isBlank()) return InterFontFamily
 
         return fontCache.getOrPut(assetName) {
-            try {
-                val tf = Typeface.createFromAsset(context.assets, "fonts/$assetName")
-                FontFamily(tf)
-            } catch (e: Exception) {
-                try {
-                    // Try without spaces or with fallback extension
-                    val altName = assetName.replace(" ", "")
-                    val tfAlt = Typeface.createFromAsset(context.assets, "fonts/$altName")
-                    FontFamily(tfAlt)
-                } catch (e2: Exception) {
-                    InterFontFamily
-                }
-            }
+            buildAssetFontFamily(context.assets, assetName)
         }
     }
 }

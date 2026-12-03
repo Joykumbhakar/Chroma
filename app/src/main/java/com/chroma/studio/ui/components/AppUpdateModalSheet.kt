@@ -85,6 +85,7 @@ import com.chroma.studio.BuildConfig
 import com.chroma.studio.data.AppUpdateCheckerLogic
 import com.chroma.studio.data.AppUpdateInstallStage
 import com.chroma.studio.data.AppUpdateRelease
+import com.chroma.studio.ui.theme.InterFontFamily
 import com.chroma.studio.ui.theme.StoryFonts
 import com.composables.icons.lucide.CalendarClock
 import com.composables.icons.lucide.ChevronRight
@@ -134,16 +135,16 @@ private fun rememberUpdatePopupColors(isDarkMode: Boolean): UpdatePopupColors = 
             isDark = false,
             cardBg = Color(0xFFFFFFFF),
             subtleSurfaceBg = Color(0xFFF3F6FB),
-            primaryText = Color(0xFF090B10),
-            bodyText = Color(0xFF374151),
+            primaryText = Color(0xFF0A0A0D),
+            bodyText = Color(0xFF4B5563),
             secondaryText = Color(0xFF6B7280),
-            dividerColor = Color(0xFF1E293B).copy(alpha = 0.78f),
-            primaryBlue = Color(0xFF0765C8),
+            dividerColor = Color(0xFF1F242D),
+            primaryBlue = Color(0xFF0A66C2),
             skyBlue = Color(0xFF1D9BF0),
             emerald = Color(0xFF28CD41),
             amber = Color(0xFFF59E0B),
             coralRed = Color(0xFFFF3B30),
-            cardBorder = Color.Black.copy(alpha = 0.05f)
+            cardBorder = Color.Black.copy(alpha = 0.06f)
         )
     }
 }
@@ -176,6 +177,8 @@ fun AppUpdateModalSheet(
     val haptics = LocalHapticFeedback.current
     val colors = rememberUpdatePopupColors(isDarkMode)
     val quicksandFont = remember(context) { StoryFonts.getFontFamily(context, "Quicksand") }
+    val nunitoFont = remember(context) { StoryFonts.getFontFamily(context, "Nunito") }
+    val systemButtonFont = InterFontFamily
 
     var showScheduleSheet by remember { mutableStateOf(false) }
     var showReleaseNotesDetail by remember { mutableStateOf(false) }
@@ -214,28 +217,28 @@ fun AppUpdateModalSheet(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp),
+                .padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 392.dp)
+                    .widthIn(max = 368.dp)
                     .shadow(
-                        elevation = 28.dp,
-                        shape = RoundedCornerShape(28.dp),
-                        ambientColor = Color.Black.copy(alpha = if (isDarkMode) 0.55f else 0.22f),
-                        spotColor = Color.Black.copy(alpha = if (isDarkMode) 0.55f else 0.24f)
+                        elevation = 24.dp,
+                        shape = RoundedCornerShape(24.dp),
+                        ambientColor = Color.Black.copy(alpha = if (isDarkMode) 0.55f else 0.24f),
+                        spotColor = Color.Black.copy(alpha = if (isDarkMode) 0.55f else 0.26f)
                     )
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(colors.cardBg)
-                    .border(0.8.dp, colors.cardBorder, RoundedCornerShape(28.dp))
+                    .border(0.8.dp, colors.cardBorder, RoundedCornerShape(24.dp))
             ) {
                 // ── Top Centered Header: "Update available" + Blue Scalloped Verified Seal ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -250,23 +253,23 @@ fun AppUpdateModalSheet(
                         text = headerText,
                         fontFamily = quicksandFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 25.sp,
-                        letterSpacing = (-0.3).sp,
+                        fontSize = 23.5.sp,
+                        letterSpacing = (-0.2).sp,
                         color = colors.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(7.dp))
                     if (stage is AppUpdateInstallStage.PermissionRequired) {
                         Icon(
                             imageVector = Lucide.ShieldAlert,
                             contentDescription = null,
                             tint = colors.amber,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     } else {
                         VerifiedBadge(
-                            size = 24.dp,
+                            size = 22.dp,
                             tier = VerifiedBadgeTier.BLUE
                         )
                     }
@@ -283,13 +286,13 @@ fun AppUpdateModalSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = 18.dp)
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
                     when (stage) {
                         is AppUpdateInstallStage.PermissionRequired -> {
                             Text(
                                 text = "Install Permission Needed",
-                                fontFamily = quicksandFont,
+                                fontFamily = nunitoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 19.sp,
                                 color = colors.primaryText
@@ -298,18 +301,19 @@ fun AppUpdateModalSheet(
                             Text(
                                 text = "Oscellion v${release.latestVersion} has finished downloading inside the app. Enable \"Allow from this source\" so updates install directly without leaving Oscellion.",
                                 fontFamily = quicksandFont,
-                                fontSize = 13.5.sp,
-                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
                                 color = colors.bodyText
                             )
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(18.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 UpdateSolidPillButton(
                                     label = "Allow Permission",
-                                    fontFamily = quicksandFont,
+                                    fontFamily = systemButtonFont,
                                     colors = colors,
                                     modifier = Modifier.weight(1f),
                                     onClick = {
@@ -320,7 +324,7 @@ fun AppUpdateModalSheet(
                                 if (!isForceRequired) {
                                     UpdateOutlinedPillButton(
                                         label = "Update Later",
-                                        fontFamily = quicksandFont,
+                                        fontFamily = systemButtonFont,
                                         colors = colors,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
@@ -337,7 +341,7 @@ fun AppUpdateModalSheet(
                             val apkPath = (stage as? AppUpdateInstallStage.ReadyToInstallPopup)?.apkPath.orEmpty()
                             Text(
                                 text = "Oscellion v${release.latestVersion} Verified",
-                                fontFamily = quicksandFont,
+                                fontFamily = nunitoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 20.sp,
                                 color = colors.primaryText
@@ -350,8 +354,9 @@ fun AppUpdateModalSheet(
                                     "Your verified update package (v${BuildConfig.VERSION_NAME} → v${release.latestVersion}${if (release.sizeLabel.isNotBlank()) " • ${release.sizeLabel}" else ""}) is ready to install right now."
                                 },
                                 fontFamily = quicksandFont,
-                                fontSize = 13.5.sp,
-                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
                                 color = colors.bodyText
                             )
 
@@ -375,9 +380,9 @@ fun AppUpdateModalSheet(
                                     Spacer(Modifier.width(10.dp))
                                     Text(
                                         text = "Installing update…",
-                                        fontFamily = quicksandFont,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
+                                        fontFamily = systemButtonFont,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.5.sp,
                                         color = colors.primaryText
                                     )
                                 }
@@ -388,7 +393,7 @@ fun AppUpdateModalSheet(
                                 ) {
                                     UpdateSolidPillButton(
                                         label = "Install Now",
-                                        fontFamily = quicksandFont,
+                                        fontFamily = systemButtonFont,
                                         colors = colors,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
@@ -399,7 +404,7 @@ fun AppUpdateModalSheet(
                                     if (!isForceRequired) {
                                         UpdateOutlinedPillButton(
                                             label = "Update Later",
-                                            fontFamily = quicksandFont,
+                                            fontFamily = systemButtonFont,
                                             colors = colors,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
@@ -418,7 +423,8 @@ fun AppUpdateModalSheet(
                                         Text(
                                             text = "Schedule Install",
                                             fontFamily = quicksandFont,
-                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp,
                                             fontStyle = FontStyle.Italic,
                                             textDecoration = TextDecoration.Underline,
                                             color = colors.skyBlue,
@@ -433,16 +439,16 @@ fun AppUpdateModalSheet(
                         }
 
                         else -> {
-                            // ── Default "Whats New?" Checklist View matching exact reference design ──
+                            // ── Default "Whats New?" Checklist View matching exact Untitled_Design_2 styles ──
                             Text(
                                 text = "Whats New?",
-                                fontFamily = quicksandFont,
+                                fontFamily = nunitoFont,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 21.sp,
+                                fontSize = 20.5.sp,
                                 color = colors.primaryText
                             )
 
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
 
                             val bulletItems = remember(release.highlights, release.summary, release.latestVersion) {
                                 when {
@@ -460,41 +466,43 @@ fun AppUpdateModalSheet(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 190.dp)
+                                    .heightIn(max = 260.dp)
                                     .verticalScroll(bulletsScrollState),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 bulletItems.forEach { item ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.Top,
-                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         HollowBlueCheckCircle(
                                             tint = colors.skyBlue,
                                             modifier = Modifier
-                                                .padding(top = 3.dp)
-                                                .size(15.dp)
+                                                .padding(top = 2.5.dp)
+                                                .size(13.5.dp)
                                         )
                                         Text(
                                             text = item,
                                             fontFamily = quicksandFont,
-                                            fontSize = 13.5.sp,
-                                            lineHeight = 19.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 17.5.sp,
                                             color = colors.bodyText
                                         )
                                     }
                                 }
                             }
 
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
 
                             // Right-aligned italic underlined "Read Release Notes" link
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = if (showReleaseNotesDetail) "Hide Release Notes" else "Read Release Notes",
                                     fontFamily = quicksandFont,
-                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
                                     fontStyle = FontStyle.Italic,
                                     textDecoration = TextDecoration.Underline,
                                     color = colors.skyBlue,
@@ -741,7 +749,7 @@ fun AppUpdateModalSheet(
                                             errorState != null -> "Retry"
                                             else -> "Update"
                                         },
-                                        fontFamily = quicksandFont,
+                                        fontFamily = systemButtonFont,
                                         colors = colors,
                                         modifier = Modifier.weight(1f),
                                         onClick = {
@@ -757,7 +765,7 @@ fun AppUpdateModalSheet(
                                     if (!isForceRequired) {
                                         UpdateOutlinedPillButton(
                                             label = "Update Later",
-                                            fontFamily = quicksandFont,
+                                            fontFamily = systemButtonFont,
                                             colors = colors,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
@@ -822,7 +830,7 @@ private fun UpdateSolidPillButton(
     )
     Box(
         modifier = modifier
-            .height(46.dp)
+            .height(42.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -835,8 +843,8 @@ private fun UpdateSolidPillButton(
         Text(
             text = label,
             fontFamily = fontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.5.sp,
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -861,22 +869,22 @@ private fun UpdateOutlinedPillButton(
     )
     Box(
         modifier = modifier
-            .height(46.dp)
+            .height(42.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(CircleShape)
             .background(colors.cardBg)
-            .border(1.5.dp, colors.primaryBlue, CircleShape)
+            .border(1.4.dp, colors.primaryBlue, CircleShape)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             fontFamily = fontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.5.sp,
             color = colors.primaryBlue,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -897,6 +905,8 @@ fun ScheduleUpdateBottomSheet(
     val context = LocalContext.current
     val colors = rememberUpdatePopupColors(isDarkMode)
     val quicksandFont = remember(context) { StoryFonts.getFontFamily(context, "Quicksand") }
+    val nunitoFont = remember(context) { StoryFonts.getFontFamily(context, "Nunito") }
+    val systemButtonFont = InterFontFamily
 
     val nowMs = remember { System.currentTimeMillis() }
     val in15MinMs = remember(nowMs) { nowMs + 15L * 60L * 1000L }
