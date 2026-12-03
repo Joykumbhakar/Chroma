@@ -107,11 +107,15 @@ import coil.request.ImageRequest
 import com.chroma.studio.R
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.chat.ui.components.OneUiGradientStyle
+import com.chroma.studio.data.CatalogMusicTrack
 import com.chroma.studio.data.DiscoverRepository
+import com.chroma.studio.data.MusicRepository
+import com.chroma.studio.data.PendingMusicHandoff
 import com.chroma.studio.data.SearchHistoryManager
 import com.chroma.studio.data.VideoTemplateRepository
 import com.chroma.studio.data.WorkRepository
 import com.chroma.studio.data.mutation.OptimisticFollowManager
+import com.chroma.studio.data.toAttachedSelection
 import com.chroma.studio.model.VideoTemplateRecord
 import com.google.firebase.auth.FirebaseAuth
 import com.chroma.studio.model.DiscoverPost
@@ -793,8 +797,12 @@ private val SUGGESTED_SEARCH_PROMPTS = listOf(
 private val EXPLORE_CATEGORIES = listOf(
     "All",
     "Templates",
-    "Trending",
     "Videos",
+    "Audio",
+    "Following",
+    "Newest",
+    "Creators",
+    "Trending",
     "Gradients",
     "Photos",
     "3D Meshes",
@@ -1139,9 +1147,11 @@ fun SearchScreen(
     val isWorksLoading by discoverVm.isLoading.collectAsState()
 
     var selectedPreviewPost by remember { mutableStateOf<DiscoverPost?>(null) }
+    var selectedDiscoverPreviewItem by remember { mutableStateOf<ExploreFeedCardItem?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
     var suggestedAccounts by remember { mutableStateOf<List<UserProfile>>(emptyList()) }
+    var catalogTracks by remember { mutableStateOf<List<CatalogMusicTrack>>(emptyList()) }
     var dismissedSuggestionIds by remember {
         val raw = prefs.getString("explore_dismissed_suggested_uids", "") ?: ""
         mutableStateOf(raw.split("\u001F").filter { it.isNotBlank() }.toSet())
@@ -1149,8 +1159,64 @@ fun SearchScreen(
     val followingUserIds by OptimisticFollowManager.followingUserIds.collectAsState()
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid }
     val templateRepo = remember { VideoTemplateRepository.getInstance() }
+    val musicRepo = remember { MusicRepository.getInstance() }
     val allTemplates by templateRepo.templates.collectAsState()
     var selectedTemplateForUse by remember { mutableStateOf<VideoTemplateRecord?>(null) }
+
+    var playingAudioId by remember { mutableStateOf<String?>(null) }
+    val audioPreviewPlayer = remember { android.media.MediaPlayer() }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
+            }
+            runCatching { audioPreviewPlayer.release() }
+        }
+    }
+
+    fun toggleDiscoverAudioPreview(item: ExploreFeedCardItem) {
+        val audioUrl = item.audioUrl?.trim().orEmpty()
+        if (playingAudioId == item.id) {
+            runCatching {
+                if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
+                audioPreviewPlayer.reset()
+            }
+            playingAudioId = null
+            ToastManager.showToast("Paused ${item.title}")
+            return
+        }
+        if (audioUrl.isBlank()) {
+            ToastManager.showToast("Audio preview unavailable for ${item.title}")
+            return
+        }
+        SoundManager.playTap(context)
+        playingAudioId = item.id
+        runCatching {
+            audioPreviewPlayer.reset()
+            audioPreviewPlayer.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            audioPreviewPlayer.setDataSource(audioUrl)
+            audioPreviewPlayer.setOnPreparedListener { mp ->
+                mp.start()
+            }
+            audioPreviewPlayer.setOnCompletionListener {
+                playingAudioId = null
+            }
+            audioPreviewPlayer.setOnErrorListener { _, _, _ ->
+                playingAudioId = null
+                true
+            }
+            audioPreviewPlayer.prepareAsync()
+            ToastManager.showToast("Playing ${item.title}")
+        }.onFailure {
+            playingAudioId = null
+            ToastManager.showToast("Could not play audio preview")
+        }
+    }
 
     // Initial load
     LaunchedEffect(Unit) {
@@ -1163,6 +1229,12 @@ fun SearchScreen(
         }
         launch(Dispatchers.IO) {
             runCatching { templateRepo.loadTemplates(limit = 30) }
+            val loadedTracks = runCatching { musicRepo.fetchActiveCatalog(context) }.getOrDefault(emptyList())
+            if (loadedTracks.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    catalogTracks = loadedTracks
+                }
+            }
             val loaded = runCatching { discoverVm.repository.getSuggestedCreators(limit = 16) }.getOrDefault(emptyList())
             if (loaded.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
@@ -1187,7 +1259,7 @@ fun SearchScreen(
         }
     }
 
-    val visibleSuggestedAccounts = remember(suggestedAccounts, allWorks, dismissedSuggestionIds, currentUid) {
+    val candidateSuggestedAccounts = remember(suggestedAccounts, allWorks, currentUid) {
         val fromWorks = allWorks.asSequence()
             .filter { it.creatorId.isNotBlank() && it.creatorId != currentUid }
             .distinctBy { it.creatorId }
@@ -1203,9 +1275,33 @@ fun SearchScreen(
             }
             .toList()
         (suggestedAccounts + fromWorks)
-            .filter { it.uid.isNotBlank() && it.uid != currentUid && it.uid !in dismissedSuggestionIds }
+            .filter { it.uid.isNotBlank() && it.uid != currentUid }
             .distinctBy { it.uid }
+            .take(14)
+    }
+
+    val visibleSuggestedAccounts = remember(candidateSuggestedAccounts, dismissedSuggestionIds) {
+        candidateSuggestedAccounts
+            .filter { it.uid !in dismissedSuggestionIds }
             .take(12)
+    }
+
+    val discoverSections = remember(
+        allWorks,
+        trendingWorks,
+        catalogTracks,
+        allTemplates,
+        candidateSuggestedAccounts,
+        followingUserIds
+    ) {
+        buildExploreDiscoverSections(
+            allWorks = allWorks,
+            trendingWorks = trendingWorks,
+            catalogTracks = catalogTracks,
+            allTemplates = allTemplates,
+            visibleSuggestedAccounts = candidateSuggestedAccounts,
+            followingUserIds = followingUserIds
+        )
     }
 
     fun handleToggleSuggestionFollow(targetUser: UserProfile, currentlyFollowing: Boolean) {
@@ -1297,10 +1393,12 @@ fun SearchScreen(
     }
 
     // Filtered Artworks by Query, Category & One UI Sort Order
-    val filteredArtworks = remember(allWorks, trendingWorks, searchQuery, selectedCategory, sortOrder) {
+    val filteredArtworks = remember(allWorks, trendingWorks, searchQuery, selectedCategory, sortOrder, followingUserIds) {
         val baseList = when (selectedCategory) {
             "Trending" -> if (trendingWorks.isNotEmpty()) trendingWorks else allWorks
-            "Videos" -> allWorks.filter { isVideoPost(it) }
+            "Videos", "Flash" -> allWorks.filter { isVideoPost(it) }
+            "Following" -> allWorks.filter { it.creatorId.isNotBlank() && it.creatorId in followingUserIds }.sortedByDescending { it.timestamp }
+            "Newest" -> allWorks.sortedByDescending { it.timestamp }
             "Gradients" -> allWorks.filter { it.postType == "work" || it.title.contains("gradient", true) || it.tags.any { t -> t.contains("gradient", true) } }
             "Photos" -> allWorks.filter { it.postType == "image" || !it.imageUrl.isNullOrBlank() }
             "3D Meshes" -> allWorks.filter { it.title.contains("mesh", true) || it.title.contains("3d", true) || it.tags.any { t -> t.contains("mesh", true) || t.contains("3d", true) } }
@@ -1363,6 +1461,21 @@ fun SearchScreen(
             isRefreshing = true
             discoverVm.loadWorks()
             discoverVm.loadTrending()
+            launch(Dispatchers.IO) {
+                runCatching { templateRepo.loadTemplates(limit = 30) }
+                val refreshedTracks = runCatching { musicRepo.fetchActiveCatalog(context) }.getOrDefault(emptyList())
+                if (refreshedTracks.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        catalogTracks = refreshedTracks
+                    }
+                }
+                val refreshedCreators = runCatching { discoverVm.repository.getSuggestedCreators(limit = 16) }.getOrDefault(emptyList())
+                if (refreshedCreators.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        suggestedAccounts = refreshedCreators
+                    }
+                }
+            }
             delay(600)
             isRefreshing = false
             SoundManager.playRefresh(context)
@@ -1532,9 +1645,9 @@ fun SearchScreen(
 
     OscellionHigTheme(darkTheme = isDark) {
         val higColors = OscellionHigTheme.colors
-        // Unified One UI × Apple HIG Palette Tokens
-        val headerBgColor = higColors.bgGrouped
-        val screenBgColor = higColors.bgGrouped
+        // Clean pure #FFFFFF Discover canvas in light mode matching discover_feed_screen_jetpack_compose.kt
+        val headerBgColor = if (isDark) higColors.bgGrouped else Color.White
+        val screenBgColor = if (isDark) higColors.bgGrouped else Color.White
         val textPrimary = higColors.labelPrimary
         val textDark = higColors.labelPrimary
         val textMuted = higColors.labelSecondary
@@ -2537,12 +2650,12 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    // ── 5B. In Explore Mode: Borderless Category Capsules ────
+                    // ── 5B. In Explore Mode: Category Filter Capsules ──────────
                     item {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(bottom = 2.dp)
+                            modifier = Modifier.padding(bottom = 6.dp)
                         ) {
                             items(EXPLORE_CATEGORIES) { filter ->
                                 val isSelected = filter == selectedCategory
@@ -2563,26 +2676,40 @@ fun SearchScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        if (filter == "Trending") {
-                                            AppleTrendingFireIcon(modifier = Modifier.size(14.dp))
-                                        } else if (filter == "Templates") {
-                                            Icon(
+                                        when (filter) {
+                                            "Trending" -> AppleTrendingFireIcon(modifier = Modifier.size(14.dp))
+                                            "Templates" -> Icon(
                                                 imageVector = Lucide.Layers,
                                                 contentDescription = null,
                                                 tint = if (isSelected) Color.White else activeAccent,
                                                 modifier = Modifier.size(13.dp)
                                             )
-                                        } else if (filter == "Videos") {
-                                            Icon(
-                                                imageVector = Lucide.Film,
+                                            "Videos" -> Icon(
+                                                imageVector = Lucide.Zap,
                                                 contentDescription = null,
                                                 tint = if (isSelected) Color.White else activeAccent,
                                                 modifier = Modifier.size(13.dp)
                                             )
-                                        } else if (filter == "Photos") {
-                                            ApplePhotosIcon(modifier = Modifier.size(14.dp))
-                                        } else if (filter == "All") {
-                                            Icon(
+                                            "Audio" -> Icon(
+                                                imageVector = Lucide.Music,
+                                                contentDescription = null,
+                                                tint = if (isSelected) Color.White else activeAccent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            "Following" -> Icon(
+                                                imageVector = Lucide.Users,
+                                                contentDescription = null,
+                                                tint = if (isSelected) Color.White else activeAccent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            "Creators" -> Icon(
+                                                imageVector = Lucide.UserPlus,
+                                                contentDescription = null,
+                                                tint = if (isSelected) Color.White else activeAccent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            "Photos" -> ApplePhotosIcon(modifier = Modifier.size(14.dp))
+                                            "All", "Newest" -> Icon(
                                                 imageVector = if (isSelected) LucideFilled.Sparkles else Lucide.Sparkles,
                                                 contentDescription = null,
                                                 tint = if (isSelected) Color.White else activeAccent,
@@ -2602,7 +2729,120 @@ fun SearchScreen(
                         }
                     }
 
-                    if (selectedCategory == "All" || selectedCategory == "Trending") {
+                    if (selectedCategory == "All") {
+                        // ── Structured 7-Section Discover Feed Layout ──────────────
+                        // 1. Trending Flash (9:16)
+                        exploreVerticalCardsRailSection(
+                            keyPrefix = "discover_flash",
+                            title = "Trending Flash",
+                            icon = Lucide.Zap,
+                            items = discoverSections.flashItems,
+                            playingAudioId = playingAudioId,
+                            isDark = isDark,
+                            onSeeAllClick = { selectedCategory = "Videos" },
+                            onCardClick = { selectedDiscoverPreviewItem = it }
+                        )
+
+                        item(key = "discover_gap_1") { Spacer(modifier = Modifier.height(10.dp)) }
+
+                        // 2. Suggested Accounts — Top Compact 4:3 Rail (184x138 dp)
+                        exploreSuggestedAccounts4x3RailSection(
+                            keyPrefix = "discover_top_accounts",
+                            accounts = discoverSections.topSuggestedAccounts,
+                            dismissedIds = dismissedSuggestionIds,
+                            followingUserIds = followingUserIds,
+                            isDark = isDark,
+                            hasAnyDismissed = discoverSections.topSuggestedAccounts.any { it.uid in dismissedSuggestionIds },
+                            onSeeAllClick = { selectedCategory = "Creators" },
+                            onRestoreClick = ::handleResetSuggestions,
+                            onCardClick = ::handleUserClick,
+                            onFollowToggle = ::handleToggleSuggestionFollow,
+                            onRemoveClick = ::handleDismissSuggestion
+                        )
+
+                        item(key = "discover_gap_2") { Spacer(modifier = Modifier.height(10.dp)) }
+
+                        // 3. Trending Audio (9:16 with inline Play/Pause & equalizer)
+                        exploreVerticalCardsRailSection(
+                            keyPrefix = "discover_audio",
+                            title = "Trending Audio",
+                            icon = Lucide.Music,
+                            items = discoverSections.audioItems,
+                            playingAudioId = playingAudioId,
+                            isDark = isDark,
+                            onSeeAllClick = { selectedCategory = "Audio" },
+                            onCardClick = { selectedDiscoverPreviewItem = it },
+                            onAudioToggle = ::toggleDiscoverAudioPreview
+                        )
+
+                        item(key = "discover_gap_3") { Spacer(modifier = Modifier.height(10.dp)) }
+
+                        // 4. Trending Templates (9:16)
+                        exploreVerticalCardsRailSection(
+                            keyPrefix = "discover_templates",
+                            title = "Trending Templates",
+                            icon = Lucide.Layers,
+                            items = discoverSections.templateItems,
+                            playingAudioId = playingAudioId,
+                            isDark = isDark,
+                            onSeeAllClick = { selectedCategory = "Templates" },
+                            onCardClick = { item ->
+                                item.template?.let { selectedTemplateForUse = it }
+                                    ?: run { selectedDiscoverPreviewItem = item }
+                            }
+                        )
+
+                        item(key = "discover_gap_4") { Spacer(modifier = Modifier.height(10.dp)) }
+
+                        // 5. Latest Updates from your followers (9:16)
+                        exploreVerticalCardsRailSection(
+                            keyPrefix = "discover_followers",
+                            title = "Latest Updates from your followers",
+                            icon = Lucide.Users,
+                            items = discoverSections.followerItems,
+                            playingAudioId = playingAudioId,
+                            isDark = isDark,
+                            onSeeAllClick = { selectedCategory = "Following" },
+                            onCardClick = { selectedDiscoverPreviewItem = it }
+                        )
+
+                        if (discoverSections.followerItems.isNotEmpty()) {
+                            item(key = "discover_gap_5") { Spacer(modifier = Modifier.height(10.dp)) }
+                        }
+
+                        // 6. Newest Updates (9:16)
+                        exploreVerticalCardsRailSection(
+                            keyPrefix = "discover_newest",
+                            title = "Newest Updates",
+                            icon = Lucide.Sparkles,
+                            items = discoverSections.newestItems,
+                            playingAudioId = playingAudioId,
+                            isDark = isDark,
+                            onSeeAllClick = { selectedCategory = "Newest" },
+                            onCardClick = { selectedDiscoverPreviewItem = it }
+                        )
+
+                        if (discoverSections.bottomSuggestedAccounts.isNotEmpty()) {
+                            item(key = "discover_gap_6") { Spacer(modifier = Modifier.height(10.dp)) }
+                        }
+
+                        // 7. Suggested Accounts — Bottom Compact 4:3 Rail (184x138 dp)
+                        exploreSuggestedAccounts4x3RailSection(
+                            keyPrefix = "discover_bottom_accounts",
+                            accounts = discoverSections.bottomSuggestedAccounts,
+                            dismissedIds = dismissedSuggestionIds,
+                            followingUserIds = followingUserIds,
+                            isDark = isDark,
+                            hasAnyDismissed = discoverSections.bottomSuggestedAccounts.any { it.uid in dismissedSuggestionIds },
+                            onSeeAllClick = { selectedCategory = "Creators" },
+                            onRestoreClick = ::handleResetSuggestions,
+                            onCardClick = ::handleUserClick,
+                            onFollowToggle = ::handleToggleSuggestionFollow,
+                            onRemoveClick = ::handleDismissSuggestion
+                        )
+
+                        item(key = "discover_gap_grid") { Spacer(modifier = Modifier.height(10.dp)) }
+                    } else if (selectedCategory == "Trending") {
                         accountsSuggestionsSection(
                             keyPrefix = "explore_suggestions",
                             accounts = visibleSuggestedAccounts,
@@ -2616,24 +2856,203 @@ fun SearchScreen(
                             onFollowClick = ::handleToggleSuggestionFollow,
                             onRemoveClick = ::handleDismissSuggestion
                         )
-                    }
-
-                    if (selectedCategory == "All" || selectedCategory == "Trending" || selectedCategory == "Templates") {
+                        videoTemplatesSection(
+                            keyPrefix = "explore_trending_templates",
+                            templates = allTemplates,
+                            isDark = isDark,
+                            textMuted = textMuted,
+                            activeAccent = activeAccent,
+                            showAsGrid = false,
+                            onSeeAllClick = { selectedCategory = "Templates" },
+                            onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
+                        )
+                    } else if (selectedCategory == "Templates") {
                         videoTemplatesSection(
                             keyPrefix = "explore_templates",
                             templates = allTemplates,
                             isDark = isDark,
                             textMuted = textMuted,
                             activeAccent = activeAccent,
-                            showAsGrid = (selectedCategory == "Templates"),
-                            onSeeAllClick = if (selectedCategory != "Templates") {
-                                { selectedCategory = "Templates" }
-                            } else null,
+                            showAsGrid = true,
+                            onSeeAllClick = null,
                             onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
                         )
+                    } else if (selectedCategory == "Creators") {
+                        item(key = "creators_see_all_header") {
+                            ExploreDiscoverSectionHeader(
+                                title = "Suggested Accounts",
+                                icon = Lucide.UserPlus,
+                                isDark = isDark,
+                                showRestore = dismissedSuggestionIds.isNotEmpty(),
+                                onSeeAllClick = {},
+                                onRestoreClick = ::handleResetSuggestions
+                            )
+                        }
+                        if (visibleSuggestedAccounts.isEmpty()) {
+                            item(key = "creators_empty_state") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFF8FAFC))
+                                        .border(1.dp, dividerColor, RoundedCornerShape(18.dp))
+                                        .padding(20.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "No suggested accounts left",
+                                            color = textPrimary,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFamily = InterFontFamily
+                                        )
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF0066C0))
+                                                .clickable(onClick = ::handleResetSuggestions)
+                                                .padding(horizontal = 16.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(
+                                                text = "Restore Accounts",
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                fontFamily = InterFontFamily
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            items(visibleSuggestedAccounts.chunked(2), key = { row -> "creators_row_${row.first().uid}" }) { rowAccounts ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowAccounts.forEach { account ->
+                                        val isFollowing = followingUserIds.contains(account.uid)
+                                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                            ExploreCompactProfileCard4x3(
+                                                user = account,
+                                                isFollowing = isFollowing,
+                                                isDark = isDark,
+                                                onCardClick = { handleUserClick(account) },
+                                                onFollowClick = { handleToggleSuggestionFollow(account, isFollowing) },
+                                                onRemoveClick = { handleDismissSuggestion(account) }
+                                            )
+                                        }
+                                    }
+                                    if (rowAccounts.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    } else if (selectedCategory == "Audio") {
+                        item(key = "audio_see_all_header") {
+                            ExploreDiscoverSectionHeader(
+                                title = "Trending Audio",
+                                icon = Lucide.Music,
+                                isDark = isDark,
+                                onSeeAllClick = { selectedCategory = "All" }
+                            )
+                        }
+                        items(discoverSections.audioItems, key = { "audio_full_${it.id}" }) { audioItem ->
+                            val isPlaying = playingAudioId == audioItem.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (isDark) Color(0xFF17171A) else Color(0xFFF8FAFC))
+                                    .border(1.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE5E7EB), RoundedCornerShape(16.dp))
+                                    .clickable { toggleDiscoverAudioPreview(audioItem) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Brush.linearGradient(audioItem.gradientColors)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (audioItem.imageUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = audioItem.imageUrl,
+                                            contentDescription = audioItem.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isPlaying) Color(0xFF007AFF) else Color.Black.copy(alpha = 0.50f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
+                                            contentDescription = if (isPlaying) "Pause" else "Play",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = audioItem.title,
+                                        color = textPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = InterFontFamily,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${audioItem.meta} · ${audioItem.badge}",
+                                        color = textMuted,
+                                        fontSize = 11.5.sp,
+                                        fontFamily = InterFontFamily,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF007AFF))
+                                        .clickable {
+                                            audioItem.musicTrack?.let {
+                                                PendingMusicHandoff.set(it.toAttachedSelection())
+                                                ToastManager.showToast("Using \"${it.title}\" — ready in Studio!")
+                                            } ?: run {
+                                                selectedDiscoverPreviewItem = audioItem
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "Use Audio",
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = InterFontFamily
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    if (selectedCategory != "Templates") {
+                    if (selectedCategory != "Templates" && selectedCategory != "Creators" && selectedCategory != "Audio") {
                     // ── Explore Mode: Creations Subheader & Borderless Sort Capsule ──
                     item {
                         Row(
@@ -2651,7 +3070,7 @@ fun SearchScreen(
                                     AppleTrendingFireIcon(modifier = Modifier.size(15.dp))
                                 }
                                 Text(
-                                    text = if (selectedCategory == "All") "EXPLORE" else selectedCategory.uppercase(),
+                                    text = if (selectedCategory == "All") "MORE TO EXPLORE" else selectedCategory.uppercase(),
                                     fontSize = 11.5.sp,
                                     letterSpacing = 0.6.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -2823,6 +3242,58 @@ fun SearchScreen(
                 },
                 dismissText = "Cancel",
                 onDismiss = { showClearHistoryConfirmDialog = false }
+            )
+        }
+
+        selectedDiscoverPreviewItem?.let { previewItem ->
+            val postId = previewItem.post?.id
+            val isItemLiked = postId != null && likedWorkIds.contains(postId)
+            ExploreVerticalCardPreviewDialog(
+                item = previewItem,
+                isLiked = isItemLiked,
+                isAudioPlaying = playingAudioId == previewItem.id,
+                onDismiss = { selectedDiscoverPreviewItem = null },
+                onToggleLike = {
+                    val uid = FirebaseAuth.getInstance().currentUser?.uid
+                    if (uid.isNullOrBlank() || com.chroma.studio.data.SavedAccountManager.isGuest(context)) {
+                        onRequireLogin()
+                    } else if (postId != null) {
+                        SoundManager.playReaction()
+                        discoverVm.toggleLike(postId, uid)
+                    } else {
+                        SoundManager.playReaction()
+                        ToastManager.showToast("Liked \"${previewItem.title}\"")
+                    }
+                },
+                onToggleAudioPlayback = { toggleDiscoverAudioPreview(previewItem) },
+                onPrimaryAction = {
+                    when (previewItem.category) {
+                        ExploreFeedCategory.TEMPLATES -> {
+                            selectedDiscoverPreviewItem = null
+                            previewItem.template?.let { selectedTemplateForUse = it }
+                        }
+                        ExploreFeedCategory.AUDIO -> {
+                            previewItem.musicTrack?.let {
+                                PendingMusicHandoff.set(it.toAttachedSelection())
+                                ToastManager.showToast("Using \"${it.title}\" — ready in Studio!")
+                            }
+                            selectedDiscoverPreviewItem = null
+                        }
+                        ExploreFeedCategory.FLASH,
+                        ExploreFeedCategory.FOLLOWERS,
+                        ExploreFeedCategory.NEWEST -> {
+                            val targetPost = previewItem.post
+                            selectedDiscoverPreviewItem = null
+                            if (targetPost != null) {
+                                if (isDiscoverVideoPost(targetPost) && onNavigateToPost != null) {
+                                    onNavigateToPost(targetPost.creatorId, targetPost.id)
+                                } else {
+                                    selectedPreviewPost = targetPost
+                                }
+                            }
+                        }
+                    }
+                }
             )
         }
 

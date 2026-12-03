@@ -416,20 +416,56 @@ fun PostWorkSlideView(
 }
 
 /**
- * Renders a video slide for community feed posts inline.
- * - Tap anywhere on video to Play/Pause.
- * - Clean solid white Play icon with NO background overlay when paused.
- * - Floating audio Mute/Unmute button in the bottom-right corner.
- * - Slim progress bar at bottom showing playback position.
- * - Automatic looping with repeat mode.
- * - Lifecycle-aware: pauses when app goes to background.
- * - Double tap forwards to post double-tap like.
+ * Resolves the true displayed width/height aspect ratio of a decoded video frame,
+ * accounting for pixel aspect ratio and any unapplied rotation metadata (`90°`/`270°`).
+ */
+internal fun resolveVideoDisplayAspectRatio(
+    width: Int,
+    height: Int,
+    pixelWidthHeightRatio: Float = 1f,
+    unappliedRotationDegrees: Int = 0,
+    fallbackRatio: Float = 9f / 16f
+): Float {
+    if (width <= 0 || height <= 0) return fallbackRatio.coerceIn(0.25f, 4f)
+    val safePar = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f) {
+        pixelWidthHeightRatio
+    } else {
+        1f
+    }
+    val rawRatio = (width.toFloat() / height.toFloat()) * safePar
+    val normalizedRotation = ((unappliedRotationDegrees % 360) + 360) % 360
+    val orientedRatio = if (normalizedRotation == 90 || normalizedRotation == 270) {
+        if (rawRatio > 0f) 1f / rawRatio else fallbackRatio
+    } else {
+        rawRatio
+    }
+    return if (orientedRatio.isFinite() && orientedRatio > 0f) {
+        orientedRatio.coerceIn(0.25f, 4f)
+    } else {
+        fallbackRatio.coerceIn(0.25f, 4f)
+    }
+}
+
+/**
+ * Computes whether a fitted video box inside a container of [containerAspectRatio]
+ * should match the container's height (`true` -> `fillMaxHeight().aspectRatio(videoAspectRatio)`)
+ * or width (`false` -> `fillMaxWidth().aspectRatio(videoAspectRatio)`).
+ */
+internal fun shouldMatchVideoHeightInContainer(
+    containerAspectRatio: Float,
+    videoAspectRatio: Float
+): Boolean = containerAspectRatio > videoAspectRatio
+
+/**
+ * Renders a video slide for community feed posts inline without stretching in either
+ * vertical (portrait) or horizontal (landscape) containers.
  */
 @Composable
 fun PostVideoSlideView(
     videoUrl: String,
     thumbnailUrl: String?,
     modifier: Modifier = Modifier,
+    defaultAspectRatio: Float = 9f / 16f,
     onDoubleTap: ((Offset) -> Unit)? = null,
     onVideoClick: (() -> Unit)? = null,
     isActivePage: Boolean = true,
@@ -444,6 +480,10 @@ fun PostVideoSlideView(
     var isPlaying by remember { mutableStateOf(false) }
     var isPlayerReady by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(false) }
+    var videoAspectRatio by remember(videoUrl, defaultAspectRatio) {
+        mutableFloatStateOf(defaultAspectRatio.coerceIn(0.25f, 4f))
+    }
+    var hasDetectedVideoSize by remember(videoUrl) { mutableStateOf(false) }
     var localMuted by remember { mutableStateOf(isMuted) }
     val effectiveMuted = if (onToggleMute != null) isMuted else localMuted
     var userPaused by remember(videoUrl) { mutableStateOf(false) }
@@ -460,6 +500,18 @@ fun PostVideoSlideView(
             prepare()
             addListener(object : androidx.media3.common.Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+                override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        videoAspectRatio = resolveVideoDisplayAspectRatio(
+                            width = videoSize.width,
+                            height = videoSize.height,
+                            pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                            unappliedRotationDegrees = videoSize.unappliedRotationDegrees,
+                            fallbackRatio = defaultAspectRatio
+                        )
+                        hasDetectedVideoSize = true
+                    }
+                }
                 override fun onPlaybackStateChanged(state: Int) {
                     when (state) {
                         androidx.media3.common.Player.STATE_READY -> {
@@ -572,28 +624,69 @@ fun PostVideoSlideView(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Video player surface
-        androidx.compose.ui.viewinterop.AndroidView(
-            factory = { ctx ->
-                android.widget.FrameLayout(ctx).also { frame ->
-                    val tv = android.view.TextureView(ctx)
-                    frame.addView(
-                        tv,
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                    player.setVideoTextureView(tv)
+        // Video player surface (strict aspect-ratio fit in both vertical and horizontal layouts)
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else videoAspectRatio
+            val fitModifier = if (hasDetectedVideoSize) {
+                if (shouldMatchVideoHeightInContainer(containerRatio, videoAspectRatio)) {
+                    Modifier.fillMaxHeight().aspectRatio(videoAspectRatio)
+                } else {
+                    Modifier.fillMaxWidth().aspectRatio(videoAspectRatio)
                 }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+            } else {
+                Modifier.fillMaxSize()
+            }
 
-        // Thumbnail poster while buffering / not yet ready
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    val aspectFrame = androidx.media3.ui.AspectRatioFrameLayout(ctx).apply {
+                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setAspectRatio(videoAspectRatio)
+                    }
+                    val tv = android.view.TextureView(ctx)
+                    aspectFrame.addView(
+                        tv,
+                        android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    aspectFrame.tag = tv
+                    player.setVideoTextureView(tv)
+                    aspectFrame
+                },
+                update = { view ->
+                    val aspectFrame = view as androidx.media3.ui.AspectRatioFrameLayout
+                    if (hasDetectedVideoSize) {
+                        aspectFrame.setAspectRatio(videoAspectRatio)
+                    }
+                    val tv = aspectFrame.tag as? android.view.TextureView
+                    if (tv != null) {
+                        player.setVideoTextureView(tv)
+                    }
+                },
+                onRelease = { view ->
+                    val aspectFrame = view as? androidx.media3.ui.AspectRatioFrameLayout
+                    val tv = aspectFrame?.tag as? android.view.TextureView
+                    if (tv != null) {
+                        player.clearVideoTextureView(tv)
+                    }
+                },
+                modifier = fitModifier
+            )
+        }
+
+        // Thumbnail poster while buffering / not yet ready (Fit prevents pre-playback stretching)
         if (!isPlayerReady && !thumbnailUrl.isNullOrBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(context).data(thumbnailUrl).crossfade(true).build(),
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
             )
         }

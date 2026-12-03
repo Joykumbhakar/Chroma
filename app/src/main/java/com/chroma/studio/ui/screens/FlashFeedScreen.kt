@@ -798,7 +798,13 @@ private fun FlashVideoItem(
             }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    videoRatio = (videoSize.width.toFloat() / videoSize.height.toFloat()) * videoSize.pixelWidthHeightRatio
+                    videoRatio = com.chroma.studio.ui.components.resolveVideoDisplayAspectRatio(
+                        width = videoSize.width,
+                        height = videoSize.height,
+                        pixelWidthHeightRatio = videoSize.pixelWidthHeightRatio,
+                        unappliedRotationDegrees = videoSize.unappliedRotationDegrees,
+                        fallbackRatio = 9f / 16f
+                    )
                 }
             }
         }
@@ -900,38 +906,53 @@ private fun FlashVideoItem(
                 )
             }
     ) {
-        // Video player (Full Screen Crop/Fill)
-        AndroidView(
-            factory = { ctx ->
-                val frameLayout = androidx.media3.ui.AspectRatioFrameLayout(ctx)
-                frameLayout.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                val textureView = android.view.TextureView(ctx)
-                frameLayout.addView(
-                    textureView,
-                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                )
-                frameLayout.tag = textureView
-                frameLayout
-            },
-            update = { view ->
-                val frameLayout = view as androidx.media3.ui.AspectRatioFrameLayout
-                val textureView = frameLayout.tag as android.view.TextureView
-                attachedTextureView = textureView
-                if (isActive) {
-                    player.setVideoTextureView(textureView)
-                }
-                frameLayout.setAspectRatio(videoRatio)
-            },
-            onRelease = { view ->
-                val frameLayout = view as? androidx.media3.ui.AspectRatioFrameLayout
-                val textureView = frameLayout?.tag as? android.view.TextureView
-                if (textureView != null) {
-                    player.clearVideoTextureView(textureView)
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        // Video player (strictly aspect-preserved in both vertical and horizontal layouts)
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else videoRatio
+            val safeRatio = videoRatio.coerceIn(0.25f, 4f)
+            val fitModifier = if (com.chroma.studio.ui.components.shouldMatchVideoHeightInContainer(containerRatio, safeRatio)) {
+                Modifier.fillMaxHeight().aspectRatio(safeRatio)
+            } else {
+                Modifier.fillMaxWidth().aspectRatio(safeRatio)
+            }
+
+            AndroidView(
+                factory = { ctx ->
+                    val frameLayout = androidx.media3.ui.AspectRatioFrameLayout(ctx)
+                    frameLayout.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    val textureView = android.view.TextureView(ctx)
+                    frameLayout.addView(
+                        textureView,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                    frameLayout.tag = textureView
+                    frameLayout
+                },
+                update = { view ->
+                    val frameLayout = view as androidx.media3.ui.AspectRatioFrameLayout
+                    val textureView = frameLayout.tag as android.view.TextureView
+                    attachedTextureView = textureView
+                    if (isActive) {
+                        player.setVideoTextureView(textureView)
+                    }
+                    frameLayout.setAspectRatio(safeRatio)
+                },
+                onRelease = { view ->
+                    val frameLayout = view as? androidx.media3.ui.AspectRatioFrameLayout
+                    val textureView = frameLayout?.tag as? android.view.TextureView
+                    if (textureView != null) {
+                        player.clearVideoTextureView(textureView)
+                    }
+                },
+                modifier = fitModifier
+            )
+        }
 
         // Thumbnail overlay until first rendered frame
         androidx.compose.animation.AnimatedVisibility(
@@ -943,7 +964,7 @@ private fun FlashVideoItem(
                 AsyncImage(
                     model = video.thumbnailUrl,
                     contentDescription = "Thumbnail",
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1098,23 +1119,28 @@ private fun FlashVideoItem(
             }
         }
 
-        // Center Play / Pause Animated Feedback
-        if (showPlayPauseOverlay) {
-            Box(
+        // Center Gradient Play / Pause Animated Feedback (matching gradient_play_pause_icons.html)
+        val showCenterControl = showPlayPauseOverlay || (userPaused && !hasPlaybackError && !showBufferingSpinner && !is2xSpeed)
+        val centerAlpha by animateFloatAsState(
+            targetValue = if (showPlayPauseOverlay) playPauseAlpha else if (userPaused && !hasPlaybackError) 0.94f else 0f,
+            animationSpec = tween(220),
+            label = "flashCenterPlayPauseAlpha"
+        )
+        val centerScale by animateFloatAsState(
+            targetValue = if (showPlayPauseOverlay) playPauseScale else if (userPaused) 1f else 0.72f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+            label = "flashCenterPlayPauseScale"
+        )
+        if (showCenterControl && centerAlpha > 0.01f) {
+            val renderPauseIcon = if (showPlayPauseOverlay) overlayShowsPauseIcon else false
+            GradientFlashPlayPauseIcon(
+                isPause = renderPauseIcon,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(56.dp)
-                    .scale(playPauseScale)
-                    .graphicsLayer { alpha = playPauseAlpha },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (overlayShowsPauseIcon) Lucide.Pause else Lucide.Play,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(38.dp)
-                )
-            }
+                    .size(72.dp)
+                    .scale(centerScale)
+                    .graphicsLayer { alpha = centerAlpha }
+            )
         }
 
         // Double-tap heart animation
@@ -2817,5 +2843,64 @@ private fun FlashFeedSkeleton() {
                 .align(Alignment.BottomCenter)
                 .flashShimmerEffect()
         )
+    }
+}
+
+/**
+ * Exact Jetpack Compose reproduction of `gradient_play_pause_icons.html`:
+ * - 3-stop diagonal System Blue gradient circle (`#3897F0` -> `#007AFF` -> `#0066C0`)
+ * - Crisp white rounded pause bars (`x=8.15/12.9, y=7.9, w=2.95, h=8.2, rx=1.15`) or
+ *   crisp white rounded play triangle path in a 24x24 viewport.
+ */
+@Composable
+private fun GradientFlashPlayPauseIcon(
+    isPause: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val s = size.minDimension / 24f
+        val gradientBrush = Brush.linearGradient(
+            colorStops = arrayOf(
+                0.0f to Color(0xFF3897F0),
+                0.52f to Color(0xFF007AFF),
+                1.0f to Color(0xFF0066C0)
+            ),
+            start = androidx.compose.ui.geometry.Offset(size.width * 0.15f, size.height * 0.10f),
+            end = androidx.compose.ui.geometry.Offset(size.width * 0.85f, size.height * 0.90f)
+        )
+
+        drawCircle(
+            brush = gradientBrush,
+            radius = 10f * s,
+            center = androidx.compose.ui.geometry.Offset(12f * s, 12f * s)
+        )
+
+        if (isPause) {
+            val barCorner = androidx.compose.ui.geometry.CornerRadius(1.15f * s, 1.15f * s)
+            val barSize = androidx.compose.ui.geometry.Size(2.95f * s, 8.2f * s)
+            drawRoundRect(
+                color = Color.White,
+                topLeft = androidx.compose.ui.geometry.Offset(8.15f * s, 7.9f * s),
+                size = barSize,
+                cornerRadius = barCorner
+            )
+            drawRoundRect(
+                color = Color.White,
+                topLeft = androidx.compose.ui.geometry.Offset(12.9f * s, 7.9f * s),
+                size = barSize,
+                cornerRadius = barCorner
+            )
+        } else {
+            val playPath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(9.1f * s, 9.15f * s)
+                quadraticBezierTo(9.1f * s, 7.8f * s, 10.28f * s, 8.48f * s)
+                lineTo(15.35f * s, 11.34f * s)
+                quadraticBezierTo(16.55f * s, 12f * s, 15.35f * s, 12.66f * s)
+                lineTo(10.28f * s, 15.52f * s)
+                quadraticBezierTo(9.1f * s, 16.2f * s, 9.1f * s, 14.85f * s)
+                close()
+            }
+            drawPath(path = playPath, color = Color.White)
+        }
     }
 }
