@@ -115,7 +115,14 @@ private val InteractiveStoryJson = Json {
 data class StoryPublishSlide(
     val uri: Uri,
     val interactiveFormatJson: String = "",
-    val musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null
+    val musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null,
+    val isVideo: Boolean = false,
+    val overlayUri: Uri? = null,
+    val remoteOverlayUrl: String = "",
+    val videoDurationMs: Long = 0L,
+    val isTemplate: Boolean = false,
+    val templateId: String = "",
+    val templateTitle: String = ""
 )
 
 @Serializable
@@ -208,6 +215,234 @@ fun StorySlide.toPublishedWidgetsJson(stageWdp: Float, stageHdp: Float): String 
         textMentions = textOverlayMentions
     )
     return InteractiveStoryJson.encodeToString(payload)
+}
+
+/**
+ * Serializes a [StorySlide] (backdrop, filter parameters, text layers, emojis, strokes, widgets, music)
+ * into a portable Instagram-style [com.chroma.studio.data.StoryTemplatePayload] so any other user can
+ * apply the template over their own photo or short video.
+ */
+fun StorySlide.toStoryTemplatePayload(
+    stageWdp: Float,
+    stageHdp: Float,
+    overlayPngUrl: String = ""
+): com.chroma.studio.data.StoryTemplatePayload {
+    val safeW = stageWdp.coerceAtLeast(180f)
+    val safeH = stageHdp.coerceAtLeast(320f)
+    val textSpecs = items.filterIsInstance<TextStoryItem>().map { t ->
+        com.chroma.studio.data.StoryTemplateTextItemSpec(
+            text = t.text,
+            fontName = t.font.name,
+            colorArgb = t.colorArgb,
+            bgModeName = t.bgMode.name,
+            alignName = t.align.name,
+            sizeSp = t.sizeSp,
+            animName = t.anim.name,
+            xDp = t.xDp,
+            yDp = t.yDp,
+            scale = t.scale,
+            rotation = t.rotation
+        )
+    }
+    val emojiSpecs = items.filterIsInstance<EmojiStoryItem>().map { e ->
+        com.chroma.studio.data.StoryTemplateEmojiItemSpec(
+            emoji = e.emoji,
+            xDp = e.xDp,
+            yDp = e.yDp,
+            scale = e.scale,
+            rotation = e.rotation
+        )
+    }
+    val strokeSpecs = strokes.map { st ->
+        com.chroma.studio.data.StoryTemplateStrokeSpec(
+            brushName = st.brush.name,
+            colorArgb = st.colorArgb,
+            emoji = st.emoji,
+            sizeDp = st.sizeDp,
+            lineStyleName = st.lineStyle.name,
+            glowEnabled = st.glowEnabled,
+            points = st.points.map { p -> com.chroma.studio.data.StoryTemplatePointSpec(p.x, p.y) }
+        )
+    }
+    val widgetSpecs = items.filterIsInstance<WidgetStoryItem>().map { w ->
+        PublishedStoryWidget(
+            id = w.id,
+            widgetType = w.widgetType.name,
+            xNorm = w.xDp / safeW,
+            yNorm = w.yDp / safeH,
+            scale = w.scale,
+            rotation = w.rotation,
+            question = w.question,
+            optA = w.optA,
+            optB = w.optB,
+            quizOpts = w.quizOpts,
+            correctIndex = w.correctIndex,
+            prompt = w.prompt,
+            emoji = w.emoji,
+            sliderValue = w.sliderValue,
+            title = w.title,
+            days = w.days,
+            hours = w.hours,
+            mins = w.mins,
+            handle = w.handle,
+            linkLabel = w.linkLabel,
+            place = w.place,
+            timeText = w.timeText,
+            musicTitle = w.musicTitle,
+            musicArtist = w.musicArtist,
+            musicFreq = w.musicFreq,
+            mentionUserId = w.mentionUserId,
+            mentionDisplayName = w.mentionDisplayName,
+            mentionAvatarUrl = w.mentionAvatarUrl,
+            hashtag = w.hashtag,
+            stickerStyle = w.stickerStyle
+        )
+    }
+    val musicSpec = items.filterIsInstance<WidgetStoryItem>()
+        .firstOrNull { it.widgetType == WidgetType.MUSIC && it.musicAudioUrl.isNotBlank() }
+        ?.let { mw ->
+            com.chroma.studio.data.StoryTemplateMusicSpec(
+                trackId = mw.musicTrackId,
+                title = mw.musicTitle,
+                artist = mw.musicArtist,
+                album = mw.musicAlbum,
+                coverUrl = mw.musicCoverUrl,
+                audioUrl = mw.musicAudioUrl,
+                startSec = mw.musicStartSec,
+                durationSec = mw.musicDurationSec,
+                showLyricsSticker = true
+            )
+        }
+    return com.chroma.studio.data.StoryTemplatePayload(
+        backdropIndex = backdropIndex,
+        filters = com.chroma.studio.data.StoryTemplateFilterSpec(
+            preset = filters.preset,
+            brightness = filters.brightness,
+            contrast = filters.contrast,
+            saturate = filters.saturate,
+            sepia = filters.sepia,
+            grayscale = filters.grayscale,
+            vignette = filters.vignette
+        ),
+        textItems = textSpecs,
+        emojiItems = emojiSpecs,
+        strokes = strokeSpecs,
+        widgetItems = widgetSpecs,
+        musicTrack = musicSpec,
+        overlayPngUrl = overlayPngUrl
+    )
+}
+
+/**
+ * Hydrates a [com.chroma.studio.data.StoryTemplatePayload] into an editable [StorySlide] while
+ * substituting the background media slot with the user's chosen photo or short video.
+ */
+fun com.chroma.studio.data.StoryTemplatePayload.toRestoredStorySlide(
+    stageWdp: Float = 360f,
+    stageHdp: Float = 640f,
+    chosenMediaUriKey: String? = null,
+    chosenIsVideo: Boolean = false,
+    chosenVideoDurationMs: Long = 0L
+): StorySlide {
+    val safeW = stageWdp.coerceAtLeast(180f)
+    val safeH = stageHdp.coerceAtLeast(320f)
+    val restoredTexts = textItems.map { spec ->
+        TextStoryItem(
+            text = spec.text,
+            font = TextFontStyle.entries.firstOrNull { it.name == spec.fontName } ?: TextFontStyle.SYSTEM,
+            colorArgb = spec.colorArgb,
+            bgMode = TextBgMode.entries.firstOrNull { it.name == spec.bgModeName } ?: TextBgMode.CLEAN,
+            align = TextAlignmentMode.entries.firstOrNull { it.name == spec.alignName } ?: TextAlignmentMode.CENTER,
+            sizeSp = spec.sizeSp,
+            anim = TextAnimStyle.entries.firstOrNull { it.name == spec.animName } ?: TextAnimStyle.NONE,
+            xDp = spec.xDp,
+            yDp = spec.yDp,
+            scale = spec.scale,
+            rotation = spec.rotation
+        )
+    }
+    val restoredEmojis = emojiItems.map { spec ->
+        EmojiStoryItem(
+            emoji = spec.emoji,
+            xDp = spec.xDp,
+            yDp = spec.yDp,
+            scale = spec.scale,
+            rotation = spec.rotation
+        )
+    }
+    val restoredWidgets = widgetItems.mapNotNull { w ->
+        val wType = WidgetType.entries.firstOrNull { it.name == w.widgetType } ?: return@mapNotNull null
+        WidgetStoryItem(
+            widgetType = wType,
+            xDp = w.xNorm * safeW,
+            yDp = w.yNorm * safeH,
+            scale = w.scale,
+            rotation = w.rotation,
+            question = w.question,
+            optA = w.optA,
+            optB = w.optB,
+            quizOpts = w.quizOpts,
+            correctIndex = w.correctIndex,
+            prompt = w.prompt,
+            emoji = w.emoji,
+            sliderValue = w.sliderValue,
+            title = w.title,
+            days = w.days,
+            hours = w.hours,
+            mins = w.mins,
+            handle = w.handle,
+            linkLabel = w.linkLabel,
+            place = w.place,
+            timeText = w.timeText,
+            musicTitle = w.musicTitle,
+            musicArtist = w.musicArtist,
+            musicFreq = w.musicFreq,
+            musicTrackId = musicTrack?.trackId.orEmpty(),
+            musicAlbum = musicTrack?.album.orEmpty(),
+            musicCoverUrl = musicTrack?.coverUrl.orEmpty(),
+            musicAudioUrl = musicTrack?.audioUrl.orEmpty(),
+            musicStartSec = musicTrack?.startSec ?: 0,
+            musicDurationSec = musicTrack?.durationSec ?: 15,
+            mentionUserId = w.mentionUserId,
+            mentionDisplayName = w.mentionDisplayName,
+            mentionAvatarUrl = w.mentionAvatarUrl,
+            hashtag = w.hashtag,
+            stickerStyle = w.stickerStyle
+        )
+    }
+    val restoredStrokes = strokes.map { st ->
+        DrawStroke(
+            brush = BrushType.entries.firstOrNull { it.name == st.brushName } ?: BrushType.PEN,
+            colorArgb = st.colorArgb,
+            emoji = st.emoji,
+            sizeDp = st.sizeDp,
+            lineStyle = StrokeLineStyle.entries.firstOrNull { it.name == st.lineStyleName } ?: StrokeLineStyle.SOLID,
+            glowEnabled = st.glowEnabled,
+            points = st.points.map { pt -> NormalizedPoint(pt.x, pt.y) }
+        )
+    }
+    val photoState = PhotoState(
+        uriKey = chosenMediaUriKey,
+        videoUriKey = if (chosenIsVideo) chosenMediaUriKey else null,
+        videoDurationMs = if (chosenIsVideo) chosenVideoDurationMs else 0L,
+        fitMode = PhotoFitMode.COVER,
+        templateOverlayUrl = overlayPngUrl.takeIf { it.isNotBlank() }
+    )
+    return StorySlide(
+        backdropIndex = backdropIndex.coerceAtLeast(0),
+        filters = FilterState(
+            preset = filters.preset,
+            brightness = filters.brightness,
+            contrast = filters.contrast,
+            saturate = filters.saturate,
+            sepia = filters.sepia,
+            grayscale = filters.grayscale,
+            vignette = filters.vignette
+        ),
+        photo = photoState,
+        items = restoredTexts + restoredEmojis + restoredWidgets,
+        strokes = restoredStrokes
+    )
 }
 
 fun decodePublishedStoryWidgetsEnvelope(rawDecompressedFormat: String): PublishedStoryWidgetsEnvelope? {

@@ -77,8 +77,11 @@ import com.chroma.studio.data.AttachedMusicSelection
 import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.DraftPostRepository
 import com.chroma.studio.data.FlashUploadManager
+import com.chroma.studio.data.PendingEditedTemplateRecipeStore
 import com.chroma.studio.data.SavedAccountManager
 import com.chroma.studio.data.StoryRepository
+import com.chroma.studio.data.VideoTemplateEngine
+import com.chroma.studio.data.VideoTemplateRepository
 import com.chroma.studio.data.WorkRepository
 import com.chroma.studio.model.ChromaWork
 import com.chroma.studio.model.CreatorPostDraft
@@ -87,6 +90,7 @@ import com.chroma.studio.model.FlashMediaType
 import com.chroma.studio.model.FlashVideo
 import com.chroma.studio.model.GradientLayer
 import com.chroma.studio.model.UserProfile
+import com.chroma.studio.model.VideoTemplateDocument
 import com.chroma.studio.ui.components.AppleSwitch
 import com.chroma.studio.ui.components.AspectRatioShapeIcon
 import com.chroma.studio.ui.components.CanvasPreview
@@ -586,6 +590,13 @@ fun PostCreationFlowScreen(
     // Publishing state
     var isPublishing by remember { mutableStateOf(false) }
 
+    // Share edited Flash video as reusable Video Template (3-step wizard or bundled publish)
+    var shareAsTemplate by remember { mutableStateOf(false) }
+    var configuredTemplateDoc by remember { mutableStateOf<VideoTemplateDocument?>(null) }
+    var configuredTemplateCategory by remember { mutableStateOf("Flash") }
+    var configuredTemplatePublishToCommunity by remember { mutableStateOf(true) }
+    var showTemplateStepsDialog by remember { mutableStateOf(false) }
+
     // Combined active matrix for Quick Filter
     val activeColorMatrix = remember(selectedFilterIndex, brightnessOffset, contrastScale) {
         val base = QUICK_FILTER_PRESETS[selectedFilterIndex].matrix.copyOf()
@@ -603,6 +614,37 @@ fun PostCreationFlowScreen(
             .map { it.groupValues[1].lowercase() }
             .toList()
         return (tags + inlineTags).map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotBlank() }.distinct()
+    }
+
+    fun buildActiveFlashTemplateDocument(): VideoTemplateDocument {
+        configuredTemplateDoc?.let { existing ->
+            return if (existing.title.isBlank() && caption.isNotBlank()) {
+                existing.copy(title = caption.lineSequence().firstOrNull { it.isNotBlank() }?.take(48) ?: "Flash Video Template")
+            } else {
+                existing
+            }
+        }
+        val recipe = PendingEditedTemplateRecipeStore.peek()
+        if (recipe != null) {
+            val defaultTitle = recipe.title
+                .takeIf { it.isNotBlank() && it != "Untitled Template" }
+                ?: caption.lineSequence().firstOrNull { it.isNotBlank() }?.take(48)
+                ?: "Flash Video Template"
+            return recipe.copy(
+                title = defaultTitle,
+                description = recipe.description.ifBlank { caption.take(140) },
+                tags = (recipe.tags + resolvedMergedTags()).filter { it.isNotBlank() }.distinct()
+            )
+        }
+        val durSec = ((flashTrimEndMs - flashTrimStartMs).coerceAtLeast(3000L) / 1000f)
+        return VideoTemplateEngine.buildFallbackFlashTemplateDocument(
+            title = caption.lineSequence().firstOrNull { it.isNotBlank() }?.take(48) ?: "Flash Video Template",
+            description = caption.take(140),
+            durationSec = durSec,
+            aspectRatioLabel = "9:16",
+            tags = resolvedMergedTags(),
+            music = selectedMusic
+        )
     }
 
     fun resolvedMergedMentions(): List<String> {
@@ -884,11 +926,16 @@ fun PostCreationFlowScreen(
                             )
                         )
 
+                        val templateDocForUpload = if (shareAsTemplate) buildActiveFlashTemplateDocument() else null
+                        val templateCategoryForUpload = configuredTemplateCategory
+                        val templatePublicForUpload = configuredTemplatePublishToCommunity
+                        val templateThumbForUpload = thumbBitmap
+
                         fun startFlashPublish() {
                             FlashUploadManager.startUpload(
                                 thumbnailBitmap = thumbBitmap,
                                 title = finalCaption,
-                                statusText = "Posting Flash to Community…",
+                                statusText = if (templateDocForUpload != null) "Posting Flash & Template…" else "Posting Flash to Community…",
                                 draftId = savedDraftId,
                                 retryAction = { startFlashPublish() }
                             )
@@ -916,9 +963,23 @@ fun PostCreationFlowScreen(
                                 musicTrack = resolvedMusic,
                                 onSuccess = {
                                     com.chroma.studio.data.PendingMusicHandoff.consume()
+                                    PendingEditedTemplateRecipeStore.consume()
                                     draftRepo.deleteDraft(savedDraftId)
                                     discoverVm.removeOptimisticPost(tempPostId)
-                                    FlashUploadManager.setSuccess("Posted! 🎉")
+                                    if (templateDocForUpload != null) {
+                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                            VideoTemplateRepository.getInstance().publishTemplate(
+                                                context = context.applicationContext,
+                                                document = templateDocForUpload,
+                                                category = templateCategoryForUpload,
+                                                previewBitmap = templateThumbForUpload,
+                                                publishToCommunity = templatePublicForUpload
+                                            )
+                                        }
+                                        FlashUploadManager.setSuccess("Flash & Template shared! 🎉")
+                                    } else {
+                                        FlashUploadManager.setSuccess("Posted! 🎉")
+                                    }
                                     discoverVm.loadWorks(isRefresh = true)
                                     flashVm.loadFeed(isRefresh = true)
                                     SoundManager.playSend()
@@ -1600,6 +1661,12 @@ fun PostCreationFlowScreen(
 
                 PostCreationStep.POST_DETAILS -> {
                     // STAGE 3: POST INFORMATION INPUTS & PUBLISHING
+                    val activeRecipeDoc = configuredTemplateDoc ?: PendingEditedTemplateRecipeStore.peek()
+                    val templateSummary = if (activeRecipeDoc != null) {
+                        "${activeRecipeDoc.slots.size} ${if (activeRecipeDoc.slots.size == 1) "slot" else "slots"} · $configuredTemplateCategory"
+                    } else {
+                        "3 guided steps · Custom slots & category"
+                    }
                     UniversalPostDetailsInputView(
                         postType = currentPostType,
                         workRepo = workRepo,
@@ -1707,6 +1774,15 @@ fun PostCreationFlowScreen(
                         onTurnOffCommentsChange = { turnOffComments = it },
                         allowRemix = allowRemix,
                         onAllowRemixChange = { allowRemix = it },
+                        shareAsTemplate = shareAsTemplate,
+                        onShareAsTemplateChange = { enabled ->
+                            shareAsTemplate = enabled
+                            if (enabled && configuredTemplateDoc == null) {
+                                configuredTemplateDoc = buildActiveFlashTemplateDocument()
+                            }
+                        },
+                        templateSummaryText = templateSummary,
+                        onOpenTemplateSteps = { showTemplateStepsDialog = true },
                         highQuality = highQualityUpload,
                         onHighQualityChange = { highQualityUpload = it },
                         selectedMusic = selectedMusic,
@@ -1730,6 +1806,29 @@ fun PostCreationFlowScreen(
         }
         }
     }
+
+        if (showTemplateStepsDialog && currentPostType == PostType.FLASH) {
+            ShareAsTemplateStepsDialog(
+                initialDocument = buildActiveFlashTemplateDocument(),
+                initialCategory = configuredTemplateCategory,
+                initialPublishToCommunity = configuredTemplatePublishToCommunity,
+                previewBitmap = flashThumbnailBitmap,
+                onDismiss = { showTemplateStepsDialog = false },
+                onAttachToPost = { configuredDoc, category, publishToCommunity ->
+                    configuredTemplateDoc = configuredDoc
+                    configuredTemplateCategory = category
+                    configuredTemplatePublishToCommunity = publishToCommunity
+                    shareAsTemplate = true
+                    showTemplateStepsDialog = false
+                    ToastManager.showToast("Template steps saved — ready to share with Flash!")
+                },
+                onPublished = {
+                    PendingEditedTemplateRecipeStore.consume()
+                    shareAsTemplate = false
+                    showTemplateStepsDialog = false
+                }
+            )
+        }
 
         if (showAddPhotoPicker) {
             val addSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -2778,6 +2877,10 @@ private fun UniversalPostDetailsInputView(
     onTurnOffCommentsChange: (Boolean) -> Unit = {},
     allowRemix: Boolean,
     onAllowRemixChange: (Boolean) -> Unit,
+    shareAsTemplate: Boolean = false,
+    onShareAsTemplateChange: (Boolean) -> Unit = {},
+    templateSummaryText: String = "3 guided steps",
+    onOpenTemplateSteps: () -> Unit = {},
     highQuality: Boolean,
     onHighQualityChange: (Boolean) -> Unit,
     selectedMusic: com.chroma.studio.data.AttachedMusicSelection? = null,
@@ -2812,7 +2915,7 @@ private fun UniversalPostDetailsInputView(
     }
     val mainActionText = when (postType) {
         PostType.PHOTO -> "Share Post"
-        PostType.FLASH -> "Post Flash"
+        PostType.FLASH -> if (shareAsTemplate) "Post Flash & Template" else "Post Flash"
         PostType.WORK -> "Publish Masterwork"
         PostType.STORY -> "Share to Story"
     }
@@ -4006,6 +4109,50 @@ private fun UniversalPostDetailsInputView(
                                     checked = highQuality,
                                     onCheckedChange = onHighQualityChange
                                 )
+                            }
+
+                            if (postType == PostType.FLASH) {
+                                HigHairlineDivider()
+                                HigSettingToggleRow(
+                                    title = "Also Share as Template",
+                                    subtitle = "Let creators reuse your cuts, filters, titles & audio",
+                                    checked = shareAsTemplate,
+                                    onCheckedChange = onShareAsTemplateChange
+                                )
+                                HigHairlineDivider()
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(onClick = onOpenTemplateSteps)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                ) {
+                                    HigIconBadge(listOf(Color(0xFF0066C0), Color(0xFF00D2FF))) {
+                                        Icon(Lucide.Layers, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Share as Template Steps (1 → 2 → 3)",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.labelPrimary
+                                        )
+                                        Text(
+                                            text = templateSummaryText,
+                                            fontSize = 12.5.sp,
+                                            color = colors.sysBlue,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Lucide.ChevronRight,
+                                        contentDescription = "Configure template steps",
+                                        tint = colors.labelTertiary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
 
                             if (postType == PostType.STORY) {

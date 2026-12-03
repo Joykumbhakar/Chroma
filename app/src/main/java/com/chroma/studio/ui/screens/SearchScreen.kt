@@ -110,12 +110,15 @@ import com.chroma.studio.chat.ui.components.OneUiGradientStyle
 import com.chroma.studio.data.CatalogMusicTrack
 import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.MusicRepository
+import com.chroma.studio.data.OnlineStatusManager
 import com.chroma.studio.data.PendingMusicHandoff
+import com.chroma.studio.data.SavedAccountManager
 import com.chroma.studio.data.SearchHistoryManager
 import com.chroma.studio.data.VideoTemplateRepository
 import com.chroma.studio.data.WorkRepository
 import com.chroma.studio.data.mutation.OptimisticFollowManager
 import com.chroma.studio.data.toAttachedSelection
+import com.chroma.studio.model.FlashVideo
 import com.chroma.studio.model.VideoTemplateRecord
 import com.google.firebase.auth.FirebaseAuth
 import com.chroma.studio.model.DiscoverPost
@@ -133,6 +136,8 @@ import com.chroma.studio.ui.theme.DarkPalette
 import com.chroma.studio.ui.theme.ChromaIcons
 import com.chroma.studio.ui.components.LucideFilled
 import com.chroma.studio.viewmodel.DiscoverViewModel
+import com.chroma.studio.viewmodel.FlashCommentViewModel
+import com.chroma.studio.viewmodel.FlashViewModel
 import com.composables.icons.lucide.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -796,20 +801,14 @@ private val SUGGESTED_SEARCH_PROMPTS = listOf(
 
 private val EXPLORE_CATEGORIES = listOf(
     "All",
+    "Flash",
     "Templates",
-    "Videos",
     "Audio",
-    "Following",
-    "Newest",
     "Creators",
-    "Trending",
-    "Gradients",
+    "Following",
     "Photos",
-    "3D Meshes",
-    "Glassmorphism",
-    "Minimal",
-    "Cyberpunk",
-    "Aurora"
+    "Newest",
+    "Trending"
 )
 
 /**
@@ -1068,15 +1067,27 @@ private fun androidx.compose.foundation.lazy.LazyListScope.videoTemplatesSection
     }
 }
 
+private data class ExploreSectionFeedState(
+    val title: String,
+    val posts: List<DiscoverPost>,
+    val initialPostId: String
+)
+
 @Composable
 fun SearchScreen(
     repository: WorkRepository? = null,
     discoverViewModel: DiscoverViewModel? = null,
+    flashViewModel: FlashViewModel? = null,
     onNavigateToProfile: (String) -> Unit,
     onNavigateToPost: ((creatorId: String, postId: String) -> Unit)? = null,
     onRemixWork: ((DiscoverPost) -> Unit)? = null,
     onOpenQrScanner: (() -> Unit)? = null,
     onOpenVideoTemplateEditor: () -> Unit = {},
+    onOpenStoryTemplateEditor: () -> Unit = {},
+    onCreatePostWithAudio: () -> Unit = {},
+    onCreateFlashWithAudio: () -> Unit = {},
+    onRemixVideo: ((FlashVideo) -> Unit)? = null,
+    onRemixRequested: ((android.net.Uri, String, String) -> Unit)? = null,
     onRequireLogin: () -> Unit = {},
     onBack: () -> Unit
 ) {
@@ -1144,13 +1155,17 @@ fun SearchScreen(
     val allWorks by discoverVm.works.collectAsState()
     val trendingWorks by discoverVm.trendingWorks.collectAsState()
     val likedWorkIds by discoverVm.likedWorkIds.collectAsState()
+    val savedWorkIds by discoverVm.savedWorkIds.collectAsState()
     val isWorksLoading by discoverVm.isLoading.collectAsState()
 
     var selectedPreviewPost by remember { mutableStateOf<DiscoverPost?>(null) }
     var selectedDiscoverPreviewItem by remember { mutableStateOf<ExploreFeedCardItem?>(null) }
+    var activeSectionFeed by remember { mutableStateOf<ExploreSectionFeedState?>(null) }
+    var activeAudioScrollIndex by remember { mutableStateOf<Int?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
     var suggestedAccounts by remember { mutableStateOf<List<UserProfile>>(emptyList()) }
+    var hydratedAccountProfiles by remember { mutableStateOf<Map<String, UserProfile>>(emptyMap()) }
     var catalogTracks by remember { mutableStateOf<List<CatalogMusicTrack>>(emptyList()) }
     var dismissedSuggestionIds by remember {
         val raw = prefs.getString("explore_dismissed_suggested_uids", "") ?: ""
@@ -1159,9 +1174,56 @@ fun SearchScreen(
     val followingUserIds by OptimisticFollowManager.followingUserIds.collectAsState()
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid }
     val templateRepo = remember { VideoTemplateRepository.getInstance() }
+    val storyTemplateRepo = remember { com.chroma.studio.data.StoryTemplateRepository.getInstance() }
     val musicRepo = remember { MusicRepository.getInstance() }
     val allTemplates by templateRepo.templates.collectAsState()
+    val allStoryTemplates by storyTemplateRepo.templates.collectAsState()
     var selectedTemplateForUse by remember { mutableStateOf<VideoTemplateRecord?>(null) }
+    var selectedStoryTemplateTarget by remember { mutableStateOf<com.chroma.studio.data.StoryTemplateRecord?>(null) }
+
+    val storyTemplateMediaPicker = rememberOscellionMediaPicker(
+        title = "Pick Photo or Short Video",
+        mediaFilter = GalleryMediaTypeFilter.ALL,
+        showAlbumsTab = true
+    ) { pickedUri ->
+        val tpl = selectedStoryTemplateTarget ?: return@rememberOscellionMediaPicker
+        selectedStoryTemplateTarget = null
+        coroutineScope.launch {
+            val pair = storyTemplateRepo.fetchTemplateWithPayload(tpl.id)
+            val finalRec = pair?.first ?: tpl
+            val finalPayload = pair?.second ?: com.chroma.studio.data.StoryTemplateCompressionEngine
+                .decompress(tpl.compressedTemplateJson)
+                ?: com.chroma.studio.data.StoryTemplatePayload(
+                    backdropIndex = tpl.backdropIndex,
+                    overlayPngUrl = tpl.overlayPngUrl
+                )
+            val mime = runCatching { context.contentResolver.getType(pickedUri).orEmpty() }.getOrDefault("")
+            val isVid = mime.startsWith("video/") ||
+                com.chroma.studio.data.StoryTemplateCompressionEngine.isStoryVideoUrl(pickedUri.toString())
+            val durMs = if (isVid) {
+                withContext(Dispatchers.IO) {
+                    val r = android.media.MediaMetadataRetriever()
+                    try {
+                        r.setDataSource(context, pickedUri)
+                        r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 8_000L
+                    } catch (_: Throwable) { 8_000L } finally { runCatching { r.release() } }
+                }
+            } else 0L
+            com.chroma.studio.data.PendingStoryTemplateHandoffStore.set(
+                com.chroma.studio.data.PendingStoryTemplateHandoff(
+                    template = finalRec,
+                    payload = finalPayload,
+                    chosenMediaUri = pickedUri,
+                    chosenIsVideo = isVid,
+                    chosenVideoDurationMs = com.chroma.studio.data.StoryTemplateCompressionEngine.clampStoryVideoDurationMs(durMs)
+                )
+            )
+            launch(Dispatchers.IO) {
+                storyTemplateRepo.incrementUseCount(finalRec.id)
+            }
+            onOpenStoryTemplateEditor()
+        }
+    }
 
     var playingAudioId by remember { mutableStateOf<String?>(null) }
     val audioPreviewPlayer = remember { android.media.MediaPlayer() }
@@ -1229,6 +1291,7 @@ fun SearchScreen(
         }
         launch(Dispatchers.IO) {
             runCatching { templateRepo.loadTemplates(limit = 30) }
+            runCatching { storyTemplateRepo.loadTemplates(limit = 30) }
             val loadedTracks = runCatching { musicRepo.fetchActiveCatalog(context) }.getOrDefault(emptyList())
             if (loadedTracks.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
@@ -1259,17 +1322,47 @@ fun SearchScreen(
         }
     }
 
-    val candidateSuggestedAccounts = remember(suggestedAccounts, allWorks, currentUid) {
+    val suggestedUidsSet = remember(suggestedAccounts) { suggestedAccounts.map { it.uid }.toSet() }
+    LaunchedEffect(allWorks, suggestedUidsSet) {
+        val missingUids = allWorks.asSequence()
+            .map { it.creatorId }
+            .filter {
+                it.isNotBlank() &&
+                    it != currentUid &&
+                    it !in suggestedUidsSet &&
+                    !hydratedAccountProfiles.containsKey(it)
+            }
+            .distinct()
+            .take(12)
+            .toList()
+        if (missingUids.isNotEmpty()) {
+            val fetched = withContext(Dispatchers.IO) {
+                missingUids.mapNotNull { uid ->
+                    runCatching { discoverVm.repository.getUserProfile(uid) }.getOrNull()
+                }
+            }
+            if (fetched.isNotEmpty()) {
+                fetched.forEach { profile ->
+                    VerifiedBadgeRegistry.register(profile)
+                    OnlineStatusManager.seedProfilePresence(profile)
+                }
+                hydratedAccountProfiles = hydratedAccountProfiles + fetched.associateBy { it.uid }
+            }
+        }
+    }
+
+    val candidateSuggestedAccounts = remember(suggestedAccounts, hydratedAccountProfiles, allWorks, currentUid) {
         val fromWorks = allWorks.asSequence()
             .filter { it.creatorId.isNotBlank() && it.creatorId != currentUid }
             .distinctBy { it.creatorId }
             .map { work ->
-                UserProfile(
+                hydratedAccountProfiles[work.creatorId] ?: UserProfile(
                     uid = work.creatorId,
                     username = work.authorUsername,
                     displayName = work.authorDisplayName,
                     avatarUrl = work.authorAvatarUrl,
                     verified = work.authorVerified,
+                    verifiedTone = work.authorVerifiedTone,
                     bio = work.title.takeIf { it.isNotBlank() }.orEmpty()
                 )
             }
@@ -1278,6 +1371,13 @@ fun SearchScreen(
             .filter { it.uid.isNotBlank() && it.uid != currentUid }
             .distinctBy { it.uid }
             .take(14)
+    }
+
+    DisposableEffect(candidateSuggestedAccounts) {
+        val disposePresence = OnlineStatusManager.observeUsersPresence(
+            candidateSuggestedAccounts.map { it.uid }
+        )
+        onDispose { disposePresence() }
     }
 
     val visibleSuggestedAccounts = remember(candidateSuggestedAccounts, dismissedSuggestionIds) {
@@ -1302,6 +1402,32 @@ fun SearchScreen(
             visibleSuggestedAccounts = candidateSuggestedAccounts,
             followingUserIds = followingUserIds
         )
+    }
+
+    fun stopInlineAudioPreview() {
+        runCatching {
+            if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
+            audioPreviewPlayer.reset()
+        }
+        playingAudioId = null
+    }
+
+    fun openSectionScrollFeed(title: String, posts: List<DiscoverPost>, initialPostId: String) {
+        val cleanPosts = posts.filter { !it.isTakedown && !it.isArchived }.distinctBy { it.id }
+        if (cleanPosts.isEmpty()) return
+        stopInlineAudioPreview()
+        activeSectionFeed = ExploreSectionFeedState(
+            title = title,
+            posts = cleanPosts,
+            initialPostId = initialPostId
+        )
+    }
+
+    fun openAudioScrollFeed(clickedItem: ExploreFeedCardItem) {
+        val audioList = discoverSections.audioItems
+        if (audioList.isEmpty()) return
+        stopInlineAudioPreview()
+        activeAudioScrollIndex = audioList.indexOfFirst { it.id == clickedItem.id }.coerceAtLeast(0)
     }
 
     fun handleToggleSuggestionFollow(targetUser: UserProfile, currentlyFollowing: Boolean) {
@@ -1443,6 +1569,16 @@ fun SearchScreen(
 
     val isSearchActive = searchQuery.isNotBlank() || isSearchFieldFocused
 
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive && playingAudioId != null) {
+            runCatching {
+                if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
+                audioPreviewPlayer.reset()
+            }
+            playingAudioId = null
+        }
+    }
+
     // BackHandler: Hardware/system back dismisses search first
     BackHandler(enabled = isSearchActive) {
         searchQuery = ""
@@ -1502,8 +1638,8 @@ fun SearchScreen(
         SoundManager.playReaction()
     }
 
-    // ── Samsung One UI 7 Collapsing Header Engine ──
-    val expandedHeightDp = 196.dp
+    // ── Compact Minimal Collapsing Header Engine ──
+    val expandedHeightDp = 88.dp
     val maxCollapsePx = remember(density) { with(density) { expandedHeightDp.toPx() } }
 
     // Restore exact collapsed/expanded fraction from SharedPreferences (default: expanded = 0f)
@@ -1749,21 +1885,25 @@ fun SearchScreen(
         when {
             searchQuery.isNotBlank() -> "Results for \"${searchQuery.trim()}\""
             isSearchActive -> "Search"
-            useDynamicTitle -> "${filteredArtworks.size} creations in $selectedCategory"
+            useDynamicTitle && selectedCategory != "All" -> "${filteredArtworks.size} in $selectedCategory"
+            selectedCategory != "All" -> selectedCategory
             else -> "Explore"
         }
     }
-    val resolvedHeaderSubtitle = remember(filteredArtworks.size, selectedCategory, useDynamicTitle) {
-        if (useDynamicTitle) "Trending & recent creations"
-        else "${filteredArtworks.size} creations • $selectedCategory"
+    val resolvedHeaderSubtitle = remember(filteredArtworks.size, selectedCategory, isSearchActive) {
+        when {
+            isSearchActive -> "Find creators, templates & artworks"
+            selectedCategory == "All" -> "Curated flashes, creators & templates"
+            else -> "${filteredArtworks.size} items in $selectedCategory"
+        }
     }
 
-    // Auto-resize font size when title text is long (matches OneUiCollapsingHeaderLayout 38.sp)
+    // Auto-resize font size when title text is long
     val extendedTitleFontSize = remember(resolvedHeaderTitle) {
         when {
-            resolvedHeaderTitle.length > 28 -> 24.sp
-            resolvedHeaderTitle.length > 18 -> 30.sp
-            else -> 38.sp
+            resolvedHeaderTitle.length > 26 -> 22.sp
+            resolvedHeaderTitle.length > 16 -> 26.sp
+            else -> 32.sp
         }
     }
 
@@ -2030,11 +2170,11 @@ fun SearchScreen(
                     }
                 }
 
-                // 3. PINNED SEARCH BAR (Apple HIG Tactile Horizon Capsule)
+                // 3. PINNED SEARCH BAR (Clean Tactile Capsule + Hairline Separator)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     AppleHigSearchBar(
@@ -2638,7 +2778,10 @@ fun SearchScreen(
                                 accentColor = activeAccent,
                                 onCardClick = { work ->
                                     recordTextQuery(searchQuery)
-                                    selectedPreviewPost = work
+                                    val title = searchQuery.trim().let { q ->
+                                        if (q.isNotBlank()) "Results for \"$q\"" else "Explore"
+                                    }
+                                    openSectionScrollFeed(title, filteredArtworks, work.id)
                                 },
                                 onDoubleTapLike = { work ->
                                     val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
@@ -2650,76 +2793,65 @@ fun SearchScreen(
                         }
                     }
                 } else {
-                    // ── 5B. In Explore Mode: Category Filter Capsules ──────────
-                    item {
+                    // ── 5B. In Explore Mode: Clean System-Blue Category Capsules ──
+                    item(key = "explore_category_chips") {
+                        val chipBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE5E7EB)
+                        val activeChipBlue = if (isDark) Color(0xFF007AFF) else Color(0xFF0066C0)
+                        val inactiveChipBg = if (isDark) higColors.fillTertiary else Color(0xFFF8FAFC)
+                        val iconTintInactive = if (isDark) Color(0xFF38BDF8) else Color(0xFF007AFF)
+
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(bottom = 6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                         ) {
                             items(EXPLORE_CATEGORIES) { filter ->
                                 val isSelected = filter == selectedCategory
-                                val chipBg = if (isSelected) activeAccent else higColors.fillTertiary
+                                val chipBg = if (isSelected) activeChipBlue else inactiveChipBg
+                                val chipIcon = when (filter) {
+                                    "All" -> Lucide.Sparkles
+                                    "Flash" -> Lucide.Zap
+                                    "Templates" -> Lucide.Layers
+                                    "Audio" -> Lucide.Music
+                                    "Creators" -> Lucide.UserPlus
+                                    "Following" -> Lucide.Users
+                                    "Photos" -> Lucide.Image
+                                    "Newest" -> Lucide.Clock
+                                    "Trending" -> Lucide.Flame
+                                    else -> null
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .height(34.dp)
+                                        .height(30.dp)
                                         .clip(CircleShape)
                                         .background(chipBg)
+                                        .then(
+                                            if (!isSelected) Modifier.border(1.dp, chipBorder, CircleShape)
+                                            else Modifier
+                                        )
                                         .clickable {
                                             selectedCategory = filter
                                             SoundManager.playTap(context)
                                         }
-                                        .padding(horizontal = 14.dp),
+                                        .padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        when (filter) {
-                                            "Trending" -> AppleTrendingFireIcon(modifier = Modifier.size(14.dp))
-                                            "Templates" -> Icon(
-                                                imageVector = Lucide.Layers,
+                                        if (chipIcon != null) {
+                                            Icon(
+                                                imageVector = chipIcon,
                                                 contentDescription = null,
-                                                tint = if (isSelected) Color.White else activeAccent,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            "Videos" -> Icon(
-                                                imageVector = Lucide.Zap,
-                                                contentDescription = null,
-                                                tint = if (isSelected) Color.White else activeAccent,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            "Audio" -> Icon(
-                                                imageVector = Lucide.Music,
-                                                contentDescription = null,
-                                                tint = if (isSelected) Color.White else activeAccent,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            "Following" -> Icon(
-                                                imageVector = Lucide.Users,
-                                                contentDescription = null,
-                                                tint = if (isSelected) Color.White else activeAccent,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            "Creators" -> Icon(
-                                                imageVector = Lucide.UserPlus,
-                                                contentDescription = null,
-                                                tint = if (isSelected) Color.White else activeAccent,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            "Photos" -> ApplePhotosIcon(modifier = Modifier.size(14.dp))
-                                            "All", "Newest" -> Icon(
-                                                imageVector = if (isSelected) LucideFilled.Sparkles else Lucide.Sparkles,
-                                                contentDescription = null,
-                                                tint = if (isSelected) Color.White else activeAccent,
-                                                modifier = Modifier.size(13.dp)
+                                                tint = if (isSelected) Color.White else iconTintInactive,
+                                                modifier = Modifier.size(12.5.dp)
                                             )
                                         }
                                         Text(
                                             text = filter,
                                             color = if (isSelected) Color.White else textDark,
-                                            fontSize = 13.sp,
+                                            fontSize = 12.sp,
                                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                             fontFamily = InterFontFamily
                                         )
@@ -2739,11 +2871,17 @@ fun SearchScreen(
                             items = discoverSections.flashItems,
                             playingAudioId = playingAudioId,
                             isDark = isDark,
-                            onSeeAllClick = { selectedCategory = "Videos" },
-                            onCardClick = { selectedDiscoverPreviewItem = it }
+                            onSeeAllClick = { selectedCategory = "Flash" },
+                            onCardClick = { clickedItem ->
+                                val posts = discoverSections.flashItems.mapNotNull { it.post }
+                                val targetId = clickedItem.post?.id
+                                if (targetId != null && posts.isNotEmpty()) {
+                                    openSectionScrollFeed("Trending Flash", posts, targetId)
+                                } else {
+                                    selectedDiscoverPreviewItem = clickedItem
+                                }
+                            }
                         )
-
-                        item(key = "discover_gap_1") { Spacer(modifier = Modifier.height(10.dp)) }
 
                         // 2. Suggested Accounts — Top Compact 4:3 Rail (184x138 dp)
                         exploreSuggestedAccounts4x3RailSection(
@@ -2760,8 +2898,6 @@ fun SearchScreen(
                             onRemoveClick = ::handleDismissSuggestion
                         )
 
-                        item(key = "discover_gap_2") { Spacer(modifier = Modifier.height(10.dp)) }
-
                         // 3. Trending Audio (9:16 with inline Play/Pause & equalizer)
                         exploreVerticalCardsRailSection(
                             keyPrefix = "discover_audio",
@@ -2771,11 +2907,9 @@ fun SearchScreen(
                             playingAudioId = playingAudioId,
                             isDark = isDark,
                             onSeeAllClick = { selectedCategory = "Audio" },
-                            onCardClick = { selectedDiscoverPreviewItem = it },
+                            onCardClick = ::openAudioScrollFeed,
                             onAudioToggle = ::toggleDiscoverAudioPreview
                         )
-
-                        item(key = "discover_gap_3") { Spacer(modifier = Modifier.height(10.dp)) }
 
                         // 4. Trending Templates (9:16)
                         exploreVerticalCardsRailSection(
@@ -2792,8 +2926,6 @@ fun SearchScreen(
                             }
                         )
 
-                        item(key = "discover_gap_4") { Spacer(modifier = Modifier.height(10.dp)) }
-
                         // 5. Latest Updates from your followers (9:16)
                         exploreVerticalCardsRailSection(
                             keyPrefix = "discover_followers",
@@ -2803,12 +2935,16 @@ fun SearchScreen(
                             playingAudioId = playingAudioId,
                             isDark = isDark,
                             onSeeAllClick = { selectedCategory = "Following" },
-                            onCardClick = { selectedDiscoverPreviewItem = it }
+                            onCardClick = { clickedItem ->
+                                val posts = discoverSections.followerItems.mapNotNull { it.post }
+                                val targetId = clickedItem.post?.id
+                                if (targetId != null && posts.isNotEmpty()) {
+                                    openSectionScrollFeed("Followers Updates", posts, targetId)
+                                } else {
+                                    selectedDiscoverPreviewItem = clickedItem
+                                }
+                            }
                         )
-
-                        if (discoverSections.followerItems.isNotEmpty()) {
-                            item(key = "discover_gap_5") { Spacer(modifier = Modifier.height(10.dp)) }
-                        }
 
                         // 6. Newest Updates (9:16)
                         exploreVerticalCardsRailSection(
@@ -2819,12 +2955,16 @@ fun SearchScreen(
                             playingAudioId = playingAudioId,
                             isDark = isDark,
                             onSeeAllClick = { selectedCategory = "Newest" },
-                            onCardClick = { selectedDiscoverPreviewItem = it }
+                            onCardClick = { clickedItem ->
+                                val posts = discoverSections.newestItems.mapNotNull { it.post }
+                                val targetId = clickedItem.post?.id
+                                if (targetId != null && posts.isNotEmpty()) {
+                                    openSectionScrollFeed("Newest Updates", posts, targetId)
+                                } else {
+                                    selectedDiscoverPreviewItem = clickedItem
+                                }
+                            }
                         )
-
-                        if (discoverSections.bottomSuggestedAccounts.isNotEmpty()) {
-                            item(key = "discover_gap_6") { Spacer(modifier = Modifier.height(10.dp)) }
-                        }
 
                         // 7. Suggested Accounts — Bottom Compact 4:3 Rail (184x138 dp)
                         exploreSuggestedAccounts4x3RailSection(
@@ -2840,8 +2980,6 @@ fun SearchScreen(
                             onFollowToggle = ::handleToggleSuggestionFollow,
                             onRemoveClick = ::handleDismissSuggestion
                         )
-
-                        item(key = "discover_gap_grid") { Spacer(modifier = Modifier.height(10.dp)) }
                     } else if (selectedCategory == "Trending") {
                         accountsSuggestionsSection(
                             keyPrefix = "explore_suggestions",
@@ -2867,6 +3005,97 @@ fun SearchScreen(
                             onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
                         )
                     } else if (selectedCategory == "Templates") {
+                        if (allStoryTemplates.isNotEmpty()) {
+                            item(key = "story_templates_header") {
+                                ExploreDiscoverSectionHeader(
+                                    title = "Story Templates (Photo & Short Video)",
+                                    icon = Lucide.Sparkles,
+                                    isDark = isDark,
+                                    actionLabel = "Create Story",
+                                    onSeeAllClick = onOpenStoryTemplateEditor
+                                )
+                            }
+                            item(key = "story_templates_rail") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(allStoryTemplates, key = { "stpl_${it.id}" }) { stpl ->
+                                        Box(
+                                            modifier = Modifier
+                                                .width(124.dp)
+                                                .aspectRatio(9f / 16f)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(
+                                                    Brush.linearGradient(discoverGradientForKey(stpl.id))
+                                                )
+                                                .clickable {
+                                                    selectedStoryTemplateTarget = stpl
+                                                    storyTemplateMediaPicker.launch()
+                                                }
+                                        ) {
+                                            if (stpl.previewImageUrl.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = stpl.previewImageUrl,
+                                                    contentDescription = stpl.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            listOf(
+                                                                Color.Black.copy(alpha = 0.25f),
+                                                                Color.Transparent,
+                                                                Color.Black.copy(alpha = 0.80f)
+                                                            )
+                                                        )
+                                                    )
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF007AFF))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Story",
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = stpl.title,
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "Use · Photo/Video",
+                                                    color = Color(0xFF93C5FD),
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         videoTemplatesSection(
                             keyPrefix = "explore_templates",
                             templates = allTemplates,
@@ -2884,7 +3113,9 @@ fun SearchScreen(
                                 icon = Lucide.UserPlus,
                                 isDark = isDark,
                                 showRestore = dismissedSuggestionIds.isNotEmpty(),
-                                onSeeAllClick = {},
+                                actionLabel = "All Discover",
+                                showActionChevron = false,
+                                onSeeAllClick = { selectedCategory = "All" },
                                 onRestoreClick = ::handleResetSuggestions
                             )
                         }
@@ -2960,6 +3191,8 @@ fun SearchScreen(
                                 title = "Trending Audio",
                                 icon = Lucide.Music,
                                 isDark = isDark,
+                                actionLabel = "All Discover",
+                                showActionChevron = false,
                                 onSeeAllClick = { selectedCategory = "All" }
                             )
                         }
@@ -2972,7 +3205,7 @@ fun SearchScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (isDark) Color(0xFF17171A) else Color(0xFFF8FAFC))
                                     .border(1.dp, if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE5E7EB), RoundedCornerShape(16.dp))
-                                    .clickable { toggleDiscoverAudioPreview(audioItem) }
+                                    .clickable { openAudioScrollFeed(audioItem) }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -2981,7 +3214,8 @@ fun SearchScreen(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Brush.linearGradient(audioItem.gradientColors)),
+                                        .background(Brush.linearGradient(audioItem.gradientColors))
+                                        .clickable { toggleDiscoverAudioPreview(audioItem) },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (audioItem.imageUrl.isNotBlank()) {
@@ -3053,35 +3287,60 @@ fun SearchScreen(
                     }
 
                     if (selectedCategory != "Templates" && selectedCategory != "Creators" && selectedCategory != "Audio") {
-                    // ── Explore Mode: Creations Subheader & Borderless Sort Capsule ──
-                    item {
+                    // ── Explore Mode: Unified Grid Header & Compact Sort Capsule ──
+                    item(key = "explore_grid_section_header") {
+                        val gridTitle = if (selectedCategory == "All") "More to Explore" else selectedCategory
+                        val gridIcon = when (selectedCategory) {
+                            "Flash" -> Lucide.Zap
+                            "Following" -> Lucide.Users
+                            "Newest" -> Lucide.Sparkles
+                            "Trending" -> Lucide.Flame
+                            "Photos" -> Lucide.Image
+                            else -> Lucide.LayoutGrid
+                        }
+                        val gridBadgeTint = if (isDark) Color(0xFF0066C0).copy(alpha = 0.24f) else Color(0xFFE8F2FC)
+                        val sortPillBg = if (isDark) higColors.fillTertiary else Color(0xFFF8FAFC)
+                        val sortPillBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE5E7EB)
+                        val sortBlue = if (isDark) Color(0xFF38BDF8) else Color(0xFF0066C0)
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                                .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (selectedCategory == "Trending") {
-                                    AppleTrendingFireIcon(modifier = Modifier.size(15.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(gridBadgeTint),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = gridIcon,
+                                        contentDescription = null,
+                                        tint = Color(0xFF007AFF),
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
                                 Text(
-                                    text = if (selectedCategory == "All") "MORE TO EXPLORE" else selectedCategory.uppercase(),
-                                    fontSize = 11.5.sp,
-                                    letterSpacing = 0.6.sp,
+                                    text = gridTitle,
+                                    fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = textMuted,
+                                    letterSpacing = (-0.15).sp,
+                                    color = textPrimary,
                                     fontFamily = InterFontFamily
                                 )
                                 Text(
-                                    text = "• ${filteredArtworks.size}",
-                                    fontSize = 11.5.sp,
+                                    text = "${filteredArtworks.size}",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = textMuted.copy(alpha = 0.78f),
+                                    color = textMuted,
                                     fontFamily = InterFontFamily,
                                     style = TextStyle(fontFeatureSettings = "tnum")
                                 )
@@ -3090,7 +3349,8 @@ fun SearchScreen(
                                 Row(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(higColors.fillTertiary)
+                                        .background(sortPillBg)
+                                        .border(1.dp, sortPillBorder, CircleShape)
                                         .clickable { showSortMenu = true }
                                         .padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -3099,14 +3359,14 @@ fun SearchScreen(
                                     Icon(
                                         imageVector = Lucide.ArrowUpDown,
                                         contentDescription = "Sort order",
-                                        tint = activeAccent,
+                                        tint = sortBlue,
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
                                         text = sortOrder.label,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = activeAccent,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = sortBlue,
                                         fontFamily = InterFontFamily
                                     )
                                 }
@@ -3171,7 +3431,10 @@ fun SearchScreen(
                             likedWorkIds = likedWorkIds,
                             searchQuery = searchQuery,
                             accentColor = activeAccent,
-                            onCardClick = { work -> selectedPreviewPost = work },
+                            onCardClick = { work ->
+                                val title = if (selectedCategory == "All") "Explore" else selectedCategory
+                                openSectionScrollFeed(title, filteredArtworks, work.id)
+                            },
                             onDoubleTapLike = { work ->
                                 val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
                                 if (!uid.isNullOrBlank()) {
@@ -3273,28 +3536,168 @@ fun SearchScreen(
                             previewItem.template?.let { selectedTemplateForUse = it }
                         }
                         ExploreFeedCategory.AUDIO -> {
-                            previewItem.musicTrack?.let {
-                                PendingMusicHandoff.set(it.toAttachedSelection())
-                                ToastManager.showToast("Using \"${it.title}\" — ready in Studio!")
-                            }
                             selectedDiscoverPreviewItem = null
+                            openAudioScrollFeed(previewItem)
                         }
                         ExploreFeedCategory.FLASH,
                         ExploreFeedCategory.FOLLOWERS,
                         ExploreFeedCategory.NEWEST -> {
                             val targetPost = previewItem.post
+                            val sectionList = when (previewItem.category) {
+                                ExploreFeedCategory.FLASH -> discoverSections.flashItems.mapNotNull { it.post }
+                                ExploreFeedCategory.FOLLOWERS -> discoverSections.followerItems.mapNotNull { it.post }
+                                ExploreFeedCategory.NEWEST -> discoverSections.newestItems.mapNotNull { it.post }
+                                else -> emptyList()
+                            }
                             selectedDiscoverPreviewItem = null
                             if (targetPost != null) {
-                                if (isDiscoverVideoPost(targetPost) && onNavigateToPost != null) {
-                                    onNavigateToPost(targetPost.creatorId, targetPost.id)
-                                } else {
-                                    selectedPreviewPost = targetPost
-                                }
+                                openSectionScrollFeed(
+                                    title = previewItem.category.label,
+                                    posts = sectionList.ifEmpty { listOf(targetPost) },
+                                    initialPostId = targetPost.id
+                                )
                             }
                         }
                     }
                 }
             )
+        }
+
+        // ── Full-Screen Flash-Style Section Vertical Scroll Feed ──
+        activeSectionFeed?.let { feedState ->
+            val convertedVideos = remember(feedState.posts) {
+                feedState.posts.map(::convertDiscoverPostToFlashVideo)
+            }
+            val sourcePostsById = remember(feedState.posts) {
+                feedState.posts.associateBy { it.id }
+            }
+            val effectiveFlashVm = flashViewModel ?: viewModel<FlashViewModel>()
+            val effectiveCommentVm = viewModel<FlashCommentViewModel>()
+            Dialog(
+                onDismissRequest = { activeSectionFeed = null },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
+            ) {
+                ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = false)
+                FlashFeedScreen(
+                    flashVm = effectiveFlashVm,
+                    commentVm = effectiveCommentVm,
+                    initialVideoId = feedState.initialPostId,
+                    customTitle = feedState.title,
+                    customFeed = convertedVideos,
+                    sourcePostsById = sourcePostsById,
+                    communityLikedIds = likedWorkIds,
+                    communitySavedIds = savedWorkIds,
+                    onToggleCommunityLike = { post ->
+                        val uid = FirebaseAuth.getInstance().currentUser?.uid
+                        if (uid.isNullOrBlank() || SavedAccountManager.isGuest(context)) {
+                            activeSectionFeed = null
+                            onRequireLogin()
+                        } else {
+                            discoverVm.toggleLike(post.id, uid)
+                        }
+                    },
+                    onToggleCommunitySave = { post ->
+                        val uid = FirebaseAuth.getInstance().currentUser?.uid
+                        if (uid.isNullOrBlank() || SavedAccountManager.isGuest(context)) {
+                            activeSectionFeed = null
+                            onRequireLogin()
+                        } else {
+                            discoverVm.toggleSave(post.id)
+                        }
+                    },
+                    onRemixCommunityWork = { post ->
+                        activeSectionFeed = null
+                        onRemixWork?.invoke(post)
+                    },
+                    onCreatePostWithAudio = {
+                        activeSectionFeed = null
+                        onCreatePostWithAudio()
+                    },
+                    onNavigateToOldHome = { activeSectionFeed = null },
+                    onNavigateToProfile = { userId ->
+                        activeSectionFeed = null
+                        onNavigateToProfile(userId)
+                    },
+                    onNavigateToFlashPicker = {
+                        activeSectionFeed = null
+                        onCreateFlashWithAudio()
+                    },
+                    onRemixRequested = { uri, postId, authorUsername ->
+                        activeSectionFeed = null
+                        if (onRemixRequested != null) {
+                            onRemixRequested(uri, postId, authorUsername)
+                        } else {
+                            onOpenVideoTemplateEditor()
+                        }
+                    },
+                    onRemixVideo = if (onRemixVideo != null) {
+                        { targetFlash ->
+                            activeSectionFeed = null
+                            onRemixVideo(targetFlash)
+                        }
+                    } else null,
+                    onNavigateToPost = { postId ->
+                        val post = sourcePostsById[postId]
+                        activeSectionFeed = null
+                        if (post != null && onNavigateToPost != null) {
+                            onNavigateToPost(post.creatorId, post.id)
+                        } else if (post != null) {
+                            selectedPreviewPost = post
+                        }
+                    },
+                    onRequireLogin = {
+                        activeSectionFeed = null
+                        onRequireLogin()
+                    }
+                )
+            }
+        }
+
+        // ── Full-Screen Flash-Style Trending Audio Scroll Feed ──
+        activeAudioScrollIndex?.let { startIndex ->
+            Dialog(
+                onDismissRequest = { activeAudioScrollIndex = null },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
+            ) {
+                ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = false)
+                ExploreAudioScrollFeedScreen(
+                    audioItems = discoverSections.audioItems,
+                    initialIndex = startIndex,
+                    allWorks = allWorks,
+                    discoverViewModel = discoverVm,
+                    onClose = { activeAudioScrollIndex = null },
+                    onCreatePostWithAudio = {
+                        activeAudioScrollIndex = null
+                        onCreatePostWithAudio()
+                    },
+                    onUseAudioInFlash = {
+                        activeAudioScrollIndex = null
+                        onCreateFlashWithAudio()
+                    },
+                    onNavigateToPost = { creatorId, postId ->
+                        activeAudioScrollIndex = null
+                        if (onNavigateToPost != null) {
+                            onNavigateToPost(creatorId, postId)
+                        } else {
+                            selectedPreviewPost = allWorks.firstOrNull { it.id == postId }
+                        }
+                    },
+                    onNavigateToProfile = { userId ->
+                        activeAudioScrollIndex = null
+                        onNavigateToProfile(userId)
+                    },
+                    onRequireLogin = {
+                        activeAudioScrollIndex = null
+                        onRequireLogin()
+                    }
+                )
+            }
         }
 
         selectedTemplateForUse?.let { tpl ->

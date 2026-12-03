@@ -50,6 +50,26 @@ object VideoTemplateHandoffStore {
 }
 
 /**
+ * Carries the full edited timeline recipe from FinalCutProVideoEditor into PostCreationFlowScreen
+ * so creators can share their edited Flash video as a multi-slot reusable template right during publishing.
+ */
+object PendingEditedTemplateRecipeStore {
+    private val pendingDocRef = AtomicReference<VideoTemplateDocument?>(null)
+
+    fun set(document: VideoTemplateDocument) {
+        pendingDocRef.set(document)
+    }
+
+    fun peek(): VideoTemplateDocument? = pendingDocRef.get()
+
+    fun consume(): VideoTemplateDocument? = pendingDocRef.getAndSet(null)
+
+    fun clear() {
+        pendingDocRef.set(null)
+    }
+}
+
+/**
  * Pure Kotlin template serialization, GZIP+Base64 JSON compression, and strict slot validation engine.
  * Designed for lossless Video Editor hydration and safe execution on both Android and JVM unit tests.
  */
@@ -447,6 +467,64 @@ object VideoTemplateEngine {
         val rawKb = rawBytes / 1024f
         val compKb = compressedBytes / 1024f
         return String.format(Locale.US, "%.1f KB → %.1f KB (%d%% saved)", rawKb, compKb, savedPct)
+    }
+
+    fun aspectRatioNameFromLabel(label: String): String = when (label.trim()) {
+        "1:1", "SQUARE_1_1" -> "SQUARE_1_1"
+        "16:9", "WIDESCREEN_16_9" -> "WIDESCREEN_16_9"
+        "21:9", "CINEMATIC_21_9" -> "CINEMATIC_21_9"
+        else -> "VERTICAL_9_16"
+    }
+
+    /**
+     * Builds a clean 1-slot [VideoTemplateDocument] fallback for Flash videos trimmed or edited
+     * directly inside PostCreationFlowScreen when no multi-clip editor recipe is present.
+     */
+    fun buildFallbackFlashTemplateDocument(
+        title: String,
+        description: String = "",
+        durationSec: Float = 15f,
+        aspectRatioLabel: String = "9:16",
+        tags: List<String> = emptyList(),
+        music: AttachedMusicSelection? = null
+    ): VideoTemplateDocument {
+        val safeDur = durationSec.coerceIn(1f, 60f)
+        val audioSpec = music?.let { m ->
+            VideoTemplateAudioSpec(
+                name = "${m.title} · ${m.artist}",
+                durationSec = maxOf(safeDur, m.totalTrackSec.toFloat()),
+                volume = 1f,
+                muteOriginalVideo = true,
+                loopAudio = true,
+                trimStartSec = m.startSec.toFloat(),
+                trimEndSec = (m.startSec + m.durationSec).toFloat(),
+                musicTrackId = m.trackId,
+                musicTitle = m.title,
+                musicArtist = m.artist,
+                musicAlbum = m.album,
+                musicCoverUrl = m.coverUrl,
+                musicAudioUrl = normalizeMusicStreamUrl(m.audioUrl),
+                musicStartSec = m.startSec,
+                musicDurationSec = m.durationSec,
+                musicShowLyrics = m.showLyricsSticker
+            )
+        }
+        return VideoTemplateDocument(
+            title = title.trim().ifBlank { "Flash Video Template" },
+            description = description.trim(),
+            aspectRatioName = aspectRatioNameFromLabel(aspectRatioLabel),
+            slots = listOf(
+                VideoTemplateSlotSpec(
+                    slotIndex = 0,
+                    label = "Main Clip",
+                    mediaType = TemplateMediaType.ANY,
+                    requiredDurationSec = safeDur,
+                    speed = 1f
+                )
+            ),
+            audio = audioSpec,
+            tags = tags.map { it.trim().removePrefix("#").lowercase() }.filter { it.isNotBlank() }.distinct()
+        )
     }
 
     private fun JsonObject.str(key: String, fallback: String): String =

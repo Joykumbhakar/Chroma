@@ -1,12 +1,18 @@
 package com.chroma.studio.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,14 +38,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -48,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.chroma.studio.data.OnlineStatusManager
 import com.chroma.studio.model.UserProfile
+import com.chroma.studio.ui.screens.LiquidWaveBannerCanvas
+import com.chroma.studio.ui.screens.OscellionProfilePalette
 import com.chroma.studio.ui.theme.InterFontFamily
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.UserCheck
@@ -112,6 +121,12 @@ fun ExploreProfileSuggestionCard(
         ?: user.role.takeIf { it.isNotBlank() }
         ?: "Creator on Oscellion"
 
+    LaunchedEffect(user.uid, user.online, user.showOnlineStatus) {
+        OnlineStatusManager.seedProfilePresence(user)
+    }
+    val livePresence = OnlineStatusManager.rememberUserPresence(user.uid)
+    val isUserOnline = livePresence.online && user.showOnlineStatus
+
     val cardShape = RoundedCornerShape(26.dp)
 
     Surface(
@@ -127,45 +142,15 @@ fun ExploreProfileSuggestionCard(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                // ── Top Cover Banner (80.dp) with Decorative Geometric Circles ──
-                Box(
+                // ── Top Cover Banner (80.dp) using real user banner (preset drawable, custom URL, or default wave) ──
+                ProfileCardBannerBackdrop(
+                    bannerUrl = user.bannerUrl,
+                    displayName = displayName,
+                    isDark = isDark,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(80.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color(0xFF0066C0),
-                                    Color(0xFF007AFF),
-                                    Color(0xFF3897F0)
-                                )
-                            )
-                        )
-                ) {
-                    if (user.bannerUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = user.bannerUrl,
-                            contentDescription = "$displayName cover banner",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(0.85f)
-                        )
-                    }
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        // Top-right and bottom-left subtle translucent decorative circles
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.10f),
-                            radius = 56.dp.toPx(),
-                            center = Offset(size.width - 24.dp.toPx(), 24.dp.toPx())
-                        )
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.10f),
-                            radius = 48.dp.toPx(),
-                            center = Offset(72.dp.toPx(), size.height + 8.dp.toPx())
-                        )
-                    }
-                }
+                )
 
                 // ── Rounded Content Surface overlapping Banner by 16.dp ──
                 Column(
@@ -250,17 +235,15 @@ fun ExploreProfileSuggestionCard(
                             size = 64.dp
                         )
                     }
-                    if (user.online) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .offset(x = (-2).dp, y = (-2).dp)
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF22C55E))
-                                .border(2.dp, cardBg, CircleShape)
-                        )
-                    }
+                    ProfileCardOnlineDot(
+                        isOnline = isUserOnline,
+                        ringColor = cardBg,
+                        dotSize = 14.dp,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .offset(x = (-1).dp, y = (-1).dp)
+                    )
                 }
             }
 
@@ -413,13 +396,12 @@ fun ExploreCompactProfileCard4x3(
     val bioLine = user.bio.takeIf { it.isNotBlank() }
         ?: user.role.takeIf { it.isNotBlank() }
         ?: "Creator on Oscellion"
-    val initials = displayName
-        .split(" ")
-        .filter { it.isNotBlank() }
-        .take(2)
-        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-        .joinToString("")
-        .ifBlank { "OC" }
+
+    LaunchedEffect(user.uid, user.online, user.showOnlineStatus) {
+        OnlineStatusManager.seedProfilePresence(user)
+    }
+    val livePresence = OnlineStatusManager.rememberUserPresence(user.uid)
+    val isUserOnline = livePresence.online && user.showOnlineStatus
 
     Surface(
         modifier = modifier
@@ -432,45 +414,15 @@ fun ExploreCompactProfileCard4x3(
         border = BorderStroke(1.dp, hairlineBorder)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. Top Banner Layer (54.dp tall so 14.dp top radius overlaps at y = 46.dp)
-            Box(
+            // 1. Top Banner Layer (54.dp tall so 14.dp top radius overlaps at y = 46.dp) — real user banner
+            ProfileCardBannerBackdrop(
+                bannerUrl = user.bannerUrl,
+                displayName = displayName,
+                isDark = isDark,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(primaryBlue, accentBlue, skyBlue)
-                        )
-                    )
-            ) {
-                val bannerModel = user.bannerUrl.takeIf { it.isNotBlank() }
-                if (bannerModel != null) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(bannerModel)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "$displayName cover banner",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(0.32f)
-                    )
-                }
-
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.12f),
-                        radius = 32.dp.toPx(),
-                        center = Offset(size.width - 12.dp.toPx(), 12.dp.toPx())
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.10f),
-                        radius = 28.dp.toPx(),
-                        center = Offset(28.dp.toPx(), size.height)
-                    )
-                }
-            }
+            )
 
             // 2. Overlapping Surface Sheet (Starts strictly at y = 46.dp)
             Column(
@@ -505,7 +457,11 @@ fun ExploreCompactProfileCard4x3(
                         )
                         if (user.verified) {
                             Spacer(modifier = Modifier.width(3.dp))
-                            ScallopedVerifiedBadge(size = 12.dp)
+                            VerifiedBadge(
+                                size = 13.dp,
+                                tone = user.verifiedTone,
+                                userId = user.uid
+                            )
                         }
                     }
 
@@ -613,44 +569,134 @@ fun ExploreCompactProfileCard4x3(
                         .fillMaxSize()
                         .clip(CircleShape)
                         .background(Color(0xFFE8F2FC))
-                        .border(2.5.dp, canvasColor, CircleShape),
+                        .border(2.5.dp, canvasColor, CircleShape)
+                        .padding(2.5.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = initials,
-                        color = primaryBlue,
-                        fontFamily = InterFontFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                    IosAvatarView(
+                        name = displayName,
+                        avatarUrl = user.avatarUrl,
+                        size = 35.dp
                     )
-                    if (user.avatarUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(user.avatarUrl)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "$displayName avatar",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(2.5.dp)
-                                .clip(CircleShape)
-                        )
-                    }
                 }
 
-                if (user.online && user.showOnlineStatus) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF22C55E))
-                            .border(1.5.dp, canvasColor, CircleShape)
-                    )
-                }
+                ProfileCardOnlineDot(
+                    isOnline = isUserOnline,
+                    ringColor = canvasColor,
+                    dotSize = 11.dp,
+                    strokeWidth = 1.5.dp,
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                )
             }
         }
+    }
+}
+
+/**
+ * Renders the user's real profile banner:
+ * 1. Curated preset drawable (`preset:wave_X`)
+ * 2. Custom uploaded banner image URL at full crisp opacity
+ * 3. Signature [LiquidWaveBannerCanvas] default backdrop when no custom banner is set
+ */
+@Composable
+private fun ProfileCardBannerBackdrop(
+    bannerUrl: String,
+    displayName: String,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val cleanBanner = bannerUrl.trim()
+    val presetBannerRes = remember(cleanBanner) { getBannerPresetDrawableRes(cleanBanner) }
+    val useCustomBanner = cleanBanner.isNotBlank() &&
+        !cleanBanner.contains("midnight_glow", ignoreCase = true) &&
+        !cleanBanner.contains("default_banner", ignoreCase = true)
+
+    Box(modifier = modifier) {
+        when {
+            presetBannerRes != null && useCustomBanner -> {
+                Image(
+                    painter = painterResource(id = presetBannerRes),
+                    contentDescription = "$displayName cover banner",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            useCustomBanner -> {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(cleanBanner)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "$displayName cover banner",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                LiquidWaveBannerCanvas(
+                    isDark = isDark,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Live online status dot matching [OscellionProfilePalette.OnlineGreen] with a subtle pulse halo
+ * and crisp cutout ring against the card surface.
+ */
+@Composable
+private fun ProfileCardOnlineDot(
+    isOnline: Boolean,
+    ringColor: Color,
+    dotSize: Dp,
+    strokeWidth: Dp,
+    modifier: Modifier = Modifier
+) {
+    if (!isOnline) return
+    val pulseTransition = rememberInfiniteTransition(label = "cardOnlinePulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cardOnlineScale"
+    )
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.75f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cardOnlineAlpha"
+    )
+
+    Box(
+        modifier = modifier.size(dotSize),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(dotSize)
+                .graphicsLayer {
+                    scaleX = pulseScale
+                    scaleY = pulseScale
+                    alpha = pulseAlpha
+                }
+                .border(1.5.dp, OscellionProfilePalette.OnlineGreen.copy(alpha = 0.65f), CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .size(dotSize)
+                .clip(CircleShape)
+                .background(OscellionProfilePalette.OnlineGreen)
+                .border(strokeWidth, ringColor, CircleShape)
+        )
     }
 }
 

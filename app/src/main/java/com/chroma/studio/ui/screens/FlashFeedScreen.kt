@@ -72,7 +72,16 @@ fun FlashFeedScreen(
     initialVideoId: String? = null,
     onRemixVideo: ((FlashVideo) -> Unit)? = null,
     chatViewModel: com.chroma.studio.viewmodel.ChatViewModel? = null,
-    onNavigateToPost: ((String) -> Unit)? = null
+    onNavigateToPost: ((String) -> Unit)? = null,
+    customTitle: String? = null,
+    customFeed: List<FlashVideo>? = null,
+    sourcePostsById: Map<String, com.chroma.studio.model.DiscoverPost> = emptyMap(),
+    communityLikedIds: Set<String> = emptySet(),
+    communitySavedIds: Set<String> = emptySet(),
+    onToggleCommunityLike: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
+    onToggleCommunitySave: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
+    onRemixCommunityWork: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
+    onCreatePostWithAudio: (() -> Unit)? = null
 ) {
     val colors = LocalOscellionColors.current
     val context = LocalContext.current
@@ -98,9 +107,10 @@ fun FlashFeedScreen(
         return signedIn
     }
 
-    val displayedFeed = remember(flashFeed, selectedTab, followingUserIds, currentUid, hiddenVideoIds.size) {
-        val visible = flashFeed.filterNot { it.id in hiddenVideoIds }
-        if (selectedTab == "Following") {
+    val displayedFeed = remember(flashFeed, customFeed, selectedTab, followingUserIds, currentUid, hiddenVideoIds.size) {
+        val sourceList = customFeed ?: flashFeed
+        val visible = sourceList.filterNot { it.id in hiddenVideoIds }
+        if (customFeed == null && selectedTab == "Following") {
             visible.filter { v ->
                 v.creatorId == currentUid ||
                     v.creatorId in followingUserIds ||
@@ -128,8 +138,8 @@ fun FlashFeedScreen(
         onNavigateToOldHome()
     }
 
-    LaunchedEffect(initialVideoId) {
-        if (!initialVideoId.isNullOrBlank()) {
+    LaunchedEffect(initialVideoId, customFeed) {
+        if (customFeed == null && !initialVideoId.isNullOrBlank()) {
             flashVm.ensureFlashInFeed(initialVideoId)
         }
     }
@@ -204,8 +214,8 @@ fun FlashFeedScreen(
     }
 
     // Load more when near end and Trigger AOT Prefetching
-    LaunchedEffect(pagerState.currentPage, displayedFeed.size) {
-        if (selectedTab == "For You" && pagerState.currentPage >= displayedFeed.size - 3) {
+    LaunchedEffect(pagerState.currentPage, displayedFeed.size, customFeed) {
+        if (customFeed == null && selectedTab == "For You" && pagerState.currentPage >= displayedFeed.size - 3) {
             flashVm.loadMoreFeed()
         }
 
@@ -214,8 +224,10 @@ fun FlashFeedScreen(
             val idx = pagerState.currentPage + i
             if (idx < displayedFeed.size) {
                 val url = displayedFeed[idx].videoUrl
-                launch(Dispatchers.IO) {
-                    com.chroma.studio.utils.VideoPrefetcher.prefetchVideo(context, url)
+                if (url.isNotBlank()) {
+                    launch(Dispatchers.IO) {
+                        com.chroma.studio.utils.VideoPrefetcher.prefetchVideo(context, url)
+                    }
                 }
             }
         }
@@ -229,10 +241,10 @@ fun FlashFeedScreen(
     )
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        if (isLoading && flashFeed.isEmpty()) {
+        if (customFeed == null && isLoading && flashFeed.isEmpty()) {
             FlashFeedSkeleton()
         } else if (displayedFeed.isEmpty()) {
-            if (selectedTab == "Following" && flashFeed.isNotEmpty()) {
+            if (customFeed == null && selectedTab == "Following" && flashFeed.isNotEmpty()) {
                 FollowingFlashEmptyState(
                     onExploreForYou = { selectedTab = "For You" },
                     onRefresh = { flashVm.loadFeed(isRefresh = true) }
@@ -281,26 +293,49 @@ fun FlashFeedScreen(
             ) { page ->
                 val video = displayedFeed.getOrNull(page)
                 if (video != null) {
+                    val sourcePost = sourcePostsById[video.id]
+                    val isCommunityWorkOnly = sourcePost != null && video.videoUrl.isBlank()
+                    val resolvedIsLiked = if (isCommunityWorkOnly) {
+                        video.id in communityLikedIds || video.id in likedVideoIds
+                    } else {
+                        video.id in likedVideoIds
+                    }
+                    val resolvedIsSaved = if (isCommunityWorkOnly) {
+                        video.id in communitySavedIds || (currentUid != null && video.savedBy.contains(currentUid))
+                    } else null
                     FlashVideoItem(
                         player = exoPlayers[page % exoPlayers.size],
                         video = video,
+                        sourcePost = sourcePost,
                         isActive = pagerState.currentPage == page && shareVideoTarget == null,
-                        isLiked = video.id in likedVideoIds,
+                        isLiked = resolvedIsLiked,
+                        isSavedOverride = resolvedIsSaved,
                         isMuted = isMuted,
                         onToggleMute = { isMuted = !isMuted },
                         onRequireLogin = onRequireLogin,
                         onLike = {
                             if (requireSignedIn()) {
-                                flashVm.toggleLike(video.id)
+                                if (isCommunityWorkOnly && sourcePost != null && onToggleCommunityLike != null) {
+                                    onToggleCommunityLike(sourcePost)
+                                } else {
+                                    flashVm.toggleLike(video.id)
+                                }
                             }
                         },
+                        onToggleCustomSave = if (isCommunityWorkOnly && sourcePost != null && onToggleCommunitySave != null) {
+                            {
+                                if (requireSignedIn()) {
+                                    onToggleCommunitySave(sourcePost)
+                                }
+                            }
+                        } else null,
                         onShare = {
                             shareVideoTarget = video
                         },
                         onAuthorClick = { onNavigateToProfile(video.creatorId) },
                         onHideVideo = {
                             hiddenVideoIds.add(video.id)
-                            ToastManager.showToast("Hidden from your Flash feed")
+                            ToastManager.showToast("Hidden from this feed")
                         },
                         flashVm = flashVm,
                         commentVm = commentVm,
@@ -309,20 +344,35 @@ fun FlashFeedScreen(
                             if (requireSignedIn()) onNavigateToFlashPicker()
                         },
                         onJumpToFlashVideo = { clickedFlash ->
-                            flashVm.addOptimisticFlash(clickedFlash)
-                            if (selectedTab != "For You") {
-                                selectedTab = "For You"
+                            if (customFeed == null) {
+                                flashVm.addOptimisticFlash(clickedFlash)
+                                if (selectedTab != "For You") {
+                                    selectedTab = "For You"
+                                }
+                                pendingScrollVideoId = clickedFlash.id
+                            } else if (displayedFeed.any { it.id == clickedFlash.id }) {
+                                pendingScrollVideoId = clickedFlash.id
+                            } else {
+                                onNavigateToPost?.invoke(clickedFlash.id)
                             }
-                            pendingScrollVideoId = clickedFlash.id
                         },
                         onNavigateToPost = onNavigateToPost,
-                        onRemixVideo = onRemixVideo
+                        onRemixVideo = { targetVideo ->
+                            if (isCommunityWorkOnly && sourcePost != null && onRemixCommunityWork != null) {
+                                onRemixCommunityWork(sourcePost)
+                            } else if (onRemixVideo != null) {
+                                onRemixVideo(targetVideo)
+                            } else {
+                                onRemixRequested(Uri.parse(targetVideo.videoUrl), targetVideo.id, targetVideo.authorUsername)
+                            }
+                        },
+                        onCreatePostWithAudio = onCreatePostWithAudio
                     )
                 }
             }
         }
 
-        // ── Top Studio Header (For You / Following + Clean Controls) ──────────
+        // ── Top Studio Header (Custom Scoped Section Title or For You / Following Tabs) ──
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -356,33 +406,57 @@ fun FlashFeedScreen(
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf("Following", "For You").forEach { tab ->
-                    val selected = selectedTab == tab
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { selectedTab = tab }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
+            if (!customTitle.isNullOrBlank()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                ) {
+                    Text(
+                        text = customTitle,
+                        color = Color.White,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (displayedFeed.size > 1) {
                         Text(
-                            text = tab,
-                            color = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
-                            fontSize = 15.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            text = "${(pagerState.currentPage + 1).coerceAtMost(displayedFeed.size)} of ${displayedFeed.size}",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Box(
+                    }
+                }
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("Following", "For You").forEach { tab ->
+                        val selected = selectedTab == tab
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .width(if (selected) 20.dp else 0.dp)
-                                .height(2.5.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { selectedTab = tab }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = tab,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
+                                fontSize = 15.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(if (selected) 20.dp else 0.dp)
+                                    .height(2.5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        }
                     }
                 }
             }
@@ -533,16 +607,23 @@ fun FlashFeedScreen(
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
 private fun FlashVideoItem(
     player: androidx.media3.exoplayer.ExoPlayer,
     video: FlashVideo,
+    sourcePost: com.chroma.studio.model.DiscoverPost? = null,
     isActive: Boolean,
     isLiked: Boolean,
+    isSavedOverride: Boolean? = null,
     isMuted: Boolean,
     onToggleMute: () -> Unit,
     onLike: () -> Unit,
+    onToggleCustomSave: (() -> Unit)? = null,
     onShare: () -> Unit,
     onAuthorClick: () -> Unit,
     onHideVideo: () -> Unit,
@@ -553,16 +634,18 @@ private fun FlashVideoItem(
     onJumpToFlashVideo: (FlashVideo) -> Unit = {},
     onNavigateToPost: ((String) -> Unit)? = null,
     onRemixVideo: ((FlashVideo) -> Unit)? = null,
+    onCreatePostWithAudio: (() -> Unit)? = null,
     onRequireLogin: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val auth = remember { FirebaseAuth.getInstance() }
     val discoverRepo = remember { com.chroma.studio.data.DiscoverRepository() }
+    val isPhotoOrWorkPost = video.videoUrl.isBlank()
 
     val followingUserIds by com.chroma.studio.data.mutation.OptimisticFollowManager.followingUserIds.collectAsState()
     val isFollowing = followingUserIds.contains(video.creatorId) || com.chroma.studio.data.mutation.FollowingLocalStorageManager.isFollowing(video.creatorId)
-    val isSaved = auth.currentUser?.uid?.let { video.savedBy.contains(it) } ?: false
+    val isSaved = isSavedOverride ?: (auth.currentUser?.uid?.let { video.savedBy.contains(it) } ?: false)
     var showComments by remember { mutableStateOf(false) }
     var isBottomExpanded by remember(video.id) { mutableStateOf(false) }
 
@@ -655,7 +738,12 @@ private fun FlashVideoItem(
     }
 
     // Prepare the pooled player cleanly only when its URI differs or needs preparation
-    LaunchedEffect(video.videoUrl, player, isActive) {
+    LaunchedEffect(video.videoUrl, isPhotoOrWorkPost, player, isActive) {
+        if (isPhotoOrWorkPost) {
+            isPlayerReady = true
+            hasPlaybackError = false
+            return@LaunchedEffect
+        }
         if (isActive || player.currentMediaItem?.localConfiguration?.uri?.toString() != video.videoUrl) {
             val loadedUri = player.currentMediaItem?.localConfiguration?.uri?.toString()
             if (loadedUri != video.videoUrl) {
@@ -761,11 +849,11 @@ private fun FlashVideoItem(
     }
 
     // Play/Pause logic respecting active pager item, lifecycle, and explicit user pause
-    LaunchedEffect(isActive, lifecycleEvent, userPaused, player) {
+    LaunchedEffect(isActive, isPhotoOrWorkPost, lifecycleEvent, userPaused, player) {
         val canRunLifecycle = lifecycleEvent == androidx.lifecycle.Lifecycle.Event.ON_RESUME ||
             lifecycleEvent == androidx.lifecycle.Lifecycle.Event.ON_START ||
             lifecycleEvent == androidx.lifecycle.Lifecycle.Event.ON_ANY
-        if (isActive && !userPaused && canRunLifecycle) {
+        if (!isPhotoOrWorkPost && isActive && !userPaused && canRunLifecycle) {
             attachedTextureView?.let { player.setVideoTextureView(it) }
             player.volume = if (isMuted) 0f else 1f
             player.play()
@@ -870,17 +958,19 @@ private fun FlashVideoItem(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(video.id, isActive) {
+            .pointerInput(video.id, isActive, isPhotoOrWorkPost) {
                 detectTapGestures(
                     onDoubleTap = { offset ->
                         doubleTapLikeState.trigger(offset)
-                        if (requireSignedIn()) {
+                        if (isPhotoOrWorkPost) {
+                            if (!isLiked) onLike()
+                        } else if (requireSignedIn()) {
                             flashVm.toggleLike(video.id, forceLike = true)
                         }
                         haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                     },
                     onLongPress = {
-                        if (isActive && isPlaying) {
+                        if (!isPhotoOrWorkPost && isActive && isPlaying) {
                             is2xSpeed = true
                             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         }
@@ -892,71 +982,130 @@ private fun FlashVideoItem(
                         }
                     },
                     onTap = {
-                        val nextPaused = !userPaused
-                        userPaused = nextPaused
-                        overlayShowsPauseIcon = nextPaused
-                        if (nextPaused) {
-                            player.pause()
-                        } else {
-                            attachedTextureView?.let { player.setVideoTextureView(it) }
-                            player.play()
+                        if (!isPhotoOrWorkPost || needsSyncedFlashMusic) {
+                            val nextPaused = !userPaused
+                            userPaused = nextPaused
+                            overlayShowsPauseIcon = nextPaused
+                            if (!isPhotoOrWorkPost) {
+                                if (nextPaused) {
+                                    player.pause()
+                                } else {
+                                    attachedTextureView?.let { player.setVideoTextureView(it) }
+                                    player.play()
+                                }
+                            }
+                            showPlayPauseOverlay = true
                         }
-                        showPlayPauseOverlay = true
                     }
                 )
             }
     ) {
-        // Video player (strictly aspect-preserved in both vertical and horizontal layouts)
+        // Video player or photo/work stage (strictly aspect-preserved in both vertical and horizontal layouts)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else videoRatio
-            val safeRatio = videoRatio.coerceIn(0.25f, 4f)
-            val fitModifier = if (com.chroma.studio.ui.components.shouldMatchVideoHeightInContainer(containerRatio, safeRatio)) {
-                Modifier.fillMaxHeight().aspectRatio(safeRatio)
-            } else {
-                Modifier.fillMaxWidth().aspectRatio(safeRatio)
-            }
-
-            AndroidView(
-                factory = { ctx ->
-                    val frameLayout = androidx.media3.ui.AspectRatioFrameLayout(ctx)
-                    frameLayout.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    val textureView = android.view.TextureView(ctx)
-                    frameLayout.addView(
-                        textureView,
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            if (isPhotoOrWorkPost) {
+                val mediaSlides = buildList {
+                    sourcePost?.imageUrl?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    sourcePost?.imageUrls?.filter { it.isNotBlank() }?.forEach { add(it) }
+                    sourcePost?.workUrls?.filter { it.isNotBlank() }?.forEach { add(it) }
+                    if (isEmpty() && video.thumbnailUrl.isNotBlank()) add(video.thumbnailUrl)
+                }.distinct()
+                if (mediaSlides.size > 1) {
+                    val slidePagerState = rememberPagerState(pageCount = { mediaSlides.size })
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        androidx.compose.foundation.pager.HorizontalPager(
+                            state = slidePagerState,
+                            modifier = Modifier.fillMaxSize()
+                        ) { slideIndex ->
+                            AsyncImage(
+                                model = mediaSlides[slideIndex],
+                                contentDescription = video.caption,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(top = 60.dp, end = 16.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "${slidePagerState.currentPage + 1}/${mediaSlides.size}",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else if (video.thumbnailUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = video.thumbnailUrl,
+                        contentDescription = video.caption,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    frameLayout.tag = textureView
-                    frameLayout
-                },
-                update = { view ->
-                    val frameLayout = view as androidx.media3.ui.AspectRatioFrameLayout
-                    val textureView = frameLayout.tag as android.view.TextureView
-                    attachedTextureView = textureView
-                    if (isActive) {
-                        player.setVideoTextureView(textureView)
-                    }
-                    frameLayout.setAspectRatio(safeRatio)
-                },
-                onRelease = { view ->
-                    val frameLayout = view as? androidx.media3.ui.AspectRatioFrameLayout
-                    val textureView = frameLayout?.tag as? android.view.TextureView
-                    if (textureView != null) {
-                        player.clearVideoTextureView(textureView)
-                    }
-                },
-                modifier = fitModifier
-            )
+                } else if (!sourcePost?.jsonUrl.isNullOrBlank()) {
+                    val localWorkRepo = remember(context) { com.chroma.studio.data.WorkRepository(context) }
+                    com.chroma.studio.ui.components.PostWorkSlideView(
+                        jsonUrl = sourcePost?.jsonUrl.orEmpty(),
+                        repository = localWorkRepo,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                val containerRatio = if (maxHeight > 0.dp) maxWidth / maxHeight else videoRatio
+                val safeRatio = videoRatio.coerceIn(0.25f, 4f)
+                val fitModifier = if (com.chroma.studio.ui.components.shouldMatchVideoHeightInContainer(containerRatio, safeRatio)) {
+                    Modifier.fillMaxHeight().aspectRatio(safeRatio)
+                } else {
+                    Modifier.fillMaxWidth().aspectRatio(safeRatio)
+                }
+
+                AndroidView(
+                    factory = { ctx ->
+                        val frameLayout = androidx.media3.ui.AspectRatioFrameLayout(ctx)
+                        frameLayout.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        val textureView = android.view.TextureView(ctx)
+                        frameLayout.addView(
+                            textureView,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                        frameLayout.tag = textureView
+                        frameLayout
+                    },
+                    update = { view ->
+                        val frameLayout = view as androidx.media3.ui.AspectRatioFrameLayout
+                        val textureView = frameLayout.tag as android.view.TextureView
+                        attachedTextureView = textureView
+                        if (isActive) {
+                            player.setVideoTextureView(textureView)
+                        }
+                        frameLayout.setAspectRatio(safeRatio)
+                    },
+                    onRelease = { view ->
+                        val frameLayout = view as? androidx.media3.ui.AspectRatioFrameLayout
+                        val textureView = frameLayout?.tag as? android.view.TextureView
+                        if (textureView != null) {
+                            player.clearVideoTextureView(textureView)
+                        }
+                    },
+                    modifier = fitModifier
+                )
+            }
         }
 
         // Thumbnail overlay until first rendered frame
         androidx.compose.animation.AnimatedVisibility(
-            visible = !isPlayerReady,
+            visible = !isPhotoOrWorkPost && !isPlayerReady,
             enter = fadeIn(),
             exit = fadeOut(animationSpec = tween(160))
         ) {
@@ -1006,7 +1155,7 @@ private fun FlashVideoItem(
         }
 
         // Error retry pill
-        if (hasPlaybackError) {
+        if (!isPhotoOrWorkPost && hasPlaybackError) {
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1131,7 +1280,7 @@ private fun FlashVideoItem(
             animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
             label = "flashCenterPlayPauseScale"
         )
-        if (showCenterControl && centerAlpha > 0.01f) {
+        if ((!isPhotoOrWorkPost || needsSyncedFlashMusic) && showCenterControl && centerAlpha > 0.01f) {
             val renderPauseIcon = if (showPlayPauseOverlay) overlayShowsPauseIcon else false
             GradientFlashPlayPauseIcon(
                 isPause = renderPauseIcon,
@@ -1243,7 +1392,11 @@ private fun FlashVideoItem(
                 tint = if (isSaved) Color(0xFFFBBF24) else Color.White,
                 label = formatCount(video.saveCount),
                 onClick = {
-                    if (requireSignedIn()) flashVm.toggleSave(video.id)
+                    if (onToggleCustomSave != null) {
+                        onToggleCustomSave()
+                    } else if (requireSignedIn()) {
+                        flashVm.toggleSave(video.id)
+                    }
                 }
             )
 
@@ -1264,7 +1417,8 @@ private fun FlashVideoItem(
 
             // Audio Disc Squircle (Borderless, clean contrast — tappable when curated track is attached)
             val hasAttachedTrack = !video.musicTrackId.isNullOrBlank() ||
-                (!video.musicTitle.isNullOrBlank() && !video.musicAudioUrl.isNullOrBlank())
+                !video.musicAudioUrl.isNullOrBlank() ||
+                !video.musicTitle.isNullOrBlank()
             val discImageUrl = video.musicCoverUrl?.takeIf { it.isNotBlank() } ?: resolvedCreatorAvatar
             Box(
                 modifier = Modifier
@@ -1427,7 +1581,8 @@ private fun FlashVideoItem(
             Spacer(Modifier.height(7.dp))
 
             val hasCuratedTrack = !video.musicTrackId.isNullOrBlank() ||
-                (!video.musicTitle.isNullOrBlank() && !video.musicAudioUrl.isNullOrBlank())
+                !video.musicAudioUrl.isNullOrBlank() ||
+                !video.musicTitle.isNullOrBlank()
             val audioLabelText = if (!video.musicTitle.isNullOrBlank()) {
                 val artistLabel = video.musicArtist?.takeIf { it.isNotBlank() } ?: "Chroma Music"
                 "${video.musicTitle} · $artistLabel"
@@ -1695,53 +1850,57 @@ private fun FlashVideoItem(
                 }
             }
 
-            // Interactive Scrubbable Progress Bar
-            val barHeight by animateDpAsState(
-                targetValue = if (isScrubbing) 5.dp else 2.5.dp,
-                animationSpec = tween(140),
-                label = "scrubberHeight"
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(18.dp)
-                    .onSizeChanged { size -> scrubberWidthPx = size.width.toFloat().coerceAtLeast(1f) }
-                    .pointerInput(video.id, videoDuration) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                isScrubbing = true
-                                scrubFraction = (offset.x / scrubberWidthPx).coerceIn(0f, 1f)
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                change.consume()
-                                scrubFraction = (change.position.x / scrubberWidthPx).coerceIn(0f, 1f)
-                            },
-                            onDragEnd = {
-                                val targetMs = (scrubFraction * videoDuration).toLong()
-                                player.seekTo(targetMs)
-                                currentPosition = targetMs
-                                isScrubbing = false
-                            },
-                            onDragCancel = {
-                                isScrubbing = false
-                            }
-                        )
-                    },
-                contentAlignment = Alignment.BottomStart
-            ) {
+            if (!isPhotoOrWorkPost) {
+                // Interactive Scrubbable Progress Bar
+                val barHeight by animateDpAsState(
+                    targetValue = if (isScrubbing) 5.dp else 2.5.dp,
+                    animationSpec = tween(140),
+                    label = "scrubberHeight"
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(barHeight)
-                        .background(Color.White.copy(alpha = 0.22f))
+                        .height(18.dp)
+                        .onSizeChanged { size -> scrubberWidthPx = size.width.toFloat().coerceAtLeast(1f) }
+                        .pointerInput(video.id, videoDuration) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    isScrubbing = true
+                                    scrubFraction = (offset.x / scrubberWidthPx).coerceIn(0f, 1f)
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    scrubFraction = (change.position.x / scrubberWidthPx).coerceIn(0f, 1f)
+                                },
+                                onDragEnd = {
+                                    val targetMs = (scrubFraction * videoDuration).toLong()
+                                    player.seekTo(targetMs)
+                                    currentPosition = targetMs
+                                    isScrubbing = false
+                                },
+                                onDragCancel = {
+                                    isScrubbing = false
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.BottomStart
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(shownProgress)
-                            .fillMaxHeight()
-                            .background(if (isScrubbing) Color(0xFF38BDF8) else Color.White)
-                    )
+                            .fillMaxWidth()
+                            .height(barHeight)
+                            .background(Color.White.copy(alpha = 0.22f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(shownProgress)
+                                .fillMaxHeight()
+                                .background(if (isScrubbing) Color(0xFF38BDF8) else Color.White)
+                        )
+                    }
                 }
+            } else {
+                Spacer(Modifier.height(6.dp))
             }
         }
 
@@ -1926,7 +2085,8 @@ private fun FlashVideoItem(
         }
 
         val hasModalAudio = !video.musicTrackId.isNullOrBlank() ||
-            (!video.musicTitle.isNullOrBlank() && !video.musicAudioUrl.isNullOrBlank())
+            !video.musicAudioUrl.isNullOrBlank() ||
+            !video.musicTitle.isNullOrBlank()
         if (showAudioDetailModal && hasModalAudio) {
             com.chroma.studio.ui.components.AudioDetailModal(
                 trackId = video.musicTrackId,
@@ -1934,6 +2094,7 @@ private fun FlashVideoItem(
                 fallbackArtist = video.musicArtist,
                 fallbackCoverUrl = video.musicCoverUrl,
                 fallbackAudioUrl = video.musicAudioUrl,
+                firstOriginalPostOverride = sourcePost,
                 prioritizeFlashes = true,
                 onDismiss = { showAudioDetailModal = false },
                 onUseAudio = { track ->
@@ -1956,6 +2117,28 @@ private fun FlashVideoItem(
                         onNavigateToFlashPicker()
                     }
                 },
+                onCreatePostWithAudio = if (onCreatePostWithAudio != null) {
+                    { track ->
+                        showAudioDetailModal = false
+                        if (requireSignedIn()) {
+                            com.chroma.studio.data.PendingMusicHandoff.set(
+                                com.chroma.studio.data.AttachedMusicSelection(
+                                    trackId = track.id,
+                                    title = track.title,
+                                    artist = track.artist,
+                                    album = track.album,
+                                    coverUrl = track.coverUrl,
+                                    audioUrl = track.audioUrl,
+                                    startSec = track.bestPartStartSec,
+                                    durationSec = (track.bestPartEndSec - track.bestPartStartSec).coerceIn(5, maxOf(5, track.durationSec)),
+                                    totalTrackSec = track.durationSec,
+                                    showLyricsSticker = true
+                                )
+                            )
+                            onCreatePostWithAudio()
+                        }
+                    }
+                } else null,
                 onFlashClick = { clickedFlash ->
                     showAudioDetailModal = false
                     onJumpToFlashVideo(clickedFlash)
@@ -1963,13 +2146,18 @@ private fun FlashVideoItem(
                 onPostClick = { clickedPost ->
                     showAudioDetailModal = false
                     onNavigateToPost?.invoke(clickedPost.id)
+                },
+                onAuthorClick = { uid ->
+                    showAudioDetailModal = false
+                    if (uid == video.creatorId) onAuthorClick()
+                    else onNavigateToPost?.invoke(uid)
                 }
             )
         }
     }
 }
 
-private fun formatFlashTime(ms: Long): String {
+internal fun formatFlashTime(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
     val min = totalSec / 60L
     val sec = totalSec % 60L
@@ -2524,7 +2712,7 @@ private fun FlashHigSheetRow(
 }
 
 @Composable
-private fun ReelsActionButton(
+internal fun ReelsActionButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tint: Color,
     label: String,
@@ -2853,7 +3041,7 @@ private fun FlashFeedSkeleton() {
  *   crisp white rounded play triangle path in a 24x24 viewport.
  */
 @Composable
-private fun GradientFlashPlayPauseIcon(
+internal fun GradientFlashPlayPauseIcon(
     isPause: Boolean,
     modifier: Modifier = Modifier
 ) {

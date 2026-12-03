@@ -173,7 +173,13 @@ class StoryRepository {
         isHighlight: Boolean = false,
         highlightTitle: String = "",
         highlightCoverUrl: String = "",
-        musicTrack: AttachedMusicSelection? = null
+        musicTrack: AttachedMusicSelection? = null,
+        overlayUrl: String = "",
+        mediaType: String = "image",
+        videoDurationMs: Long = 0L,
+        isTemplate: Boolean = false,
+        templateId: String = "",
+        templateTitle: String = ""
     ): String {
         val user = auth.currentUser ?: throw Exception("Not authenticated")
         val docRef = storiesCol.document()
@@ -206,7 +212,13 @@ class StoryRepository {
             musicAudioUrl = musicTrack?.audioUrl,
             musicStartSec = musicTrack?.startSec ?: 0,
             musicDurationSec = musicTrack?.durationSec ?: 0,
-            musicShowLyrics = musicTrack?.showLyricsSticker ?: false
+            musicShowLyrics = musicTrack?.showLyricsSticker ?: false,
+            overlayUrl = overlayUrl,
+            mediaType = mediaType,
+            videoDurationMs = videoDurationMs,
+            isTemplate = isTemplate,
+            templateId = templateId,
+            templateTitle = templateTitle
         )
         docRef.set(story).await()
         if (musicTrack != null) {

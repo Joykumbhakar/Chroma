@@ -121,17 +121,21 @@ data class FlatStoryItem(
 internal fun StorySlideContent(
     story: Story,
     modifier: Modifier = Modifier,
+    isActive: Boolean = true,
+    isPaused: Boolean = false,
+    isMuted: Boolean = false,
     onMediaReadyChanged: (Boolean) -> Unit = {},
     onInlineMentionClick: (handle: String) -> Unit = {},
     onInlineHashtagClick: (tag: String) -> Unit = {},
     onInlineLinkClick: (url: String) -> Unit = {}
 ) {
     val media = story.mediaUrl
-    val hasImage = media.isNotBlank() && !media.startsWith("text:") && !media.startsWith("markdown://")
+    val isVideo = com.chroma.studio.data.StoryTemplateCompressionEngine.isStoryVideoUrl(media, story.mediaType)
+    val hasImage = !isVideo && media.isNotBlank() && !media.startsWith("text:") && !media.startsWith("markdown://")
     val isExplicitText = media.startsWith("text:") || media.startsWith("markdown://")
     val hasText = story.textContent.isNotBlank() || isExplicitText
 
-    if (!hasImage) {
+    if (!hasImage && !isVideo) {
         LaunchedEffect(story.id) {
             onMediaReadyChanged(true)
         }
@@ -216,15 +220,80 @@ internal fun StorySlideContent(
         modifier = modifier
             .fillMaxSize()
             .then(
-                if (hasImage) {
+                if (hasImage || isVideo) {
                     Modifier.background(Color.Black)
                 } else {
                     Modifier.background(backgroundBrush)
                 }
             )
     ) {
-        // 1. Render Background Image if present
-        if (hasImage) {
+        // 1. Render Background Video OR Image if present
+        if (isVideo) {
+            val videoPlayer = remember(story.id, media) {
+                androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
+                    repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                    setMediaItem(androidx.media3.common.MediaItem.fromUri(media))
+                    prepare()
+                }
+            }
+            DisposableEffect(videoPlayer) {
+                val listener = object : androidx.media3.common.Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == androidx.media3.common.Player.STATE_READY) {
+                            onMediaReadyChanged(true)
+                        }
+                    }
+
+                    override fun onRenderedFirstFrame() {
+                        onMediaReadyChanged(true)
+                    }
+                }
+                videoPlayer.addListener(listener)
+                onDispose {
+                    videoPlayer.removeListener(listener)
+                    runCatching {
+                        videoPlayer.stop()
+                        videoPlayer.release()
+                    }
+                }
+            }
+            LaunchedEffect(videoPlayer, isActive, isPaused, isMuted, story.musicAudioUrl) {
+                runCatching {
+                    val hasSeparateTrack = !story.musicAudioUrl.isNullOrBlank()
+                    videoPlayer.volume = if (isMuted || hasSeparateTrack) 0f else 1f
+                    if (isActive && !isPaused) {
+                        videoPlayer.playWhenReady = true
+                        if (!videoPlayer.isPlaying) videoPlayer.play()
+                    } else {
+                        videoPlayer.playWhenReady = false
+                        if (videoPlayer.isPlaying) videoPlayer.pause()
+                    }
+                }
+            }
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    androidx.media3.ui.AspectRatioFrameLayout(ctx).apply {
+                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        val tv = android.view.TextureView(ctx)
+                        addView(
+                            tv,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                        tag = tv
+                    }
+                },
+                update = { frame ->
+                    val tv = frame.tag as android.view.TextureView
+                    videoPlayer.setVideoTextureView(tv)
+                },
+                onRelease = { frame ->
+                    val tv = (frame as? androidx.media3.ui.AspectRatioFrameLayout)?.tag as? android.view.TextureView
+                    if (tv != null) videoPlayer.clearVideoTextureView(tv)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (hasImage) {
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(media)
@@ -237,22 +306,35 @@ internal fun StorySlideContent(
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
+        }
 
+        // Transparent Story Studio overlay PNG (stickers, text, ink strokes atop video/template stories)
+        if (story.overlayUrl.isNotBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(story.overlayUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "Story Overlay",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        if ((hasImage || isVideo) && hasText) {
             // Protective scrim overlay matching Story Editor preview
-            if (hasText) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.38f),
-                                    Color.Black.copy(alpha = 0.65f)
-                                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.38f),
+                                Color.Black.copy(alpha = 0.65f)
                             )
                         )
-                )
-            }
+                    )
+            )
         }
 
         // 2. Render Formatted Story Content matching the preview in Story Editor
@@ -776,11 +858,16 @@ fun StoryViewerScreen(
     val storyDurationMs = remember(
         currentStory?.id,
         currentStory?.mediaUrl,
+        currentStory?.mediaType,
+        currentStory?.videoDurationMs,
         currentStory?.textContent,
         currentStory?.decompressedTextFormat
     ) {
         if (currentStory == null) {
             StoryAutoAdvanceDefaults.DEFAULT_MEDIA_DURATION_MS
+        } else if (com.chroma.studio.data.StoryTemplateCompressionEngine.isStoryVideoUrl(currentStory.mediaUrl, currentStory.mediaType)) {
+            com.chroma.studio.data.StoryTemplateCompressionEngine
+                .clampStoryVideoDurationMs(currentStory.videoDurationMs.takeIf { it > 0L } ?: 15_000L)
         } else {
             val hasVisualMedia = currentStory.mediaUrl.isNotBlank() && currentStory.mediaUrl != "text:story"
             val hasWidgets = hasInteractiveStoryWidgets(currentStory.decompressedTextFormat)
@@ -789,6 +876,79 @@ fun StoryViewerScreen(
                 textContent = currentStory.textContent,
                 hasInteractiveWidgets = hasWidgets
             )
+        }
+    }
+
+    var templateUseTargetStory by remember { mutableStateOf<Story?>(null) }
+    var isPickingTemplateMedia by remember { mutableStateOf(false) }
+    var showInlineTemplateStoryEditor by remember { mutableStateOf(false) }
+
+    val templateMediaPicker = com.chroma.studio.ui.components.rememberOscellionMediaPicker(
+        title = "Pick Photo or Short Video",
+        mediaFilter = com.chroma.studio.ui.components.GalleryMediaTypeFilter.ALL,
+        showAlbumsTab = true
+    ) { pickedUri ->
+        isPickingTemplateMedia = false
+        val target = templateUseTargetStory ?: currentStory
+        if (target != null) {
+            scope.launch {
+                val ctx = context
+                val fetchedPair = if (target.templateId.isNotBlank()) {
+                    com.chroma.studio.data.StoryTemplateRepository.getInstance().fetchTemplateWithPayload(target.templateId)
+                } else null
+
+                val fallbackPayload = com.chroma.studio.data.StoryTemplatePayload(
+                    overlayPngUrl = target.overlayUrl,
+                    widgetItems = com.chroma.studio.ui.storystudio.decodePublishedStoryWidgetsEnvelope(target.decompressedTextFormat)?.studioWidgets.orEmpty(),
+                    musicTrack = target.musicTrackId?.takeIf { it.isNotBlank() }?.let { tid ->
+                        com.chroma.studio.data.StoryTemplateMusicSpec(
+                            trackId = tid,
+                            title = target.musicTitle.orEmpty(),
+                            artist = target.musicArtist.orEmpty(),
+                            album = target.musicAlbum.orEmpty(),
+                            coverUrl = target.musicCoverUrl.orEmpty(),
+                            audioUrl = target.musicAudioUrl.orEmpty(),
+                            startSec = target.musicStartSec,
+                            durationSec = target.musicDurationSec,
+                            showLyricsSticker = target.musicShowLyrics
+                        )
+                    }
+                )
+                val finalRec = fetchedPair?.first ?: com.chroma.studio.data.StoryTemplateRecord(
+                    id = target.templateId.ifBlank { target.id },
+                    title = target.templateTitle.ifBlank { "Story Template" },
+                    overlayPngUrl = target.overlayUrl
+                )
+                val finalPayload = fetchedPair?.second ?: fallbackPayload
+                val mime = runCatching { ctx.contentResolver.getType(pickedUri).orEmpty() }.getOrDefault("")
+                val pickedVideo = mime.startsWith("video/") ||
+                    com.chroma.studio.data.StoryTemplateCompressionEngine.isStoryVideoUrl(pickedUri.toString())
+                val probedDurMs = if (pickedVideo) {
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val r = android.media.MediaMetadataRetriever()
+                        try {
+                            r.setDataSource(ctx, pickedUri)
+                            r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 8_000L
+                        } catch (_: Throwable) { 8_000L } finally { runCatching { r.release() } }
+                    }
+                } else 0L
+
+                com.chroma.studio.data.PendingStoryTemplateHandoffStore.set(
+                    com.chroma.studio.data.PendingStoryTemplateHandoff(
+                        template = finalRec,
+                        payload = finalPayload,
+                        chosenMediaUri = pickedUri,
+                        chosenIsVideo = pickedVideo,
+                        chosenVideoDurationMs = com.chroma.studio.data.StoryTemplateCompressionEngine.clampStoryVideoDurationMs(probedDurMs)
+                    )
+                )
+                if (target.templateId.isNotBlank()) {
+                    launch(kotlinx.coroutines.Dispatchers.IO) {
+                        com.chroma.studio.data.StoryTemplateRepository.getInstance().incrementUseCount(target.templateId)
+                    }
+                }
+                showInlineTemplateStoryEditor = true
+            }
         }
     }
 
@@ -809,6 +969,7 @@ fun StoryViewerScreen(
     val hasBlockingOverlay = showViewers || showDeleteConfirm ||
         showHighlightSaveDialog || showOnlyFriendsSheet || showOnlyFriendsInfoDialog ||
         audioDetailStoryTarget != null || (repostingStoryId != null) ||
+        isPickingTemplateMedia || showInlineTemplateStoryEditor ||
         hasWidgetBlockingOverlay || inlineMentionHandle != null ||
         inlineHashtag != null || inlineLinkUrl != null ||
         isDismissing || morphProgress.value < 0.98f || dragOffsetY.value > 2f
@@ -1137,6 +1298,9 @@ fun StoryViewerScreen(
                 ) {
                     StorySlideContent(
                         story = storyItem.story,
+                        isActive = pagerState.currentPage == page && !showInlineTemplateStoryEditor,
+                        isPaused = effectivePaused,
+                        isMuted = isMusicMuted,
                         onMediaReadyChanged = { ready ->
                             mediaReadyByStoryId[storyItem.story.id] = ready
                         },
@@ -1881,11 +2045,46 @@ fun StoryViewerScreen(
                             )
                         }
                     } else {
-                        // Viewer: Mention Reshare CTA + Compact Borderless Reply & Like Bar
+                        // Viewer: Instagram-style Use Story Template CTA + Mention Reshare + Reply Bar
                         Column(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (currentStory != null && (currentStory.isTemplate || currentStory.templateId.isNotBlank())) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.horizontalGradient(listOf(Color(0xFF0066C0), Color(0xFF007AFF)))
+                                        )
+                                        .clickable {
+                                            templateUseTargetStory = currentStory
+                                            isPickingTemplateMedia = true
+                                            templateMediaPicker.launch()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.Sparkles,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = currentStory.templateTitle
+                                            .takeIf { it.isNotBlank() }
+                                            ?.let { "Use \"$it\" Template · Photo/Video" }
+                                            ?: "Use Template · Photo or Short Video",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                             if (isViewerMentioned && currentStory != null) {
                                 val isRepostingCurrent = repostingStoryId == currentStory.id
                                 Row(
@@ -2319,6 +2518,36 @@ fun StoryViewerScreen(
                         }
                     }
                 )
+            }
+
+            if (showInlineTemplateStoryEditor) {
+                val onlyFriendsIds by storyViewModel.onlyFriendsIds.collectAsState()
+                Dialog(
+                    onDismissRequest = { showInlineTemplateStoryEditor = false },
+                    properties = DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        decorFitsSystemWindows = false
+                    )
+                ) {
+                    com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = false)
+                    com.chroma.studio.ui.storystudio.StoryStudioScreen(
+                        onNavigateBack = { showInlineTemplateStoryEditor = false },
+                        onPublishStory = { renderedSlides, audience ->
+                            val isCloseFriends = audience == com.chroma.studio.ui.storystudio.StoryAudience.CLOSE_FRIENDS
+                            val audienceType = if (isCloseFriends) "only_friends" else "public"
+                            val customIds = if (isCloseFriends) onlyFriendsIds else emptyList()
+                            storyViewModel.uploadStorySlides(
+                                context = context,
+                                slides = renderedSlides,
+                                audienceType = audienceType,
+                                customAudienceIds = customIds
+                            )
+                            showInlineTemplateStoryEditor = false
+                            ToastManager.showToast("Sharing your Story!")
+                            onClose()
+                        }
+                    )
+                }
             }
 
             // Circular Profile Avatar Crossfade Layer during early zoom-in & late zoom-out morph

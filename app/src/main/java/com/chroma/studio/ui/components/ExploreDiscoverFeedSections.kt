@@ -371,6 +371,8 @@ fun ExploreDiscoverSectionHeader(
     icon: ImageVector,
     isDark: Boolean,
     showRestore: Boolean = false,
+    actionLabel: String = "See all",
+    showActionChevron: Boolean = true,
     onSeeAllClick: () -> Unit,
     onRestoreClick: () -> Unit = {}
 ) {
@@ -443,7 +445,7 @@ fun ExploreDiscoverSectionHeader(
                     fontWeight = FontWeight.Medium
                 )
             }
-        } else {
+        } else if (actionLabel.isNotBlank()) {
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -453,18 +455,20 @@ fun ExploreDiscoverSectionHeader(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "See all",
+                    text = actionLabel,
                     color = primaryBlue,
                     fontFamily = InterFontFamily,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
-                Icon(
-                    imageVector = Lucide.ChevronRight,
-                    contentDescription = null,
-                    tint = primaryBlue,
-                    modifier = Modifier.size(15.dp)
-                )
+                if (showActionChevron) {
+                    Icon(
+                        imageVector = Lucide.ChevronRight,
+                        contentDescription = null,
+                        tint = primaryBlue,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
             }
         }
     }
@@ -484,7 +488,11 @@ fun LazyListScope.exploreVerticalCardsRailSection(
     if (items.isEmpty()) return
 
     item(key = "${keyPrefix}_rail_section") {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 6.dp)
+        ) {
             ExploreDiscoverSectionHeader(
                 title = title,
                 icon = icon,
@@ -501,6 +509,7 @@ fun LazyListScope.exploreVerticalCardsRailSection(
                     ExploreVerticalCard9x16(
                         item = cardItem,
                         isPlaying = cardItem.category == ExploreFeedCategory.AUDIO && playingAudioId == cardItem.id,
+                        isDark = isDark,
                         onClick = { onCardClick(cardItem) },
                         onAudioToggle = { onAudioToggle(cardItem) }
                     )
@@ -532,7 +541,11 @@ fun LazyListScope.exploreSuggestedAccounts4x3RailSection(
         val primaryText = if (isDark) Color(0xFFF8FAFC) else Color(0xFF000000)
         val secondaryText = if (isDark) Color(0xFF94A3B8) else Color(0xFF6B7280)
 
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 6.dp)
+        ) {
             ExploreDiscoverSectionHeader(
                 title = "Suggested Accounts",
                 icon = Lucide.UserPlus,
@@ -618,10 +631,12 @@ fun LazyListScope.exploreSuggestedAccounts4x3RailSection(
 private fun ExploreVerticalCard9x16(
     item: ExploreFeedCardItem,
     isPlaying: Boolean,
+    isDark: Boolean,
     onClick: () -> Unit,
     onAudioToggle: () -> Unit
 ) {
     val context = LocalContext.current
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
 
     Box(
         modifier = Modifier
@@ -629,6 +644,7 @@ private fun ExploreVerticalCard9x16(
             .aspectRatio(9f / 16f)
             .clip(RoundedCornerShape(16.dp))
             .background(Brush.linearGradient(colors = item.gradientColors))
+            .border(0.75.dp, cardBorder, RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         if (item.imageUrl.isNotBlank()) {

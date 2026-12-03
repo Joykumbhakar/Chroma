@@ -417,6 +417,14 @@ data class Story(
     val musicStartSec: Int = 0,
     val musicDurationSec: Int = 15,
     val musicShowLyrics: Boolean = true,
+    val overlayUrl: String = "",
+    val mediaType: String = "image", // "image" | "video" | "text"
+    val videoDurationMs: Long = 0L,
+    @get:com.google.firebase.firestore.PropertyName("isTemplate")
+    @set:com.google.firebase.firestore.PropertyName("isTemplate")
+    var isTemplate: Boolean = false,
+    val templateId: String = "",
+    val templateTitle: String = "",
     @get:com.google.firebase.firestore.Exclude
     val isUploading: Boolean = false,
     @get:com.google.firebase.firestore.Exclude

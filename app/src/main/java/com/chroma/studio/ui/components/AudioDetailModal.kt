@@ -61,6 +61,7 @@ import com.chroma.studio.model.FlashVideo
 import com.chroma.studio.ui.theme.ChromaIcons
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.composables.icons.lucide.Bookmark
+import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.Film
 import com.composables.icons.lucide.Flame
 import com.composables.icons.lucide.Image
@@ -68,6 +69,7 @@ import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.X
 
@@ -111,8 +113,11 @@ fun AudioDetailModal(
     fallbackCoverUrl: String? = null,
     fallbackAudioUrl: String? = null,
     prioritizeFlashes: Boolean = false,
+    firstOriginalPostOverride: DiscoverPost? = null,
     onDismiss: () -> Unit,
     onUseAudio: ((CatalogMusicTrack) -> Unit)? = null,
+    onCreatePostWithAudio: ((CatalogMusicTrack) -> Unit)? = null,
+    onAuthorClick: ((String) -> Unit)? = null,
     onFlashClick: ((FlashVideo) -> Unit)? = null,
     onPostClick: ((DiscoverPost) -> Unit)? = null
 ) {
@@ -436,25 +441,200 @@ fun AudioDetailModal(
                             status = "active"
                         )
                     } else null
-                    if (onUseAudio != null && actionTrack != null && actionTrack.status == "active") {
-                        Box(
+
+                    // Resolve earliest / first original post & creator for Original Audio attribution
+                    val earliestFlash = remember(flashes) { flashes.minByOrNull { it.timestamp } }
+                    val earliestPost = remember(posts, firstOriginalPostOverride) {
+                        val combined = if (firstOriginalPostOverride != null) {
+                            (posts + firstOriginalPostOverride).distinctBy { it.id }
+                        } else posts
+                        combined.minByOrNull { it.timestamp }
+                    }
+                    val originIsFlash = when {
+                        earliestFlash != null && earliestPost != null -> earliestFlash.timestamp <= earliestPost.timestamp
+                        earliestFlash != null -> true
+                        else -> false
+                    }
+                    val originCreatorId = if (originIsFlash) earliestFlash?.creatorId.orEmpty() else earliestPost?.creatorId.orEmpty()
+                    val originDisplayName = if (originIsFlash) {
+                        earliestFlash?.authorDisplayName.orEmpty().ifBlank { earliestFlash?.authorUsername.orEmpty() }
+                    } else {
+                        earliestPost?.authorDisplayName.orEmpty().ifBlank { earliestPost?.authorUsername.orEmpty() }
+                    }
+                    val originUsername = if (originIsFlash) earliestFlash?.authorUsername.orEmpty() else earliestPost?.authorUsername.orEmpty()
+                    val originAvatar = if (originIsFlash) earliestFlash?.authorAvatarUrl.orEmpty() else earliestPost?.authorAvatarUrl.orEmpty()
+                    val originVerified = if (originIsFlash) earliestFlash?.authorVerified == true else earliestPost?.authorVerified == true
+                    val originVerifiedTone = if (originIsFlash) earliestFlash?.authorVerifiedTone else earliestPost?.authorVerifiedTone
+                    val originThumb = if (originIsFlash) {
+                        earliestFlash?.thumbnailUrl.orEmpty()
+                    } else {
+                        earliestPost?.let { resolvePostCoverUrl(it) }.orEmpty()
+                    }
+                    val originTitle = if (originIsFlash) {
+                        earliestFlash?.caption.orEmpty().ifBlank { "First Original Flash" }
+                    } else {
+                        earliestPost?.title.orEmpty().ifBlank { earliestPost?.description.orEmpty().ifBlank { "First Original Post" } }
+                    }
+                    val isOriginalAudioTrack = cleanTrackId.startsWith("post_audio_") ||
+                        track?.category.equals("Original", ignoreCase = true) ||
+                        firstOriginalPostOverride != null ||
+                        (originDisplayName.isNotBlank() && effectiveArtist.equals(originDisplayName, ignoreCase = true))
+
+                    if (originCreatorId.isNotBlank() && (earliestFlash != null || earliestPost != null)) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.glassBg)
+                                .border(0.75.dp, colors.glassBorder, RoundedCornerShape(14.dp))
                                 .clickable {
-                                    onUseAudio(actionTrack)
-                                    onDismiss()
-                                },
-                            contentAlignment = Alignment.Center
+                                    if (originIsFlash && earliestFlash != null) {
+                                        onFlashClick?.invoke(earliestFlash)
+                                        onDismiss()
+                                    } else if (!originIsFlash && earliestPost != null) {
+                                        onPostClick?.invoke(earliestPost)
+                                        onDismiss()
+                                    } else if (originCreatorId.isNotBlank()) {
+                                        onAuthorClick?.invoke(originCreatorId)
+                                        onDismiss()
+                                    }
+                                }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Use Audio",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
+                            if (originThumb.isNotBlank()) {
+                                AsyncImage(
+                                    model = originThumb,
+                                    contentDescription = originTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 42.dp, height = 56.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                            } else {
+                                IosAvatarView(
+                                    name = originDisplayName.ifBlank { originUsername },
+                                    avatarUrl = originAvatar,
+                                    size = 42.dp,
+                                    modifier = Modifier.clip(CircleShape)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (isOriginalAudioTrack) "ORIGINAL AUDIO • FIRST UPLOAD" else "FIRST FEATURED POST",
+                                    color = Color(0xFF007AFF),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = originDisplayName.ifBlank { "@$originUsername" },
+                                        color = colors.textMain,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (originVerified) {
+                                        VerifiedBadge(size = 12.dp, tone = originVerifiedTone)
+                                    }
+                                    if (originUsername.isNotBlank()) {
+                                        Text(
+                                            text = "@$originUsername",
+                                            color = colors.textMuted,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = originTitle,
+                                    color = colors.textMuted,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Lucide.ChevronRight,
+                                contentDescription = "Open first original post",
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(16.dp)
                             )
+                        }
+                    }
+
+                    if ((onUseAudio != null || onCreatePostWithAudio != null) && actionTrack != null && actionTrack.status == "active") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (onUseAudio != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                        .clickable {
+                                            onUseAudio(actionTrack)
+                                            onDismiss()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(Lucide.Film, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                        Text(
+                                            text = if (onCreatePostWithAudio != null) "Use in Flash" else "Use Audio",
+                                            color = Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                            if (onCreatePostWithAudio != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (colors.isDark) Color(0xFF1E293B) else Color(0xFFE8F2FC))
+                                        .border(1.dp, Color(0xFF0381FE).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onCreatePostWithAudio(actionTrack)
+                                            onDismiss()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Lucide.Plus,
+                                            contentDescription = null,
+                                            tint = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF0066C0),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Create Post",
+                                            color = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF0066C0),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

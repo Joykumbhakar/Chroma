@@ -14,10 +14,12 @@ import com.chroma.studio.model.StoryHighlight
 import com.chroma.studio.model.UserProfile
 import com.chroma.studio.model.UserStoryGroup
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 /**
@@ -270,6 +272,98 @@ class StoryViewModel : ViewModel() {
         }
     }
 
+    fun uploadStorySlides(
+        context: Context,
+        slides: List<com.chroma.studio.ui.storystudio.StoryPublishSlide>,
+        audienceType: String = "public",
+        customAudienceIds: List<String> = emptyList(),
+        backgroundColor: String = "",
+        isHighlight: Boolean = false,
+        highlightTitle: String = ""
+    ) {
+        if (slides.isEmpty()) return
+        val currentUid = auth.currentUser?.uid ?: ""
+        val targetAudienceIds = if (audienceType == "only_friends" && customAudienceIds.isEmpty()) {
+            _onlyFriendsIds.value
+        } else {
+            customAudienceIds
+        }
+        val baseTs = System.currentTimeMillis()
+        val pendingItems = slides.mapIndexed { idx, slide ->
+            val tempId = "temp_story_${baseTs}_$idx"
+            val slideMusic = slide.musicTrack
+            tempId to Story(
+                id = tempId,
+                userId = currentUid,
+                mediaUrl = slide.uri.toString(),
+                overlayUrl = slide.overlayUri?.toString() ?: slide.remoteOverlayUrl,
+                mediaType = if (slide.isVideo) "video" else "image",
+                videoDurationMs = slide.videoDurationMs,
+                isTemplate = slide.isTemplate,
+                templateId = slide.templateId,
+                templateTitle = slide.templateTitle,
+                textContent = "",
+                textFormat = slide.interactiveFormatJson,
+                backgroundColor = backgroundColor,
+                audienceType = audienceType,
+                customAudienceIds = targetAudienceIds,
+                timestamp = baseTs + idx,
+                isHighlight = isHighlight,
+                highlightTitle = highlightTitle,
+                expiresAt = baseTs + 86400000L,
+                isUploading = true,
+                uploadProgress = 0.1f,
+                isFailed = false,
+                musicTrackId = slideMusic?.trackId,
+                musicTitle = slideMusic?.title,
+                musicArtist = slideMusic?.artist,
+                musicAlbum = slideMusic?.album,
+                musicCoverUrl = slideMusic?.coverUrl,
+                musicAudioUrl = slideMusic?.audioUrl,
+                musicStartSec = slideMusic?.startSec ?: 0,
+                musicDurationSec = slideMusic?.durationSec ?: 0,
+                musicShowLyrics = slideMusic?.showLyricsSticker ?: false
+            )
+        }
+        _myStories.value = pendingItems.map { it.second } + _myStories.value.filter { !it.isFailed }
+        _failedStoryUpload.value = null
+        _uploadError.value = null
+        _uploadProgress.value = 0.1f
+        _isUploading.value = true
+
+        viewModelScope.launch {
+            try {
+                slides.forEachIndexed { idx, slide ->
+                    val tempId = pendingItems[idx].first
+                    performMediaStoryUpload(
+                        tempId = tempId,
+                        context = context,
+                        uri = slide.uri,
+                        currentUid = currentUid,
+                        audienceType = audienceType,
+                        targetAudienceIds = targetAudienceIds,
+                        textContent = "",
+                        textFormat = slide.interactiveFormatJson,
+                        backgroundColor = backgroundColor,
+                        isHighlight = isHighlight,
+                        highlightTitle = highlightTitle,
+                        refreshAfter = idx == slides.lastIndex,
+                        musicTrack = slide.musicTrack,
+                        isVideo = slide.isVideo,
+                        overlayUri = slide.overlayUri,
+                        remoteOverlayUrl = slide.remoteOverlayUrl,
+                        videoDurationMs = slide.videoDurationMs,
+                        isTemplate = slide.isTemplate,
+                        templateId = slide.templateId,
+                        templateTitle = slide.templateTitle
+                    )
+                }
+            } finally {
+                _isUploading.value = _myStories.value.any { it.isUploading }
+            }
+        }
+    }
+
     fun uploadStories(
         context: Context,
         uris: List<Uri>,
@@ -460,32 +554,51 @@ class StoryViewModel : ViewModel() {
         isHighlight: Boolean,
         highlightTitle: String,
         refreshAfter: Boolean,
-        musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null
+        musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null,
+        isVideo: Boolean = false,
+        overlayUri: Uri? = null,
+        remoteOverlayUrl: String = "",
+        videoDurationMs: Long = 0L,
+        isTemplate: Boolean = false,
+        templateId: String = "",
+        templateTitle: String = ""
     ) {
         try {
-            // Phase 1: Pre-process & compress image (15% -> 40%)
+            val detectedVideo = isVideo ||
+                (context.contentResolver.getType(uri)?.startsWith("video/") == true) ||
+                com.chroma.studio.data.StoryTemplateCompressionEngine.isStoryVideoUrl(uri.toString())
+
+            // Phase 1 & 2: Process & upload media (photo or short video) + optional overlay PNG
             updateStoryProgress(tempId, 0.35f)
-            val bytes = com.chroma.studio.utils.ImageUtils.compressChatImage(context, uri)
-            if (bytes == null || bytes.isEmpty()) {
-                markStoryFailed(
-                    tempId = tempId,
+            val url: String? = if (detectedVideo) {
+                CloudinaryClient.uploadVideoFromUri(
+                    context = context,
                     uri = uri,
-                    textContent = textContent,
-                    textFormat = textFormat,
-                    backgroundColor = backgroundColor,
-                    audienceType = audienceType,
-                    targetAudienceIds = targetAudienceIds,
-                    isTextStory = false,
-                    isHighlight = isHighlight,
-                    highlightTitle = highlightTitle,
-                    errorMessage = "Failed to process image. Tap to retry."
+                    folder = "stories/videos",
+                    onProgress = { pct -> updateStoryProgress(tempId, (0.25f + pct * 0.55f).coerceIn(0.25f, 0.80f)) }
                 )
-                return
+            } else {
+                val bytes = com.chroma.studio.utils.ImageUtils.compressChatImage(context, uri)
+                if (bytes == null || bytes.isEmpty()) {
+                    markStoryFailed(
+                        tempId = tempId,
+                        uri = uri,
+                        textContent = textContent,
+                        textFormat = textFormat,
+                        backgroundColor = backgroundColor,
+                        audienceType = audienceType,
+                        targetAudienceIds = targetAudienceIds,
+                        isTextStory = false,
+                        isHighlight = isHighlight,
+                        highlightTitle = highlightTitle,
+                        errorMessage = "Failed to process image. Tap to retry."
+                    )
+                    return
+                }
+                updateStoryProgress(tempId, 0.70f)
+                CloudinaryClient.uploadImage(bytes, folder = "stories")
             }
 
-            // Phase 2: Upload to Cloudinary CDN (40% -> 80%)
-            updateStoryProgress(tempId, 0.70f)
-            val url = CloudinaryClient.uploadImage(bytes, folder = "stories")
             if (url == null) {
                 markStoryFailed(
                     tempId = tempId,
@@ -503,6 +616,18 @@ class StoryViewModel : ViewModel() {
                 return
             }
 
+            var uploadedOverlayUrl = remoteOverlayUrl
+            if (overlayUri != null && uploadedOverlayUrl.isBlank()) {
+                val overlayBytes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(overlayUri)?.use { it.readBytes() }
+                    }.getOrNull()
+                }
+                if (overlayBytes != null && overlayBytes.isNotEmpty()) {
+                    uploadedOverlayUrl = CloudinaryClient.uploadImage(overlayBytes, folder = "stories/overlays").orEmpty()
+                }
+            }
+
             // Phase 3: Publish to database (80% -> 95%)
             updateStoryProgress(tempId, 0.90f)
             val resolvedMusic = musicTrack?.let {
@@ -518,7 +643,13 @@ class StoryViewModel : ViewModel() {
                 backgroundColor = backgroundColor,
                 isHighlight = isHighlight,
                 highlightTitle = highlightTitle,
-                musicTrack = resolvedMusic
+                musicTrack = resolvedMusic,
+                overlayUrl = uploadedOverlayUrl,
+                mediaType = if (detectedVideo) "video" else "image",
+                videoDurationMs = videoDurationMs,
+                isTemplate = isTemplate,
+                templateId = templateId,
+                templateTitle = templateTitle
             )
 
             // Phase 4: Succeeded! Smoothly reconcile optimistic story with server record

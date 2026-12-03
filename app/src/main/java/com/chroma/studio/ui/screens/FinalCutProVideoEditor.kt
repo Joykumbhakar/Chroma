@@ -87,7 +87,9 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -369,6 +371,30 @@ enum class FcpTitlePresetType(
     LUXURY_SERIF("Luxury Editorial", "Sophisticated high-fashion magazine title", "Luxury"),
     KINETIC_PUNCH("Kinetic Impact", "High-energy bold social hook for Flashes", "Social"),
     SUBTITLE_CARD("Modern Subtitle", "Clean translucent glass pill for captions", "Captions")
+}
+
+/**
+ * Canonical base design font size (in sp) for each title preset so resizing treats
+ * the entire preset composition like a single fixed-layout image rather than reflowing text.
+ */
+fun canonicalPresetFontSp(preset: FcpTitlePresetType): Float = when (preset) {
+    FcpTitlePresetType.SCRIPT_HEADLINE -> 28f
+    FcpTitlePresetType.GOLD_3D -> 26f
+    FcpTitlePresetType.MODERN_FOLD -> 24f
+    FcpTitlePresetType.DESIGN_CONTRAST -> 26f
+    FcpTitlePresetType.BOXED_FRAME -> 24f
+    FcpTitlePresetType.ABSTRACT_BADGE -> 24f
+    FcpTitlePresetType.CYBER_NEON -> 26f
+    FcpTitlePresetType.MINIMAL_CLEAN -> 22f
+    FcpTitlePresetType.RETRO_VHS -> 26f
+    FcpTitlePresetType.LUXURY_SERIF -> 25f
+    FcpTitlePresetType.KINETIC_PUNCH -> 28f
+    FcpTitlePresetType.SUBTITLE_CARD -> 18f
+}
+
+fun computePresetGraphicScale(fontSizeSp: Float, preset: FcpTitlePresetType): Float {
+    val base = canonicalPresetFontSp(preset).coerceAtLeast(1f)
+    return (fontSizeSp / base).coerceIn(0.25f, 5.0f)
 }
 data class FcpTextLayer(
     val id: String = UUID.randomUUID().toString(),
@@ -2141,6 +2167,25 @@ fun FinalCutProVideoEditorScreen(
                         }
                         onMusicAttached(bakedAudio.toAttachedMusicSelection())
                     }
+                    runCatching {
+                        val recipeTitle = textLayers.firstOrNull()?.primaryText?.takeIf { it.isNotBlank() }.orEmpty()
+                        val recipeDoc = buildTemplateDocumentFromFcp(
+                            title = recipeTitle,
+                            description = "",
+                            tags = listOf("flash"),
+                            clips = clips,
+                            slotDrafts = buildEditableSlotDrafts(context, clips),
+                            textLayers = textLayers,
+                            customAudio = customAudio,
+                            aspectRatio = aspectRatio,
+                            canvasBackground = canvasBackground,
+                            dialogueGainDb = dialogueGainDb,
+                            voiceIsolation = voiceIsolation,
+                            aiMaskEnabled = aiMaskEnabled,
+                            bokehAperture = bokehAperture
+                        )
+                        com.chroma.studio.data.PendingEditedTemplateRecipeStore.set(recipeDoc)
+                    }
                     isExporting = false
                     showExportSheet = false
                     restorePreviewAfterExport()
@@ -2697,17 +2742,20 @@ fun FinalCutProVideoEditorScreen(
             customAudioPlayer.volume = audio.volume.coerceIn(0f, 1f)
         }
     }
-    // Dynamic background blur extraction from current video frame (quantized to 1.5s intervals)
+    // Dynamic background blur extraction from current video frame (updates on clip change even while playing)
     val quantizedTimeSec by remember {
         derivedStateOf {
             (currentTimeSec / 1.5f).toInt() * 1.5f
         }
     }
+    var lastBlurClipKey by remember { mutableStateOf("") }
     LaunchedEffect(selectedClip?.uri, quantizedTimeSec, canvasBackground.type, activeTab, isPlaying) {
         if (canvasBackground.type != FcpCanvasBgType.BLUR && activeTab != FcpWorkspaceTab.CANVAS) return@LaunchedEffect
-        // While actively playing, do not churn MediaMetadataRetriever to avoid disk I/O contention
-        if (isPlaying && blurBackgroundBitmap != null) return@LaunchedEffect
         val curClip = selectedClip ?: return@LaunchedEffect
+        val curBlurKey = "${curClip.id}|${curClip.uri}"
+        // While actively playing the SAME clip, do not churn MediaMetadataRetriever to avoid disk I/O contention
+        if (isPlaying && blurBackgroundBitmap != null && lastBlurClipKey == curBlurKey) return@LaunchedEffect
+        lastBlurClipKey = curBlurKey
         withContext(Dispatchers.IO) {
             val isPhoto = isClipPhoto(curClip)
             if (isPhoto) {
@@ -3619,6 +3667,7 @@ fun FinalCutProVideoEditorScreen(
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .offset(x = layer.offsetX.dp, y = layer.offsetY.dp)
+                                    .wrapContentSize(unbounded = true)
                                     .zIndex(30f)
                             ) {
                                 FcpTextLayerOverlay(
@@ -8955,11 +9004,16 @@ private fun FcpTextLayerOverlay(
     } else {
         layer.primaryText
     }
+    val baseDesignFontSp = canonicalPresetFontSp(layer.presetType)
+    val graphicScale = computePresetGraphicScale(layer.fontSizeSp, layer.presetType)
+    val presetLayer = remember(layer, baseDesignFontSp) {
+        layer.copy(fontSizeSp = baseDesignFontSp)
+    }
     var overlaySizePx by remember(layer.id) { mutableStateOf(androidx.compose.ui.unit.IntSize(200, 80)) }
     var isCornerResizing by remember(layer.id) { mutableStateOf(false) }
     val latestOnTransform by rememberUpdatedState(onTransform)
-    val strokePx = remember(layer.strokeWidthDp, density) {
-        with(density) { layer.strokeWidthDp.coerceIn(0f, 10f).dp.toPx() }
+    val strokePx = remember(presetLayer.strokeWidthDp, density) {
+        with(density) { presetLayer.strokeWidthDp.coerceIn(0f, 10f).dp.toPx() }
     }
     val resolvedTextAlign = when (layer.textAlignMode) {
         "Left" -> TextAlign.Start
@@ -8986,6 +9040,8 @@ private fun FcpTextLayerOverlay(
                     fontSize = fontSize,
                     letterSpacing = letterSpacing,
                     textAlign = textAlign,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
                     style = TextStyle(
                         color = layer.strokeColor,
                         drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round, cap = StrokeCap.Round)
@@ -8999,6 +9055,8 @@ private fun FcpTextLayerOverlay(
                 fontSize = fontSize,
                 letterSpacing = letterSpacing,
                 textAlign = textAlign,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
                 style = fillStyle
             )
         }
@@ -9166,18 +9224,37 @@ private fun FcpTextLayerOverlay(
                             )
                             .padding(8.dp)
                     } else Modifier.padding(2.dp)
-                )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+        // Measure preset unclipped at fixed canonical design units and scale atomically like an image
+        Box(
+            modifier = Modifier
+                .layout { measurable, _ ->
+                    val placeable = measurable.measure(Constraints())
+                    val scaledW = kotlin.math.max(1, (placeable.width * graphicScale).roundToInt())
+                    val scaledH = kotlin.math.max(1, (placeable.height * graphicScale).roundToInt())
+                    layout(scaledW, scaledH) {
+                        placeable.placeRelativeWithLayer(
+                            x = ((scaledW - placeable.width) / 2f).roundToInt(),
+                            y = ((scaledH - placeable.height) / 2f).roundToInt()
+                        ) {
+                            scaleX = graphicScale
+                            scaleY = graphicScale
+                        }
+                    }
+                }
                 .then(
-                    if (layer.hasBackgroundPill && layer.presetType != FcpTitlePresetType.SUBTITLE_CARD) {
+                    if (presetLayer.hasBackgroundPill && presetLayer.presetType != FcpTitlePresetType.SUBTITLE_CARD) {
                         Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(layer.backgroundPillColor)
+                            .background(presetLayer.backgroundPillColor)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     } else Modifier
                 ),
             contentAlignment = Alignment.Center
         ) {
-        when (layer.presetType) {
+        when (presetLayer.presetType) {
             FcpTitlePresetType.SCRIPT_HEADLINE -> {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -9188,19 +9265,21 @@ private fun FcpTextLayerOverlay(
                             text = displayedPrimaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
                             fillStyle = TextStyle(
                                 brush = headlineBrush,
                                 shadow = shadowStyle
                             )
                         )
-                        if (layer.scriptText.isNotBlank()) {
+                        if (presetLayer.scriptText.isNotBlank()) {
                             Text(
-                                text = layer.scriptText,
+                                text = presetLayer.scriptText,
                                 fontFamily = scriptFont,
-                                fontSize = (layer.fontSizeSp * 1.05f).sp,
-                                color = layer.accentColor,
+                                fontSize = (presetLayer.fontSizeSp * 1.05f).sp,
+                                color = presetLayer.accentColor,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .offset(x = (-8).dp, y = (-12).dp)
@@ -9215,16 +9294,18 @@ private fun FcpTextLayerOverlay(
                             )
                         }
                     }
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = layer.subtitleText,
+                            text = presetLayer.subtitleText,
                             fontFamily = primaryFont,
-                            fontSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(9f).sp,
+                            fontSize = (presetLayer.fontSizeSp * 0.32f).coerceAtLeast(9f).sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White.copy(alpha = 0.85f),
-                            letterSpacing = (layer.letterSpacingSp * 2.5f + 1f).sp,
-                            textAlign = TextAlign.Center
+                            letterSpacing = (presetLayer.letterSpacingSp * 2.5f + 1f).sp,
+                            textAlign = TextAlign.Center,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible
                         )
                     }
                 }
@@ -9234,7 +9315,7 @@ private fun FcpTextLayerOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(6.dp)
                 ) {
-                    if (layer.badgeText.isNotBlank()) {
+                    if (presetLayer.badgeText.isNotBlank()) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
@@ -9242,12 +9323,14 @@ private fun FcpTextLayerOverlay(
                                 .padding(horizontal = 10.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = layer.badgeText.uppercase(),
+                                text = presetLayer.badgeText.uppercase(),
                                 fontFamily = primaryFont,
-                                fontSize = (layer.fontSizeSp * 0.34f).coerceAtLeast(7f).sp,
+                                fontSize = (presetLayer.fontSizeSp * 0.34f).coerceAtLeast(7f).sp,
                                 fontWeight = FontWeight.Bold,
-                                color = layer.accentColor,
-                                letterSpacing = (layer.letterSpacingSp * 2f).sp
+                                color = presetLayer.accentColor,
+                                letterSpacing = (presetLayer.letterSpacingSp * 2f).sp,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
                             )
                         }
                         Spacer(Modifier.height(4.dp))
@@ -9256,47 +9339,53 @@ private fun FcpTextLayerOverlay(
                         val goldGrad = Brush.verticalGradient(
                             listOf(
                                 Color(0xFFFFF9C4),
-                                layer.accentColor,
+                                presetLayer.accentColor,
                                 Color(0xFFF59E0B),
                                 Color(0xFFB45309)
                             )
                         )
                         // Under-shadow 1
                         Text(
-                            text = layer.primaryText,
+                            text = presetLayer.primaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
                             color = Color(0xFF261204),
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             modifier = Modifier.offset(x = 3.dp, y = 3.dp)
                         )
                         // Under-shadow 2
                         Text(
-                            text = layer.primaryText,
+                            text = presetLayer.primaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
                             color = Color(0xFF78350F),
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             modifier = Modifier.offset(x = 1.5.dp, y = 1.5.dp)
                         )
                         // Front Metallic Gold / Gradient text
                         CapCutStrokeFillText(
-                            text = layer.primaryText,
+                            text = presetLayer.primaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
-                            letterSpacing = layer.letterSpacingSp.sp,
-                            fillStyle = TextStyle(brush = if (layer.isGradientText) headlineBrush else goldGrad, shadow = shadowStyle)
+                            fontSize = presetLayer.fontSizeSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
+                            fillStyle = TextStyle(brush = if (presetLayer.isGradientText) headlineBrush else goldGrad, shadow = shadowStyle)
                         )
                         // Signature crossover script
-                        if (layer.scriptText.isNotBlank()) {
+                        if (presetLayer.scriptText.isNotBlank()) {
                             Text(
-                                text = layer.scriptText,
+                                text = presetLayer.scriptText,
                                 fontFamily = scriptFont,
-                                fontSize = (layer.fontSizeSp * 0.95f).sp,
+                                fontSize = (presetLayer.fontSizeSp * 0.95f).sp,
                                 color = Color.White,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
                                 modifier = Modifier
                                     .align(Alignment.Center)
                                     .rotate(-9f)
@@ -9311,16 +9400,18 @@ private fun FcpTextLayerOverlay(
                             )
                         }
                     }
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = layer.subtitleText,
+                            text = presetLayer.subtitleText,
                             fontFamily = primaryFont,
-                            fontSize = (layer.fontSizeSp * 0.3f).coerceAtLeast(9f).sp,
+                            fontSize = (presetLayer.fontSizeSp * 0.3f).coerceAtLeast(9f).sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White.copy(alpha = 0.9f),
-                            letterSpacing = (layer.letterSpacingSp * 2.5f + 1f).sp,
-                            textAlign = TextAlign.Center
+                            letterSpacing = (presetLayer.letterSpacingSp * 2.5f + 1f).sp,
+                            textAlign = TextAlign.Center,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible
                         )
                     }
                 }
@@ -9332,32 +9423,36 @@ private fun FcpTextLayerOverlay(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = layer.primaryText,
+                            text = presetLayer.primaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
                             color = Color.Black.copy(alpha = 0.6f),
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             modifier = Modifier.offset(x = 2.dp, y = 3.dp)
                         )
                         CapCutStrokeFillText(
-                            text = layer.primaryText,
+                            text = presetLayer.primaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
                             fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                         )
                     }
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = layer.subtitleText,
+                            text = presetLayer.subtitleText,
                             fontFamily = primaryFont,
-                            fontSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(9f).sp,
+                            fontSize = (presetLayer.fontSizeSp * 0.32f).coerceAtLeast(9f).sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White.copy(alpha = 0.8f),
-                            letterSpacing = (layer.letterSpacingSp * 2f + 1f).sp
+                            letterSpacing = (presetLayer.letterSpacingSp * 2f + 1f).sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible
                         )
                     }
                 }
@@ -9368,19 +9463,21 @@ private fun FcpTextLayerOverlay(
                     modifier = Modifier.padding(6.dp)
                 ) {
                     CapCutStrokeFillText(
-                        text = layer.primaryText.uppercase(),
+                        text = presetLayer.primaryText.uppercase(),
                         fontFamily = primaryFont,
                         fontWeight = FontWeight.Black,
-                        fontSize = layer.fontSizeSp.sp,
-                        letterSpacing = (layer.letterSpacingSp + 1f).sp,
+                        fontSize = presetLayer.fontSizeSp.sp,
+                        letterSpacing = (presetLayer.letterSpacingSp + 1f).sp,
                         fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                     )
-                    if (layer.scriptText.isNotBlank()) {
+                    if (presetLayer.scriptText.isNotBlank()) {
                         Text(
-                            text = layer.scriptText,
+                            text = presetLayer.scriptText,
                             fontFamily = scriptFont,
-                            fontSize = (layer.fontSizeSp * 0.75f).sp,
-                            color = layer.accentColor,
+                            fontSize = (presetLayer.fontSizeSp * 0.75f).sp,
+                            color = presetLayer.accentColor,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             modifier = Modifier.offset(y = (-4).dp),
                             style = TextStyle(shadow = shadowStyle)
                         )
@@ -9394,36 +9491,38 @@ private fun FcpTextLayerOverlay(
                 ) {
                     Box(
                         modifier = Modifier
-                            .border(2.dp, layer.accentColor, RoundedCornerShape(2.dp))
+                            .border(2.dp, presetLayer.accentColor, RoundedCornerShape(2.dp))
                             .background(Color.Black.copy(alpha = 0.25f))
                             .padding(horizontal = 18.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         CapCutStrokeFillText(
-                            text = layer.primaryText.uppercase(),
+                            text = presetLayer.primaryText.uppercase(),
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
-                            letterSpacing = (layer.letterSpacingSp * 2f).sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
+                            letterSpacing = (presetLayer.letterSpacingSp * 2f).sp,
                             fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                         )
                     }
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(Modifier.width(20.dp).height(1.dp).background(layer.accentColor.copy(alpha = 0.7f)))
+                            Box(Modifier.width(20.dp).height(1.dp).background(presetLayer.accentColor.copy(alpha = 0.7f)))
                             Text(
-                                text = layer.subtitleText.uppercase(),
+                                text = presetLayer.subtitleText.uppercase(),
                                 fontFamily = primaryFont,
-                                fontSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
+                                fontSize = (presetLayer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White.copy(alpha = 0.9f),
-                                letterSpacing = (layer.letterSpacingSp * 2f + 1f).sp
+                                letterSpacing = (presetLayer.letterSpacingSp * 2f + 1f).sp,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
                             )
-                            Box(Modifier.width(20.dp).height(1.dp).background(layer.accentColor.copy(alpha = 0.7f)))
+                            Box(Modifier.width(20.dp).height(1.dp).background(presetLayer.accentColor.copy(alpha = 0.7f)))
                         }
                     }
                 }
@@ -9436,36 +9535,40 @@ private fun FcpTextLayerOverlay(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(layer.accentColor)
+                            .background(presetLayer.accentColor)
                             .shadow(6.dp, RoundedCornerShape(8.dp))
                             .padding(horizontal = 20.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = layer.primaryText.uppercase(),
+                            text = presetLayer.primaryText.uppercase(),
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             style = TextStyle(brush = headlineBrush)
                         )
                     }
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = layer.subtitleText.uppercase(),
+                            text = presetLayer.subtitleText.uppercase(),
                             fontFamily = primaryFont,
-                            fontSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
+                            fontSize = (presetLayer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
-                            letterSpacing = (layer.letterSpacingSp * 2f + 1f).sp,
+                            letterSpacing = (presetLayer.letterSpacingSp * 2f + 1f).sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             style = TextStyle(shadow = shadowStyle)
                         )
                     }
                 }
             }
             FcpTitlePresetType.CYBER_NEON -> {
-                val neonBrush = Brush.horizontalGradient(listOf(layer.textColor, layer.accentColor))
+                val neonBrush = Brush.horizontalGradient(listOf(presetLayer.textColor, presetLayer.accentColor))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
@@ -9476,28 +9579,32 @@ private fun FcpTextLayerOverlay(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = layer.primaryText.uppercase(),
+                            text = presetLayer.primaryText.uppercase(),
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             style = TextStyle(
                                 brush = neonBrush,
                                 shadow = androidx.compose.ui.graphics.Shadow(
-                                    color = layer.textColor.copy(alpha = 0.8f),
+                                    color = presetLayer.textColor.copy(alpha = 0.8f),
                                     offset = Offset(0f, 0f),
                                     blurRadius = 12f
                                 )
                             )
                         )
-                        if (layer.subtitleText.isNotBlank()) {
+                        if (presetLayer.subtitleText.isNotBlank()) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = layer.subtitleText.uppercase(),
+                                text = presetLayer.subtitleText.uppercase(),
                                 fontFamily = primaryFont,
-                                fontSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
+                                fontSize = (presetLayer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
                                 color = Color.White.copy(alpha = 0.85f),
-                                letterSpacing = (layer.letterSpacingSp * 2f).sp
+                                letterSpacing = (presetLayer.letterSpacingSp * 2f).sp,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
                             )
                         }
                     }
@@ -9515,38 +9622,40 @@ private fun FcpTextLayerOverlay(
                     Box(
                         modifier = Modifier
                             .width(3.5.dp)
-                            .height(layer.fontSizeSp.coerceAtLeast(10f).dp)
+                            .height(presetLayer.fontSizeSp.coerceAtLeast(10f).dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(layer.accentColor)
+                            .background(presetLayer.accentColor)
                     )
                     Column {
                         CapCutStrokeFillText(
                             text = displayedPrimaryText,
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Bold,
-                            fontSize = (layer.fontSizeSp * 0.75f).sp,
-                            letterSpacing = layer.letterSpacingSp.sp,
+                            fontSize = (presetLayer.fontSizeSp * 0.75f).sp,
+                            letterSpacing = presetLayer.letterSpacingSp.sp,
                             fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                         )
-                        if (layer.subtitleText.isNotBlank()) {
+                        if (presetLayer.subtitleText.isNotBlank()) {
                             Text(
-                                text = layer.subtitleText,
+                                text = presetLayer.subtitleText,
                                 fontFamily = primaryFont,
-                                fontSize = (layer.fontSizeSp * 0.35f).coerceAtLeast(9f).sp,
+                                fontSize = (presetLayer.fontSizeSp * 0.35f).coerceAtLeast(9f).sp,
                                 color = Color.White.copy(alpha = 0.7f),
-                                letterSpacing = (layer.letterSpacingSp * 1.5f).sp
+                                letterSpacing = (presetLayer.letterSpacingSp * 1.5f).sp,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
                             )
                         }
                     }
                 }
             }
             FcpTitlePresetType.RETRO_VHS -> {
-                val vhsBrush = Brush.horizontalGradient(listOf(layer.textColor, layer.secondaryTextColor))
+                val vhsBrush = Brush.horizontalGradient(listOf(presetLayer.textColor, presetLayer.secondaryTextColor))
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(6.dp)
                 ) {
-                    if (layer.badgeText.isNotBlank()) {
+                    if (presetLayer.badgeText.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -9557,11 +9666,13 @@ private fun FcpTextLayerOverlay(
                         ) {
                             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color.Red))
                             Text(
-                                text = layer.badgeText,
+                                text = presetLayer.badgeText,
                                 color = Color.White,
-                                fontSize = (layer.fontSizeSp * 0.34f).coerceAtLeast(7f).sp,
+                                fontSize = (presetLayer.fontSizeSp * 0.34f).coerceAtLeast(7f).sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = FontFamily.Monospace,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
                             )
                         }
                         Spacer(Modifier.height(4.dp))
@@ -9571,8 +9682,10 @@ private fun FcpTextLayerOverlay(
                             text = displayedPrimaryText.uppercase(),
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
-                            letterSpacing = (layer.letterSpacingSp * 1.5f).sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
+                            letterSpacing = (presetLayer.letterSpacingSp * 1.5f).sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             style = TextStyle(
                                 brush = vhsBrush,
                                 shadow = androidx.compose.ui.graphics.Shadow(
@@ -9582,25 +9695,29 @@ private fun FcpTextLayerOverlay(
                                 )
                             )
                         )
-                        if (layer.scriptText.isNotBlank()) {
+                        if (presetLayer.scriptText.isNotBlank()) {
                             Text(
-                                text = layer.scriptText,
+                                text = presetLayer.scriptText,
                                 fontFamily = scriptFont,
-                                fontSize = (layer.fontSizeSp * 0.85f).sp,
-                                color = layer.accentColor,
+                                fontSize = (presetLayer.fontSizeSp * 0.85f).sp,
+                                color = presetLayer.accentColor,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
                                 modifier = Modifier.align(Alignment.TopStart).offset(x = (-6).dp, y = (-10).dp).rotate(-6f)
                             )
                         }
                     }
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = layer.subtitleText,
+                            text = presetLayer.subtitleText,
                             fontFamily = primaryFont,
-                            fontSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
+                            fontSize = (presetLayer.fontSizeSp * 0.32f).coerceAtLeast(8.5f).sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White.copy(alpha = 0.85f),
-                            letterSpacing = (layer.letterSpacingSp * 2f).sp
+                            letterSpacing = (presetLayer.letterSpacingSp * 2f).sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible
                         )
                     }
                 }
@@ -9610,12 +9727,14 @@ private fun FcpTextLayerOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(8.dp)
                 ) {
-                    if (layer.scriptText.isNotBlank()) {
+                    if (presetLayer.scriptText.isNotBlank()) {
                         Text(
-                            text = layer.scriptText,
+                            text = presetLayer.scriptText,
                             fontFamily = scriptFont,
-                            fontSize = (layer.fontSizeSp * 0.85f).sp,
-                            color = layer.accentColor,
+                            fontSize = (presetLayer.fontSizeSp * 0.85f).sp,
+                            color = presetLayer.accentColor,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             modifier = Modifier.offset(y = 4.dp).rotate(-5f)
                         )
                     }
@@ -9623,26 +9742,28 @@ private fun FcpTextLayerOverlay(
                         text = displayedPrimaryText.uppercase(),
                         fontFamily = primaryFont,
                         fontWeight = FontWeight.Bold,
-                        fontSize = layer.fontSizeSp.sp,
-                        letterSpacing = (layer.letterSpacingSp * 3.5f + 2f).sp,
+                        fontSize = presetLayer.fontSizeSp.sp,
+                        letterSpacing = (presetLayer.letterSpacingSp * 3.5f + 2f).sp,
                         fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                     )
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(Modifier.width(18.dp).height(0.8.dp).background(layer.accentColor))
+                            Box(Modifier.width(18.dp).height(0.8.dp).background(presetLayer.accentColor))
                             Text(
-                                text = layer.subtitleText.uppercase(),
+                                text = presetLayer.subtitleText.uppercase(),
                                 fontFamily = primaryFont,
-                                fontSize = (layer.fontSizeSp * 0.28f).coerceAtLeast(8f).sp,
+                                fontSize = (presetLayer.fontSizeSp * 0.28f).coerceAtLeast(8f).sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White.copy(alpha = 0.85f),
-                                letterSpacing = (layer.letterSpacingSp * 2.5f).sp
+                                letterSpacing = (presetLayer.letterSpacingSp * 2.5f).sp,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible
                             )
-                            Box(Modifier.width(18.dp).height(0.8.dp).background(layer.accentColor))
+                            Box(Modifier.width(18.dp).height(0.8.dp).background(presetLayer.accentColor))
                         }
                     }
                 }
@@ -9655,7 +9776,7 @@ private fun FcpTextLayerOverlay(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(layer.accentColor)
+                            .background(presetLayer.accentColor)
                             .shadow(8.dp, RoundedCornerShape(8.dp))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
@@ -9664,20 +9785,24 @@ private fun FcpTextLayerOverlay(
                             text = displayedPrimaryText.uppercase(),
                             fontFamily = primaryFont,
                             fontWeight = FontWeight.Black,
-                            fontSize = layer.fontSizeSp.sp,
+                            fontSize = presetLayer.fontSizeSp.sp,
                             color = Color.Black,
-                            letterSpacing = (layer.letterSpacingSp * 0.8f).sp
+                            letterSpacing = (presetLayer.letterSpacingSp * 0.8f).sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible
                         )
                     }
-                    if (layer.subtitleText.isNotBlank()) {
+                    if (presetLayer.subtitleText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = layer.subtitleText.uppercase(),
+                            text = presetLayer.subtitleText.uppercase(),
                             fontFamily = primaryFont,
-                            fontSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(9f).sp,
+                            fontSize = (presetLayer.fontSizeSp * 0.32f).coerceAtLeast(9f).sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White,
                             letterSpacing = 1.sp,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
                             style = TextStyle(shadow = shadowStyle)
                         )
                     }
@@ -9687,7 +9812,7 @@ private fun FcpTextLayerOverlay(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(layer.backgroundPillColor)
+                        .background(presetLayer.backgroundPillColor)
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -9695,12 +9820,13 @@ private fun FcpTextLayerOverlay(
                         text = displayedPrimaryText,
                         fontFamily = primaryFont,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = (layer.fontSizeSp * 0.72f).coerceAtLeast(8f).sp,
-                        letterSpacing = layer.letterSpacingSp.sp,
+                        fontSize = (presetLayer.fontSizeSp * 0.72f).coerceAtLeast(8f).sp,
+                        letterSpacing = presetLayer.letterSpacingSp.sp,
                         fillStyle = TextStyle(brush = headlineBrush, shadow = shadowStyle)
                     )
                 }
             }
+        }
         }
         }
         // ── CapCut Selection Corner Controls + Drag-to-Resize Handles (100% inside outer Box bounds) ──
@@ -13736,10 +13862,21 @@ private fun FcpTransitionClipContent(
 ) {
     val context = LocalContext.current
     val isPhoto = remember(clip.uri) { isClipPhoto(context, clip) }
+    val evaluatedTransform = remember(clip) { evaluateClipTransformAt(clip, 0f) }
+    val mediaModifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer {
+            val baseScaleX = if (clip.isMirrored) -evaluatedTransform.scale else evaluatedTransform.scale
+            scaleX = baseScaleX
+            scaleY = evaluatedTransform.scale
+            translationX = evaluatedTransform.panX
+            translationY = evaluatedTransform.panY
+            rotationZ = evaluatedTransform.rotationAngle
+        }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Transparent),
         contentAlignment = Alignment.Center
     ) {
         if (isPhoto) {
@@ -13749,8 +13886,8 @@ private fun FcpTransitionClipContent(
                     .crossfade(false)
                     .build(),
                 contentDescription = "Frame preview",
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                modifier = mediaModifier,
+                contentScale = ContentScale.Fit
             )
         } else {
             val bmp = liveBitmap ?: cachedBitmap ?: FcpThumbnailMemoryCache.get("${clip.uri}_0")
@@ -13758,8 +13895,8 @@ private fun FcpTransitionClipContent(
                 Image(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = "Video frame",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    modifier = mediaModifier,
+                    contentScale = ContentScale.Fit
                 )
             } else {
                 AsyncImage(
@@ -13768,8 +13905,8 @@ private fun FcpTransitionClipContent(
                         .crossfade(false)
                         .build(),
                     contentDescription = "Video preview frame",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    modifier = mediaModifier,
+                    contentScale = ContentScale.Fit
                 )
             }
         }
@@ -15748,7 +15885,7 @@ fun FcpExportSheet(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
                                     Icon(Lucide.Layers, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
-                                    Text("Create Video Template (.json)", color = CapCutColors.CyanAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text("Share as Flash Template (3 Steps)", color = CapCutColors.CyanAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
                         }

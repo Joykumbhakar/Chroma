@@ -30,6 +30,8 @@ import com.chroma.studio.ui.screens.FcpCustomAudio
 import com.chroma.studio.ui.screens.FcpLutPreset
 import com.chroma.studio.ui.screens.FcpTextLayer
 import com.chroma.studio.ui.screens.FcpTitlePresetType
+import com.chroma.studio.ui.screens.canonicalPresetFontSp
+import com.chroma.studio.ui.screens.computePresetGraphicScale
 import com.chroma.studio.ui.screens.FcpTransitionType
 import com.chroma.studio.ui.screens.FcpVisualEffect
 import com.chroma.studio.ui.screens.TextInAnimation
@@ -406,18 +408,21 @@ object FcpTimelineExporter {
         height: Int,
         previewWidthDp: Float = 360f
     ) {
+        val baseFontSp = canonicalPresetFontSp(layer.presetType)
+        val graphicScale = computePresetGraphicScale(layer.fontSizeSp, layer.presetType)
         val scale = width / previewWidthDp.coerceAtLeast(120f)
         canvas.save()
         val cx = width / 2f + (layer.offsetX * scale)
         val cy = height / 2f + (layer.offsetY * scale)
         canvas.translate(cx, cy)
         canvas.rotate(layer.rotationDeg)
+        canvas.scale(graphicScale, graphicScale)
 
         val alphaInt = ((layer.opacity.coerceIn(0f, 1f)) * 255).toInt()
         val primaryTf = getTypeface(context, layer.primaryFontAsset)
         val scriptTf = getTypeface(context, layer.scriptFontAsset)
 
-        val primarySizePx = layer.fontSizeSp * scale
+        val primarySizePx = baseFontSp * scale
         val primaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = primaryTf
             textSize = primarySizePx
@@ -429,8 +434,8 @@ object FcpTimelineExporter {
                     AndroidColor.argb((alphaInt * 0.85f).toInt(), 0, 0, 0)
                 )
             }
-            if (layer.fontSizeSp > 0f) {
-                letterSpacing = (layer.letterSpacingSp / layer.fontSizeSp).coerceIn(0f, 0.5f)
+            if (baseFontSp > 0f) {
+                letterSpacing = (layer.letterSpacingSp / baseFontSp).coerceIn(0f, 0.5f)
             }
         }
 
@@ -465,7 +470,7 @@ object FcpTimelineExporter {
 
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = primaryTf
-            textSize = (layer.fontSizeSp * 0.32f).coerceAtLeast(9f) * scale
+            textSize = (baseFontSp * 0.32f).coerceAtLeast(9f) * scale
             textAlign = Paint.Align.CENTER
             color = AndroidColor.WHITE
             alpha = (alphaInt * 0.85f).toInt()

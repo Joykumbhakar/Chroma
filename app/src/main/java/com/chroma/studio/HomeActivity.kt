@@ -1858,6 +1858,7 @@ private fun AuthenticatedRoute(
                         com.chroma.studio.ui.screens.SearchScreen(
                             repository = vm.repository,
                             discoverViewModel = discoverVm,
+                            flashViewModel = flashVm,
                             onNavigateToProfile = { userId ->
                                 navController.navigate("userProfile/$userId")
                             },
@@ -1867,6 +1868,52 @@ private fun AuthenticatedRoute(
                             onRemixWork = onRemixCommunityPost,
                             onOpenQrScanner = { navController.navigate("qr_scanner") },
                             onOpenVideoTemplateEditor = { navController.navigate("flash_video_editor") },
+                            onOpenStoryTemplateEditor = {
+                                storyInitialPhotoUri = null
+                                navController.navigate("story_editor")
+                            },
+                            onCreatePostWithAudio = { navController.navigate("create_post") },
+                            onCreateFlashWithAudio = {
+                                flashRemixPostId = null
+                                flashRemixAuthorUsername = null
+                                flashPickerVideoUri = null
+                                flashImportedMediaUris = emptyList()
+                                navController.navigate("create_post/flash")
+                            },
+                            onRemixRequested = { uri: android.net.Uri, postId: String, authorUsername: String ->
+                                flashPickerVideoUri = uri
+                                flashMediaType = FlashMediaType.VIDEO
+                                flashRemixPostId = postId
+                                flashRemixAuthorUsername = authorUsername
+                                navController.navigate("flash_video_editor")
+                            },
+                            onRemixVideo = { video ->
+                                val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                                val isGuest = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
+                                if (uid.isNullOrBlank() || isGuest) {
+                                    navController.navigate("login")
+                                } else if (!isPreparingRemixAudio) {
+                                    remixPrepJob?.cancel()
+                                    pendingFlashRemixSource = video
+                                    isPreparingRemixAudio = true
+                                    remixPrepJob = coroutineScope.launch {
+                                        val prepared = com.chroma.studio.utils.VideoProcessor.prepareFlashRemixAudio(
+                                            context = this@HomeActivity,
+                                            video = video
+                                        )
+                                        isPreparingRemixAudio = false
+                                        if (prepared != null) {
+                                            preparedFlashRemixAudio = prepared
+                                            navController.navigate("flash_remix_camera")
+                                        } else {
+                                            pendingFlashRemixSource = null
+                                            com.chroma.studio.ui.components.ToastManager.showToast(
+                                                "This Flash video has no audio track to remix"
+                                            )
+                                        }
+                                    }
+                                }
+                            },
                             onRequireLogin = { navController.navigate("login") },
                             onBack = {
                                 navigateToTab(0)
@@ -2089,6 +2136,7 @@ private fun AuthenticatedRoute(
                                     navigateToTab(2)
                                 },
                                 onClose = {
+                                    com.chroma.studio.data.PendingEditedTemplateRecipeStore.clear()
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
@@ -2161,6 +2209,7 @@ private fun AuthenticatedRoute(
                                     navigateToTab(2)
                                 },
                                 onClose = {
+                                    com.chroma.studio.data.PendingEditedTemplateRecipeStore.clear()
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
@@ -2232,6 +2281,7 @@ private fun AuthenticatedRoute(
                                     }
                                 },
                                 onClose = {
+                                    com.chroma.studio.data.PendingEditedTemplateRecipeStore.clear()
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
@@ -3240,14 +3290,11 @@ private fun AuthenticatedRoute(
                                     val isCloseFriends = audience == com.chroma.studio.ui.storystudio.StoryAudience.CLOSE_FRIENDS
                                     val audienceType = if (isCloseFriends) "only_friends" else "public"
                                     val customIds = if (isCloseFriends) onlyFriends else emptyList()
-                                    storyVm.uploadStories(
+                                    storyVm.uploadStorySlides(
                                         context = activityContext,
-                                        uris = renderedSlides.map { it.uri },
+                                        slides = renderedSlides,
                                         audienceType = audienceType,
-                                        customAudienceIds = customIds,
-                                        textFormats = renderedSlides.map { it.interactiveFormatJson },
-                                        musicTrack = renderedSlides.firstNotNullOfOrNull { it.musicTrack },
-                                        slideMusicTracks = renderedSlides.map { it.musicTrack }
+                                        customAudienceIds = customIds
                                     )
                                     storyInitialPhotoUri = null
                                     navController.popBackStack()

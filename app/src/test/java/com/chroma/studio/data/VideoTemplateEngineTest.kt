@@ -176,4 +176,53 @@ class VideoTemplateEngineTest {
             assertEquals(doc, decoded)
         }
     }
+
+    @Test
+    fun `buildFallbackFlashTemplateDocument preserves duration aspect ratio tags and music`() {
+        val music = AttachedMusicSelection(
+            trackId = "trk_flash_9",
+            title = "Midnight Horizon",
+            artist = "Nova",
+            album = "Afterglow",
+            coverUrl = "https://cdn.example.com/c.jpg",
+            audioUrl = "https://cdn.example.com/a.mp3",
+            startSec = 4,
+            durationSec = 15,
+            totalTrackSec = 32,
+            showLyricsSticker = true
+        )
+        val doc = VideoTemplateEngine.buildFallbackFlashTemplateDocument(
+            title = "Summer Sunset Cut",
+            description = "Quick color grade & beat",
+            durationSec = 14.5f,
+            aspectRatioLabel = "16:9",
+            tags = listOf("#Flash", "Sunset", "flash"),
+            music = music
+        )
+
+        assertEquals("Summer Sunset Cut", doc.title)
+        assertEquals("WIDESCREEN_16_9", doc.aspectRatioName)
+        assertEquals(1, doc.slots.size)
+        assertEquals(14.5f, doc.slots.first().requiredDurationSec, 0.001f)
+        assertEquals(listOf("flash", "sunset"), doc.tags)
+        assertNotNull(doc.audio)
+        assertEquals("trk_flash_9", doc.audio?.musicTrackId)
+        assertEquals("Midnight Horizon", doc.audio?.musicTitle)
+        assertEquals("VERTICAL_9_16", VideoTemplateEngine.aspectRatioNameFromLabel("9:16"))
+        assertEquals("SQUARE_1_1", VideoTemplateEngine.aspectRatioNameFromLabel("1:1"))
+        assertEquals("CINEMATIC_21_9", VideoTemplateEngine.aspectRatioNameFromLabel("21:9"))
+    }
+
+    @Test
+    fun `PendingEditedTemplateRecipeStore stores peeks and consumes cleanly`() {
+        PendingEditedTemplateRecipeStore.clear()
+        assertNull(PendingEditedTemplateRecipeStore.peek())
+
+        val doc = VideoTemplateDocument(id = "recipe_1", title = "Edited Cut")
+        PendingEditedTemplateRecipeStore.set(doc)
+        assertEquals("recipe_1", PendingEditedTemplateRecipeStore.peek()?.id)
+        val consumed = PendingEditedTemplateRecipeStore.consume()
+        assertEquals("recipe_1", consumed?.id)
+        assertNull(PendingEditedTemplateRecipeStore.peek())
+    }
 }

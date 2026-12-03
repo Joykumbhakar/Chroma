@@ -2418,7 +2418,12 @@ class DiscoverRepository {
         return try {
             val currentUid = auth.currentUser?.uid
             val snap = usersCollection.limit(limit).get().await()
-            snap.toObjects(UserProfile::class.java).filter { it.uid != currentUid && it.uid.isNotBlank() }
+            snap.toObjects(UserProfile::class.java)
+                .filter { it.uid != currentUid && it.uid.isNotBlank() }
+                .onEach { profile ->
+                    com.chroma.studio.ui.components.VerifiedBadgeRegistry.register(profile)
+                    OnlineStatusManager.seedProfilePresence(profile)
+                }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             emptyList()
