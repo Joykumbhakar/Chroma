@@ -511,7 +511,7 @@ object AppUpdateManager {
                     cancelScheduledInstall(appContext)
                     if (forceCheck) {
                         withContext(Dispatchers.Main) {
-                            ToastManager.showToast("You're on the latest version (v${BuildConfig.VERSION_NAME})")
+                            ToastManager.showToast("Up to date • v${BuildConfig.VERSION_NAME}")
                         }
                     }
                 }

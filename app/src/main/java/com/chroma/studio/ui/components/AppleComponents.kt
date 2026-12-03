@@ -1490,7 +1490,10 @@ fun IosDynamicIslandHost(
                 }
             } else {
                 when (event) {
-                    is DynamicIslandEvent.Status -> if (event.actionLabel != null || event.progress != null) 326.dp else if (event.title.length > 22) 300.dp else 264.dp
+                    is DynamicIslandEvent.Status ->
+                        if (event.actionLabel != null || event.progress != null) 292.dp
+                        else if (event.title.length > 24) 246.dp
+                        else 218.dp
                     is DynamicIslandEvent.IncomingCall -> 368.dp
                     is DynamicIslandEvent.ChatMessage -> 348.dp
                     is DynamicIslandEvent.Follow -> 340.dp
@@ -1504,7 +1507,12 @@ fun IosDynamicIslandHost(
             label = "islandWidth"
         )
         val islandCorner by animateDpAsState(
-            targetValue = if (event is DynamicIslandEvent.IncomingCall) 32.dp else if (isExpanded) 28.dp else 24.dp,
+            targetValue = when {
+                event is DynamicIslandEvent.IncomingCall -> 32.dp
+                isExpanded -> 28.dp
+                event is DynamicIslandEvent.Status -> 19.dp
+                else -> 24.dp
+            },
             animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMediumLow),
             label = "islandCorner"
         )
@@ -1526,17 +1534,17 @@ fun IosDynamicIslandHost(
             modifier = modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(top = 8.dp, start = 12.dp, end = 12.dp)
+                .padding(top = 4.dp, start = 14.dp, end = 14.dp)
                 .offset { IntOffset(dragOffsetX.value.roundToInt(), dragOffsetY.value.roundToInt()) }
                 .zIndex(999f),
             contentAlignment = Alignment.TopCenter
         ) {
             // Stacked queued alert card depth when multiple alerts are waiting
             if (pendingCount > 0) {
-                val stackShape = RoundedCornerShape((islandCorner - 2.dp).coerceAtLeast(18.dp))
+                val stackShape = RoundedCornerShape((islandCorner - 2.dp).coerceAtLeast(17.dp))
                 Box(
                     modifier = Modifier
-                        .padding(top = if (isExpanded) 8.dp else 6.dp)
+                        .padding(top = if (isExpanded) 8.dp else 5.dp)
                         .graphicsLayer {
                             alpha = (visibilityAlpha.value * swipeDismissFade * 0.80f).coerceIn(0f, 1f)
                             scaleX = jellyScaleX.value * 0.92f
@@ -1546,7 +1554,7 @@ fun IosDynamicIslandHost(
                         }
                         .widthIn(max = islandWidth)
                         .fillMaxWidth()
-                        .height(if (isExpanded) 78.dp else 44.dp)
+                        .height(if (isExpanded) 78.dp else if (event is DynamicIslandEvent.Status) 36.dp else 44.dp)
                         .clip(stackShape)
                         .background(Color(0xFF101014))
                         .border(0.75.dp, accentColor.copy(alpha = 0.24f), stackShape)
@@ -1565,7 +1573,13 @@ fun IosDynamicIslandHost(
                     .widthIn(max = islandWidth)
                     .fillMaxWidth()
                     .wrapContentHeight()
-                    .defaultMinSize(minHeight = if (isExpanded) 78.dp else 46.dp)
+                    .defaultMinSize(
+                        minHeight = when {
+                            isExpanded -> 78.dp
+                            event is DynamicIslandEvent.Status -> 38.dp
+                            else -> 46.dp
+                        }
+                    )
                     .animateContentSize(
                         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
                     )
@@ -1602,16 +1616,16 @@ fun IosDynamicIslandHost(
                                     radius = (w * 0.65f).coerceAtLeast(1f)
                                 )
                             )
-                            // Thin auto-dismiss / progress hairline along the bottom rim
+                            // Thin auto-dismiss / progress hairline inset clearly inside the flat bottom edge
                             if (event !is DynamicIslandEvent.IncomingCall) {
                                 val barFraction = ((event as? DynamicIslandEvent.Status)?.progress?.coerceIn(0f, 1f))
                                     ?: remainingFraction.value.coerceIn(0f, 1f)
-                                val barW = (w - 36.dp.toPx()) * barFraction
+                                val barW = (w - 48.dp.toPx()).coerceAtLeast(0f) * barFraction
                                 if (barW > 1f) {
                                     val barX = (w - barW) / 2f
-                                    val barY = h - 1.5.dp.toPx()
+                                    val barY = h - 3.dp.toPx()
                                     drawLine(
-                                        color = accentColor.copy(alpha = 0.72f),
+                                        color = accentColor.copy(alpha = 0.68f),
                                         start = Offset(barX, barY),
                                         end = Offset(barX + barW, barY),
                                         strokeWidth = 1.6.dp.toPx(),
@@ -1699,7 +1713,10 @@ fun IosDynamicIslandHost(
                             isExpanded = true
                         }
                     }
-                    .padding(horizontal = if (isExpanded) 13.dp else 9.dp, vertical = if (isExpanded) 12.dp else 7.dp)
+                    .padding(
+                        horizontal = if (isExpanded) 13.dp else 10.dp,
+                        vertical = if (isExpanded) 12.dp else if (event is DynamicIslandEvent.Status) 6.dp else 7.dp
+                    )
             ) {
                 AnimatedContent(
                     targetState = Pair(currentPresentationSnapshot.instanceId, isExpanded),
@@ -1854,17 +1871,20 @@ fun IosDynamicIslandHost(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(iconTint.copy(alpha = 0.16f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (event.isLoading) {
                                         CircularProgressIndicator(
                                             color = iconTint,
                                             strokeWidth = 2.dp,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(13.dp)
                                         )
                                     } else {
-                                        Icon(event.icon ?: Lucide.Check, null, tint = iconTint, modifier = Modifier.size(16.dp))
+                                        Icon(event.icon ?: Lucide.Check, null, tint = iconTint, modifier = Modifier.size(13.dp))
                                     }
                                 }
                                 Text(
@@ -1885,7 +1905,7 @@ fun IosDynamicIslandHost(
                                         label = event.actionLabel,
                                         containerColor = LiquidGlassTokens.AppleSystemBlue,
                                         textColor = Color.White,
-                                        height = 26.dp,
+                                        height = 24.dp,
                                         horizontalPadding = 10.dp,
                                         onClick = {
                                             event.onAction?.invoke()
@@ -1894,7 +1914,7 @@ fun IosDynamicIslandHost(
                                     )
                                 }
                                 IslandCloseButton(
-                                    size = 24.dp,
+                                    size = 22.dp,
                                     onClick = { dismissIsland(invokeEventDismiss = true) }
                                 )
                             }
@@ -2923,8 +2943,16 @@ private fun statusIconTint(title: String): Color = when {
         title.contains("saved", ignoreCase = true) ||
         title.contains("success", ignoreCase = true) ||
         title.contains("updated", ignoreCase = true) ||
+        title.contains("latest", ignoreCase = true) ||
+        title.contains("up to date", ignoreCase = true) ||
+        title.contains("installed", ignoreCase = true) ||
+        title.contains("verified", ignoreCase = true) ||
+        title.contains("ready", ignoreCase = true) ||
         title.contains("posted", ignoreCase = true) ||
         title.contains("approved", ignoreCase = true) -> Color(0xFF34C759)
+    title.contains("checking", ignoreCase = true) ||
+        title.contains("update", ignoreCase = true) ||
+        title.contains("sync", ignoreCase = true) -> Color(0xFF0A84FF)
     title.contains("delete", ignoreCase = true) ||
         title.contains("remove", ignoreCase = true) ||
         title.contains("error", ignoreCase = true) ||

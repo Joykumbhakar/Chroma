@@ -832,6 +832,61 @@ private fun OneUiHigFocusBlock(
     )
 }
 
+/**
+ * Standalone pill card for a single recent search entry (text query or creator) with dismiss action.
+ */
+@Composable
+private fun SearchHistoryItemCard(
+    minHeight: Dp = 52.dp,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+    removeContentDescription: String,
+    leadingContent: @Composable () -> Unit,
+    titleContent: @Composable RowScope.() -> Unit
+) {
+    val higColors = OscellionHigTheme.colors
+    OneUiHigFocusBlock(
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.padding(horizontal = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = minHeight)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                leadingContent()
+                titleContent()
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(higColors.fillTertiary)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Lucide.X,
+                    contentDescription = removeContentDescription,
+                    tint = higColors.labelSecondary,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun SearchScreen(
     repository: WorkRepository? = null,
@@ -1683,201 +1738,178 @@ fun SearchScreen(
                         )
                     }
 
-                    // ── Search Mode: Single Unified List Container (Recent + Topics, 1-line text only) ──
+                    // ── Search Mode: Dedicated Recent Search Cards + Separate Topics Card ──
                     if (searchQuery.isBlank()) {
-                        item {
-                            OneUiHigFocusBlock(
-                                cornerRadius = 26.dp,
-                                contentPadding = PaddingValues(vertical = 8.dp),
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            ) {
-                                if (searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 18.dp, vertical = 6.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Recent searches",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = textMuted,
-                                            fontFamily = InterFontFamily
-                                        )
-                                        Text(
-                                            text = "Clear all",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = activeAccent,
-                                            fontFamily = InterFontFamily,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable { showClearHistoryConfirmDialog = true }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-
-                                    // Recent Text Queries (1-line topic rows)
-                                    recentTextQueries.forEachIndexed { index, recentQuery ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 46.dp)
-                                                .clickable {
-                                                    searchQuery = recentQuery
-                                                    recordTextQuery(recentQuery)
-                                                }
-                                                .padding(horizontal = 18.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Lucide.Clock,
-                                                    contentDescription = null,
-                                                    tint = textMuted,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Text(
-                                                    text = recentQuery,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Normal,
-                                                    color = textPrimary,
-                                                    fontFamily = InterFontFamily,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .background(higColors.fillTertiary)
-                                                    .clickable { removeTextQuery(recentQuery) },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Lucide.X,
-                                                    contentDescription = "Remove query",
-                                                    tint = textMuted,
-                                                    modifier = Modifier.size(12.dp)
-                                                )
-                                            }
-                                        }
-                                        if (index < recentTextQueries.lastIndex || searchHistory.isNotEmpty()) {
-                                            OscellionHairlineDivider(insetStart = 18.dp)
-                                        }
-                                    }
-
-                                    // Recent Creators (Single-line name + verified badge)
-                                    searchHistory.forEachIndexed { index, recentUser ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 50.dp)
-                                                .clickable { handleUserClick(recentUser) }
-                                                .padding(horizontal = 18.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                IosAvatarView(
-                                                    name = recentUser.displayName.ifBlank { recentUser.username },
-                                                    avatarUrl = recentUser.avatarUrl,
-                                                    size = 36.dp
-                                                )
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                    modifier = Modifier.weight(1f)
-                                                ) {
-                                                    Text(
-                                                        text = recentUser.displayName.ifBlank { recentUser.username },
-                                                        fontSize = 14.5.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = textPrimary,
-                                                        fontFamily = InterFontFamily,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    if (recentUser.verified) {
-                                                        VerifiedBadge(
-                                                            size = 13.dp,
-                                                            tone = recentUser.verifiedTone,
-                                                            userId = recentUser.uid
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            IconButton(
-                                                onClick = {
-                                                    historyManager.removeSearch(recentUser.uid)
-                                                    searchHistory = historyManager.getSearchHistory()
-                                                },
-                                                modifier = Modifier.size(30.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Lucide.X,
-                                                    contentDescription = "Remove",
-                                                    tint = textMuted,
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            }
-                                        }
-                                        if (index < searchHistory.lastIndex) {
-                                            OscellionHairlineDivider(insetStart = 66.dp)
-                                        }
-                                    }
-
-                                    Box(modifier = Modifier.padding(vertical = 6.dp)) {
-                                        OscellionHairlineDivider(insetStart = 18.dp)
-                                    }
-                                }
-
-                                // Topics Section Header + Clean 2-Column Topic Labels
-                                Text(
-                                    text = "Topics",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = textMuted,
-                                    fontFamily = InterFontFamily,
+                        val hasRecentHistory = searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()
+                        if (hasRecentHistory) {
+                            item(key = "recent_searches_header") {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 18.dp, vertical = 6.dp)
-                                )
-
-                                val topicEntries = remember(matchingTags) {
-                                    val baseTopics = listOf(
-                                        "Popular" to Lucide.Crown,
-                                        "Videos" to Lucide.Film,
-                                        "Gradients" to Lucide.Palette,
-                                        "Photos" to Lucide.Image,
-                                        "3D Meshes" to Lucide.Box,
-                                        "Minimal" to Lucide.Sparkles,
-                                        "Aurora" to Lucide.Sun,
-                                        "Cyberpunk" to Lucide.Zap,
-                                        "Neon" to Lucide.Flame,
-                                        "Abstract" to Lucide.Layers
+                                        .padding(start = 20.dp, top = 4.dp, bottom = 0.dp, end = 16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "RECENT SEARCHES",
+                                        fontSize = 12.sp,
+                                        letterSpacing = 0.6.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = textMuted,
+                                        fontFamily = InterFontFamily
                                     )
-                                    val extraTagEntries = matchingTags
-                                        .map { it.removePrefix("#").replaceFirstChar { ch -> ch.uppercase() } }
-                                        .filter { tag -> baseTopics.none { it.first.equals(tag, ignoreCase = true) } }
-                                        .take(4)
-                                        .map { it to Lucide.Compass }
-                                    (baseTopics + extraTagEntries).take(10)
+                                    Text(
+                                        text = "Clear all",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = activeAccent,
+                                        fontFamily = InterFontFamily,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { showClearHistoryConfirmDialog = true }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
                                 }
+                            }
+
+                            // Dedicated Card per Recent Text Query
+                            items(
+                                items = recentTextQueries.distinct(),
+                                key = { recentQuery -> "recent_query_$recentQuery" }
+                            ) { recentQuery ->
+                                SearchHistoryItemCard(
+                                    minHeight = 52.dp,
+                                    onClick = {
+                                        searchQuery = recentQuery
+                                        recordTextQuery(recentQuery)
+                                    },
+                                    onRemove = { removeTextQuery(recentQuery) },
+                                    removeContentDescription = "Remove query",
+                                    leadingContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(higColors.fillTertiary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Lucide.Clock,
+                                                contentDescription = null,
+                                                tint = textMuted,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    },
+                                    titleContent = {
+                                        Text(
+                                            text = recentQuery,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = textPrimary,
+                                            fontFamily = InterFontFamily,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+
+                            // Dedicated Card per Recent Creator
+                            items(
+                                items = searchHistory.distinctBy { it.uid },
+                                key = { recentUser -> "recent_user_${recentUser.uid}" }
+                            ) { recentUser ->
+                                SearchHistoryItemCard(
+                                    minHeight = 56.dp,
+                                    onClick = { handleUserClick(recentUser) },
+                                    onRemove = {
+                                        historyManager.removeSearch(recentUser.uid)
+                                        searchHistory = historyManager.getSearchHistory()
+                                    },
+                                    removeContentDescription = "Remove",
+                                    leadingContent = {
+                                        IosAvatarView(
+                                            name = recentUser.displayName.ifBlank { recentUser.username },
+                                            avatarUrl = recentUser.avatarUrl,
+                                            size = 36.dp
+                                        )
+                                    },
+                                    titleContent = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = recentUser.displayName.ifBlank { recentUser.username },
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = textPrimary,
+                                                fontFamily = InterFontFamily,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (recentUser.verified) {
+                                                VerifiedBadge(
+                                                    size = 13.dp,
+                                                    tone = recentUser.verifiedTone,
+                                                    userId = recentUser.uid
+                                                )
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        // Separate Topics Section Header + Dedicated Topics Card
+                        item(key = "topics_header") {
+                            Text(
+                                text = "TOPICS",
+                                fontSize = 12.sp,
+                                letterSpacing = 0.6.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textMuted,
+                                fontFamily = InterFontFamily,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 20.dp,
+                                        end = 20.dp,
+                                        top = if (hasRecentHistory) 8.dp else 4.dp,
+                                        bottom = 0.dp
+                                    )
+                            )
+                        }
+
+                        item(key = "topics_card") {
+                            val topicEntries = remember(matchingTags) {
+                                val baseTopics = listOf(
+                                    "Popular" to Lucide.Crown,
+                                    "Videos" to Lucide.Film,
+                                    "Gradients" to Lucide.Palette,
+                                    "Photos" to Lucide.Image,
+                                    "3D Meshes" to Lucide.Box,
+                                    "Minimal" to Lucide.Sparkles,
+                                    "Aurora" to Lucide.Sun,
+                                    "Cyberpunk" to Lucide.Zap,
+                                    "Neon" to Lucide.Flame,
+                                    "Abstract" to Lucide.Layers
+                                )
+                                val extraTagEntries = matchingTags
+                                    .map { it.removePrefix("#").replaceFirstChar { ch -> ch.uppercase() } }
+                                    .filter { tag -> baseTopics.none { it.first.equals(tag, ignoreCase = true) } }
+                                    .take(4)
+                                    .map { it to Lucide.Compass }
+                                (baseTopics + extraTagEntries).take(10)
+                            }
+                            OneUiHigFocusBlock(
+                                cornerRadius = 24.dp,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            ) {
                                 Column(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     topicEntries.chunked(2).forEach { pair ->

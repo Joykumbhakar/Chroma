@@ -22,12 +22,18 @@ object ToastManager {
             message.contains("copied", ignoreCase = true) -> Lucide.Copy
             message.contains("deleted", ignoreCase = true) || message.contains("removed", ignoreCase = true) -> Lucide.Trash2
             message.contains("error", ignoreCase = true) || message.contains("failed", ignoreCase = true) -> Lucide.Info
-            message.contains("saved", ignoreCase = true) || message.contains("updated", ignoreCase = true) || message.contains("success", ignoreCase = true) -> Lucide.Check
+            message.contains("saved", ignoreCase = true) ||
+                message.contains("updated", ignoreCase = true) ||
+                message.contains("success", ignoreCase = true) -> Lucide.Check
+            message.contains("latest", ignoreCase = true) ||
+                message.contains("up to date", ignoreCase = true) ||
+                message.contains("installed", ignoreCase = true) ||
+                message.contains("verified", ignoreCase = true) -> Lucide.ShieldCheck
             message.contains("like", ignoreCase = true) -> ChromaIcons.HeartFilled
             message.contains("follow", ignoreCase = true) -> Lucide.UserCheck
             message.contains("banner", ignoreCase = true) -> Lucide.Image
             message.contains("avatar", ignoreCase = true) -> Lucide.User
-            else -> AiWaveSphereVector
+            else -> Lucide.Sparkles
         }
 
         _toasts.tryEmit(ToastData(message, actionLabel, onAction, durationMs))

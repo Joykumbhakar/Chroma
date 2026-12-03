@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -983,104 +984,85 @@ private fun SettingsSoftwareUpdatesSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Status Row
+            // Top Status Row: icon badge, single-line title + status subtitle, trailing status pill
+            val badgeTint = if (release != null) activeAccent else Color(0xFF10B981)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                OneUiIconBadge(
+                    icon = if (release != null) Lucide.Rocket else Lucide.ShieldCheck,
+                    iconColor = badgeTint
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    OneUiIconBadge(
-                        icon = if (release != null) Lucide.Rocket else Lucide.ShieldCheck,
-                        iconColor = if (release != null) activeAccent else Color(0xFF10B981)
+                    Text(
+                        text = if (release != null) {
+                            "v${release.latestVersion} Available"
+                        } else {
+                            "Oscellion v${BuildConfig.VERSION_NAME}"
+                        },
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = textDark,
+                        fontFamily = InterFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = if (release != null) {
-                                    "v${release.latestVersion} Available"
-                                } else {
-                                    "Oscellion v${BuildConfig.VERSION_NAME}"
-                                },
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textDark,
-                                fontFamily = InterFontFamily
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (release != null) activeAccent.copy(alpha = 0.16f)
-                                        else Color(0xFF10B981).copy(alpha = 0.16f)
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = when {
-                                        isChecking -> "CHECKING"
-                                        cachedApkPath != null -> "READY"
-                                        release != null -> "NEW"
-                                        else -> "UP TO DATE"
-                                    },
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (release != null) activeAccent else Color(0xFF10B981),
-                                    fontFamily = InterFontFamily
-                                )
-                            }
-                        }
-                        Text(
-                            text = when {
-                                isChecking -> "Checking release channel…"
-                                release != null && cachedApkPath != null ->
-                                    "Verified package (${release.sizeLabel.ifBlank { "APK" }}) downloaded & ready to install"
-                                release != null ->
-                                    "Installed v${BuildConfig.VERSION_NAME} → v${release.latestVersion} • ${release.sizeLabel.ifBlank { "APK" }}"
-                                else ->
-                                    "Latest version installed • ${AppUpdateCheckerLogic.formatRelativeCheckTime(lastCheckedAtMs, nowMs)}"
-                            },
-                            fontSize = 12.sp,
-                            color = textMuted,
-                            fontFamily = InterFontFamily,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = when {
+                            isChecking -> "Checking release channel…"
+                            release != null && cachedApkPath != null ->
+                                "Verified (${release.sizeLabel.ifBlank { "APK" }}) • Ready to install"
+                            release != null ->
+                                "v${BuildConfig.VERSION_NAME} → v${release.latestVersion} • ${release.sizeLabel.ifBlank { "APK" }}"
+                            else ->
+                                "Latest installed • ${AppUpdateCheckerLogic.formatRelativeCheckTime(lastCheckedAtMs, nowMs)}"
+                        },
+                        fontSize = 12.sp,
+                        color = textMuted,
+                        fontFamily = InterFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
                         .clip(CircleShape)
-                        .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
-                        .clickable(enabled = !isChecking) {
-                            SoundManager.playReaction()
-                            onCheckNow()
-                        },
+                        .background(badgeTint.copy(alpha = 0.13f))
+                        .border(1.dp, badgeTint.copy(alpha = 0.24f), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isChecking) {
-                        CircularProgressIndicator(
-                            color = activeAccent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Lucide.RefreshCw,
-                            contentDescription = "Check for updates",
-                            tint = textDark,
-                            modifier = Modifier.size(15.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                color = badgeTint,
+                                strokeWidth = 1.6.dp,
+                                modifier = Modifier.size(9.dp)
+                            )
+                        }
+                        Text(
+                            text = when {
+                                isChecking -> "CHECKING"
+                                cachedApkPath != null -> "READY"
+                                release != null -> "NEW"
+                                else -> "UP TO DATE"
+                            },
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.3.sp,
+                            color = badgeTint,
+                            fontFamily = InterFontFamily
                         )
                     }
                 }
@@ -1095,15 +1077,30 @@ private fun SettingsSoftwareUpdatesSection(
                     },
                     enabled = !isChecking,
                     shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFE9EDF5),
-                        contentColor = textDark
+                    border = BorderStroke(
+                        1.dp,
+                        if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
                     ),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F4FA),
+                        contentColor = textDark,
+                        disabledContainerColor = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFF1F4FA),
+                        disabledContentColor = textMuted
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
                 ) {
-                    Icon(Lucide.RefreshCw, contentDescription = null, modifier = Modifier.size(15.dp))
+                    if (isChecking) {
+                        CircularProgressIndicator(
+                            color = activeAccent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else {
+                        Icon(Lucide.RefreshCw, contentDescription = null, modifier = Modifier.size(15.dp))
+                    }
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isChecking) "Checking for Updates…" else "Check for Updates",
