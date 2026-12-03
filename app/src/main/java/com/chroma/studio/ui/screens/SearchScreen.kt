@@ -1290,11 +1290,6 @@ fun SearchScreen(
                 Toast.makeText(context, "Microphone permission is needed for voice search.", Toast.LENGTH_SHORT).show()
             }
         }
-    val hasScrolledGrid by remember {
-        derivedStateOf {
-            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 8
-        }
-    }
     val showScrollToTop by remember {
         derivedStateOf {
             gridState.firstVisibleItemIndex >= 2 && !isSearchActive
@@ -1317,16 +1312,6 @@ fun SearchScreen(
             pullToRefreshState.endRefresh()
         }
     }
-    val targetHeaderDividerAlpha = when {
-        hasScrolledGrid -> 1f
-        collapseProgress > 0.85f -> ((collapseProgress - 0.85f) / 0.15f).coerceIn(0f, 1f)
-        else -> 0f
-    }
-    val animatedHeaderDividerAlpha by animateFloatAsState(
-        targetValue = targetHeaderDividerAlpha,
-        animationSpec = tween(durationMillis = 180),
-        label = "headerHrAlpha"
-    )
 
     // Dynamic Title text & auto-resize handling per One UI guidelines
     val resolvedHeaderTitle = remember(isSearchActive, searchQuery, useDynamicTitle, filteredArtworks.size, selectedCategory) {
@@ -1656,12 +1641,6 @@ fun SearchScreen(
                         }
                     )
                 }
-
-                // 4. ONE UI × APPLE HIG HEADER HAIRLINE DIVIDER
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = higColors.separator.copy(alpha = animatedHeaderDividerAlpha)
-                )
             }
 
             // Pull to Refresh / Active Refreshing Indicator

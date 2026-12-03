@@ -48,7 +48,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -131,8 +135,27 @@ internal enum class CapCutQuickTool(val title: String) {
     SPEED("Speed"),
     VOLUME("Volume & Mute"),
     TRANSFORM("Transform & Crop"),
+    KEYFRAME("Keyframes & Curve"),
     AI_CUTOUT("Cutout & Bokeh")
 }
+
+internal data class CapCutKeyframeUiState(
+    val clipDurationSec: Float = 0f,
+    val clipElapsedSec: Float = 0f,
+    val keyframes: List<FcpKeyframe> = emptyList(),
+    val evaluatedTransform: FcpKeyframe = FcpKeyframe(0f),
+    val hasKeyframeAtPlayhead: Boolean = false,
+    val hasPrevKeyframe: Boolean = false,
+    val hasNextKeyframe: Boolean = false,
+    val activeSegmentProgress: Float? = null,
+    val activeEasing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT,
+    val onPrevKeyframe: () -> Unit = {},
+    val onNextKeyframe: () -> Unit = {},
+    val onToggleKeyframe: () -> Unit = {},
+    val onSelectEasing: (KeyframeEasing) -> Unit = {},
+    val onApplyPreset: (KeyframeMotionPreset) -> Unit = {},
+    val onClearAllKeyframes: () -> Unit = {}
+)
 
 // ============================================================================
 // 1. CAPCUT TOP BAR (BaseEditTopBarFragment 0x7f0c052b)
@@ -495,6 +518,7 @@ internal fun CapCutPlayerControlBar(
     isFullscreen: Boolean,
     canAddKeyframe: Boolean = false,
     hasKeyframeAtPlayhead: Boolean = false,
+    keyframeCount: Int = 0,
     hasPrevKeyframe: Boolean = false,
     hasNextKeyframe: Boolean = false,
     onPrevKeyframe: () -> Unit = {},
@@ -584,23 +608,43 @@ internal fun CapCutPlayerControlBar(
                     }
                     Box(
                         modifier = Modifier
-                            .size(28.dp)
+                            .height(28.dp)
+                            .widthIn(min = 28.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { onToggleKeyframe() },
+                            .clickable { onToggleKeyframe() }
+                            .padding(horizontal = if (keyframeCount > 0) 6.dp else 0.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(11.dp)
-                                .rotate(45f)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (hasKeyframeAtPlayhead) CapCutColors.CyanAccent else Color.Transparent)
-                                .border(
-                                    width = 1.5.dp,
-                                    color = if (hasKeyframeAtPlayhead) CapCutColors.CyanAccent else CapCutColors.TextPrimary,
-                                    shape = RoundedCornerShape(2.dp)
+                        val diamondColor = when {
+                            hasKeyframeAtPlayhead -> Color(0xFFFFD60A)
+                            keyframeCount > 0 -> CapCutColors.CyanAccent
+                            else -> CapCutColors.TextPrimary
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .rotate(45f)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (hasKeyframeAtPlayhead) diamondColor else Color.Transparent)
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = diamondColor,
+                                        shape = RoundedCornerShape(2.dp)
+                                    )
+                            )
+                            if (keyframeCount > 0) {
+                                Text(
+                                    text = "$keyframeCount",
+                                    color = diamondColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
-                        )
+                            }
+                        }
                     }
                     if (hasPrevKeyframe || hasNextKeyframe) {
                         Box(
@@ -1678,6 +1722,7 @@ internal fun CapCutQuickAdjustBar(
     selectedClip: FcpClip?,
     activeScale: Float = selectedClip?.scale ?: 1f,
     activeRotation: Float = selectedClip?.rotationAngle ?: 0f,
+    keyframeState: CapCutKeyframeUiState = CapCutKeyframeUiState(),
     dialogueGainDb: Float,
     customAudio: FcpCustomAudio?,
     isOriginalMuted: Boolean,
@@ -1687,6 +1732,7 @@ internal fun CapCutQuickAdjustBar(
     onTransformScaleChange: (Float) -> Unit = {},
     onTransformRotationChange: (Float) -> Unit = {},
     onTransformPreset: (scale: Float, rotation: Float) -> Unit = { _, _ -> },
+    onOpenKeyframeStudio: () -> Unit = {},
     onDialogueGainChange: (Float) -> Unit,
     onAudioVolumeChange: (Float) -> Unit,
     onToggleMuteOriginal: () -> Unit,
@@ -1709,7 +1755,7 @@ internal fun CapCutQuickAdjustBar(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Header row: Tool title + Done checkmark button (0x7f0c052e confirmBtn)
+            // Header row: Tool title + optional Keyframe shortcut + Done checkmark button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1721,20 +1767,50 @@ internal fun CapCutQuickAdjustBar(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(CapCutColors.CyanAccent)
-                        .clickable { onDone() },
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Lucide.Check,
-                        contentDescription = "Apply adjustment",
-                        tint = CapCutColors.OnCyanDark,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    if (quickTool == CapCutQuickTool.TRANSFORM) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(CapCutColors.CyanAccent.copy(alpha = 0.14f))
+                                .border(0.6.dp, CapCutColors.CyanAccent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                .clickable { onOpenKeyframeStudio() }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .rotate(45f)
+                                    .background(if (keyframeState.hasKeyframeAtPlayhead) Color(0xFFFFD60A) else CapCutColors.CyanAccent)
+                            )
+                            Text(
+                                text = if (keyframeState.keyframes.isNotEmpty()) "Graphs (${keyframeState.keyframes.size})" else "Keyframe",
+                                color = CapCutColors.CyanAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(CapCutColors.CyanAccent)
+                            .clickable { onDone() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Lucide.Check,
+                            contentDescription = "Apply adjustment",
+                            tint = CapCutColors.OnCyanDark,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
@@ -1975,7 +2051,291 @@ internal fun CapCutQuickAdjustBar(
                     }
                 }
 
+                CapCutQuickTool.KEYFRAME -> {
+                    CapCutKeyframeStudioPanel(state = keyframeState)
+                }
+
                 CapCutQuickTool.NONE -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun CapCutKeyframeStudioPanel(state: CapCutKeyframeUiState) {
+    val haptic = LocalHapticFeedback.current
+    val kfCount = state.keyframes.size
+    val eval = state.evaluatedTransform
+    val normalizedAngle = (((eval.rotationAngle + 180f) % 360f) + 360f) % 360f - 180f
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Row 1: Keyframe Status & Stepper Controls (< ◇ > Clear)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (state.hasKeyframeAtPlayhead) Color(0x28FFD60A)
+                            else if (kfCount > 0) CapCutColors.CyanAccent.copy(alpha = 0.14f)
+                            else CapCutColors.ElevatedBg
+                        )
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = when {
+                            state.hasKeyframeAtPlayhead -> "On Keyframe"
+                            kfCount >= 2 -> "$kfCount KFs · Interpolating"
+                            kfCount == 1 -> "1 KF · Static Hold"
+                            else -> "0 Keyframes"
+                        },
+                        color = when {
+                            state.hasKeyframeAtPlayhead -> Color(0xFFFFD60A)
+                            kfCount > 0 -> CapCutColors.CyanAccent
+                            else -> CapCutColors.TextMuted
+                        },
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = "${"%.2f".format(eval.scale)}x · ${normalizedAngle.roundToInt()}°",
+                    color = CapCutColors.TextSecondary,
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                // Previous Keyframe
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CapCutColors.ElevatedBg)
+                        .clickable(enabled = state.hasPrevKeyframe) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            state.onPrevKeyframe()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.ChevronLeft,
+                        contentDescription = "Previous keyframe",
+                        tint = if (state.hasPrevKeyframe) CapCutColors.TextPrimary else CapCutColors.TextMuted.copy(alpha = 0.30f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+
+                // Add / Remove Keyframe at Playhead
+                Row(
+                    modifier = Modifier
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (state.hasKeyframeAtPlayhead) Color(0x28FFD60A)
+                            else CapCutColors.CyanAccent.copy(alpha = 0.18f)
+                        )
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            state.onToggleKeyframe()
+                        }
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .rotate(45f)
+                            .background(if (state.hasKeyframeAtPlayhead) Color(0xFFFFD60A) else CapCutColors.CyanAccent)
+                    )
+                    Text(
+                        text = if (state.hasKeyframeAtPlayhead) "Remove" else "Add KF",
+                        color = if (state.hasKeyframeAtPlayhead) Color(0xFFFFD60A) else CapCutColors.CyanAccent,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // Next Keyframe
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(CapCutColors.ElevatedBg)
+                        .clickable(enabled = state.hasNextKeyframe) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            state.onNextKeyframe()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.ChevronRight,
+                        contentDescription = "Next keyframe",
+                        tint = if (state.hasNextKeyframe) CapCutColors.TextPrimary else CapCutColors.TextMuted.copy(alpha = 0.30f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+
+                if (kfCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CapCutColors.DangerRed.copy(alpha = 0.14f))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                state.onClearAllKeyframes()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Lucide.Trash2,
+                            contentDescription = "Clear all keyframes",
+                            tint = CapCutColors.DangerRed,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Row 2: Live Curve Graph Visualizer + Outgoing Curve Selector
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Spline Curve Canvas
+            Canvas(
+                modifier = Modifier
+                    .size(width = 72.dp, height = 42.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CapCutColors.DeepSurfaceBg)
+                    .border(0.6.dp, CapCutColors.HairlineStrong, RoundedCornerShape(8.dp))
+                    .padding(6.dp)
+            ) {
+                val w = size.width
+                val h = size.height
+                drawLine(
+                    color = Color.White.copy(alpha = 0.12f),
+                    start = Offset(0f, h),
+                    end = Offset(w, 0f),
+                    strokeWidth = 1.dp.toPx()
+                )
+                val curvePath = Path()
+                val steps = 24
+                for (i in 0..steps) {
+                    val xFrac = i.toFloat() / steps.toFloat()
+                    val yEase = evaluateKeyframeEasing(state.activeEasing, xFrac)
+                    val px = xFrac * w
+                    val py = (1f - yEase) * h
+                    if (i == 0) curvePath.moveTo(px, py) else curvePath.lineTo(px, py)
+                }
+                drawPath(
+                    path = curvePath,
+                    color = if (kfCount > 0) CapCutColors.CyanAccent else CapCutColors.TextMuted.copy(alpha = 0.5f),
+                    style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                val segProg = state.activeSegmentProgress
+                if (segProg != null && kfCount >= 2) {
+                    val px = segProg.coerceIn(0f, 1f) * w
+                    val py = (1f - evaluateKeyframeEasing(state.activeEasing, segProg)) * h
+                    drawCircle(color = Color(0xFFFFD60A), radius = 3.5.dp.toPx(), center = Offset(px, py))
+                }
+            }
+
+            // Curve Selector Chips
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KeyframeEasing.entries.forEach { curve ->
+                    val selected = state.activeEasing == curve && kfCount > 0
+                    Box(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) CapCutColors.CyanAccent else CapCutColors.ElevatedBg)
+                            .clickable(enabled = kfCount > 0) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                state.onSelectEasing(curve)
+                            }
+                            .padding(horizontal = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = curve.shortLabel,
+                            color = when {
+                                selected -> CapCutColors.OnCyanDark
+                                kfCount > 0 -> CapCutColors.TextPrimary
+                                else -> CapCutColors.TextMuted.copy(alpha = 0.45f)
+                            },
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Row 3: One-Tap Keyframe Motion Presets
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Presets:",
+                color = CapCutColors.TextMuted,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            KeyframeMotionPreset.entries.forEach { preset ->
+                Box(
+                    modifier = Modifier
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(CapCutColors.ElevatedBg)
+                        .border(0.6.dp, CapCutColors.Hairline, RoundedCornerShape(7.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            state.onApplyPreset(preset)
+                        }
+                        .padding(horizontal = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = preset.label,
+                        color = CapCutColors.TextPrimary,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -2093,6 +2453,21 @@ internal fun CapCutContextualBottomDock(
                         icon = Lucide.Crop,
                         isSelected = activeQuickTool == CapCutQuickTool.TRANSFORM
                     ) { onSelectQuickTool(CapCutQuickTool.TRANSFORM) }
+                    CapCutDockToolButton(
+                        label = "Keyframe",
+                        icon = Lucide.Sparkles,
+                        isSelected = activeQuickTool == CapCutQuickTool.KEYFRAME,
+                        customIcon = { tint ->
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .rotate(45f)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(if (activeQuickTool == CapCutQuickTool.KEYFRAME) tint else Color.Transparent)
+                                    .border(1.7.dp, tint, RoundedCornerShape(3.dp))
+                            )
+                        }
+                    ) { onSelectQuickTool(CapCutQuickTool.KEYFRAME) }
                     CapCutDockToolButton("Freeze", Lucide.Camera) { onFreezeFrame() }
                     if (hasMultipleClips) {
                         CapCutDockToolButton("Transition", Lucide.ArrowLeftRight) { onOpenTransition() }
@@ -2129,6 +2504,7 @@ private fun CapCutDockToolButton(
     icon: ImageVector,
     isSelected: Boolean = false,
     tintOverride: Color? = null,
+    customIcon: (@Composable (Color) -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -2154,12 +2530,18 @@ private fun CapCutDockToolButton(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tintColor,
-            modifier = Modifier.size(19.dp)
-        )
+        if (customIcon != null) {
+            Box(modifier = Modifier.size(19.dp), contentAlignment = Alignment.Center) {
+                customIcon(tintColor)
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tintColor,
+                modifier = Modifier.size(19.dp)
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             text = label,

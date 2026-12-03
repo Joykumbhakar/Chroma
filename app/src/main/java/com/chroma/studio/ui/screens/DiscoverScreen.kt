@@ -30,8 +30,6 @@ import com.chroma.studio.ui.components.rememberDoubleTapLikeState
 
 import com.chroma.studio.ui.components.PostMediaCarousel
 
-import com.chroma.studio.ui.components.PostScrollDotsIndicator
-
 import com.chroma.studio.ui.components.resolvePostMediaSlides
 
 import com.chroma.studio.ui.components.isVideoPost

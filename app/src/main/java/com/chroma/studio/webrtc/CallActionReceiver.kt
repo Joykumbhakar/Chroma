@@ -29,6 +29,7 @@ class CallActionReceiver : BroadcastReceiver() {
             IncomingCallNotificationManager.ACTION_DECLINE_CALL -> {
                 if (callId.isBlank()) return
                 IncomingCallNotificationManager.cancelIncomingCallNotification(app, callId)
+                ActiveCallService.stop(app)
                 CallManager.getInstance(app).handleRemoteCallCancelledFromPush(callId, "rejected")
 
                 val pending = goAsync()
@@ -50,6 +51,14 @@ class CallActionReceiver : BroadcastReceiver() {
                         pending.finish()
                     }
                 }
+            }
+
+            IncomingCallNotificationManager.ACTION_HANG_UP_CALL -> {
+                if (callId.isBlank()) return
+                IncomingCallNotificationManager.cancelIncomingCallNotification(app, callId)
+                ActiveCallService.stop(app)
+                CallManager.getInstance(app).endCall("ended")
+                IncomingCallActivity.dismissIfShowing(callId)
             }
         }
     }

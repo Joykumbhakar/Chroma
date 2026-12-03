@@ -74,6 +74,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -443,8 +444,8 @@ fun AppleHigSearchBar(
             pointerShiftPx = pointerShiftPx,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth(0.84f)
-                .height(34.dp)
+                .fillMaxWidth()
+                .height(42.dp)
                 .offset(y = 14.dp)
         )
 
@@ -462,23 +463,12 @@ fun AppleHigSearchBar(
                 .onGloballyPositioned { coords ->
                     capsuleWidthPx = coords.size.width
                 }
-                // Draw soft multi-layered outer elevation shadow & focus System Blue halo outside clip
+                // Soft focus System Blue halo outside clip (soft shadow handled by AmbientFloorGlow + Modifier.shadow)
                 .drawBehind {
-                    val corner = CornerRadius(size.height / 2f, size.height / 2f)
-
-                    // Subtle neutral drop shadow
-                    drawRoundRect(
-                        color = Color.Black.copy(alpha = 0.032f + focusProgress * 0.02f),
-                        topLeft = Offset(0f, 2.dp.toPx()),
-                        size = Size(size.width, size.height),
-                        cornerRadius = corner
-                    )
-
-                    // Soft blue-tinted elevated glow when focused
                     if (focusProgress > 0.01f) {
                         val haloStroke = 3.dp.toPx()
                         drawRoundRect(
-                            color = HigSearchTokens.SystemBlue.copy(alpha = 0.13f * focusProgress),
+                            color = HigSearchTokens.SystemBlue.copy(alpha = 0.12f * focusProgress),
                             topLeft = Offset(-haloStroke / 2f, -haloStroke / 2f),
                             size = Size(size.width + haloStroke, size.height + haloStroke),
                             cornerRadius = CornerRadius(
@@ -534,7 +524,7 @@ fun AppleHigSearchBar(
                 },
             contentAlignment = Alignment.Center
         ) {
-            // 2a. Blended Feathered Animated Horizon Glow Layer at Bottom
+            // 2a. Blended Feathered Animated Horizon Glow Layer across full pill (zero internal clip seams)
             HorizonGlowLayer(
                 clockSeconds = horizonClock,
                 waveHeight = waveHeightDp,
@@ -544,10 +534,7 @@ fun AppleHigSearchBar(
                 typingEnergy = typingEnergy,
                 voiceLevel = voiceLevel,
                 pointerShiftPx = pointerShiftPx,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(waveHeightDp)
+                modifier = Modifier.fillMaxSize()
             )
 
             // 2b. Pointer-Tracking Top Specular Glass Sheen + Submit Iridescent Sweep + Inner Rim Highlights
@@ -595,19 +582,24 @@ fun AppleHigSearchBar(
                     )
                 }
 
-                // Crisp Top Inner Glass Rim & Subtle Bottom Inner Rim
+                // Crisp Top Inner Glass Rim & Seamless Bottom Luminous Rim
                 val insetStroke = 1.dp.toPx()
                 val topRimColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.96f)
+                val bottomRimColor = if (isDark) {
+                    HigSearchTokens.HorizonSkyBright.copy(alpha = 0.08f + focusProgress * 0.08f)
+                } else {
+                    lerp(
+                        Color.White.copy(alpha = 0.20f),
+                        HigSearchTokens.HorizonSkyBright.copy(alpha = 0.16f),
+                        focusProgress
+                    )
+                }
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         0.0f to topRimColor,
                         0.32f to Color.Transparent,
-                        0.78f to Color.Transparent,
-                        1.0f to lerp(
-                            Color.Black.copy(alpha = 0.03f),
-                            HigSearchTokens.HorizonBlue.copy(alpha = 0.09f),
-                            focusProgress
-                        )
+                        0.80f to Color.Transparent,
+                        1.0f to bottomRimColor
                     ),
                     topLeft = Offset(insetStroke / 2f, insetStroke / 2f),
                     size = Size(w - insetStroke, h - insetStroke),
@@ -852,32 +844,32 @@ private fun AmbientFloorGlow(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
-        // Layered wide Gaussian-falloff radial ellipses to emulate CSS blur(20px) across all Android APIs
+        // Layered wide Gaussian-falloff radial ellipses kept strictly within Canvas bounds to avoid edge clipping
         drawSoftEllipse(
-            center = Offset(w * 0.26f, h * 0.42f),
-            radiusX = w * 0.38f,
-            radiusY = h * 0.56f,
-            coreColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.26f)
+            center = Offset(w * 0.28f, h * 0.46f),
+            radiusX = w * 0.26f,
+            radiusY = h * 0.44f,
+            coreColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.24f)
         )
         drawSoftEllipse(
-            center = Offset(w * 0.50f, h * 0.44f),
-            radiusX = w * 0.42f,
-            radiusY = h * 0.58f,
-            coreColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.30f)
+            center = Offset(w * 0.50f, h * 0.48f),
+            radiusX = w * 0.34f,
+            radiusY = h * 0.46f,
+            coreColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.28f)
         )
         drawSoftEllipse(
-            center = Offset(w * 0.74f, h * 0.42f),
-            radiusX = w * 0.38f,
-            radiusY = h * 0.54f,
-            coreColor = HigSearchTokens.HorizonViolet.copy(alpha = 0.26f)
+            center = Offset(w * 0.72f, h * 0.46f),
+            radiusX = w * 0.26f,
+            radiusY = h * 0.44f,
+            coreColor = HigSearchTokens.HorizonViolet.copy(alpha = 0.24f)
         )
     }
 }
 
 /**
  * Feathered multi-layer animated liquid-light horizon drawn inside the bottom curve of the capsule.
- * Uses CompositingStrategy.Offscreen + BlendMode.DstIn masks to match the vertical & horizontal
- * edge dissolution across all Android API levels.
+ * Uses CompositingStrategy.Offscreen + smooth multi-stop DstIn masks across the full pill bounds so
+ * there are never tile seams, horizontal rect lines, or abrupt corner clip artifacts.
  */
 @Composable
 private fun HorizonGlowLayer(
@@ -912,103 +904,106 @@ private fun HorizonGlowLayer(
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
 
+        val waveHeightPx = waveHeight.toPx().coerceIn(h * 0.52f, h * 1.15f)
+        val verticalSpread = (waveHeightPx / h).coerceIn(0.65f, 1.12f)
         val parallaxX = pointerShiftPx * 0.30f
 
-        // 1. Seamless Continuous Horizon Ribbon Flow
+        // 1. Single Seamless Tiled Horizon Gradient (no multiple tiled rects -> zero Skia sub-pixel seams)
         val ribbonPhase = (clockSeconds / 8.5f) % 1f
-        val ribbonOffset = -ribbonPhase * w + parallaxX
-        val ribbonHeight = 26.dp.toPx()
+        val ribbonStartX = -ribbonPhase * w + parallaxX
         val ribbonColors = listOf(
-            HigSearchTokens.HorizonBlue.copy(alpha = 0.48f),
-            HigSearchTokens.HorizonCyan.copy(alpha = 0.56f),
+            HigSearchTokens.HorizonBlue.copy(alpha = 0.44f),
+            HigSearchTokens.HorizonCyan.copy(alpha = 0.54f),
             HigSearchTokens.HorizonViolet.copy(alpha = 0.44f),
-            HigSearchTokens.HorizonSky.copy(alpha = 0.52f),
-            HigSearchTokens.HorizonBlue.copy(alpha = 0.48f)
+            HigSearchTokens.HorizonSky.copy(alpha = 0.50f),
+            HigSearchTokens.HorizonBlue.copy(alpha = 0.44f)
         )
-        // Draw two seamlessly tiled segments across 2x width
-        for (tile in 0..1) {
-            val tileStartX = ribbonOffset + tile * w
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = ribbonColors,
-                    start = Offset(tileStartX, h),
-                    end = Offset(tileStartX + w, h)
-                ),
-                topLeft = Offset(tileStartX, h - ribbonHeight),
-                size = Size(w, ribbonHeight)
-            )
-        }
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = ribbonColors,
+                start = Offset(ribbonStartX, h),
+                end = Offset(ribbonStartX + w, h),
+                tileMode = TileMode.Repeated
+            ),
+            topLeft = Offset.Zero,
+            size = Size(w, h)
+        )
 
-        // 2. Three Organic Undulating Diffused Light Orbs
+        // 2. Three Organic Undulating Diffused Light Orbs (softly feathered over bottom half)
         val orb1Progress = (1f - cos((clockSeconds / 6.2f) * PI.toFloat())) * 0.5f
-        val orb1CenterX = w * (0.18f + orb1Progress * 0.34f) + parallaxX
-        val orb1CenterY = h - 4.dp.toPx() - sin(orb1Progress * PI.toFloat()) * 4.dp.toPx()
-        val orb1Scale = 0.96f + sin(orb1Progress * PI.toFloat()) * 0.18f
+        val orb1CenterX = w * (0.20f + orb1Progress * 0.32f) + parallaxX
+        val orb1CenterY = h - 3.dp.toPx() - sin(orb1Progress * PI.toFloat()) * 3.dp.toPx()
+        val orb1Scale = 0.96f + sin(orb1Progress * PI.toFloat()) * 0.16f
         drawSoftEllipse(
             center = Offset(orb1CenterX, orb1CenterY),
-            radiusX = (w * 0.30f) * orb1Scale,
-            radiusY = 24.dp.toPx() * orb1Scale,
-            coreColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.68f),
-            midColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.34f)
+            radiusX = (w * 0.34f) * orb1Scale,
+            radiusY = (h * 0.58f) * orb1Scale,
+            coreColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.62f),
+            midColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.30f)
         )
 
         val orb2Progress = (1f - cos((clockSeconds / 7.6f) * PI.toFloat())) * 0.5f
-        val orb2CenterX = w * (0.64f - orb2Progress * 0.34f) + parallaxX
-        val orb2CenterY = h - 4.dp.toPx() - sin(orb2Progress * PI.toFloat()) * 5.dp.toPx()
-        val orb2Scale = 0.94f + sin(orb2Progress * PI.toFloat()) * 0.22f
+        val orb2CenterX = w * (0.62f - orb2Progress * 0.30f) + parallaxX
+        val orb2CenterY = h - 3.dp.toPx() - sin(orb2Progress * PI.toFloat()) * 4.dp.toPx()
+        val orb2Scale = 0.94f + sin(orb2Progress * PI.toFloat()) * 0.18f
         drawSoftEllipse(
             center = Offset(orb2CenterX, orb2CenterY),
-            radiusX = (w * 0.33f) * orb2Scale,
-            radiusY = 26.dp.toPx() * orb2Scale,
-            coreColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.72f),
-            midColor = HigSearchTokens.HorizonPurple.copy(alpha = 0.40f)
+            radiusX = (w * 0.36f) * orb2Scale,
+            radiusY = (h * 0.62f) * orb2Scale,
+            coreColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.66f),
+            midColor = HigSearchTokens.HorizonPurple.copy(alpha = 0.36f)
         )
 
         val orb3Progress = (1f - cos((clockSeconds / 5.4f) * PI.toFloat())) * 0.5f
-        val orb3CenterX = w * (0.82f - orb3Progress * 0.36f) + parallaxX
-        val orb3CenterY = h - 4.dp.toPx() - sin(orb3Progress * PI.toFloat()) * 4.dp.toPx()
-        val orb3Scale = 0.94f + sin(orb3Progress * PI.toFloat()) * 0.20f
+        val orb3CenterX = w * (0.80f - orb3Progress * 0.32f) + parallaxX
+        val orb3CenterY = h - 3.dp.toPx() - sin(orb3Progress * PI.toFloat()) * 3.dp.toPx()
+        val orb3Scale = 0.94f + sin(orb3Progress * PI.toFloat()) * 0.18f
         drawSoftEllipse(
             center = Offset(orb3CenterX, orb3CenterY),
-            radiusX = (w * 0.29f) * orb3Scale,
-            radiusY = 24.dp.toPx() * orb3Scale,
-            coreColor = HigSearchTokens.HorizonLavender.copy(alpha = 0.54f),
-            midColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.32f)
+            radiusX = (w * 0.32f) * orb3Scale,
+            radiusY = (h * 0.58f) * orb3Scale,
+            coreColor = HigSearchTokens.HorizonLavender.copy(alpha = 0.52f),
+            midColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.28f)
         )
 
         // 3. Luminous Soft Inner Horizon Core right along the bottom edge
         val coreShimmer = (sin((clockSeconds / 4.8f) * PI.toFloat() * 2f) + 1f) * 0.5f
-        val coreHeight = (7.dp.toPx() + typingEnergy * 3.dp.toPx() + voiceLevel * 5.dp.toPx())
-        val coreAlpha = (0.72f + typingEnergy * 0.24f + voiceLevel * 0.24f).coerceIn(0f, 1f)
+        val coreHeight = (10.dp.toPx() + typingEnergy * 3.dp.toPx() + voiceLevel * 5.dp.toPx())
+        val coreAlpha = (0.68f + typingEnergy * 0.22f + voiceLevel * 0.22f).coerceIn(0f, 1f)
         val coreShiftX = (coreShimmer - 0.5f) * w * 0.14f + parallaxX * 0.5f
 
         drawSoftEllipse(
             center = Offset(w * 0.5f + coreShiftX, h - 1.dp.toPx()),
-            radiusX = w * (0.42f + coreShimmer * 0.04f),
+            radiusX = w * (0.46f + coreShimmer * 0.04f),
             radiusY = coreHeight,
-            coreColor = HigSearchTokens.HorizonSkyBright.copy(alpha = 0.90f * coreAlpha),
-            midColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.62f * coreAlpha)
+            coreColor = HigSearchTokens.HorizonSkyBright.copy(alpha = 0.86f * coreAlpha),
+            midColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.54f * coreAlpha)
         )
 
-        // 4. Vertical Feathering Mask (dissolves light organically upward into the capsule)
+        // 4. Full-Capsule Vertical Feathering Mask (silky exponential ease-in from upper third to bottom rim)
+        val fadeStart = (1f - 0.72f * verticalSpread).coerceIn(0.16f, 0.42f)
         drawRect(
             brush = Brush.verticalGradient(
                 0.00f to Color.Transparent,
-                0.22f to Color.Black.copy(alpha = 0.08f),
-                0.48f to Color.Black.copy(alpha = 0.34f),
-                0.78f to Color.Black.copy(alpha = 0.78f),
+                fadeStart to Color.Transparent,
+                (fadeStart + (1f - fadeStart) * 0.24f) to Color.Black.copy(alpha = 0.04f),
+                (fadeStart + (1f - fadeStart) * 0.48f) to Color.Black.copy(alpha = 0.18f),
+                (fadeStart + (1f - fadeStart) * 0.72f) to Color.Black.copy(alpha = 0.48f),
+                (fadeStart + (1f - fadeStart) * 0.88f) to Color.Black.copy(alpha = 0.80f),
                 1.00f to Color.Black
             ),
             blendMode = BlendMode.DstIn
         )
 
-        // 5. Horizontal Edge Feathering Mask (soft fade at left & right pill curves)
+        // 5. Gentle Full-Span Horizontal Feather (eliminates sharp left/right cutoff next to icons)
         drawRect(
             brush = Brush.horizontalGradient(
-                0.00f to Color.Transparent,
-                0.11f to Color.Black,
-                0.89f to Color.Black,
-                1.00f to Color.Transparent
+                0.00f to Color.Black.copy(alpha = 0.34f),
+                0.10f to Color.Black.copy(alpha = 0.78f),
+                0.22f to Color.Black,
+                0.78f to Color.Black,
+                0.90f to Color.Black.copy(alpha = 0.78f),
+                1.00f to Color.Black.copy(alpha = 0.34f)
             ),
             blendMode = BlendMode.DstIn
         )
@@ -1035,8 +1030,10 @@ private fun DrawScope.drawSoftEllipse(
         drawCircle(
             brush = Brush.radialGradient(
                 0.00f to coreColor,
-                0.34f to midColor,
-                0.68f to midColor.copy(alpha = midColor.alpha * 0.22f),
+                0.22f to coreColor.copy(alpha = coreColor.alpha * 0.72f),
+                0.45f to midColor,
+                0.70f to midColor.copy(alpha = midColor.alpha * 0.24f),
+                0.88f to midColor.copy(alpha = midColor.alpha * 0.05f),
                 1.00f to Color.Transparent,
                 center = center,
                 radius = safeRx

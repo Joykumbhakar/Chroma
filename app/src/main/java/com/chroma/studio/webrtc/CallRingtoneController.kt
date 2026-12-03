@@ -23,7 +23,12 @@ object CallRingtoneController {
     @Volatile private var vibrator: Vibrator? = null
 
     @Synchronized
-    fun start(context: Context, callId: String) {
+    fun start(
+        context: Context,
+        callId: String,
+        playAudio: Boolean = true,
+        vibrate: Boolean = true
+    ) {
         if (callId.isBlank()) return
         if (activeCallId == callId) return
         stop()
@@ -34,7 +39,7 @@ object CallRingtoneController {
         val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
 
-        if (ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+        if (playAudio && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
             try {
                 val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -58,7 +63,7 @@ object CallRingtoneController {
             }
         }
 
-        if (ringerMode != AudioManager.RINGER_MODE_SILENT) {
+        if (vibrate && ringerMode != AudioManager.RINGER_MODE_SILENT) {
             try {
                 val vib = resolveVibrator(app)
                 vibrator = vib
@@ -73,6 +78,12 @@ object CallRingtoneController {
                 Log.w(TAG, "Unable to start call vibration: ${e.message}")
             }
         }
+    }
+
+    /** Silences active ringing & vibration (e.g. hardware volume key) without rejecting the call. */
+    @Synchronized
+    fun silence(callId: String? = null) {
+        stop(callId)
     }
 
     @Synchronized

@@ -230,6 +230,10 @@ class CallManager(
         }
 
         try {
+            ActiveCallService.start(appContext, call)
+        } catch (_: Throwable) {}
+
+        try {
             audioManager.start(isSpeakerDefault = isVideo)
             initWebRTC(isVideo)
 
@@ -335,6 +339,10 @@ class CallManager(
         _isCameraEnabled.value = isVideo
         _isSpeakerOn.value = isVideo
         _isMicMuted.value = false
+
+        try {
+            ActiveCallService.start(appContext, call)
+        } catch (_: Throwable) {}
 
         try {
             audioManager.start(isSpeakerDefault = isVideo)
@@ -791,6 +799,9 @@ class CallManager(
         if (!endedId.isNullOrBlank()) {
             IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, endedId)
         }
+        try {
+            ActiveCallService.stop(appContext)
+        } catch (_: Throwable) {}
         ringingTimeoutJob?.cancel()
         ringingTimeoutJob = null
         iceDisconnectJob?.cancel()

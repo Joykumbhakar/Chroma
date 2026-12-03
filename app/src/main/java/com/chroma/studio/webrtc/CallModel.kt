@@ -47,6 +47,17 @@ fun resolveIncomingCallPresentation(
     }
 }
 
+/**
+ * Returns true when an incoming call must be alerted via system notification / lock-screen activity
+ * instead of relying solely on an in-app foreground overlay (including when the phone is locked
+ * while the app was still mid-transition into background).
+ */
+fun shouldDispatchSystemCallAlert(
+    isAppForeground: Boolean,
+    isScreenInteractive: Boolean,
+    isDeviceLocked: Boolean
+): Boolean = !isAppForeground || !isScreenInteractive || isDeviceLocked
+
 @Keep
 enum class CallConnectionQuality {
     CONNECTING,

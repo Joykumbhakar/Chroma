@@ -2,10 +2,8 @@
 
 package com.chroma.studio.ui.components
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,14 +19,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -184,12 +187,90 @@ fun resolvePostMediaSlides(work: DiscoverPost): List<PostMediaSlide> {
     return slides
 }
 
+internal data class PostScrollDotFrame(
+    val index: Int,
+    val widthDp: Float,
+    val heightDp: Float,
+    val activeFraction: Float,
+    val visibilityAlpha: Float,
+    val gapAfterDp: Float
+)
+
 /**
- * Animated Apple HIG & Instagram style scroll dots pagination indicator.
- * - Active dot expands to 16dp pill in vibrant iOS accent blue (#007AFF) with spring physics.
- * - Inactive dots render as 6dp translucent circles.
- * - When total dots exceed 5, a sliding window is applied with edge dots scaled to 4dp to hint at remaining slides.
- * - Dots are directly clickable to smoothly jump to any slide.
+ * Computes per-dot liquid morphing geometry and sliding-window visibility for a continuous
+ * pager offset in `[0f, totalDots - 1]`.
+ */
+internal fun computePostScrollDotFrames(
+    totalDots: Int,
+    continuousPage: Float,
+    maxVisibleDots: Int = 5
+): List<PostScrollDotFrame> {
+    if (totalDots <= 1) return emptyList()
+    val clampedPage = continuousPage.coerceIn(0f, (totalDots - 1).toFloat())
+    val hasSlidingWindow = totalDots > maxVisibleDots
+    val halfWindow = (maxVisibleDots - 1) / 2f
+    val windowCenter = if (hasSlidingWindow) {
+        clampedPage.coerceIn(halfWindow, (totalDots - 1 - halfWindow).coerceAtLeast(halfWindow))
+    } else {
+        (totalDots - 1) / 2f
+    }
+
+    val raw = (0 until totalDots).map { index ->
+        val distFromPage = kotlin.math.abs(index - clampedPage)
+        val activeFraction = (1f - distFromPage).coerceIn(0f, 1f)
+
+        val (edgeScale, visibilityAlpha) = if (!hasSlidingWindow) {
+            1f to 1f
+        } else {
+            val distFromCenter = kotlin.math.abs(index - windowCenter)
+            when {
+                distFromCenter <= (halfWindow - 0.75f) -> 1f to 1f
+                distFromCenter <= (halfWindow + 0.25f) -> {
+                    val t = ((distFromCenter - (halfWindow - 0.75f)) / 1.0f).coerceIn(0f, 1f)
+                    val scale = 1f + (0.62f - 1f) * t
+                    val alpha = 1f + (0.68f - 1f) * t
+                    scale to alpha
+                }
+                distFromCenter <= (halfWindow + 0.85f) -> {
+                    val t = ((distFromCenter - (halfWindow + 0.25f)) / 0.60f).coerceIn(0f, 1f)
+                    val scale = 0.62f * (1f - t)
+                    val alpha = 0.68f * (1f - t)
+                    scale to alpha
+                }
+                else -> 0f to 0f
+            }
+        }
+
+        val effectiveScale = edgeScale + (1f - edgeScale) * activeFraction
+        val baseSize = 6f * effectiveScale
+        val widthDp = baseSize + (18f - baseSize) * activeFraction
+        val heightDp = baseSize
+
+        PostScrollDotFrame(
+            index = index,
+            widthDp = widthDp,
+            heightDp = heightDp,
+            activeFraction = activeFraction,
+            visibilityAlpha = visibilityAlpha,
+            gapAfterDp = 0f
+        )
+    }
+
+    // Apply trailing gap only before still-visible dots so off-window collapsed dots add 0 width
+    return raw.mapIndexed { idx, frame ->
+        val nextVisible = raw.drop(idx + 1).any { it.visibilityAlpha > 0.02f }
+        val nextAlpha = if (idx + 1 < raw.size) minOf(frame.visibilityAlpha, raw[idx + 1].visibilityAlpha) else 0f
+        val gap = if (nextVisible && frame.visibilityAlpha > 0.02f) 5f * nextAlpha.coerceIn(0f, 1f) else 0f
+        frame.copy(gapAfterDp = gap)
+    }
+}
+
+/**
+ * Animated Apple HIG & Instagram style liquid-glass scroll dots pagination indicator.
+ * - Active dot continuously morphs up to an 18dp glowing capsule synced 1:1 with pager swipe fraction.
+ * - When `currentPageOffsetFraction` is omitted, smoothly animates between discrete pages via spring physics.
+ * - For carousels exceeding 5 slides, glides smoothly across a sliding window with tapered edge dots.
+ * - Dots have generous hit targets with subtle haptic feedback for direct slide jumping.
  */
 @Composable
 fun PostScrollDotsIndicator(
@@ -197,76 +278,90 @@ fun PostScrollDotsIndicator(
     selectedIndex: Int,
     isDark: Boolean,
     onDotClick: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    currentPageOffsetFraction: Float? = null
 ) {
     if (totalDots <= 1) return
 
-    val maxVisibleDots = 5
-    val windowStart = if (totalDots <= maxVisibleDots) {
-        0
+    val haptic = LocalHapticFeedback.current
+    val fallbackContinuousPage by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f),
+        label = "scrollDotPage"
+    )
+    val continuousPage = if (currentPageOffsetFraction != null) {
+        (selectedIndex + currentPageOffsetFraction).coerceIn(0f, (totalDots - 1).toFloat())
     } else {
-        (selectedIndex - (maxVisibleDots / 2)).coerceIn(0, totalDots - maxVisibleDots)
+        fallbackContinuousPage
     }
-    val windowEnd = (windowStart + maxVisibleDots).coerceAtMost(totalDots)
+
+    val dotFrames = computePostScrollDotFrames(
+        totalDots = totalDots,
+        continuousPage = continuousPage
+    )
+
+    val inactiveBaseColor = if (isDark) {
+        Color.White.copy(alpha = 0.42f)
+    } else {
+        Color.Black.copy(alpha = 0.24f)
+    }
+    val activeStartColor = Color(0xFF5EB1FF)
+    val activeEndColor = Color(0xFF0381FE)
 
     Row(
-        modifier = modifier.padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        for (i in windowStart until windowEnd) {
-            val isSelected = i == selectedIndex
-            val isEdge = totalDots > maxVisibleDots && (
-                (i == windowStart && windowStart > 0) ||
-                (i == windowEnd - 1 && windowEnd < totalDots)
-            )
+        dotFrames.forEach { frame ->
+            if (frame.visibilityAlpha > 0.01f && frame.widthDp > 0.25f) {
+                key(frame.index) {
+                    val t = frame.activeFraction
+                    val dotStart = lerp(inactiveBaseColor, activeStartColor, t)
+                    val dotEnd = lerp(inactiveBaseColor, activeEndColor, t)
+                    val dotBrush = Brush.horizontalGradient(listOf(dotStart, dotEnd))
 
-            val targetWidth = when {
-                isSelected -> 16.dp
-                isEdge -> 4.dp
-                else -> 6.dp
-            }
-            val targetHeight = when {
-                isEdge -> 4.dp
-                else -> 6.dp
-            }
-
-            val dotWidth by animateDpAsState(
-                targetValue = targetWidth,
-                animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
-                label = "dotWidth_$i"
-            )
-            val dotHeight by animateDpAsState(
-                targetValue = targetHeight,
-                animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f),
-                label = "dotHeight_$i"
-            )
-
-            val baseInactiveColor = if (isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)
-            val edgeInactiveColor = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
-
-            val dotColor by animateColorAsState(
-                targetValue = when {
-                    isSelected -> Color(0xFF0381FE)
-                    isEdge -> edgeInactiveColor
-                    else -> baseInactiveColor
-                },
-                animationSpec = tween(durationMillis = 200),
-                label = "dotColor_$i"
-            )
-
-            Box(
-                modifier = Modifier
-                    .size(width = dotWidth, height = dotHeight)
-                    .clip(CircleShape)
-                    .background(dotColor)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
+                    Box(
+                        modifier = Modifier
+                            .height(16.dp)
+                            .widthIn(min = frame.widthDp.dp)
+                            .alpha(frame.visibilityAlpha)
+                            .clickable(
+                                interactionSource = remember(frame.index) { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onDotClick(frame.index)
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        onDotClick(i)
+                        Box(
+                            modifier = Modifier
+                                .size(width = frame.widthDp.dp, height = frame.heightDp.dp)
+                                .clip(CircleShape)
+                                .background(dotBrush)
+                                .then(
+                                    if (t > 0.35f) {
+                                        Modifier.border(
+                                            width = 0.5.dp,
+                                            brush = Brush.verticalGradient(
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.45f * t),
+                                                    Color.Transparent
+                                                )
+                                            ),
+                                            shape = CircleShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        )
                     }
-            )
+                    if (frame.gapAfterDp > 0.05f) {
+                        Spacer(modifier = Modifier.width(frame.gapAfterDp.dp))
+                    }
+                }
+            }
         }
     }
 }
@@ -720,21 +815,38 @@ fun PostMediaCarousel(
                 }
             }
 
-            // Top-right glass slide counter badge (e.g. "1/3", "2/3")
+            // Top-right frosted liquid-glass slide counter pill (e.g. "1/3", "2/3")
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(10.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.5.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF161820).copy(alpha = 0.62f),
+                                Color(0xFF0A0B0F).copy(alpha = 0.72f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 0.6.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.26f),
+                                Color.White.copy(alpha = 0.08f)
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = "${pagerState.currentPage + 1}/${slides.size}",
-                    color = Color.White,
+                    color = Color.White.copy(alpha = 0.95f),
                     fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(fontFeatureSettings = "tnum")
                 )
             }
         } else {
@@ -876,20 +988,38 @@ fun PostMediaCarousel(
             }
         }
 
-        // Centered Glass Scroll Dots Indicator for Multi-Image / Multi-Work Posts (Instagram style)
+        // Centered Frosted Liquid-Glass Scroll Dots Pill for Multi-Slide Posts
         if (slides.size > 1) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 10.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    .padding(bottom = 12.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF161820).copy(alpha = 0.58f),
+                                Color(0xFF0A0B0F).copy(alpha = 0.70f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 0.6.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.08f)
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 PostScrollDotsIndicator(
                     totalDots = slides.size,
                     selectedIndex = pagerState.currentPage,
+                    currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
                     isDark = true,
                     onDotClick = { targetIndex ->
                         coroutineScope.launch {

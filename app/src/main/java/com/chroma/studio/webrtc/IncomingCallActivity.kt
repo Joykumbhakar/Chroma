@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -64,11 +65,13 @@ class IncomingCallActivity : ComponentActivity() {
     private var callerHandleState by mutableStateOf("")
     private var callerVerifiedState by mutableStateOf(false)
     private var autoAnswerState by mutableStateOf(false)
+    private var isDeviceLockedState by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         configureLockScreenWindow()
+        refreshKeyguardState()
         setupUnifiedEdgeToEdge(isDark = true, alwaysDarkBars = true)
 
         readIntentExtras(intent)
@@ -105,7 +108,7 @@ class IncomingCallActivity : ComponentActivity() {
                 isAnswered = true
                 CallRingtoneController.stop(call.id)
                 IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, call.id)
-                dismissKeyguardIfAppropriate()
+                // Intentionally keep the activity over Keyguard so user can pick up & converse without unlocking
                 callManager.answerCall(call)
             }
 
@@ -148,7 +151,13 @@ class IncomingCallActivity : ComponentActivity() {
                 if (autoAnswerState && !isAnswered && !waitingPermissionToAnswer) {
                     requestAndAnswer()
                 } else if (!isAnswered) {
-                    CallRingtoneController.start(applicationContext, call.id)
+                    val notifRinging = IncomingCallNotificationManager.isNotificationActiveForCall(call.id)
+                    CallRingtoneController.start(
+                        context = applicationContext,
+                        callId = call.id,
+                        playAudio = !notifRinging,
+                        vibrate = !notifRinging
+                    )
                 }
             }
 
@@ -191,6 +200,7 @@ class IncomingCallActivity : ComponentActivity() {
                 isVerified = callerVerifiedState,
                 initialStatus = if (isAnswered) CallStatus.ACTIVE else CallStatus.INCOMING,
                 initialVideoOn = call.isVideo,
+                isDeviceLocked = isDeviceLockedState,
                 callManager = callManager,
                 canAnswerWithoutPrompt = {
                     val hasAudio = ContextCompat.checkSelfPermission(
@@ -207,7 +217,8 @@ class IncomingCallActivity : ComponentActivity() {
                 onCallEnded = { reason ->
                     CallRingtoneController.stop(call.id)
                     IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, call.id)
-                    if (!isAnswered && callManager.callState.value == CallState.RINGING) {
+                    ActiveCallService.stop(applicationContext)
+                    if (!isAnswered && (callManager.callState.value == CallState.RINGING || callManager.callState.value == CallState.IDLE)) {
                         callManager.rejectCall(call)
                     } else {
                         callManager.endCall(reason)
@@ -249,7 +260,24 @@ class IncomingCallActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        refreshKeyguardState()
         readIntentExtras(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshKeyguardState()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            val id = activeCallState?.id
+            if (!id.isNullOrBlank() && CallManager.getInstance(applicationContext).callState.value == CallState.RINGING) {
+                IncomingCallNotificationManager.silenceIncomingCallNotification(applicationContext, id)
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {
@@ -260,6 +288,15 @@ class IncomingCallActivity : ComponentActivity() {
             currentCallId = null
         }
         super.onDestroy()
+    }
+
+    private fun refreshKeyguardState() {
+        isDeviceLockedState = try {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            km?.isKeyguardLocked ?: false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun configureLockScreenWindow() {
@@ -274,17 +311,6 @@ class IncomingCallActivity : ComponentActivity() {
                 WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         )
-    }
-
-    private fun dismissKeyguardIfAppropriate() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager ?: return
-            if (km.isKeyguardLocked) {
-                try {
-                    km.requestDismissKeyguard(this, null)
-                } catch (_: Throwable) {}
-            }
-        }
     }
 
     private fun readIntentExtras(intent: Intent?) {

@@ -125,7 +125,9 @@ class CallSignalingClient {
                 }
                 if (snapshot != null && snapshot.exists()) {
                     try {
-                        val call = snapshot.toObject(CallModel::class.java)
+                        val call = snapshot.toObject(CallModel::class.java)?.let { c ->
+                            if (c.id.isBlank()) c.copy(id = snapshot.id) else c
+                        }
                         trySend(call)
                     } catch (e: Exception) {
                         Log.e("CallSignalingClient", "Parsing call model error", e)

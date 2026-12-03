@@ -135,7 +135,6 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.2")
     implementation("androidx.lifecycle:lifecycle-process:2.8.2")
@@ -152,7 +151,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
     implementation("androidx.media3:media3-common:1.3.1")
-    implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
     implementation("androidx.media3:media3-database:1.3.1")
 
     // Haze - glassmorphism / backdrop blur for Jetpack Compose
@@ -164,7 +162,6 @@ dependencies {
     implementation("com.airbnb.android:lottie-compose:6.3.0")
 
     implementation("androidx.navigation:navigation-compose:2.7.7")
-    implementation("androidx.compose.animation:animation-graphics")
 
     implementation("androidx.palette:palette-ktx:1.0.0")
     
@@ -203,9 +200,6 @@ dependencies {
     implementation("io.ktor:ktor-client-okhttp:2.3.12") // Ktor client for Supabase
     implementation("io.ktor:ktor-client-content-negotiation:2.3.12")
     implementation("io.ktor:ktor-serialization-kotlinx-json:2.3.12")
-
-    // Image Cropper
-    implementation("com.vanniktech:android-image-cropper:4.6.0")
 
     // QR Code Generation
     implementation("com.google.zxing:core:3.5.3")

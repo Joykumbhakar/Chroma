@@ -1,5 +1,8 @@
 package com.chroma.studio.services
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.PowerManager
 import android.util.Log
 import com.chroma.studio.ChatInAppEvent
 import com.chroma.studio.ChatNotificationBuilder
@@ -11,6 +14,9 @@ import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -286,7 +292,7 @@ open class ChromaMessagingService : FirebaseMessagingService() {
         if (callerId.isNotBlank() && currentUserId != null && callerId == currentUserId) return
 
         val pushTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
-        if (System.currentTimeMillis() - pushTs > 55_000L) return
+        if (System.currentTimeMillis() - pushTs > 75_000L) return
 
         synchronized(seenMessageIds) {
             val dedupKey = "call:$callId"
@@ -297,16 +303,7 @@ open class ChromaMessagingService : FirebaseMessagingService() {
         val notifPrefs = getSharedPreferences("oscellion_notif_prefs", MODE_PRIVATE)
         if (notifPrefs.getBoolean("quiet_mode_enabled", false)) return
 
-        // Confirm against Firestore if reachable so already-ended/cancelled calls never ring
-        var remoteCall: com.chroma.studio.webrtc.CallModel? = null
-        runBounded {
-            remoteCall = com.chroma.studio.webrtc.CallSignalingClient().getCall(callId)
-        }
-        if (remoteCall != null && remoteCall!!.status !in listOf("calling", "ringing")) {
-            return
-        }
-
-        val call = remoteCall ?: com.chroma.studio.webrtc.CallModel(
+        val call = com.chroma.studio.webrtc.CallModel(
             id = callId,
             roomId = data["roomId"].orEmpty(),
             callerId = callerId,
@@ -324,13 +321,41 @@ open class ChromaMessagingService : FirebaseMessagingService() {
         val callManager = com.chroma.studio.webrtc.CallManager.getInstance(applicationContext)
         callManager.presentIncomingCallFromPush(call)
 
-        if (!ChatStateManager.isAppInForeground.value) {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isScreenInteractive = powerManager?.isInteractive ?: true
+        val isDeviceLocked = keyguardManager?.isKeyguardLocked ?: false
+
+        if (com.chroma.studio.webrtc.shouldDispatchSystemCallAlert(
+                isAppForeground = ChatStateManager.isAppInForeground.value,
+                isScreenInteractive = isScreenInteractive,
+                isDeviceLocked = isDeviceLocked
+            )
+        ) {
             com.chroma.studio.webrtc.IncomingCallNotificationManager.showIncomingCallNotification(
                 context = this,
                 call = call,
                 callerHandle = callerHandle,
                 isVerified = isVerified
             )
+        }
+
+        // Concurrently validate Firestore state without stalling cold-start ring or lock-screen wakeup
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val remoteCall = withTimeoutOrNull(4_500L) {
+                    com.chroma.studio.webrtc.CallSignalingClient().getCall(callId)
+                } ?: return@launch
+                if (remoteCall.status !in listOf("calling", "ringing")) {
+                    com.chroma.studio.webrtc.IncomingCallNotificationManager.cancelIncomingCallNotification(
+                        applicationContext,
+                        callId
+                    )
+                    callManager.handleRemoteCallCancelledFromPush(callId, remoteCall.status)
+                } else {
+                    callManager.presentIncomingCallFromPush(remoteCall)
+                }
+            } catch (_: Throwable) {}
         }
     }
 }

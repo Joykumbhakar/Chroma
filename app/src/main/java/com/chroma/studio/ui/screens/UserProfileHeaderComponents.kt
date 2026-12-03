@@ -58,10 +58,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Female
-import androidx.compose.material.icons.rounded.Male
-import androidx.compose.material.icons.rounded.Transgender
 import com.composables.icons.lucide.ShieldAlert
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow

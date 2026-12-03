@@ -213,7 +213,7 @@ enum class WallpaperType(
     WALLPAPER_HD_2("Aurora Spectrum", com.chroma.studio.R.drawable.wallpaper_hd_2, "HD Wallpapers"),
     WALLPAPER_HD_3("Golden Sunset", com.chroma.studio.R.drawable.wallpaper_hd_3, "HD Wallpapers"),
     WALLPAPER_HD_4("Cyber Matrix", com.chroma.studio.R.drawable.wallpaper_hd_4, "HD Wallpapers"),
-    WALLPAPER_1("Flowing Silk", com.chroma.studio.R.drawable.wallpaper1, "HD Wallpapers"),
+    WALLPAPER_1("Flowing Silk", com.chroma.studio.R.drawable.wallpaper_hd_1, "HD Wallpapers"),
     WALLPAPERS_ISLAND("Island Coast", com.chroma.studio.R.drawable.wallpapers, "Nature & Landscapes"),
     WALLPAPER_STOCK("Ocean Waves", com.chroma.studio.R.drawable.wallpaper_stock, "Nature & Landscapes"),
     WALLPAPER_ABSTRACT("Deep Horizon", com.chroma.studio.R.drawable.wallpaper, "Abstract"),

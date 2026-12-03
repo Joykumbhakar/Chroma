@@ -31,6 +31,11 @@ import androidx.core.graphics.drawable.IconCompat
 import com.chroma.studio.ChatNotificationBuilder
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Handles system-level incoming call presentation when the app is not in foreground:
@@ -43,6 +48,7 @@ object IncomingCallNotificationManager {
 
     const val ACTION_DECLINE_CALL = "com.chroma.studio.action.CALL_DECLINE"
     const val ACTION_DISMISS_CALL = "com.chroma.studio.action.CALL_DISMISSED"
+    const val ACTION_HANG_UP_CALL = "com.chroma.studio.action.CALL_HANG_UP"
 
     const val EXTRA_CALL_ID = "extra_call_id"
     const val EXTRA_ROOM_ID = "extra_room_id"
@@ -56,7 +62,18 @@ object IncomingCallNotificationManager {
     const val EXTRA_CALLER_VERIFIED = "extra_caller_verified"
     const val EXTRA_AUTO_ANSWER = "extra_auto_answer"
 
+    private data class ActiveCallNotifMeta(
+        val call: CallModel,
+        val callerHandle: String,
+        val isVerified: Boolean
+    )
+
     private val avatarCache = LruCache<String, Bitmap>(16)
+    private val activeCallMeta = ConcurrentHashMap<String, ActiveCallNotifMeta>()
+    private val silencedCallIds = Collections.synchronizedSet(HashSet<String>())
+
+    fun isNotificationActiveForCall(callId: String): Boolean =
+        callId.isNotBlank() && activeCallMeta.containsKey(callId)
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -113,6 +130,76 @@ object IncomingCallNotificationManager {
             Log.w(TAG, "POST_NOTIFICATIONS missing; cannot show incoming call notification")
             return
         }
+        val nmCompat = NotificationManagerCompat.from(app)
+        if (!nmCompat.areNotificationsEnabled()) return
+
+        activeCallMeta[call.id] = ActiveCallNotifMeta(call, callerHandle, isVerified)
+        val callerName = call.callerName.ifBlank { "Oscellion User" }
+        val cachedOrInitialAvatar = if (call.callerAvatar.startsWith("http")) {
+            avatarCache.get(call.callerAvatar)
+        } else {
+            null
+        } ?: initialAvatar(callerName, 192)
+
+        postCallNotificationInternal(
+            app = app,
+            call = call,
+            callerHandle = callerHandle,
+            isVerified = isVerified,
+            avatar = cachedOrInitialAvatar,
+            silentUpdate = call.id in silencedCallIds,
+            triggerScreenLaunch = true
+        )
+
+        // Hydrate caller photo off-thread without stalling cold-start ring/lock-screen wakeup
+        if (call.callerAvatar.startsWith("http") && avatarCache.get(call.callerAvatar) == null) {
+            CoroutineScope(Dispatchers.IO).launch {
+                val downloaded = loadCircularAvatar(call.callerAvatar, callerName)
+                val meta = activeCallMeta[call.id] ?: return@launch
+                postCallNotificationInternal(
+                    app = app,
+                    call = meta.call,
+                    callerHandle = meta.callerHandle,
+                    isVerified = meta.isVerified,
+                    avatar = downloaded,
+                    silentUpdate = true,
+                    triggerScreenLaunch = false
+                )
+            }
+        }
+    }
+
+    /** Mutes notification sound/vibration (e.g. hardware volume button) while keeping the call alert active. */
+    @SuppressLint("MissingPermission")
+    fun silenceIncomingCallNotification(context: Context, callId: String) {
+        if (callId.isBlank()) return
+        CallRingtoneController.silence(callId)
+        silencedCallIds.add(callId)
+        val meta = activeCallMeta[callId] ?: return
+        val app = context.applicationContext
+        val callerName = meta.call.callerName.ifBlank { "Oscellion User" }
+        val avatar = avatarCache.get(meta.call.callerAvatar) ?: initialAvatar(callerName, 192)
+        postCallNotificationInternal(
+            app = app,
+            call = meta.call,
+            callerHandle = meta.callerHandle,
+            isVerified = meta.isVerified,
+            avatar = avatar,
+            silentUpdate = true,
+            triggerScreenLaunch = false
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun postCallNotificationInternal(
+        app: Context,
+        call: CallModel,
+        callerHandle: String,
+        isVerified: Boolean,
+        avatar: Bitmap,
+        silentUpdate: Boolean,
+        triggerScreenLaunch: Boolean
+    ) {
         val nm = NotificationManagerCompat.from(app)
         if (!nm.areNotificationsEnabled()) return
 
@@ -130,7 +217,6 @@ object IncomingCallNotificationManager {
 
         val callerName = call.callerName.ifBlank { "Oscellion User" }
         val callLabel = if (call.isVideo) "FaceTime Video" else "Oscellion Audio"
-        val avatar = loadCircularAvatar(call.callerAvatar, callerName)
 
         val fullScreenIntent = buildActivityIntent(app, call, callerHandle, isVerified, autoAnswer = false)
         val answerIntent = buildActivityIntent(app, call, callerHandle, isVerified, autoAnswer = true)
@@ -195,6 +281,8 @@ object IncomingCallNotificationManager {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
+            .setOnlyAlertOnce(silentUpdate)
+            .setSilent(silentUpdate)
             .setTimeoutAfter(48_000L)
             .setContentIntent(fullScreenPi)
             .setDeleteIntent(dismissPi)
@@ -205,17 +293,19 @@ object IncomingCallNotificationManager {
             .addPerson(callerPerson)
 
         if (mode == CallPresentationMode.FULL_SCREEN) {
-            ChatNotificationBuilder.wakeUpScreen(app)
+            if (triggerScreenLaunch) {
+                ChatNotificationBuilder.wakeUpScreen(app)
+            }
             builder.setFullScreenIntent(fullScreenPi, true)
         }
 
         val notification = builder.build()
-        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        if (!silentUpdate) {
+            notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        }
         nm.notify(notifId, notification)
 
-        // When screen is off or locked, launch IncomingCallActivity directly as well as fullScreenIntent
-        // so the full-screen Apple interface opens reliably across OEM lock-screen policies.
-        if (mode == CallPresentationMode.FULL_SCREEN) {
+        if (triggerScreenLaunch && mode == CallPresentationMode.FULL_SCREEN) {
             try {
                 app.startActivity(fullScreenIntent)
             } catch (e: Throwable) {
@@ -227,6 +317,8 @@ object IncomingCallNotificationManager {
     fun cancelIncomingCallNotification(context: Context, callId: String) {
         if (callId.isBlank()) return
         val app = context.applicationContext
+        activeCallMeta.remove(callId)
+        silencedCallIds.remove(callId)
         CallRingtoneController.stop(callId)
         try {
             NotificationManagerCompat.from(app).cancel(notificationIdForCall(callId))

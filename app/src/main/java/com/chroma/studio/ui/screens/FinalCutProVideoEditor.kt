@@ -763,13 +763,53 @@ fun calculateAnimationTransforms(
 }
 enum class FcpColorFocusSection { ADJUSTMENTS, FILTERS }
 
+enum class KeyframeEasing(val label: String, val shortLabel: String) {
+    EASE_IN_OUT("Ease In-Out", "Smooth"),
+    LINEAR("Linear", "Linear"),
+    EASE_IN("Ease In", "Ease In"),
+    EASE_OUT("Ease Out", "Ease Out"),
+    SPRING("Spring", "Bounce")
+}
+
+enum class KeyframeMotionPreset(val label: String) {
+    ZOOM_IN("Zoom In"),
+    ZOOM_OUT("Zoom Out"),
+    PAN_SWEEP("Pan Sweep"),
+    POP_IN("Pop In")
+}
+
+internal const val FCP_KEYFRAME_SNAP_SEC = 0.10f
+
 data class FcpKeyframe(
     val timeOffsetSec: Float,
     val scale: Float = 1f,
     val panX: Float = 0f,
     val panY: Float = 0f,
-    val rotationAngle: Float = 0f
+    val rotationAngle: Float = 0f,
+    val easing: KeyframeEasing = KeyframeEasing.EASE_IN_OUT
 )
+
+internal fun evaluateKeyframeEasing(easing: KeyframeEasing, rawT: Float): Float {
+    val t = rawT.coerceIn(0f, 1f)
+    return when (easing) {
+        KeyframeEasing.LINEAR -> t
+        KeyframeEasing.EASE_IN -> t * t * t
+        KeyframeEasing.EASE_OUT -> {
+            val inv = 1f - t
+            1f - inv * inv * inv
+        }
+        KeyframeEasing.EASE_IN_OUT -> t * t * (3f - 2f * t)
+        KeyframeEasing.SPRING -> {
+            val inv = t - 1f
+            1f + 2.70158f * inv * inv * inv + 1.70158f * inv * inv
+        }
+    }
+}
+
+internal fun lerpAngleDegrees(startDeg: Float, endDeg: Float, t: Float): Float {
+    val delta = (((endDeg - startDeg) % 360f) + 540f) % 360f - 180f
+    return startDeg + delta * t
+}
 
 data class FcpClip(
     val id: String = UUID.randomUUID().toString(),
@@ -827,13 +867,14 @@ internal fun evaluateClipTransformAt(clip: FcpClip?, clipElapsedSec: Float): Fcp
     val b = sorted[idxAfter]
     val span = (b.timeOffsetSec - a.timeOffsetSec).coerceAtLeast(0.001f)
     val rawT = ((clipElapsedSec - a.timeOffsetSec) / span).coerceIn(0f, 1f)
-    val t = rawT * rawT * (3f - 2f * rawT)
+    val t = evaluateKeyframeEasing(a.easing, rawT)
     return FcpKeyframe(
         timeOffsetSec = clipElapsedSec,
         scale = a.scale + (b.scale - a.scale) * t,
         panX = a.panX + (b.panX - a.panX) * t,
         panY = a.panY + (b.panY - a.panY) * t,
-        rotationAngle = a.rotationAngle + (b.rotationAngle - a.rotationAngle) * t
+        rotationAngle = lerpAngleDegrees(a.rotationAngle, b.rotationAngle, t),
+        easing = a.easing
     )
 }
 
@@ -853,18 +894,105 @@ internal fun applyTransformToClipAtPlayhead(
             rotationAngle = newRotation
         )
     }
-    val existingIdx = clip.keyframes.indexOfFirst { abs(it.timeOffsetSec - clipElapsedSec) < 0.18f }
+    val existingIdx = clip.keyframes.indexOfFirst { abs(it.timeOffsetSec - clipElapsedSec) < FCP_KEYFRAME_SNAP_SEC }
+    val preservedEasing = if (existingIdx >= 0) clip.keyframes[existingIdx].easing else KeyframeEasing.EASE_IN_OUT
     val updatedKf = FcpKeyframe(
         timeOffsetSec = if (existingIdx >= 0) clip.keyframes[existingIdx].timeOffsetSec else clipElapsedSec.coerceIn(0f, clip.trimmedDurationSec),
         scale = newScale,
         panX = newPanX,
         panY = newPanY,
-        rotationAngle = newRotation
+        rotationAngle = newRotation,
+        easing = preservedEasing
     )
     val nextKfs = clip.keyframes.toMutableList().apply {
         if (existingIdx >= 0) set(existingIdx, updatedKf) else add(updatedKf)
     }.sortedBy { it.timeOffsetSec }
     return clip.copy(keyframes = nextKfs)
+}
+
+internal fun toggleClipKeyframeAt(clip: FcpClip, clipElapsedSec: Float): Pair<FcpClip, Boolean> {
+    val existingIdx = clip.keyframes.indexOfFirst { abs(it.timeOffsetSec - clipElapsedSec) < FCP_KEYFRAME_SNAP_SEC }
+    return if (existingIdx >= 0) {
+        val nextKfs = clip.keyframes.toMutableList().apply { removeAt(existingIdx) }
+        clip.copy(keyframes = nextKfs) to false
+    } else {
+        val evaluated = evaluateClipTransformAt(clip, clipElapsedSec)
+        val newKf = FcpKeyframe(
+            timeOffsetSec = clipElapsedSec.coerceIn(0f, clip.trimmedDurationSec),
+            scale = evaluated.scale,
+            panX = evaluated.panX,
+            panY = evaluated.panY,
+            rotationAngle = evaluated.rotationAngle,
+            easing = evaluated.easing
+        )
+        val nextKfs = (clip.keyframes + newKf).sortedBy { it.timeOffsetSec }
+        clip.copy(keyframes = nextKfs) to true
+    }
+}
+
+internal fun updateClipKeyframeEasingAt(clip: FcpClip, clipElapsedSec: Float, easing: KeyframeEasing): FcpClip {
+    if (clip.keyframes.isEmpty()) return clip
+    val sorted = clip.keyframes.sortedBy { it.timeOffsetSec }
+    val targetIdx = sorted.indexOfFirst { abs(it.timeOffsetSec - clipElapsedSec) < FCP_KEYFRAME_SNAP_SEC }
+        .takeIf { it >= 0 }
+        ?: sorted.indexOfLast { it.timeOffsetSec <= clipElapsedSec }
+            .takeIf { it >= 0 }
+        ?: 0
+    val nextKfs = sorted.mapIndexed { idx, kf ->
+        if (idx == targetIdx) kf.copy(easing = easing) else kf
+    }
+    return clip.copy(keyframes = nextKfs)
+}
+
+internal fun applyKeyframePresetToClip(clip: FcpClip, preset: KeyframeMotionPreset): FcpClip {
+    val dur = clip.trimmedDurationSec.coerceAtLeast(0.4f)
+    val presetKfs = when (preset) {
+        KeyframeMotionPreset.ZOOM_IN -> listOf(
+            FcpKeyframe(0f, scale = 1.0f, panX = 0f, panY = 0f, rotationAngle = 0f, easing = KeyframeEasing.EASE_OUT),
+            FcpKeyframe(dur, scale = 1.32f, panX = 0f, panY = 0f, rotationAngle = 0f, easing = KeyframeEasing.EASE_OUT)
+        )
+        KeyframeMotionPreset.ZOOM_OUT -> listOf(
+            FcpKeyframe(0f, scale = 1.32f, panX = 0f, panY = 0f, rotationAngle = 0f, easing = KeyframeEasing.EASE_IN_OUT),
+            FcpKeyframe(dur, scale = 1.0f, panX = 0f, panY = 0f, rotationAngle = 0f, easing = KeyframeEasing.EASE_IN_OUT)
+        )
+        KeyframeMotionPreset.PAN_SWEEP -> listOf(
+            FcpKeyframe(0f, scale = 1.18f, panX = -48f, panY = 0f, rotationAngle = 0f, easing = KeyframeEasing.EASE_IN_OUT),
+            FcpKeyframe(dur, scale = 1.18f, panX = 48f, panY = 0f, rotationAngle = 0f, easing = KeyframeEasing.EASE_IN_OUT)
+        )
+        KeyframeMotionPreset.POP_IN -> listOf(
+            FcpKeyframe(0f, scale = 0.84f, panX = 0f, panY = 0f, rotationAngle = -2f, easing = KeyframeEasing.SPRING),
+            FcpKeyframe((dur * 0.45f).coerceIn(0.25f, dur), scale = 1.0f, panX = 0f, panY = 0f, rotationAngle = 0f, easing = KeyframeEasing.EASE_OUT)
+        )
+    }
+    return clip.copy(keyframes = presetKfs)
+}
+
+internal fun splitClipKeyframes(
+    clip: FcpClip,
+    splitClipElapsed: Float
+): Pair<List<FcpKeyframe>, List<FcpKeyframe>> {
+    if (clip.keyframes.isEmpty()) return emptyList<FcpKeyframe>() to emptyList()
+    val sorted = clip.keyframes.sortedBy { it.timeOffsetSec }
+    val mid = evaluateClipTransformAt(clip, splitClipElapsed)
+    val rawFirst = sorted.filter { it.timeOffsetSec <= splitClipElapsed + 0.04f }
+        .map { it.copy(timeOffsetSec = it.timeOffsetSec.coerceIn(0f, splitClipElapsed)) }
+    val rawSecond = sorted.filter { it.timeOffsetSec >= splitClipElapsed - 0.04f }
+        .map { it.copy(timeOffsetSec = (it.timeOffsetSec - splitClipElapsed).coerceAtLeast(0f)) }
+
+    val hasKeyframesBefore = sorted.any { it.timeOffsetSec < splitClipElapsed - 0.04f }
+    val hasKeyframesAfter = sorted.any { it.timeOffsetSec > splitClipElapsed + 0.04f }
+
+    val firstOut = if (hasKeyframesAfter && rawFirst.none { abs(it.timeOffsetSec - splitClipElapsed) < 0.04f }) {
+        (rawFirst + mid.copy(timeOffsetSec = splitClipElapsed)).sortedBy { it.timeOffsetSec }
+    } else {
+        rawFirst
+    }
+    val secondOut = if (hasKeyframesBefore && rawSecond.none { it.timeOffsetSec < 0.04f }) {
+        (listOf(mid.copy(timeOffsetSec = 0f)) + rawSecond).sortedBy { it.timeOffsetSec }
+    } else {
+        rawSecond
+    }
+    return firstOut to secondOut
 }
 
 @Composable
@@ -2862,10 +2990,7 @@ fun FinalCutProVideoEditorScreen(
             val active = span.clip
             val splitMediaSec = getMediaTimeForGlobal(span, currentTimeSec)
             val splitClipElapsed = ((splitMediaSec - active.trimStartSec) / active.speed.coerceAtLeast(0.1f)).coerceAtLeast(0.05f)
-            val firstKfs = active.keyframes.filter { it.timeOffsetSec <= splitClipElapsed + 0.04f }
-                .map { it.copy(timeOffsetSec = it.timeOffsetSec.coerceAtMost(splitClipElapsed)) }
-            val secondKfs = active.keyframes.filter { it.timeOffsetSec >= splitClipElapsed - 0.04f }
-                .map { it.copy(timeOffsetSec = (it.timeOffsetSec - splitClipElapsed).coerceAtLeast(0f)) }
+            val (firstKfs, secondKfs) = splitClipKeyframes(active, splitClipElapsed)
             val firstHalf = active.copy(
                 trimEndSec = splitMediaSec,
                 transitionToNext = FcpTransitionType.NONE,
@@ -4010,7 +4135,7 @@ fun FinalCutProVideoEditorScreen(
                         .background(CapCutColors.DockBg)
                         .navigationBarsPadding()
                 ) {
-                    val activeSpanForKf = timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec < it.timelineEndSec }
+                    val activeSpanForKf = timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec <= it.timelineEndSec + 0.001f }
                         ?: timelineSpans.firstOrNull { it.clip.id == selectedId }
                         ?: timelineSpans.firstOrNull()
                     val activeClipForKf = activeSpanForKf?.clip ?: selectedClip
@@ -4018,13 +4143,13 @@ fun FinalCutProVideoEditorScreen(
                         (currentTimeSec - activeSpanForKf.timelineStartSec).coerceIn(0f, activeSpanForKf.durationSec)
                     } else 0f
                     val hasKeyframeAtPlayhead = activeClipForKf?.keyframes?.any {
-                        abs(it.timeOffsetSec - activeClipElapsedForKf) < 0.18f
+                        abs(it.timeOffsetSec - activeClipElapsedForKf) < FCP_KEYFRAME_SNAP_SEC
                     } == true
                     val prevKeyframe = activeClipForKf?.keyframes
-                        ?.filter { it.timeOffsetSec < activeClipElapsedForKf - 0.18f }
+                        ?.filter { it.timeOffsetSec < activeClipElapsedForKf - FCP_KEYFRAME_SNAP_SEC }
                         ?.maxByOrNull { it.timeOffsetSec }
                     val nextKeyframe = activeClipForKf?.keyframes
-                        ?.filter { it.timeOffsetSec > activeClipElapsedForKf + 0.18f }
+                        ?.filter { it.timeOffsetSec > activeClipElapsedForKf + FCP_KEYFRAME_SNAP_SEC }
                         ?.minByOrNull { it.timeOffsetSec }
 
                     // 4a. CapCut Player Control Bar (00:02 / 00:15, Center Play, Keyframe Stepper/Undo/Redo/Fullscreen)
@@ -4039,6 +4164,7 @@ fun FinalCutProVideoEditorScreen(
                             isFullscreen = isFullscreenPreview,
                             canAddKeyframe = activeClipForKf != null,
                             hasKeyframeAtPlayhead = hasKeyframeAtPlayhead,
+                            keyframeCount = activeClipForKf?.keyframes?.size ?: 0,
                             hasPrevKeyframe = prevKeyframe != null,
                             hasNextKeyframe = nextKeyframe != null,
                             onPrevKeyframe = {
@@ -4059,25 +4185,11 @@ fun FinalCutProVideoEditorScreen(
                             onToggleKeyframe = {
                                 val target = activeClipForKf ?: return@CapCutPlayerControlBar
                                 saveStateForUndo()
-                                val existingIdx = target.keyframes.indexOfFirst {
-                                    abs(it.timeOffsetSec - activeClipElapsedForKf) < 0.18f
-                                }
-                                val nextKeyframes = if (existingIdx >= 0) {
-                                    target.keyframes.toMutableList().apply { removeAt(existingIdx) }
-                                } else {
-                                    val evaluated = evaluateClipTransformAt(target, activeClipElapsedForKf)
-                                    (target.keyframes + FcpKeyframe(
-                                        timeOffsetSec = activeClipElapsedForKf,
-                                        scale = evaluated.scale,
-                                        panX = evaluated.panX,
-                                        panY = evaluated.panY,
-                                        rotationAngle = evaluated.rotationAngle
-                                    )).sortedBy { it.timeOffsetSec }
-                                }
-                                clips = clips.map { if (it.id == target.id) it.copy(keyframes = nextKeyframes) else it }
+                                val (updatedClip, added) = toggleClipKeyframeAt(target, activeClipElapsedForKf)
+                                clips = clips.map { if (it.id == target.id) updatedClip else it }
                                 SoundManager.playTap(context)
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                ToastManager.showToast(if (existingIdx >= 0) "Keyframe removed" else "Keyframe added at ${capCutShortTime(activeClipElapsedForKf)}")
+                                ToastManager.showToast(if (added) "Keyframe added at ${capCutShortTime(activeClipElapsedForKf)}" else "Keyframe removed")
                             },
                             onUndo = {
                                 SoundManager.playTap(context)
@@ -4407,18 +4519,73 @@ fun FinalCutProVideoEditorScreen(
                     }
 
                     // 4c. CapCut Inline Quick-Adjust Bar (Speed / Volume / Transform / AI Cutout)
-                    val quickTransformSpan = timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec < it.timelineEndSec }
+                    val quickTransformSpan = timelineSpans.firstOrNull { currentTimeSec >= it.timelineStartSec && currentTimeSec <= it.timelineEndSec + 0.001f }
                         ?: timelineSpans.firstOrNull { it.clip.id == selectedClip?.id }
-                    val quickTransformTarget = selectedClip ?: quickTransformSpan?.clip
+                    val quickTransformTarget = quickTransformSpan?.clip ?: selectedClip
                     val quickTransformElapsed = if (quickTransformSpan != null && quickTransformTarget?.id == quickTransformSpan.clip.id) {
                         (currentTimeSec - quickTransformSpan.timelineStartSec).coerceIn(0f, quickTransformSpan.durationSec)
                     } else 0f
                     val quickTransformEval = evaluateClipTransformAt(quickTransformTarget, quickTransformElapsed)
+                    val quickKfs = quickTransformTarget?.keyframes?.sortedBy { it.timeOffsetSec }.orEmpty()
+                    val quickSegStart = quickKfs.lastOrNull { it.timeOffsetSec <= quickTransformElapsed }
+                    val quickSegEnd = quickKfs.firstOrNull { it.timeOffsetSec > quickTransformElapsed }
+                    val quickSegProgress = if (quickSegStart != null && quickSegEnd != null && quickSegEnd.timeOffsetSec > quickSegStart.timeOffsetSec) {
+                        ((quickTransformElapsed - quickSegStart.timeOffsetSec) / (quickSegEnd.timeOffsetSec - quickSegStart.timeOffsetSec)).coerceIn(0f, 1f)
+                    } else null
+                    val quickKfUiState = CapCutKeyframeUiState(
+                        clipDurationSec = quickTransformTarget?.trimmedDurationSec ?: 0f,
+                        clipElapsedSec = quickTransformElapsed,
+                        keyframes = quickKfs,
+                        evaluatedTransform = quickTransformEval,
+                        hasKeyframeAtPlayhead = quickKfs.any { abs(it.timeOffsetSec - quickTransformElapsed) < FCP_KEYFRAME_SNAP_SEC },
+                        hasPrevKeyframe = quickKfs.any { it.timeOffsetSec < quickTransformElapsed - FCP_KEYFRAME_SNAP_SEC },
+                        hasNextKeyframe = quickKfs.any { it.timeOffsetSec > quickTransformElapsed + FCP_KEYFRAME_SNAP_SEC },
+                        activeSegmentProgress = quickSegProgress,
+                        activeEasing = quickSegStart?.easing ?: quickTransformEval.easing,
+                        onPrevKeyframe = {
+                            val span = quickTransformSpan ?: return@CapCutKeyframeUiState
+                            val kf = quickKfs.filter { it.timeOffsetSec < quickTransformElapsed - FCP_KEYFRAME_SNAP_SEC }.maxByOrNull { it.timeOffsetSec } ?: return@CapCutKeyframeUiState
+                            seekToGlobalTime((span.timelineStartSec + kf.timeOffsetSec).coerceIn(0f, totalDurationSec), autoPlay = false)
+                        },
+                        onNextKeyframe = {
+                            val span = quickTransformSpan ?: return@CapCutKeyframeUiState
+                            val kf = quickKfs.filter { it.timeOffsetSec > quickTransformElapsed + FCP_KEYFRAME_SNAP_SEC }.minByOrNull { it.timeOffsetSec } ?: return@CapCutKeyframeUiState
+                            seekToGlobalTime((span.timelineStartSec + kf.timeOffsetSec).coerceIn(0f, totalDurationSec), autoPlay = false)
+                        },
+                        onToggleKeyframe = {
+                            val cur = quickTransformTarget ?: return@CapCutKeyframeUiState
+                            saveStateForUndo()
+                            val (updatedClip, added) = toggleClipKeyframeAt(cur, quickTransformElapsed)
+                            clips = clips.map { if (it.id == cur.id) updatedClip else it }
+                            ToastManager.showToast(if (added) "Keyframe added at ${capCutShortTime(quickTransformElapsed)}" else "Keyframe removed")
+                        },
+                        onSelectEasing = { newEasing ->
+                            val cur = quickTransformTarget ?: return@CapCutKeyframeUiState
+                            saveStateForUndo()
+                            val updatedClip = updateClipKeyframeEasingAt(cur, quickTransformElapsed, newEasing)
+                            clips = clips.map { if (it.id == cur.id) updatedClip else it }
+                            ToastManager.showToast("Curve: ${newEasing.label}")
+                        },
+                        onApplyPreset = { preset ->
+                            val cur = quickTransformTarget ?: return@CapCutKeyframeUiState
+                            saveStateForUndo()
+                            val updatedClip = applyKeyframePresetToClip(cur, preset)
+                            clips = clips.map { if (it.id == cur.id) updatedClip else it }
+                            ToastManager.showToast("${preset.label} keyframes applied")
+                        },
+                        onClearAllKeyframes = {
+                            val cur = quickTransformTarget ?: return@CapCutKeyframeUiState
+                            saveStateForUndo()
+                            clips = clips.map { if (it.id == cur.id) it.copy(keyframes = emptyList()) else it }
+                            ToastManager.showToast("All keyframes cleared")
+                        }
+                    )
                     CapCutQuickAdjustBar(
                         quickTool = capCutQuickTool,
                         selectedClip = selectedClip,
                         activeScale = quickTransformEval.scale,
                         activeRotation = quickTransformEval.rotationAngle,
+                        keyframeState = quickKfUiState,
                         dialogueGainDb = dialogueGainDb,
                         customAudio = customAudio,
                         isOriginalMuted = isOriginalAudioMuted,
@@ -4458,6 +4625,7 @@ fun FinalCutProVideoEditorScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
+                        onOpenKeyframeStudio = { capCutQuickTool = CapCutQuickTool.KEYFRAME },
                         onDialogueGainChange = { dialogueGainDb = it },
                         onAudioVolumeChange = { newVol ->
                             customAudio = customAudio?.copy(volume = newVol)
@@ -5775,22 +5943,57 @@ internal fun TimelineClipCard(
                 }
             }
         }
-        // Keyframe Diamond Indicators along bottom edge of clip card
+        // Interactive Keyframe Diamond Indicators & Span Connector along bottom edge of clip card
         if (clip.keyframes.isNotEmpty() && !isClipDragging) {
             val dur = clip.trimmedDurationSec.coerceAtLeast(0.1f)
-            clip.keyframes.forEach { kf ->
+            val sortedKfs = clip.keyframes.sortedBy { it.timeOffsetSec }
+            val accentColor = if (capCutStyle) Color(0xFF00CAE0) else colors.primary
+            if (sortedKfs.size >= 2) {
+                val startFrac = (sortedKfs.first().timeOffsetSec / dur).coerceIn(0.03f, 0.97f)
+                val endFrac = (sortedKfs.last().timeOffsetSec / dur).coerceIn(0.03f, 0.97f)
+                val startXDp = clipWidthDp * startFrac
+                val spanWidthDp = (clipWidthDp * (endFrac - startFrac)).coerceAtLeast(0.dp)
+                if (spanWidthDp > 2.dp) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = startXDp, y = 42.dp)
+                            .width(spanWidthDp)
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(9999.dp))
+                            .background(accentColor.copy(alpha = 0.65f))
+                            .zIndex(21f)
+                    )
+                }
+            }
+            val curGlobalSec = latestCurrentTimeProvider()
+            val curClipElapsed = curGlobalSec - span.timelineStartSec
+            val isPlayheadInsideSpan = curGlobalSec in (span.timelineStartSec - 0.05f)..(span.timelineEndSec + 0.05f)
+            sortedKfs.forEach { kf ->
                 val frac = (kf.timeOffsetSec / dur).coerceIn(0.03f, 0.97f)
-                val xDp = (clipWidthDp * frac) - 4.dp
+                val isAtPlayhead = isSelected && isPlayheadInsideSpan && abs(kf.timeOffsetSec - curClipElapsed) < FCP_KEYFRAME_SNAP_SEC
+                val diamondSize = if (isAtPlayhead) 10.dp else 8.dp
+                val centerXDp = clipWidthDp * frac
                 Box(
                     modifier = Modifier
-                        .offset(x = xDp, y = 39.dp)
-                        .size(8.dp)
-                        .rotate(45f)
-                        .clip(RoundedCornerShape(1.5.dp))
-                        .background(if (capCutStyle) Color(0xFF00CAE0) else colors.primary)
-                        .border(0.75.dp, Color.White, RoundedCornerShape(1.5.dp))
-                        .zIndex(22f)
-                )
+                        .offset(x = centerXDp - 10.dp, y = 33.dp)
+                        .size(20.dp)
+                        .zIndex(if (isAtPlayhead) 24f else 22f)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectClip(clip.id)
+                            onScrubSec((span.timelineStartSec + kf.timeOffsetSec).coerceIn(0f, totalDurationSec))
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(diamondSize)
+                            .rotate(45f)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (isAtPlayhead) Color(0xFFFFD60A) else accentColor)
+                            .border(if (isAtPlayhead) 1.1.dp else 0.75.dp, Color.White, RoundedCornerShape(2.dp))
+                    )
+                }
             }
         }
         // Right Trim Handle (Immediate Initial-Pass drag — immune to horizontalScroll stealing)

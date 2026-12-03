@@ -2,7 +2,9 @@ package com.chroma.studio.webrtc
 
 import android.media.AudioDeviceInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebRTCCallHelpersTest {
@@ -123,5 +125,19 @@ class WebRTCCallHelpersTest {
                 isOnChatScreen = false
             )
         )
+    }
+
+    @Test
+    fun `shouldDispatchSystemCallAlert covers closed app, screen off, and locked device`() {
+        // App closed / backgrounded -> always alert via system notification & lockscreen pipeline
+        assertTrue(shouldDispatchSystemCallAlert(isAppForeground = false, isScreenInteractive = true, isDeviceLocked = false))
+        assertTrue(shouldDispatchSystemCallAlert(isAppForeground = false, isScreenInteractive = false, isDeviceLocked = true))
+
+        // Screen off or Keyguard locked even before ProcessLifecycleOwner reports background -> alert!
+        assertTrue(shouldDispatchSystemCallAlert(isAppForeground = true, isScreenInteractive = false, isDeviceLocked = false))
+        assertTrue(shouldDispatchSystemCallAlert(isAppForeground = true, isScreenInteractive = true, isDeviceLocked = true))
+
+        // Unlocked foreground app user -> handled cleanly via in-app UI
+        assertFalse(shouldDispatchSystemCallAlert(isAppForeground = true, isScreenInteractive = true, isDeviceLocked = false))
     }
 }

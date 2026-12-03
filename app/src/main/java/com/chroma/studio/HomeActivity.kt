@@ -3361,10 +3361,19 @@ private fun AuthenticatedRoute(
                 fullRoute.startsWith("group_info") ||
                 ((currentRoute == "main" || currentRoute == null) && pagerState.currentPage == 3)
 
+            val callPowerMgr = remember {
+                getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            }
+            val callKeyguardMgr = remember {
+                getSystemService(android.content.Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            }
+            val isCallScreenInteractive = callPowerMgr?.isInteractive ?: true
+            val isCallDeviceLocked = callKeyguardMgr?.isKeyguardLocked ?: false
+
             val presentationMode = com.chroma.studio.webrtc.resolveIncomingCallPresentation(
                 isAppForeground = isHomeResumed,
-                isScreenInteractive = true,
-                isDeviceLocked = false,
+                isScreenInteractive = isCallScreenInteractive,
+                isDeviceLocked = isCallDeviceLocked,
                 isOnChatScreen = isUserOnChatScreen
             )
 

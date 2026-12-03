@@ -396,6 +396,7 @@ fun AppleIncomingCallScreen(
     isVerified: Boolean = false,
     initialStatus: CallStatus = CallStatus.INCOMING,
     initialVideoOn: Boolean = false,
+    isDeviceLocked: Boolean = false,
     callManager: CallManager? = null,
     conferenceCandidates: List<String> = emptyList(),
     canAnswerWithoutPrompt: (() -> Boolean)? = null,
@@ -1105,6 +1106,9 @@ fun AppleIncomingCallScreen(
             Spacer(modifier = Modifier.height(8.dp))
             DynamicIslandCallPill(
                 isActive = state.callStatus == CallStatus.ACTIVE,
+                isIncoming = state.callStatus == CallStatus.INCOMING,
+                isVideo = state.isVideoOn,
+                isDeviceLocked = isDeviceLocked,
                 elapsedSeconds = state.elapsedSeconds,
                 isMuted = state.isMuted,
                 isOnHold = state.isOnHold,
@@ -1243,6 +1247,26 @@ fun AppleIncomingCallScreen(
                     }
                 }
 
+                if (state.callStatus == CallStatus.INCOMING && isDeviceLocked) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Lock Screen • Pick up or decline without unlocking",
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
                 if (state.callStatus == CallStatus.ACTIVE) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -1284,7 +1308,7 @@ fun AppleIncomingCallScreen(
                         onMessageClick = { state.activeSheet = ActiveSheet.MESSAGE },
                         onDeclineClick = { handleEndCall("Call Declined") },
                         onAcceptSlide = { handleAccept() },
-                        onTapHint = { state.showToast("Slide right to answer") }
+                        onTapHint = { handleAccept() }
                     )
                 }
 
@@ -1728,18 +1752,27 @@ private fun DraggableVideoTileContainer(
 @Composable
 private fun DynamicIslandCallPill(
     isActive: Boolean,
+    isIncoming: Boolean = false,
+    isVideo: Boolean = false,
+    isDeviceLocked: Boolean = false,
     elapsedSeconds: Int,
     isMuted: Boolean,
     isOnHold: Boolean,
     onClick: () -> Unit = {}
 ) {
     val islandWidth by animateDpAsState(
-        targetValue = if (isActive) 176.dp else 112.dp,
+        targetValue = when {
+            isActive -> 176.dp
+            isIncoming -> 196.dp
+            else -> 112.dp
+        },
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
         label = "islandWidth"
     )
 
     val accentColor = when {
+        isIncoming && isVideo -> IosColors.SkyAccent
+        isIncoming -> IosColors.Green
         isOnHold -> IosColors.Amber
         isMuted -> IosColors.Red
         else -> IosColors.Green
@@ -1765,54 +1798,103 @@ private fun DynamicIslandCallPill(
             .shadow(8.dp, CircleShape)
             .clip(CircleShape)
             .background(Color.Black)
+            .border(0.6.dp, Color.White.copy(alpha = if (isIncoming) 0.24f else 0.10f), CircleShape)
             .iosClickable(enabled = isActive, pressedScale = 0.96f, onClick = onClick)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        AnimatedVisibility(
-            visible = isActive,
-            enter = fadeIn(tween(240)),
-            exit = fadeOut(tween(150))
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        when {
+            isActive -> {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                    )
-                    Text(
-                        text = formatCallTime(elapsedSeconds),
-                        color = accentColor,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(14.dp)
-                ) {
-                    val baseHeights = listOf(9.dp, 13.dp, 7.dp, 11.dp)
-                    val paused = isOnHold || isMuted
-                    barScales.forEachIndexed { idx, animState ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .width(2.2.dp)
-                                .height(baseHeights[idx] * (if (paused) 0.42f else animState.value))
+                                .size(7.dp)
                                 .clip(CircleShape)
-                                .background(accentColor.copy(alpha = if (paused) 0.45f else 1f))
+                                .background(accentColor)
                         )
+                        Text(
+                            text = formatCallTime(elapsedSeconds),
+                            color = accentColor,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(14.dp)
+                    ) {
+                        val baseHeights = listOf(9.dp, 13.dp, 7.dp, 11.dp)
+                        val paused = isOnHold || isMuted
+                        barScales.forEachIndexed { idx, animState ->
+                            Box(
+                                modifier = Modifier
+                                    .width(2.2.dp)
+                                    .height(baseHeights[idx] * (if (paused) 0.42f else animState.value))
+                                    .clip(CircleShape)
+                                    .background(accentColor.copy(alpha = if (paused) 0.45f else 1f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            isIncoming -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                        Text(
+                            text = when {
+                                isDeviceLocked && isVideo -> "Locked • Video Call"
+                                isDeviceLocked -> "Locked • Audio Call"
+                                isVideo -> "Incoming Video"
+                                else -> "Incoming Call"
+                            },
+                            color = Color.White.copy(alpha = 0.94f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(14.dp)
+                    ) {
+                        val baseHeights = listOf(7.dp, 12.dp, 9.dp, 11.dp)
+                        barScales.forEachIndexed { idx, animState ->
+                            Box(
+                                modifier = Modifier
+                                    .width(2.2.dp)
+                                    .height(baseHeights[idx] * animState.value)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                        }
                     }
                 }
             }
@@ -2038,10 +2120,10 @@ private fun SlideToAnswerTrack(
                 end = Offset(x = 40f + shimmerPhase * 420f, y = 0f)
             )
             Text(
-                text = "slide to answer",
+                text = "tap or slide to answer",
                 style = TextStyle(
                     brush = shimmerBrush,
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = (-0.2).sp
                 ),
@@ -2086,7 +2168,7 @@ private fun SlideToAnswerTrack(
                         },
                         onDragEnd = {
                             scope.launch {
-                                if (slideOffset.value >= maxSlidePx * 0.72f) {
+                                if (slideOffset.value >= maxSlidePx * 0.54f) {
                                     slideOffset.animateTo(maxSlidePx, tween(110))
                                     latestOnSlideComplete()
                                 } else {
@@ -2107,7 +2189,7 @@ private fun SlideToAnswerTrack(
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             val next = (slideOffset.value + dragAmount).coerceIn(0f, maxSlidePx)
-                            val isNowOverThreshold = next >= maxSlidePx * 0.72f
+                            val isNowOverThreshold = next >= maxSlidePx * 0.54f
                             if (isNowOverThreshold != crossedAnswerThreshold) {
                                 crossedAnswerThreshold = isNowOverThreshold
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
