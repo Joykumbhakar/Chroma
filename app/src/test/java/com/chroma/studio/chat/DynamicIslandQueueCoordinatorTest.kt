@@ -87,6 +87,25 @@ class DynamicIslandQueueCoordinatorTest {
     }
 
     @Test
+    fun `pendingCount flow tracks queued alerts accurately across enqueue and dismiss`() {
+        val coordinator = DynamicIslandQueueCoordinator()
+        assertEquals(0, coordinator.pendingCount.value)
+
+        val first = coordinator.enqueue(chat("r1", "m1", "First"))!!
+        assertEquals(0, coordinator.pendingCount.value)
+
+        coordinator.enqueue(chat("r1", "m2", "Second"))
+        coordinator.enqueue(chat("r1", "m3", "Third"))
+        assertEquals(2, coordinator.pendingCount.value)
+
+        coordinator.dismiss(expectedInstanceId = first.instanceId)
+        assertEquals(1, coordinator.pendingCount.value)
+
+        coordinator.dismiss()
+        assertEquals(0, coordinator.pendingCount.value)
+    }
+
+    @Test
     fun `incoming call preempts active notification immediately`() {
         val coordinator = DynamicIslandQueueCoordinator()
         coordinator.enqueue(chat("r1", "m1", "Hello"))

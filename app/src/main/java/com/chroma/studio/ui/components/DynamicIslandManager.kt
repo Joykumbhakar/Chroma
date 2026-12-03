@@ -44,6 +44,13 @@ class DynamicIslandQueueCoordinator(
     private val _currentPresentation = MutableStateFlow<DynamicIslandPresentation?>(null)
     val currentPresentation: StateFlow<DynamicIslandPresentation?> = _currentPresentation.asStateFlow()
 
+    private val _pendingCount = MutableStateFlow(0)
+    val pendingCount: StateFlow<Int> = _pendingCount.asStateFlow()
+
+    private fun syncPendingCountLocked() {
+        _pendingCount.value = pendingQueue.size
+    }
+
     fun enqueue(event: DynamicIslandEvent, nowMs: Long = System.currentTimeMillis()): DynamicIslandPresentation? {
         synchronized(lock) {
             if (suppressed) return null
@@ -57,6 +64,7 @@ class DynamicIslandQueueCoordinator(
             val current = _currentPresentation.value
             if (current == null) {
                 _currentPresentation.value = presentation
+                syncPendingCountLocked()
                 return presentation
             }
 
@@ -75,6 +83,7 @@ class DynamicIslandQueueCoordinator(
                     pendingQueue.removeFirst()
                 }
                 pendingQueue.addLast(presentation)
+                syncPendingCountLocked()
                 return presentation
             }
 
@@ -88,6 +97,7 @@ class DynamicIslandQueueCoordinator(
                 }
                 _currentPresentation.value = presentation
                 userInteracting = false
+                syncPendingCountLocked()
                 return presentation
             }
 
@@ -95,11 +105,13 @@ class DynamicIslandQueueCoordinator(
             if (current.event is DynamicIslandEvent.Status || event is DynamicIslandEvent.Status) {
                 if (current.event is DynamicIslandEvent.Status && event !is DynamicIslandEvent.Status) {
                     _currentPresentation.value = presentation
+                    syncPendingCountLocked()
                     return presentation
                 }
                 // Consecutive idle Status replaces immediately without queueing stale toasts
                 if (current.event is DynamicIslandEvent.Status && event is DynamicIslandEvent.Status) {
                     _currentPresentation.value = presentation
+                    syncPendingCountLocked()
                     return presentation
                 }
                 // New Status while a non-Status alert is idle -> queue briefly behind it (coalesced)
@@ -113,6 +125,7 @@ class DynamicIslandQueueCoordinator(
                     pendingQueue.removeFirst()
                 }
                 pendingQueue.addLast(presentation)
+                syncPendingCountLocked()
                 return presentation
             }
 
@@ -121,6 +134,7 @@ class DynamicIslandQueueCoordinator(
                 pendingQueue.removeFirst()
             }
             pendingQueue.addLast(presentation)
+            syncPendingCountLocked()
             return presentation
         }
     }
@@ -138,6 +152,7 @@ class DynamicIslandQueueCoordinator(
             userInteracting = false
             val next = if (!suppressed && pendingQueue.isNotEmpty()) pendingQueue.removeFirst() else null
             _currentPresentation.value = next
+            syncPendingCountLocked()
             return next
         }
     }
@@ -155,6 +170,7 @@ class DynamicIslandQueueCoordinator(
                 pendingQueue.clear()
                 _currentPresentation.value = null
                 userInteracting = false
+                syncPendingCountLocked()
             }
         }
     }
@@ -164,6 +180,7 @@ class DynamicIslandQueueCoordinator(
             pendingQueue.clear()
             _currentPresentation.value = null
             userInteracting = false
+            syncPendingCountLocked()
         }
     }
 
@@ -261,7 +278,9 @@ sealed class DynamicIslandEvent {
         val durationMs: Long = 4000L,
         val secondaryActionLabel: String? = null,
         val onSecondaryAction: (() -> Unit)? = null,
-        val onDismiss: (() -> Unit)? = null
+        val onDismiss: (() -> Unit)? = null,
+        val progress: Float? = null,
+        val isLoading: Boolean = false
     ) : DynamicIslandEvent()
 
     data class IncomingCall(
@@ -299,6 +318,7 @@ object DynamicIslandManager {
     var currentlyActiveRoomId: String? by mutableStateOf(null)
 
     val currentPresentation: StateFlow<DynamicIslandPresentation?> = coordinator.currentPresentation
+    val pendingCount: StateFlow<Int> = coordinator.pendingCount
 
     private val _events = MutableSharedFlow<DynamicIslandEvent>(extraBufferCapacity = 10)
     val events = _events.asSharedFlow()
@@ -519,6 +539,8 @@ object DynamicIslandManager {
         secondaryActionLabel: String? = null,
         onSecondaryAction: (() -> Unit)? = null,
         onDismiss: (() -> Unit)? = null,
+        progress: Float? = null,
+        isLoading: Boolean = false,
         onAction: (() -> Unit)? = null
     ) {
         post(
@@ -531,6 +553,8 @@ object DynamicIslandManager {
                 secondaryActionLabel = secondaryActionLabel,
                 onSecondaryAction = onSecondaryAction,
                 onDismiss = onDismiss,
+                progress = progress,
+                isLoading = isLoading,
                 onAction = onAction
             )
         )

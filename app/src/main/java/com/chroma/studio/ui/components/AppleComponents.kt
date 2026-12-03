@@ -42,20 +42,26 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
@@ -1240,6 +1246,7 @@ fun IosDynamicIslandHost(
     isNotchMode: Boolean = false
 ) {
     val activePresentation by DynamicIslandManager.currentPresentation.collectAsState()
+    val pendingCount by DynamicIslandManager.pendingCount.collectAsState()
     val isSuppressed = DynamicIslandManager.isSuppressed
     var renderedPresentation by remember { mutableStateOf<DynamicIslandPresentation?>(null) }
 
@@ -1257,6 +1264,7 @@ fun IosDynamicIslandHost(
     val jumpOffsetY = remember { Animatable(-28f) }
     val jellyScaleX = remember { Animatable(0.68f) }
     val jellyScaleY = remember { Animatable(0.45f) }
+    val remainingFraction = remember { Animatable(1f) }
 
     var dismissJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var lastChimedInstanceId by remember { mutableLongStateOf(-1L) }
@@ -1345,6 +1353,7 @@ fun IosDynamicIslandHost(
         isDragging = false
         dragOffsetY.snapTo(0f)
         dragOffsetX.snapTo(0f)
+        remainingFraction.snapTo(1f)
 
         // Play notification chime strictly once per unique presentation instanceId
         if (next.event !is DynamicIslandEvent.Status &&
@@ -1394,6 +1403,7 @@ fun IosDynamicIslandHost(
 
     LaunchedEffect(isExpanded) {
         if (renderedPresentation == null) return@LaunchedEffect
+        remainingFraction.snapTo(1f)
         if (isExpanded) {
             kotlinx.coroutines.coroutineScope {
                 launch {
@@ -1430,7 +1440,7 @@ fun IosDynamicIslandHost(
         if (isDragging) return@LaunchedEffect
 
         if (event is DynamicIslandEvent.IncomingCall) {
-            // Live incoming call banner stays docked until answered, declined, expanded, or cancelled
+            remainingFraction.snapTo(1f)
             return@LaunchedEffect
         }
 
@@ -1439,15 +1449,16 @@ fun IosDynamicIslandHost(
             if (isComposingReply || replyText.isNotEmpty()) {
                 return@LaunchedEffect
             }
-            delay(8500L)
+            val remainingMs = (8500L * remainingFraction.value.coerceIn(0.05f, 1f)).toInt().coerceAtLeast(350)
+            remainingFraction.animateTo(0f, tween(durationMillis = remainingMs, easing = LinearEasing))
             isExpanded = false
             delay(260L)
             if (renderedPresentation?.instanceId == presentation.instanceId && !isExpanded && !isDragging) {
                 animateOutAndClear(targetInstanceId = presentation.instanceId, invokeEventDismiss = false)
             }
         } else {
-            val duration = when (event) {
-                is DynamicIslandEvent.Status -> (event.durationMs).coerceIn(2200L, 4800L)
+            val baseDuration = when (event) {
+                is DynamicIslandEvent.Status -> (event.durationMs).coerceIn(2200L, 6000L)
                 is DynamicIslandEvent.ChatMessage -> 4800L
                 is DynamicIslandEvent.Follow -> if (event.isFollowRequest) 5600L else 4200L
                 is DynamicIslandEvent.Comment -> 4800L
@@ -1455,7 +1466,8 @@ fun IosDynamicIslandHost(
                 is DynamicIslandEvent.Like -> 3600L
                 is DynamicIslandEvent.RemixOrDownload -> 3800L
             }
-            delay(duration)
+            val remainingMs = (baseDuration * remainingFraction.value.coerceIn(0.05f, 1f)).toInt().coerceAtLeast(350)
+            remainingFraction.animateTo(0f, tween(durationMillis = remainingMs, easing = LinearEasing))
             if (renderedPresentation?.instanceId == presentation.instanceId && !isExpanded && !isDragging) {
                 animateOutAndClear(targetInstanceId = presentation.instanceId, invokeEventDismiss = false)
             }
@@ -1465,22 +1477,27 @@ fun IosDynamicIslandHost(
     val currentPresentationSnapshot = renderedPresentation ?: return
     val event = currentPresentationSnapshot.event
     run {
+        val accentColor by animateColorAsState(
+            targetValue = eventAccentColor(event),
+            animationSpec = tween(260),
+            label = "islandAccentColor"
+        )
         val islandWidth by animateDpAsState(
             targetValue = if (isExpanded) {
                 when (event) {
-                    is DynamicIslandEvent.Status -> if (event.actionLabel != null || event.secondaryActionLabel != null || event.message.isNotBlank()) 366.dp else 320.dp
-                    else -> 366.dp
+                    is DynamicIslandEvent.Status -> if (event.actionLabel != null || event.secondaryActionLabel != null || event.message.isNotBlank() || event.progress != null) 366.dp else 326.dp
+                    else -> 368.dp
                 }
             } else {
                 when (event) {
-                    is DynamicIslandEvent.Status -> if (event.actionLabel != null) 316.dp else if (event.title.length > 22) 292.dp else 252.dp
-                    is DynamicIslandEvent.IncomingCall -> 364.dp
-                    is DynamicIslandEvent.ChatMessage -> 344.dp
-                    is DynamicIslandEvent.Follow -> 336.dp
-                    is DynamicIslandEvent.Comment -> 336.dp
-                    is DynamicIslandEvent.StoryReaction -> 330.dp
-                    is DynamicIslandEvent.Like -> 320.dp
-                    is DynamicIslandEvent.RemixOrDownload -> 326.dp
+                    is DynamicIslandEvent.Status -> if (event.actionLabel != null || event.progress != null) 326.dp else if (event.title.length > 22) 300.dp else 264.dp
+                    is DynamicIslandEvent.IncomingCall -> 368.dp
+                    is DynamicIslandEvent.ChatMessage -> 348.dp
+                    is DynamicIslandEvent.Follow -> 340.dp
+                    is DynamicIslandEvent.Comment -> 340.dp
+                    is DynamicIslandEvent.StoryReaction -> 334.dp
+                    is DynamicIslandEvent.Like -> 326.dp
+                    is DynamicIslandEvent.RemixOrDownload -> 332.dp
                 }
             },
             animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
@@ -1492,12 +1509,18 @@ fun IosDynamicIslandHost(
             label = "islandCorner"
         )
         val islandElevation by animateDpAsState(
-            targetValue = if (isExpanded) 18.dp else 10.dp,
+            targetValue = if (isExpanded) 20.dp else 12.dp,
             animationSpec = tween(200),
             label = "islandElevation"
         )
 
         val shape = RoundedCornerShape(islandCorner)
+        val dragPullDownStretch = (dragOffsetY.value.coerceAtLeast(0f) / 480f).coerceIn(0f, 0.08f)
+        val swipeDismissFade = when {
+            dragOffsetY.value < -20f -> (1f - ((-dragOffsetY.value - 20f) / 140f)).coerceIn(0.45f, 1f)
+            abs(dragOffsetX.value) > 40f -> (1f - ((abs(dragOffsetX.value) - 40f) / 160f)).coerceIn(0.45f, 1f)
+            else -> 1f
+        }
 
         Box(
             modifier = modifier
@@ -1508,12 +1531,34 @@ fun IosDynamicIslandHost(
                 .zIndex(999f),
             contentAlignment = Alignment.TopCenter
         ) {
+            // Stacked queued alert card depth when multiple alerts are waiting
+            if (pendingCount > 0) {
+                val stackShape = RoundedCornerShape((islandCorner - 2.dp).coerceAtLeast(18.dp))
+                Box(
+                    modifier = Modifier
+                        .padding(top = if (isExpanded) 8.dp else 6.dp)
+                        .graphicsLayer {
+                            alpha = (visibilityAlpha.value * swipeDismissFade * 0.80f).coerceIn(0f, 1f)
+                            scaleX = jellyScaleX.value * 0.92f
+                            scaleY = jellyScaleY.value
+                            translationY = jumpOffsetY.value
+                            transformOrigin = TransformOrigin(0.5f, 0f)
+                        }
+                        .widthIn(max = islandWidth)
+                        .fillMaxWidth()
+                        .height(if (isExpanded) 78.dp else 44.dp)
+                        .clip(stackShape)
+                        .background(Color(0xFF101014))
+                        .border(0.75.dp, accentColor.copy(alpha = 0.24f), stackShape)
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        alpha = visibilityAlpha.value.coerceIn(0f, 1f)
-                        scaleX = jellyScaleX.value
-                        scaleY = jellyScaleY.value
+                        alpha = (visibilityAlpha.value * swipeDismissFade).coerceIn(0f, 1f)
+                        scaleX = jellyScaleX.value * (1f - dragPullDownStretch * 0.35f)
+                        scaleY = jellyScaleY.value * (1f + dragPullDownStretch)
                         translationY = jumpOffsetY.value
                         transformOrigin = TransformOrigin(0.5f, 0f)
                     }
@@ -1528,28 +1573,62 @@ fun IosDynamicIslandHost(
                         elevation = islandElevation,
                         shape = shape,
                         clip = false,
-                        spotColor = Color.Black.copy(alpha = 0.50f),
-                        ambientColor = Color.Black.copy(alpha = 0.25f)
+                        spotColor = accentColor.copy(alpha = 0.22f),
+                        ambientColor = Color.Black.copy(alpha = 0.35f)
                     )
                     .clip(shape)
                     .background(Color(0xFF000000))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color(0xFF1A1A1D),
-                                Color(0xFF0A0A0C),
-                                Color(0xFF000000)
+                    .drawBehind {
+                        val w = size.width
+                        val h = size.height
+                        // Obsidian body gradient
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF1A1A1E),
+                                    Color(0xFF08080A),
+                                    Color(0xFF000000)
+                                )
                             )
                         )
-                    )
+                        // Soft bottom semantic horizon glow inside the capsule
+                        if (w > 0f && h > 0f) {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    0.0f to accentColor.copy(alpha = if (isExpanded) 0.14f else 0.19f),
+                                    0.55f to accentColor.copy(alpha = 0.06f),
+                                    1.0f to Color.Transparent,
+                                    center = Offset(w * 0.5f, h * 1.15f),
+                                    radius = (w * 0.65f).coerceAtLeast(1f)
+                                )
+                            )
+                            // Thin auto-dismiss / progress hairline along the bottom rim
+                            if (event !is DynamicIslandEvent.IncomingCall) {
+                                val barFraction = ((event as? DynamicIslandEvent.Status)?.progress?.coerceIn(0f, 1f))
+                                    ?: remainingFraction.value.coerceIn(0f, 1f)
+                                val barW = (w - 36.dp.toPx()) * barFraction
+                                if (barW > 1f) {
+                                    val barX = (w - barW) / 2f
+                                    val barY = h - 1.5.dp.toPx()
+                                    drawLine(
+                                        color = accentColor.copy(alpha = 0.72f),
+                                        start = Offset(barX, barY),
+                                        end = Offset(barX + barW, barY),
+                                        strokeWidth = 1.6.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+                    }
                     .border(
-                        width = 1.dp,
+                        width = 0.85.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.58f),
-                                Color.White.copy(alpha = 0.26f),
-                                Color.White.copy(alpha = 0.16f),
-                                Color.White.copy(alpha = 0.32f)
+                                Color.White.copy(alpha = 0.38f),
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.08f),
+                                accentColor.copy(alpha = 0.32f)
                             )
                         ),
                         shape = shape
@@ -1620,17 +1699,17 @@ fun IosDynamicIslandHost(
                             isExpanded = true
                         }
                     }
-                    .padding(horizontal = if (isExpanded) 13.dp else 8.dp, vertical = if (isExpanded) 12.dp else 6.dp)
+                    .padding(horizontal = if (isExpanded) 13.dp else 9.dp, vertical = if (isExpanded) 12.dp else 7.dp)
             ) {
                 AnimatedContent(
-                    targetState = Triple(currentPresentationSnapshot.instanceId, isExpanded, isComposingReply),
+                    targetState = Pair(currentPresentationSnapshot.instanceId, isExpanded),
                     transitionSpec = {
                         (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
                             scaleIn(initialScale = 0.94f, animationSpec = tween(180, easing = FastOutSlowInEasing)))
                             .togetherWith(fadeOut(tween(110, easing = FastOutLinearInEasing)))
                     },
                     label = "islandInnerMorph"
-                ) { (_, expandedState, _) ->
+                ) { (_, expandedState) ->
                 if (!expandedState) {
                     // COMPACT PILL ALERT WITH QUICK ACTION & DISMISS BUTTONS
                     when (event) {
@@ -1723,25 +1802,30 @@ fun IosDynamicIslandHost(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                IosAvatarView(
+                                IslandBadgeAvatar(
                                     name = event.senderName,
                                     avatarUrl = event.avatarUrl,
-                                    size = 28.dp
+                                    size = 28.dp,
+                                    badgeBg = Color(0xFF34C759),
+                                    badgeIcon = Lucide.MessageCircle
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append(event.senderName)
+                                        }
+                                        withStyle(SpanStyle(color = Color(0xFFD1D1D6), fontWeight = FontWeight.Normal)) {
+                                            append(": ${event.messageText}")
+                                        }
+                                    },
+                                    fontSize = 12.5.sp,
+                                    fontFamily = InterFontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = "${event.senderName}: ${event.messageText}",
-                                        color = Color.White,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        fontFamily = InterFontFamily,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
+                                )
+                                if (pendingCount > 0) {
+                                    IslandQueueBadge(count = pendingCount)
                                 }
                                 IslandActionPill(
                                     label = "Reply",
@@ -1773,7 +1857,15 @@ fun IosDynamicIslandHost(
                                     modifier = Modifier.size(22.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(event.icon ?: Lucide.Check, null, tint = iconTint, modifier = Modifier.size(16.dp))
+                                    if (event.isLoading) {
+                                        CircularProgressIndicator(
+                                            color = iconTint,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    } else {
+                                        Icon(event.icon ?: Lucide.Check, null, tint = iconTint, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                                 Text(
                                     text = event.title,
@@ -1785,6 +1877,9 @@ fun IosDynamicIslandHost(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (pendingCount > 0) {
+                                    IslandQueueBadge(count = pendingCount)
+                                }
                                 if (event.actionLabel != null) {
                                     IslandActionPill(
                                         label = event.actionLabel,
@@ -1819,15 +1914,23 @@ fun IosDynamicIslandHost(
                                     badgeIcon = ChromaIcons.HeartFilled
                                 )
                                 Text(
-                                    text = "${event.userName} liked ${event.targetTitle}",
-                                    color = Color.White,
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append(event.userName)
+                                        }
+                                        withStyle(SpanStyle(color = Color(0xFFD1D1D6), fontWeight = FontWeight.Normal)) {
+                                            append(" liked ${event.targetTitle}")
+                                        }
+                                    },
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
                                     fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (pendingCount > 0) {
+                                    IslandQueueBadge(count = pendingCount)
+                                }
                                 IslandActionPill(
                                     label = "View",
                                     containerColor = Color(0x38FF2D55),
@@ -1858,15 +1961,23 @@ fun IosDynamicIslandHost(
                                     badgeIcon = Lucide.UserPlus
                                 )
                                 Text(
-                                    text = if (event.isFollowRequest) "${event.userName} wants to follow" else "${event.userName} followed you",
-                                    color = Color.White,
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append(event.userName)
+                                        }
+                                        withStyle(SpanStyle(color = Color(0xFFD1D1D6), fontWeight = FontWeight.Normal)) {
+                                            append(if (event.isFollowRequest) " wants to follow" else " followed you")
+                                        }
+                                    },
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
                                     fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (pendingCount > 0) {
+                                    IslandQueueBadge(count = pendingCount)
+                                }
                                 when {
                                     event.isFollowRequest && event.onAccept != null -> {
                                         IslandActionPill(
@@ -1935,15 +2046,23 @@ fun IosDynamicIslandHost(
                                     Icon(Lucide.Download, null, tint = Color(0xFFFF9500), modifier = Modifier.size(20.dp))
                                 }
                                 Text(
-                                    text = if (event.isRemix) "${event.userName} remixed ${event.workTitle}" else "${event.userName} downloaded ${event.workTitle}",
-                                    color = Color.White,
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append(event.userName)
+                                        }
+                                        withStyle(SpanStyle(color = Color(0xFFD1D1D6), fontWeight = FontWeight.Normal)) {
+                                            append(if (event.isRemix) " remixed ${event.workTitle}" else " downloaded ${event.workTitle}")
+                                        }
+                                    },
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
                                     fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (pendingCount > 0) {
+                                    IslandQueueBadge(count = pendingCount)
+                                }
                                 IslandActionPill(
                                     label = "View",
                                     containerColor = Color(0x38FF9500),
@@ -1974,15 +2093,23 @@ fun IosDynamicIslandHost(
                                     badgeIcon = Lucide.MessageCircle
                                 )
                                 Text(
-                                    text = "${event.userName}: ${event.commentText.ifBlank { "commented on ${event.targetTitle}" }}",
-                                    color = Color.White,
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append(event.userName)
+                                        }
+                                        withStyle(SpanStyle(color = Color(0xFFD1D1D6), fontWeight = FontWeight.Normal)) {
+                                            append(": ${event.commentText.ifBlank { "commented on ${event.targetTitle}" }}")
+                                        }
+                                    },
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
                                     fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (pendingCount > 0) {
+                                    IslandQueueBadge(count = pendingCount)
+                                }
                                 IslandActionPill(
                                     label = if (event.onReply != null) "Reply" else "View",
                                     containerColor = Color(0x3838BDF8),
@@ -2010,21 +2137,31 @@ fun IosDynamicIslandHost(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                IosAvatarView(
+                                IslandBadgeAvatar(
                                     name = event.userName,
                                     avatarUrl = event.avatarUrlOrFallback(),
-                                    size = 28.dp
+                                    size = 28.dp,
+                                    badgeBg = Color(0xFFFF2D55),
+                                    badgeIcon = ChromaIcons.HeartFilled
                                 )
                                 Text(
-                                    text = if (event.replyText.isNotBlank()) "${event.userName}: ${event.replyText}" else "${event.userName} reacted ${event.reactionEmoji}",
-                                    color = Color.White,
+                                    text = buildAnnotatedString {
+                                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                                            append(event.userName)
+                                        }
+                                        withStyle(SpanStyle(color = Color(0xFFD1D1D6), fontWeight = FontWeight.Normal)) {
+                                            append(if (event.replyText.isNotBlank()) ": ${event.replyText}" else " reacted ${event.reactionEmoji}")
+                                        }
+                                    },
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
                                     fontFamily = InterFontFamily,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (pendingCount > 0) {
+                                    IslandQueueBadge(count = pendingCount)
+                                }
                                 IslandActionPill(
                                     label = if (event.replyText.isNotBlank() && event.onReply != null) "Reply" else "View",
                                     containerColor = Color(0x38FF2D55),
@@ -2048,6 +2185,7 @@ fun IosDynamicIslandHost(
                     }
                 } else {
                     // EXPANDED INTERACTIVE ALERT WITH FULL ACTION BUTTONS
+                    Column(modifier = Modifier.fillMaxWidth()) {
                     when (event) {
                         is DynamicIslandEvent.IncomingCall -> {
                             Row(
@@ -2614,7 +2752,15 @@ fun IosDynamicIslandHost(
                                         modifier = Modifier.size(28.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(event.icon ?: Lucide.Check, null, tint = iconTint, modifier = Modifier.size(20.dp))
+                                        if (event.isLoading) {
+                                            CircularProgressIndicator(
+                                                color = iconTint,
+                                                strokeWidth = 2.2.dp,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        } else {
+                                            Icon(event.icon ?: Lucide.Check, null, tint = iconTint, modifier = Modifier.size(20.dp))
+                                        }
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -2637,10 +2783,31 @@ fun IosDynamicIslandHost(
                                             )
                                         }
                                     }
+                                    if (pendingCount > 0) {
+                                        IslandQueueBadge(count = pendingCount)
+                                    }
                                     IslandCloseButton(
                                         size = 28.dp,
                                         onClick = { dismissIsland(invokeEventDismiss = true) }
                                     )
+                                }
+
+                                if (event.progress != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(9999.dp))
+                                            .background(Color.White.copy(alpha = 0.12f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(event.progress.coerceIn(0f, 1f))
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(9999.dp))
+                                                .background(iconTint)
+                                        )
+                                    }
                                 }
 
                                 Row(
@@ -2687,10 +2854,67 @@ fun IosDynamicIslandHost(
                             }
                         }
                     }
+                    if (event !is DynamicIslandEvent.IncomingCall && !isComposingReply) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    isExpanded = false
+                                }
+                                .padding(top = 8.dp, bottom = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(34.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(9999.dp))
+                                    .background(Color.White.copy(alpha = 0.24f))
+                            )
+                        }
+                    }
+                    }
                 }
                 }
             }
         }
+    }
+}
+
+private fun eventAccentColor(event: DynamicIslandEvent): Color = when (event) {
+    is DynamicIslandEvent.IncomingCall -> if (event.isVideo) Color(0xFF38BDF8) else Color(0xFF34C759)
+    is DynamicIslandEvent.ChatMessage -> LiquidGlassTokens.AppleSystemBlue
+    is DynamicIslandEvent.Follow -> Color(0xFF0381FE)
+    is DynamicIslandEvent.Like -> Color(0xFFFF2D55)
+    is DynamicIslandEvent.StoryReaction -> Color(0xFFFF2D55)
+    is DynamicIslandEvent.RemixOrDownload -> Color(0xFFFF9500)
+    is DynamicIslandEvent.Comment -> Color(0xFF38BDF8)
+    is DynamicIslandEvent.Status -> statusIconTint(event.title)
+}
+
+@Composable
+private fun IslandQueueBadge(count: Int) {
+    if (count <= 0) return
+    Box(
+        modifier = Modifier
+            .height(20.dp)
+            .clip(RoundedCornerShape(9999.dp))
+            .background(Color(0xFF2C2C32))
+            .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(9999.dp))
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "+$count",
+            color = Color(0xFFE5E5EA),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = InterFontFamily,
+            maxLines = 1
+        )
     }
 }
 
@@ -2717,18 +2941,23 @@ private fun IslandCloseButton(
     size: Dp = 26.dp,
     onClick: () -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val tapScale by animateFloatAsState(if (pressed) 0.88f else 1f, tween(110), label = "closeTap")
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick),
+            .graphicsLayer { scaleX = tapScale; scaleY = tapScale }
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.08f))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Lucide.X,
             contentDescription = "Dismiss",
-            tint = Color.White.copy(alpha = 0.85f),
-            modifier = Modifier.size((size.value * 0.54f).dp)
+            tint = Color.White.copy(alpha = 0.88f),
+            modifier = Modifier.size((size.value * 0.50f).dp)
         )
     }
 }
@@ -2741,6 +2970,7 @@ private fun IslandBadgeAvatar(
     badgeBg: Color,
     badgeIcon: ImageVector
 ) {
+    val badgeSize = (size.value * 0.44f).coerceAtLeast(13f).dp
     Box(modifier = Modifier.size(size)) {
         IosAvatarView(
             name = name,
@@ -2750,14 +2980,17 @@ private fun IslandBadgeAvatar(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .size((size.value * 0.44f).coerceAtLeast(12f).dp),
+                .size(badgeSize)
+                .clip(CircleShape)
+                .background(badgeBg)
+                .border(1.25.dp, Color.Black, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = badgeIcon,
                 contentDescription = null,
-                tint = badgeBg,
-                modifier = Modifier.size((size.value * 0.38f).coerceAtLeast(10f).dp)
+                tint = Color.White,
+                modifier = Modifier.size((badgeSize.value * 0.62f).coerceAtLeast(8f).dp)
             )
         }
     }
@@ -2861,9 +3094,13 @@ private fun IslandActionPill(
     onClick: () -> Unit
 ) {
     val pillShape = RoundedCornerShape(9999.dp)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val tapScale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(110), label = "pillTap")
     Row(
         modifier = modifier
             .height(height)
+            .graphicsLayer { scaleX = tapScale; scaleY = tapScale }
             .clip(pillShape)
             .background(containerColor)
             .then(
@@ -2873,7 +3110,7 @@ private fun IslandActionPill(
                     Modifier
                 }
             )
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center

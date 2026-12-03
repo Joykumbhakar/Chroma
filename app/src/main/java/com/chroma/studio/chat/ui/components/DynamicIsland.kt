@@ -7,15 +7,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -33,6 +38,8 @@ import coil.compose.AsyncImage
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.chat.ui.theme.LocalChatColors
 import com.chroma.studio.ui.components.DynamicIslandManager
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.Lucide
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.cos
@@ -234,6 +241,22 @@ fun DynamicNotchIsland(
             contentAlignment = Alignment.TopCenter
         ) {
             val islandShape = RoundedCornerShape(cornerRadius)
+            val targetSemanticAccent = when (activeState) {
+                "CALL" -> Color(0xFF34C759)
+                "RECORDING" -> Color(0xFFFF3B30)
+                "NOTIFICATION" -> when (notification?.type) {
+                    IslandType.SUCCESS -> Color(0xFF34C759)
+                    IslandType.WARNING -> Color(0xFFFF9500)
+                    IslandType.ERROR -> Color(0xFFFF3B30)
+                    else -> Color(0xFF0A84FF)
+                }
+                else -> Color(0xFF0A84FF)
+            }
+            val semanticAccent by animateColorAsState(
+                targetValue = targetSemanticAccent,
+                animationSpec = tween(260),
+                label = "notchSemanticAccent"
+            )
 
             Box(
                 modifier = Modifier
@@ -254,31 +277,44 @@ fun DynamicNotchIsland(
                         max = if (isExpanded) 390.dp else 360.dp
                     )
                     .shadow(
-                        elevation = if (isExpanded) 14.dp else 8.dp,
+                        elevation = if (isExpanded) 16.dp else 10.dp,
                         shape = islandShape,
                         clip = false,
-                        spotColor = Color.Black.copy(alpha = 0.50f),
-                        ambientColor = Color.Black.copy(alpha = 0.25f)
+                        spotColor = semanticAccent.copy(alpha = 0.24f),
+                        ambientColor = Color.Black.copy(alpha = 0.35f)
                     )
                     .clip(islandShape)
                     .background(Color(0xFF000000)) // 100% opaque base ensures nothing behind bleeds through
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(0xFF161616), // Solid deep charcoal black (100% opaque)
-                                Color(0xFF000000)  // Pure darkest pitch black
+                    .drawBehind {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF1A1A1E),
+                                    Color(0xFF08080A),
+                                    Color(0xFF000000)
+                                )
                             )
                         )
-                    )
+                        if (size.width > 0f && size.height > 0f) {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    0.0f to semanticAccent.copy(alpha = if (isExpanded) 0.14f else 0.20f),
+                                    0.58f to semanticAccent.copy(alpha = 0.05f),
+                                    1.0f to Color.Transparent,
+                                    center = Offset(size.width * 0.5f, size.height * 1.15f),
+                                    radius = (size.width * 0.65f).coerceAtLeast(1f)
+                                )
+                            )
+                        }
+                    }
                     .border(
-                        width = 1.25.dp,
+                        width = 0.85.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.65f), // Crisp top specular glass gleam
-                                Color.White.copy(alpha = 0.35f), // Upper curve glass refraction
-                                Color.White.copy(alpha = 0.20f), // Side glass bezel (clearly visible)
-                                Color.White.copy(alpha = 0.28f), // Lower bezel transition
-                                Color.White.copy(alpha = 0.45f)  // Bottom upward bounce reflection
+                                Color.White.copy(alpha = 0.38f),
+                                Color.White.copy(alpha = 0.12f),
+                                Color.White.copy(alpha = 0.08f),
+                                semanticAccent.copy(alpha = 0.32f)
                             )
                         ),
                         shape = islandShape
@@ -612,7 +648,7 @@ private fun ExpandedCallView(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Top Row: Avatar, Contact info, Timer & Collapse chevron
         Row(
@@ -656,7 +692,7 @@ private fun ExpandedCallView(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "FaceTime Audio",
+                            text = "Oscellion Audio",
                             fontSize = 12.sp,
                             color = Color(0xFFA1A1AA)
                         )
@@ -675,15 +711,38 @@ private fun ExpandedCallView(
                 }
             }
 
-            // Live Equalizer in header
-            IslandEqualizer(color = Color(0xFF34C759), barCount = 6)
+            // Live Equalizer + Collapse pill in header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IslandEqualizer(color = Color(0xFF34C759), barCount = 5)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.09f))
+                        .clickable {
+                            SoundManager.playReaction()
+                            onCollapse()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.ChevronUp,
+                        contentDescription = "Collapse call card",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
 
         // Action Buttons Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
+                .padding(top = 2.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -752,7 +811,7 @@ private fun ExpandedRecordingView(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Row: Title + Live Timer + Pulsing Dot
+        // Top Row: Title + Live Timer + Collapse chevron
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -771,21 +830,61 @@ private fun ExpandedRecordingView(
                 )
             }
 
-            Text(
-                text = timerStr,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFFFF453A)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = timerStr,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFFF453A)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.09f))
+                        .clickable {
+                            SoundManager.playReaction()
+                            onCollapse()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Lucide.ChevronUp,
+                        contentDescription = "Collapse voice recorder",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
         }
 
-        // 3D Liquid Plasma AI Globe (Matching Deep OLED Black Theme)
+        // 3D Liquid Plasma AI Globe (Tap orb to cycle visual styles live)
         DynamicIslandLiquidGlobe(
             globeStyle = globeStyle,
+            onClick = { cycleNextStyle() },
             voiceAmplitude = voiceAmplitude,
             size = 115.dp,
             modifier = Modifier.padding(vertical = 2.dp)
         )
+
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(9999.dp))
+                .background(Color.White.copy(alpha = 0.08f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(9999.dp))
+                .clickable { cycleNextStyle() }
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = "${globeStyle.title} · Tap to switch",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFFD1D1D6)
+            )
+        }
 
         // Bottom Controls: Discard vs Send Note
         Row(
@@ -1165,6 +1264,9 @@ private fun IslandActionButton(
     bgColor: Color,
     onClick: () -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val tapScale by animateFloatAsState(if (pressed) 0.90f else 1f, tween(110), label = "islandActionTap")
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1172,9 +1274,10 @@ private fun IslandActionButton(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .graphicsLayer { scaleX = tapScale; scaleY = tapScale }
+                .clip(RoundedCornerShape(14.dp))
                 .background(bgColor)
-                .clickable { onClick() },
+                .clickable(interactionSource = interaction, indication = null) { onClick() },
             contentAlignment = Alignment.Center
         ) {
             icon()
