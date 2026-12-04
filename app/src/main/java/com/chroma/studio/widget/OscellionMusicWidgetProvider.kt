@@ -14,6 +14,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 import com.chroma.studio.R
 import com.chroma.studio.chat.sound.SoundManager
+import com.chroma.studio.media.OscellionMusicPlaybackCoordinator
 
 /**
  * Android Home Screen Widget for Oscellion Music Player.
@@ -36,18 +37,23 @@ class OscellionMusicWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_PLAY_PAUSE -> {
+                SoundManager.playReaction()
+                if (OscellionMusicPlaybackCoordinator.hasActiveTrack()) {
+                    OscellionMusicPlaybackCoordinator.togglePlayPause(context)
+                    return
+                }
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false)
                 val newState = !isPlaying
                 prefs.edit().putBoolean(KEY_IS_PLAYING, newState).apply()
-
-                // Trigger sound reaction
-                SoundManager.playReaction()
-
-                // Update all widgets
                 updateAllWidgets(context)
             }
             ACTION_NEXT -> {
+                SoundManager.playReaction()
+                if (OscellionMusicPlaybackCoordinator.hasActiveTrack()) {
+                    OscellionMusicPlaybackCoordinator.skipNext(context)
+                    return
+                }
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val trackIndex = (prefs.getInt(KEY_TRACK_INDEX, 0) + 1) % PRESET_TRACKS.size
                 val nextTrack = PRESET_TRACKS[trackIndex]
@@ -57,11 +63,14 @@ class OscellionMusicWidgetProvider : AppWidgetProvider() {
                     .putString(KEY_TRACK_ARTIST, nextTrack.second)
                     .putBoolean(KEY_IS_PLAYING, true)
                     .apply()
-
-                SoundManager.playReaction()
                 updateAllWidgets(context)
             }
             ACTION_PREV -> {
+                SoundManager.playReaction()
+                if (OscellionMusicPlaybackCoordinator.hasActiveTrack()) {
+                    OscellionMusicPlaybackCoordinator.skipPrevious(context)
+                    return
+                }
                 val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 val currentIndex = prefs.getInt(KEY_TRACK_INDEX, 0)
                 val trackIndex = if (currentIndex <= 0) PRESET_TRACKS.size - 1 else currentIndex - 1
@@ -72,8 +81,6 @@ class OscellionMusicWidgetProvider : AppWidgetProvider() {
                     .putString(KEY_TRACK_ARTIST, prevTrack.second)
                     .putBoolean(KEY_IS_PLAYING, true)
                     .apply()
-
-                SoundManager.playReaction()
                 updateAllWidgets(context)
             }
         }

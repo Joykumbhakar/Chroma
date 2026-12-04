@@ -91,6 +91,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -132,12 +133,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import com.chroma.studio.media.OscellionMusicPlaybackCoordinator
 import com.chroma.studio.ui.theme.InterFontFamily
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.composables.icons.lucide.Check
@@ -941,6 +937,7 @@ private fun ApplePlayPauseGlyph(
 @Composable
 fun DeviceMusicTrimmerModal(
     videoDurationSec: Float = 30f,
+    allowBackgroundPlayback: Boolean = false,
     onAudioSelected: (uri: Uri, name: String, durationSec: Float, trimStartSec: Float, trimEndSec: Float) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1013,43 +1010,35 @@ fun DeviceMusicTrimmerModal(
         if (hasPermission) loadTracks()
     }
 
-    // Preview Player State with Media3 AudioFocus
-    val previewPlayer = remember {
-        ExoPlayer.Builder(context)
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true
-            )
-            .setLoadControl(com.chroma.studio.utils.DevicePerformanceManager.createOptimizedLoadControl(context, forEditor = true))
-            .build().apply {
-                repeatMode = Player.REPEAT_MODE_OFF
-            }
-    }
+    // Shared Coordinator Player State (syncs UI <-> Notification Shade & Lock Screen Controls)
+    val coordTrack by OscellionMusicPlaybackCoordinator.activeTrack.collectAsState()
+    val coordSnapshot by OscellionMusicPlaybackCoordinator.snapshot.collectAsState()
 
-    var selectedTrack by remember { mutableStateOf<DeviceAudioTrack?>(null) }
-    var isNowPlayingExpanded by remember { mutableStateOf(false) }
+    var selectedTrack by remember { mutableStateOf(coordTrack) }
+    var isNowPlayingExpanded by remember { mutableStateOf(coordTrack != null && coordSnapshot.isPlaying) }
     var isTrimDrawerOpen by remember { mutableStateOf(false) }
     var isQueueDrawerOpen by remember { mutableStateOf(false) }
     var showNowPlayingMenu by remember { mutableStateOf(false) }
 
-    var isPlaying by remember { mutableStateOf(false) }
-    var isBuffering by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(coordSnapshot.isPlaying) }
+    var isBuffering by remember { mutableStateOf(coordSnapshot.isBuffering) }
     var isScrubbing by remember { mutableStateOf(false) }
-    var currentPlaybackSec by remember { mutableFloatStateOf(0f) }
+    var currentPlaybackSec by remember { mutableFloatStateOf((coordSnapshot.positionMs / 1000f).coerceAtLeast(0f)) }
     var isPreviewingTrimOnly by remember { mutableStateOf(false) }
-    var repeatMode by remember { mutableStateOf(AppleRepeatMode.OFF) }
-    var isShuffleEnabled by remember { mutableStateOf(false) }
+    var repeatMode by remember { mutableStateOf(coordSnapshot.repeatMode) }
+    var isShuffleEnabled by remember { mutableStateOf(coordSnapshot.isShuffleEnabled) }
     var shuffleSeed by remember { mutableLongStateOf(System.nanoTime()) }
-    var currentSpeed by remember { mutableFloatStateOf(1.0f) }
-    var playerVolume by remember { mutableFloatStateOf(1.0f) }
-    var playbackErrorText by remember { mutableStateOf<String?>(null) }
+    var currentSpeed by remember { mutableFloatStateOf(coordSnapshot.speed) }
+    var playerVolume by remember { mutableFloatStateOf(coordSnapshot.volume) }
+    var playbackErrorText by remember { mutableStateOf(coordSnapshot.errorMessage) }
 
     // Trimming State
     var trimStartSec by remember { mutableFloatStateOf(0f) }
-    var trimEndSec by remember { mutableFloatStateOf(30f) }
+    var trimEndSec by remember {
+        val dur = coordTrack?.durationSec ?: 30f
+        val defEnd = if (videoDurationSec > 0f) min(videoDurationSec, dur) else min(30f, dur)
+        mutableFloatStateOf(defEnd.coerceAtLeast(1f))
+    }
 
     val filteredTracks = remember(audioTracks, searchQuery, selectedFilter, sortOrder) {
         DeviceMusicPlayerEngine.filterAndSortTracks(
@@ -1078,6 +1067,48 @@ fun DeviceMusicTrimmerModal(
         activeQueueIds.mapNotNull { byId[it] }
     }
 
+    LaunchedEffect(activePool, activeQueueIds, isShuffleEnabled, repeatMode) {
+        if (activePool.isNotEmpty()) {
+            OscellionMusicPlaybackCoordinator.updateQueue(
+                poolTracks = activePool,
+                queueIds = activeQueueIds,
+                shuffleEnabled = isShuffleEnabled,
+                repeatMode = repeatMode
+            )
+        }
+    }
+
+    LaunchedEffect(coordTrack?.id, coordTrack?.durationMs) {
+        val ct = coordTrack
+        selectedTrack = ct
+        if (ct != null) {
+            audioTracks = audioTracks.map { if (it.id == ct.id) ct else it }
+            trimStartSec = 0f
+            val defaultTrimLength = if (videoDurationSec > 0f) min(videoDurationSec, ct.durationSec) else min(30f, ct.durationSec)
+            trimEndSec = defaultTrimLength.coerceAtLeast(1f)
+        }
+    }
+
+    LaunchedEffect(coordSnapshot, isScrubbing) {
+        isPlaying = coordSnapshot.isPlaying
+        isBuffering = coordSnapshot.isBuffering
+        playbackErrorText = coordSnapshot.errorMessage
+        currentSpeed = coordSnapshot.speed
+        playerVolume = coordSnapshot.volume
+        if (!isScrubbing) {
+            currentPlaybackSec = (coordSnapshot.positionMs / 1000f).coerceAtLeast(0f)
+        }
+    }
+
+    DisposableEffect(allowBackgroundPlayback) {
+        onDispose {
+            OscellionMusicPlaybackCoordinator.setTrimLoopState(false)
+            if (!allowBackgroundPlayback) {
+                OscellionMusicPlaybackCoordinator.stopAndDismiss(context)
+            }
+        }
+    }
+
     fun selectTrack(track: DeviceAudioTrack, openNowPlaying: Boolean = true) {
         selectedTrack = track
         playbackErrorText = null
@@ -1085,44 +1116,25 @@ fun DeviceMusicTrimmerModal(
         val defaultTrimLength = if (videoDurationSec > 0f) min(videoDurationSec, track.durationSec) else min(30f, track.durationSec)
         trimEndSec = defaultTrimLength.coerceAtLeast(1f)
         currentPlaybackSec = 0f
-
-        try {
-            previewPlayer.stop()
-            previewPlayer.setMediaItem(MediaItem.fromUri(track.uri))
-            previewPlayer.prepare()
-            previewPlayer.seekTo(0L)
-            previewPlayer.setPlaybackSpeed(currentSpeed)
-            previewPlayer.volume = playerVolume
-            previewPlayer.playWhenReady = true
-            previewPlayer.play()
-            isPlaying = true
-            isPreviewingTrimOnly = false
-        } catch (e: Exception) {
-            Log.e("DeviceMusicModal", "Error playing preview", e)
-            playbackErrorText = "Unable to load this audio file"
-            isPlaying = false
-        }
+        isPreviewingTrimOnly = false
+        OscellionMusicPlaybackCoordinator.playTrack(
+            context = context,
+            track = track,
+            poolTracks = if (activePool.isNotEmpty()) activePool else listOf(track),
+            queueIds = if (activeQueueIds.isNotEmpty()) activeQueueIds else listOf(track.id)
+        )
         if (openNowPlaying) {
             isNowPlayingExpanded = true
         }
     }
 
     fun skipToAdjacentTrack(delta: Int) {
-        val current = selectedTrack ?: return
-        if (activePool.isEmpty()) return
-        // Apple Music behavior: pressing Previous after 3 seconds restarts the song first
-        if (delta < 0 && currentPlaybackSec > 3f) {
-            previewPlayer.seekTo(0L)
-            currentPlaybackSec = 0f
-            return
+        if (selectedTrack == null) return
+        if (delta > 0) {
+            OscellionMusicPlaybackCoordinator.skipNext(context)
+        } else {
+            OscellionMusicPlaybackCoordinator.skipPrevious(context)
         }
-        val targetId = DeviceMusicPlayerEngine.resolveManualSkipTrackId(
-            queueIds = activeQueueIds,
-            currentTrackId = current.id,
-            delta = delta
-        ) ?: return
-        val targetTrack = activePool.firstOrNull { it.id == targetId } ?: return
-        selectTrack(targetTrack, openNowPlaying = isNowPlayingExpanded)
     }
 
     val customFilePickerLauncher = rememberLauncherForActivityResult(
@@ -1139,91 +1151,6 @@ fun DeviceMusicTrimmerModal(
             val track = queryRichImportedTrackInfo(context, pickedUri)
             audioTracks = listOf(track) + audioTracks.filter { it.uri != pickedUri }
             selectTrack(track, openNowPlaying = true)
-        }
-    }
-
-    DisposableEffect(previewPlayer) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING && previewPlayer.playWhenReady
-                if (playbackState == Player.STATE_READY) {
-                    val resolvedDur = previewPlayer.duration
-                    val current = selectedTrack
-                    if (resolvedDur > 0L && current != null &&
-                        (current.durationMs <= 1000L || abs(resolvedDur - current.durationMs) > 1500L)
-                    ) {
-                        val updated = current.copy(durationMs = resolvedDur)
-                        selectedTrack = updated
-                        audioTracks = audioTracks.map { if (it.id == updated.id) updated else it }
-                        if (trimEndSec > updated.durationSec || trimEndSec == 30f) {
-                            trimEndSec = min(
-                                updated.durationSec,
-                                if (videoDurationSec > 0f) videoDurationSec else 30f
-                            ).coerceAtLeast(1f)
-                        }
-                    }
-                    isPlaying = previewPlayer.isPlaying || previewPlayer.playWhenReady
-                } else if (playbackState == Player.STATE_ENDED && !isPreviewingTrimOnly) {
-                    val nextId = DeviceMusicPlayerEngine.resolveTrackAfterCompletion(
-                        queueIds = activeQueueIds,
-                        currentTrackId = selectedTrack?.id,
-                        repeatMode = repeatMode
-                    )
-                    if (nextId == null) {
-                        isPlaying = false
-                        currentPlaybackSec = 0f
-                    } else if (nextId == selectedTrack?.id) {
-                        previewPlayer.seekTo(0L)
-                        previewPlayer.play()
-                        isPlaying = true
-                    } else {
-                        val nextTrack = activePool.firstOrNull { it.id == nextId }
-                        if (nextTrack != null) {
-                            selectTrack(nextTrack, openNowPlaying = isNowPlayingExpanded)
-                        } else {
-                            isPlaying = false
-                            currentPlaybackSec = 0f
-                        }
-                    }
-                }
-            }
-
-            override fun onIsPlayingChanged(playing: Boolean) {
-                if (selectedTrack != null) {
-                    isPlaying = playing
-                    if (playing) isBuffering = false
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                isPlaying = false
-                isBuffering = false
-                playbackErrorText = "Cannot play this file (${error.errorCodeName})"
-            }
-        }
-        previewPlayer.addListener(listener)
-        onDispose {
-            previewPlayer.removeListener(listener)
-            runCatching {
-                previewPlayer.stop()
-                previewPlayer.release()
-            }
-        }
-    }
-
-    LaunchedEffect(selectedTrack, isPlaying, isScrubbing, isPreviewingTrimOnly, trimStartSec, trimEndSec) {
-        while (selectedTrack != null) {
-            if (!isScrubbing && isPlaying) {
-                currentPlaybackSec = (previewPlayer.currentPosition / 1000f).coerceAtLeast(0f)
-                if (isPreviewingTrimOnly) {
-                    val endTargetSec = trimEndSec.coerceAtLeast(trimStartSec + 0.5f)
-                    if (currentPlaybackSec >= endTargetSec || previewPlayer.playbackState == Player.STATE_ENDED) {
-                        previewPlayer.seekTo((trimStartSec * 1000f).toLong())
-                        previewPlayer.play()
-                    }
-                }
-            }
-            delay(50L)
         }
     }
 
@@ -1413,7 +1340,7 @@ fun DeviceMusicTrimmerModal(
                                     .background(AppleMusicRedDark)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        runCatching { previewPlayer.stop() }
+                                        runCatching { OscellionMusicPlaybackCoordinator.stopAndDismiss(context) }
                                         onAudioSelected(
                                             track.uri,
                                             track.title,
@@ -1681,13 +1608,7 @@ fun DeviceMusicTrimmerModal(
                                             indication = null
                                         ) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            if (isPlaying) {
-                                                previewPlayer.pause()
-                                                isPlaying = false
-                                            } else {
-                                                previewPlayer.play()
-                                                isPlaying = true
-                                            }
+                                            OscellionMusicPlaybackCoordinator.togglePlayPause(context)
                                         }
                                 )
                             }
@@ -1780,7 +1701,7 @@ fun DeviceMusicTrimmerModal(
                                                     darkOverride = true,
                                                     onClick = {
                                                         currentSpeed = spd
-                                                        previewPlayer.setPlaybackSpeed(spd)
+                                                        OscellionMusicPlaybackCoordinator.setPlaybackSpeed(spd)
                                                         showNowPlayingMenu = false
                                                     }
                                                 )
@@ -1810,7 +1731,7 @@ fun DeviceMusicTrimmerModal(
                                 onValueChangeFraction = { f ->
                                     val targetSec = f * maxDuration
                                     currentPlaybackSec = targetSec
-                                    previewPlayer.seekTo((targetSec * 1000f).toLong())
+                                    OscellionMusicPlaybackCoordinator.seekTo((targetSec * 1000f).toLong())
                                 },
                                 onDragStart = { isScrubbing = true },
                                 onDragEnd = { isScrubbing = false },
@@ -1921,13 +1842,7 @@ fun DeviceMusicTrimmerModal(
                                             role = Role.Button,
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (isPlaying) {
-                                                    previewPlayer.pause()
-                                                    isPlaying = false
-                                                } else {
-                                                    previewPlayer.play()
-                                                    isPlaying = true
-                                                }
+                                                OscellionMusicPlaybackCoordinator.togglePlayPause(context)
                                             }
                                         )
                                         .semantics { contentDescription = if (isPlaying) "Pause" else "Play" },
@@ -2018,14 +1933,14 @@ fun DeviceMusicTrimmerModal(
                                         .size(17.dp)
                                         .clickable {
                                             playerVolume = if (playerVolume > 0.01f) 0f else 1f
-                                            previewPlayer.volume = playerVolume
+                                            OscellionMusicPlaybackCoordinator.setVolume(playerVolume)
                                         }
                                 )
                                 AppleSlimScrubber(
                                     valueFraction = playerVolume,
                                     onValueChangeFraction = { vol ->
                                         playerVolume = vol.coerceIn(0f, 1f)
-                                        previewPlayer.volume = playerVolume
+                                        OscellionMusicPlaybackCoordinator.setVolume(playerVolume)
                                     },
                                     activeColor = Color.White.copy(alpha = 0.90f),
                                     inactiveColor = Color.White.copy(alpha = 0.22f),
@@ -2039,7 +1954,7 @@ fun DeviceMusicTrimmerModal(
                                         .size(17.dp)
                                         .clickable {
                                             playerVolume = 1f
-                                            previewPlayer.volume = 1f
+                                            OscellionMusicPlaybackCoordinator.setVolume(1f)
                                         }
                                 )
                             }
@@ -2089,7 +2004,7 @@ fun DeviceMusicTrimmerModal(
                                         trimEndSec = trimEndSec,
                                         onSeek = { seekSec ->
                                             currentPlaybackSec = seekSec
-                                            previewPlayer.seekTo((seekSec * 1000f).toLong())
+                                            OscellionMusicPlaybackCoordinator.seekTo((seekSec * 1000f).toLong())
                                         }
                                     )
 
@@ -2104,7 +2019,7 @@ fun DeviceMusicTrimmerModal(
                                             onValueChange = { newStart ->
                                                 trimStartSec = min(newStart, trimEndSec - 0.5f)
                                                 currentPlaybackSec = trimStartSec
-                                                previewPlayer.seekTo((trimStartSec * 1000f).toLong())
+                                                OscellionMusicPlaybackCoordinator.seekTo((trimStartSec * 1000f).toLong())
                                             },
                                             valueRange = 0f..max(1f, maxDuration - 0.5f),
                                             modifier = Modifier.weight(1f),
@@ -2209,11 +2124,17 @@ fun DeviceMusicTrimmerModal(
                                                 .background(if (isPreviewingTrimOnly && isPlaying) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
                                                 .clickable {
                                                     isPreviewingTrimOnly = !isPreviewingTrimOnly || !isPlaying
+                                                    OscellionMusicPlaybackCoordinator.setTrimLoopState(
+                                                        active = isPreviewingTrimOnly,
+                                                        startMs = (trimStartSec * 1000f).toLong(),
+                                                        endMs = (trimEndSec * 1000f).toLong()
+                                                    )
                                                     if (isPreviewingTrimOnly) {
                                                         currentPlaybackSec = trimStartSec
-                                                        previewPlayer.seekTo((trimStartSec * 1000f).toLong())
-                                                        previewPlayer.play()
-                                                        isPlaying = true
+                                                        OscellionMusicPlaybackCoordinator.seekTo((trimStartSec * 1000f).toLong())
+                                                        if (!isPlaying) {
+                                                            OscellionMusicPlaybackCoordinator.togglePlayPause(context)
+                                                        }
                                                     }
                                                 },
                                             contentAlignment = Alignment.Center
@@ -2232,7 +2153,7 @@ fun DeviceMusicTrimmerModal(
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(AppleMusicRedDark)
                                                 .clickable {
-                                                    runCatching { previewPlayer.stop() }
+                                                    runCatching { OscellionMusicPlaybackCoordinator.stopAndDismiss(context) }
                                                     onAudioSelected(
                                                         track.uri,
                                                         track.title,
@@ -2295,7 +2216,7 @@ fun DeviceMusicTrimmerModal(
                                     val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
                                     val nextSpeed = speeds[(speeds.indexOf(currentSpeed) + 1) % speeds.size]
                                     currentSpeed = nextSpeed
-                                    previewPlayer.setPlaybackSpeed(nextSpeed)
+                                    OscellionMusicPlaybackCoordinator.setPlaybackSpeed(nextSpeed)
                                 }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
@@ -3001,13 +2922,7 @@ fun DeviceMusicTrimmerModal(
                                             .clip(CircleShape)
                                             .clickable(role = Role.Button) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                if (isPlaying) {
-                                                    previewPlayer.pause()
-                                                    isPlaying = false
-                                                } else {
-                                                    previewPlayer.play()
-                                                    isPlaying = true
-                                                }
+                                                OscellionMusicPlaybackCoordinator.togglePlayPause(context)
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -3042,7 +2957,7 @@ fun DeviceMusicTrimmerModal(
                                             .clip(CircleShape)
                                             .background(appleAccent)
                                             .clickable {
-                                                runCatching { previewPlayer.stop() }
+                                                runCatching { OscellionMusicPlaybackCoordinator.stopAndDismiss(context) }
                                                 onAudioSelected(
                                                     track.uri,
                                                     track.title,

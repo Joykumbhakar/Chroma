@@ -15,7 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.chroma.studio.chat.media.SpeechRecognitionManager
-import com.chroma.studio.ui.components.ChromaGlobalExpandingSearchBar
+import com.chroma.studio.ui.components.AppleHigSearchBar
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -1088,6 +1088,7 @@ fun SearchScreen(
     onCreateFlashWithAudio: () -> Unit = {},
     onRemixVideo: ((FlashVideo) -> Unit)? = null,
     onRemixRequested: ((android.net.Uri, String, String) -> Unit)? = null,
+    onOpenMusicPlayer: (() -> Unit)? = null,
     onRequireLogin: () -> Unit = {},
     onBack: () -> Unit
 ) {
@@ -1098,6 +1099,7 @@ fun SearchScreen(
     val historyManager = remember { SearchHistoryManager(context) }
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val searchFocusRequester = remember { FocusRequester() }
 
     val prefs = remember { context.getSharedPreferences("chat_ui_preferences", Context.MODE_PRIVATE) }
 
@@ -1125,7 +1127,6 @@ fun SearchScreen(
     var showClearHistoryConfirmDialog by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var isSearchExpanded by remember { mutableStateOf(false) }
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf("All") }
     var selectedScope by remember { mutableStateOf(SearchScope.ALL) }
@@ -1567,7 +1568,7 @@ fun SearchScreen(
         }
     }
 
-    val isSearchActive = isSearchExpanded || searchQuery.isNotBlank() || isSearchFieldFocused
+    val isSearchActive = searchQuery.isNotBlank() || isSearchFieldFocused
 
     LaunchedEffect(isSearchActive) {
         if (isSearchActive && playingAudioId != null) {
@@ -1581,7 +1582,6 @@ fun SearchScreen(
 
     // BackHandler: Hardware/system back dismisses search first
     BackHandler(enabled = isSearchActive) {
-        isSearchExpanded = false
         searchQuery = ""
         isSearchFieldFocused = false
         focusManager.clearFocus()
@@ -2039,7 +2039,6 @@ fun SearchScreen(
                         if (isSearchActive) {
                             IconButton(
                                 onClick = {
-                                    isSearchExpanded = false
                                     searchQuery = ""
                                     isSearchFieldFocused = false
                                     keyboardController?.hide()
@@ -2071,70 +2070,59 @@ fun SearchScreen(
                         )
                     }
 
-                    // Right Action Controls matching Chat Header: Pill CTA, Slide-Out Search Bar, Concentric Theme/Options, Circular Scan/Action Badge
+                    // Right Action Controls matching Chat Header: Pill CTA, Search Trigger, Concentric Theme/Options, Circular Scan/Action Badge
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        AnimatedVisibility(
-                            visible = !isSearchExpanded,
-                            enter = fadeIn(tween(150)),
-                            exit = fadeOut(tween(100))
-                        ) {
-                            val pillLabel = if (selectedCategory != "All") "All" else sortOrder.label.substringBefore(" ")
-                            Box(
-                                modifier = Modifier
-                                    .height(30.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(
-                                        if (!isDark) Color.White
-                                        else Color.White.copy(alpha = 0.08f)
-                                    )
-                                    .clickable {
-                                        SoundManager.playReaction()
-                                        if (selectedCategory != "All") {
-                                            selectedCategory = "All"
-                                        } else {
-                                            val entries = OneUiSortOrder.entries
-                                            val next = entries[(entries.indexOf(sortOrder) + 1) % entries.size]
-                                            sortOrder = next
-                                            prefs.edit().putString("oneui_search_sort_order", next.name).apply()
-                                            ToastManager.showToast("Sorted by ${next.label}")
-                                        }
-                                    }
-                                    .padding(horizontal = 9.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = pillLabel,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = activeAccent
+                        val pillLabel = if (selectedCategory != "All") "All" else sortOrder.label.substringBefore(" ")
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (!isDark) Color.White
+                                    else Color.White.copy(alpha = 0.08f)
                                 )
-                            }
+                                .clickable {
+                                    SoundManager.playReaction()
+                                    if (selectedCategory != "All") {
+                                        selectedCategory = "All"
+                                    } else {
+                                        val entries = OneUiSortOrder.entries
+                                        val next = entries[(entries.indexOf(sortOrder) + 1) % entries.size]
+                                        sortOrder = next
+                                        prefs.edit().putString("oneui_search_sort_order", next.name).apply()
+                                        ToastManager.showToast("Sorted by ${next.label}")
+                                    }
+                                }
+                                .padding(horizontal = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = pillLabel,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = activeAccent
+                            )
                         }
 
-                        ChromaGlobalExpandingSearchBar(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            isExpanded = isSearchExpanded,
-                            onToggleExpand = { expand ->
-                                isSearchExpanded = expand
-                                isSearchFieldFocused = expand
-                                if (!expand) {
-                                    searchQuery = ""
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                }
+                        IconButton(
+                            onClick = {
+                                SoundManager.playReaction()
+                                isSearchFieldFocused = true
+                                runCatching { searchFocusRequester.requestFocus() }
+                                keyboardController?.show()
                             },
-                            placeholder = "Search explore...",
-                            maxExpandedWidth = 220.dp,
-                            onSearchAction = {
-                                recordTextQuery(searchQuery)
-                                keyboardController?.hide()
-                                focusManager.clearFocus()
-                            }
-                        )
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Lucide.Search,
+                                contentDescription = "Focus search",
+                                tint = if (isSearchActive) activeAccent else textDark,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
 
                         // Appearance & Explore Options Concentric Ring Icon
                         Box {
@@ -2166,31 +2154,17 @@ fun SearchScreen(
                             ) {
                                 IosDropdownSectionHeader(title = "EXPLORE OPTIONS")
 
-                                IosDropdownMenuItem(
-                                    text = if (isVoiceListening) "Stop Voice Search" else "Voice Search",
-                                    icon = Lucide.Mic,
-                                    accentColor = activeAccent,
-                                    onClick = {
-                                        showMoreOptionsMenu = false
-                                        if (!isVoiceListening) {
-                                            val hasMicPermission = ContextCompat.checkSelfPermission(
-                                                context,
-                                                Manifest.permission.RECORD_AUDIO
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            if (hasMicPermission) {
-                                                isSearchExpanded = true
-                                                isSearchFieldFocused = true
-                                                beginVoiceRecognition()
-                                            } else {
-                                                voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                            }
-                                        } else {
-                                            SpeechRecognitionManager.stopListening()
-                                            isVoiceListening = false
-                                            voiceSessionActive = false
+                                if (onOpenMusicPlayer != null) {
+                                    IosDropdownMenuItem(
+                                        text = "Music Player",
+                                        icon = Lucide.Music,
+                                        accentColor = activeAccent,
+                                        onClick = {
+                                            showMoreOptionsMenu = false
+                                            onOpenMusicPlayer()
                                         }
-                                    }
-                                )
+                                    )
+                                }
 
                                 IosDropdownMenuItem(
                                     text = "Refresh Feed",
@@ -2248,8 +2222,8 @@ fun SearchScreen(
                                     if (onOpenQrScanner != null) {
                                         onOpenQrScanner()
                                     } else {
-                                        isSearchExpanded = !isSearchExpanded
-                                        isSearchFieldFocused = isSearchExpanded
+                                        isSearchFieldFocused = true
+                                        runCatching { searchFocusRequester.requestFocus() }
                                     }
                                 },
                             contentAlignment = Alignment.Center
@@ -2262,6 +2236,49 @@ fun SearchScreen(
                             )
                         }
                     }
+                }
+
+                // Pinned Gradient Animated Search Bar below the One UI Compact Bar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AppleHigSearchBar(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onSearch = { submittedQuery ->
+                            recordTextQuery(submittedQuery)
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                        },
+                        placeholder = "Search creations, styles, creators...",
+                        isListening = isVoiceListening,
+                        onListeningChange = { active ->
+                            if (active) {
+                                val hasMicPermission = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMicPermission) {
+                                    beginVoiceRecognition()
+                                } else {
+                                    voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            } else {
+                                SpeechRecognitionManager.stopListening()
+                                isVoiceListening = false
+                                voiceSessionActive = false
+                            }
+                        },
+                        showSuggestions = false,
+                        isDark = isDark,
+                        focusRequester = searchFocusRequester,
+                        onFocusChange = { focused ->
+                            isSearchFieldFocused = focused
+                        }
+                    )
                 }
 
                 // Bottom Hairline Divider when Collapsed (> 85%)

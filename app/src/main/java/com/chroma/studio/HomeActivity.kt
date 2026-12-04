@@ -1873,6 +1873,7 @@ private fun AuthenticatedRoute(
                                 storyInitialPhotoUri = null
                                 navController.navigate("story_editor")
                             },
+                            onOpenMusicPlayer = { showDeviceMusicTrimmer = true },
                             onCreatePostWithAudio = { navController.navigate("create_post") },
                             onCreateFlashWithAudio = {
                                 flashRemixPostId = null
@@ -3627,6 +3628,7 @@ private fun AuthenticatedRoute(
             if (showDeviceMusicTrimmer) {
                 com.chroma.studio.ui.components.DeviceMusicTrimmerModal(
                     videoDurationSec = 60f,
+                    allowBackgroundPlayback = true,
                     onAudioSelected = { uri, name, dur, start, end ->
                         showDeviceMusicTrimmer = false
                         val startSec = start.toInt().coerceAtLeast(0)
