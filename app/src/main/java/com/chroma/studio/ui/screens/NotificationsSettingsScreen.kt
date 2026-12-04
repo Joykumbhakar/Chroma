@@ -24,6 +24,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.chroma.studio.webrtc.CallPermissionHelper
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,7 +54,8 @@ import com.composables.icons.lucide.*
 fun NotificationsSettingsScreen(
     profile: UserProfile,
     onSave: (UserProfile) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenCallAudioSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val colors = LocalOscellionColors.current
@@ -60,6 +65,19 @@ fun NotificationsSettingsScreen(
     var pushEnabled by remember { mutableStateOf(profile.pushNotificationsEnabled) }
     var emailEnabled by remember { mutableStateOf(profile.emailNotificationsEnabled) }
     var quietMode by remember { mutableStateOf(profile.quietModeEnabled) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var fullScreenCallsGranted by remember {
+        mutableStateOf(CallPermissionHelper.canUseFullScreenIntent(context))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                fullScreenCallsGranted = CallPermissionHelper.canUseFullScreenIntent(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Video Studio & Project Notifications from prefs
     var notifProjectExports by remember { mutableStateOf(prefs.getBoolean("notif_project_exports", true)) }
@@ -228,6 +246,50 @@ fun NotificationsSettingsScreen(
                             quietMode = it
                         }
                     )
+
+                    AppleSettingDivider()
+
+                    NotificationActionRow(
+                        title = "Full-Screen Lock Screen Calls",
+                        subtitle = if (fullScreenCallsGranted) {
+                            "Enabled — incoming calls wake & open full screen when locked"
+                        } else {
+                            "Action needed on Android 14+ — tap to allow full-screen call alerts"
+                        },
+                        statusLabel = if (fullScreenCallsGranted) "Granted" else "Allow",
+                        statusHighlighted = !fullScreenCallsGranted,
+                        icon = Lucide.Phone,
+                        iconColor = if (fullScreenCallsGranted) Color(0xFF34C759) else Color(0xFFFF9500),
+                        iconGradient = if (fullScreenCallsGranted) {
+                            listOf(Color(0xFF34D465), Color(0xFF1E8738))
+                        } else {
+                            listOf(Color(0xFFFF9F0A), Color(0xFFC93E00))
+                        },
+                        onClick = {
+                            SoundManager.playReaction()
+                            if (!CallPermissionHelper.openFullScreenIntentSettings(context)) {
+                                ToastManager.showToast("Open Android App Info > Notifications to allow full-screen alerts")
+                            }
+                        }
+                    )
+
+                    if (onOpenCallAudioSettings != null) {
+                        AppleSettingDivider()
+
+                        NotificationActionRow(
+                            title = "Callertune & Ringtone",
+                            subtitle = "Online CallerTune for callers & local music ringtone (app only)",
+                            statusLabel = "Open",
+                            statusHighlighted = true,
+                            icon = Lucide.Music,
+                            iconColor = Color(0xFFEC4899),
+                            iconGradient = listOf(Color(0xFFEC4899), Color(0xFF8B5CF6)),
+                            onClick = {
+                                SoundManager.playReaction()
+                                onOpenCallAudioSettings.invoke()
+                            }
+                        )
+                    }
                 }
             }
 
@@ -517,5 +579,78 @@ private fun NotificationSettingRow(
             onCheckedChange = onCheckedChange,
             activeTrackColor = Color(0xFF0055FF)
         )
+    }
+}
+
+@Composable
+private fun NotificationActionRow(
+    title: String,
+    subtitle: String,
+    statusLabel: String,
+    statusHighlighted: Boolean,
+    icon: ImageVector,
+    iconColor: Color,
+    iconGradient: List<Color>? = null,
+    onClick: () -> Unit
+) {
+    val colors = LocalOscellionColors.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            AppleIconBadge(
+                icon = icon,
+                iconColor = iconColor,
+                iconGradient = iconGradient
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.textMain
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = colors.textMuted
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(
+                    if (statusHighlighted) Color(0xFF0A84FF)
+                    else Color(0xFF34C759).copy(alpha = 0.16f)
+                )
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = statusLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (statusHighlighted) Color.White else Color(0xFF34C759)
+            )
+        }
     }
 }

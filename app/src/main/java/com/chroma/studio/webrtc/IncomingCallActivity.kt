@@ -15,8 +15,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import com.chroma.studio.data.OfflineDataCacheManager
 import com.chroma.studio.ui.components.setupUnifiedEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -24,14 +24,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
-import com.chroma.studio.data.SupabaseChatRepository
-import kotlinx.coroutines.CoroutineScope
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import org.webrtc.RendererCommon
+import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 
 /**
@@ -48,13 +45,19 @@ class IncomingCallActivity : ComponentActivity() {
         @Volatile
         private var currentCallId: String? = null
 
+        fun isShowingForCall(callId: String?): Boolean {
+            if (callId.isNullOrBlank()) return false
+            val act = currentRef?.get() ?: return false
+            return currentCallId == callId && !act.isFinishing && !act.isDestroyed
+        }
+
         fun dismissIfShowing(callId: String) {
             if (callId.isBlank()) return
             val act = currentRef?.get() ?: return
             if (currentCallId == callId && !act.isFinishing && !act.isDestroyed) {
                 act.runOnUiThread {
                     if (!act.isFinishing && !act.isDestroyed) {
-                        act.finish()
+                        act.closeCallActivity()
                     }
                 }
             }
@@ -66,6 +69,7 @@ class IncomingCallActivity : ComponentActivity() {
     private var callerVerifiedState by mutableStateOf(false)
     private var autoAnswerState by mutableStateOf(false)
     private var isDeviceLockedState by mutableStateOf(false)
+    private var conferenceCandidatesState by mutableStateOf<List<String>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,10 +99,51 @@ class IncomingCallActivity : ComponentActivity() {
             }
 
             val rtcCallState by callManager.callState.collectAsState()
-            var isAnswered by remember(call.id) {
+            val rtcIncomingCall by callManager.incomingCall.collectAsState()
+            val rtcActiveCall by callManager.activeCall.collectAsState()
+            val displayedCall = remember(call, rtcIncomingCall, rtcActiveCall) {
+                when {
+                    rtcActiveCall?.id == call.id -> rtcActiveCall!!
+                    rtcIncomingCall?.id == call.id -> rtcIncomingCall!!
+                    else -> call
+                }
+            }
+
+            LaunchedEffect(displayedCall.id, displayedCall.callerId) {
+                val candidates = withContext(Dispatchers.IO) {
+                    val profiles = try {
+                        OfflineDataCacheManager.getAllCachedProfiles(applicationContext)
+                    } catch (_: Throwable) {
+                        emptyMap()
+                    }
+                    val currentUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+                    val callerProfile = profiles[displayedCall.callerId]
+                    if (callerProfile != null) {
+                        if (callerHandleState.isBlank() && callerProfile.username.isNotBlank()) {
+                            val uname = callerProfile.username
+                            callerHandleState = if (uname.startsWith("@")) uname else "@$uname"
+                        }
+                        if (!callerVerifiedState && callerProfile.verified) {
+                            callerVerifiedState = true
+                        }
+                    }
+                    profiles.values
+                        .filter {
+                            it.uid != displayedCall.callerId &&
+                                it.uid != currentUid &&
+                                it.displayName.isNotBlank()
+                        }
+                        .map { it.displayName }
+                        .distinct()
+                        .take(8)
+                }
+                conferenceCandidatesState = candidates
+            }
+
+            var isAnswered by remember(displayedCall.id) {
                 mutableStateOf(
                     callManager.callState.value == CallState.ACTIVE &&
-                        callManager.activeCall.value?.id == call.id
+                        callManager.activeCall.value?.id == displayedCall.id
                 )
             }
             var waitingPermissionToAnswer by remember { mutableStateOf(false) }
@@ -106,17 +151,17 @@ class IncomingCallActivity : ComponentActivity() {
             fun completeAnswer() {
                 if (isAnswered) return
                 isAnswered = true
-                CallRingtoneController.stop(call.id)
-                IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, call.id)
+                CallRingtoneController.stop(displayedCall.id)
+                IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, displayedCall.id)
                 // Intentionally keep the activity over Keyguard so user can pick up & converse without unlocking
-                callManager.answerCall(call)
+                callManager.answerCall(displayedCall)
             }
 
             val permissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions()
             ) { perms ->
                 val audioGranted = perms[Manifest.permission.RECORD_AUDIO] == true
-                val cameraGranted = !call.isVideo || perms[Manifest.permission.CAMERA] == true
+                val cameraGranted = !displayedCall.isVideo || perms[Manifest.permission.CAMERA] == true
                 if (audioGranted && cameraGranted) {
                     completeAnswer()
                 } else {
@@ -129,7 +174,7 @@ class IncomingCallActivity : ComponentActivity() {
                     this@IncomingCallActivity,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
-                val hasCamera = !call.isVideo || ContextCompat.checkSelfPermission(
+                val hasCamera = !displayedCall.isVideo || ContextCompat.checkSelfPermission(
                     this@IncomingCallActivity,
                     Manifest.permission.CAMERA
                 ) == PackageManager.PERMISSION_GRANTED
@@ -138,52 +183,74 @@ class IncomingCallActivity : ComponentActivity() {
                     completeAnswer()
                 } else {
                     waitingPermissionToAnswer = true
-                    val needed = if (call.isVideo) {
+                    val needed = if (displayedCall.isVideo) {
                         arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
                     } else {
                         arrayOf(Manifest.permission.RECORD_AUDIO)
                     }
-                    permissionLauncher.launch(needed)
+                    val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km?.isKeyguardLocked == true) {
+                        km.requestDismissKeyguard(
+                            this@IncomingCallActivity,
+                            object : KeyguardManager.KeyguardDismissCallback() {
+                                override fun onDismissSucceeded() {
+                                    refreshKeyguardState()
+                                    permissionLauncher.launch(needed)
+                                }
+
+                                override fun onDismissCancelled() {
+                                    waitingPermissionToAnswer = false
+                                }
+
+                                override fun onDismissError() {
+                                    waitingPermissionToAnswer = false
+                                }
+                            }
+                        )
+                    } else {
+                        permissionLauncher.launch(needed)
+                    }
                 }
             }
 
-            LaunchedEffect(call.id, autoAnswerState) {
+            LaunchedEffect(displayedCall.id, autoAnswerState) {
                 if (autoAnswerState && !isAnswered && !waitingPermissionToAnswer) {
                     requestAndAnswer()
                 } else if (!isAnswered) {
-                    val notifRinging = IncomingCallNotificationManager.isNotificationActiveForCall(call.id)
+                    val systemNotifPlayingSound =
+                        IncomingCallNotificationManager.isSystemNotificationPlayingAudioForCall(displayedCall.id)
                     CallRingtoneController.start(
                         context = applicationContext,
-                        callId = call.id,
-                        playAudio = !notifRinging,
-                        vibrate = !notifRinging
+                        callId = displayedCall.id,
+                        playAudio = !systemNotifPlayingSound,
+                        vibrate = !systemNotifPlayingSound
                     )
                 }
             }
 
             // Watch remote Firestore signaling doc so if caller cancels while ringing, activity closes immediately
-            LaunchedEffect(call.id) {
-                callManager.signaling.listenToCall(call.id).collect { remote ->
+            LaunchedEffect(displayedCall.id) {
+                callManager.signaling.listenToCall(displayedCall.id).collect { remote ->
                     if (remote != null && remote.status in listOf("ended", "rejected", "busy", "missed", "error")) {
-                        CallRingtoneController.stop(call.id)
-                        IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, call.id)
+                        CallRingtoneController.stop(displayedCall.id)
+                        IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, displayedCall.id)
                         delay(250)
-                        finish()
+                        closeCallActivity()
                     }
                 }
             }
 
             LaunchedEffect(rtcCallState) {
                 if (rtcCallState == CallState.ENDED) {
-                    CallRingtoneController.stop(call.id)
+                    CallRingtoneController.stop(displayedCall.id)
                     delay(450)
-                    finish()
+                    closeCallActivity()
                 }
             }
 
-            DisposableEffect(call.id) {
+            DisposableEffect(displayedCall.id) {
                 onDispose {
-                    CallRingtoneController.stop(call.id)
+                    CallRingtoneController.stop(displayedCall.id)
                 }
             }
 
@@ -191,66 +258,52 @@ class IncomingCallActivity : ComponentActivity() {
                 // Keep call screen protected while ringing/active unless declined/ended
             }
 
-            AppleIncomingCallScreen(
-                modifier = Modifier.fillMaxSize(),
-                callerName = call.callerName.ifBlank { "Oscellion User" },
-                callerSubtitle = if (call.isVideo) "FaceTime Video" else "Oscellion Audio",
-                callerPhoneNumber = callerHandleState,
-                profileImageUrl = call.callerAvatar,
+            IncomingCallOverlay(
+                call = displayedCall,
+                callManager = callManager,
+                callerHandle = callerHandleState,
                 isVerified = callerVerifiedState,
                 initialStatus = if (isAnswered) CallStatus.ACTIVE else CallStatus.INCOMING,
-                initialVideoOn = call.isVideo,
                 isDeviceLocked = isDeviceLockedState,
-                callManager = callManager,
+                conferenceCandidates = conferenceCandidatesState,
                 canAnswerWithoutPrompt = {
                     val hasAudio = ContextCompat.checkSelfPermission(
                         this@IncomingCallActivity,
                         Manifest.permission.RECORD_AUDIO
                     ) == PackageManager.PERMISSION_GRANTED
-                    val hasCamera = !call.isVideo || ContextCompat.checkSelfPermission(
+                    val hasCamera = !displayedCall.isVideo || ContextCompat.checkSelfPermission(
                         this@IncomingCallActivity,
                         Manifest.permission.CAMERA
                     ) == PackageManager.PERMISSION_GRANTED
                     hasAudio && hasCamera
                 },
-                onCallAccepted = { requestAndAnswer() },
-                onCallEnded = { reason ->
-                    CallRingtoneController.stop(call.id)
-                    IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, call.id)
+                onAccept = { requestAndAnswer() },
+                onDecline = {
+                    CallRingtoneController.stop(displayedCall.id)
+                    IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, displayedCall.id)
+                    ActiveCallService.stop(applicationContext)
+                    callManager.rejectCall(displayedCall)
+                    closeCallActivity()
+                },
+                onEndActiveCall = { reason ->
+                    CallRingtoneController.stop(displayedCall.id)
+                    IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, displayedCall.id)
                     ActiveCallService.stop(applicationContext)
                     if (!isAnswered && (callManager.callState.value == CallState.RINGING || callManager.callState.value == CallState.IDLE)) {
-                        callManager.rejectCall(call)
+                        callManager.rejectCall(displayedCall)
                     } else {
                         callManager.endCall(reason)
                     }
-                    finish()
+                    closeCallActivity()
                 },
                 onQuickMessageReply = { replyText ->
-                    val roomId = call.roomId
-                    if (roomId.isNotBlank()) {
-                        CoroutineScope(Dispatchers.IO).launch {
-                            try {
-                                SupabaseChatRepository().sendMessage(roomId, replyText)
-                            } catch (_: Throwable) {}
-                        }
-                    }
+                    CallHistoryLogger.sendQuickReply(displayedCall.roomId, replyText)
                 },
-                localCameraContent = { _, isPip ->
-                    WebRTCVideoView(
-                        callManager = callManager,
-                        isLocal = true,
-                        isPipOverlay = isPip,
-                        scalingType = RendererCommon.ScalingType.SCALE_ASPECT_FILL,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                },
-                remoteVideoContent = { isPip ->
-                    WebRTCVideoView(
-                        callManager = callManager,
-                        isLocal = false,
-                        isPipOverlay = isPip,
-                        scalingType = RendererCommon.ScalingType.SCALE_ASPECT_FILL,
-                        modifier = Modifier.fillMaxSize()
+                onRemindLater = { option ->
+                    IncomingCallNotificationManager.scheduleCallReminder(
+                        context = applicationContext,
+                        call = displayedCall,
+                        option = option
                     )
                 }
             )
@@ -288,6 +341,15 @@ class IncomingCallActivity : ComponentActivity() {
             currentCallId = null
         }
         super.onDestroy()
+    }
+
+    private fun closeCallActivity() {
+        if (isFinishing || isDestroyed) return
+        if (isTaskRoot && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            finishAndRemoveTask()
+        } else {
+            finish()
+        }
     }
 
     private fun refreshKeyguardState() {

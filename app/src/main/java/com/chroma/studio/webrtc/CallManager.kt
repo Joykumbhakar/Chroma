@@ -61,6 +61,9 @@ class CallManager(
     private val _isCaller = MutableStateFlow(false)
     val isCaller: StateFlow<Boolean> = _isCaller.asStateFlow()
 
+    private val _activeCallerTune = MutableStateFlow<CallerTuneConfig?>(null)
+    val activeCallerTune: StateFlow<CallerTuneConfig?> = _activeCallerTune.asStateFlow()
+
     private val _webRTCClient = MutableStateFlow<WebRTCClient?>(null)
     val webRTCClientFlow: StateFlow<WebRTCClient?> = _webRTCClient.asStateFlow()
 
@@ -79,6 +82,7 @@ class CallManager(
     private var candidateJob: Job? = null
     private var ringingTimeoutJob: Job? = null
     private var iceDisconnectJob: Job? = null
+    private var callerTuneLookupJob: Job? = null
 
     // Synchronization flags preventing ICE/SDP/role race conditions
     @Volatile private var listeningUserId: String? = null
@@ -140,6 +144,8 @@ class CallManager(
             if (_callState.value == CallState.IDLE) {
                 _incomingCall.value = call
                 _callState.value = CallState.RINGING
+            } else if (_callState.value == CallState.RINGING && _incomingCall.value?.id == call.id) {
+                _incomingCall.value = call
             }
         }
     }
@@ -218,6 +224,31 @@ class CallManager(
         _isCameraEnabled.value = isVideo
         _isSpeakerOn.value = isVideo
         _isMicMuted.value = false
+        _activeCallerTune.value = null
+        CallerTunePlayer.stop()
+        try {
+            if (com.chroma.studio.media.OscellionMusicPlaybackCoordinator.hasActiveTrack()) {
+                com.chroma.studio.media.OscellionMusicPlaybackCoordinator.pausePlayback(appContext)
+            }
+        } catch (_: Throwable) {}
+
+        // Look up callee's Online CallerTune and play while dialing (never if already accepted/ended)
+        callerTuneLookupJob?.cancel()
+        callerTuneLookupJob = if (calleeId.isNotBlank()) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    val calleeProfile = com.chroma.studio.data.DiscoverRepository.getInstance()
+                        .getUserProfileFresh(calleeId)
+                    val tune = CallAudioPreferences.fromUserProfile(calleeProfile) ?: return@launch
+                    withContext(Dispatchers.Main) {
+                        if (!isCleaningUp && _callState.value == CallState.CALLING && _activeCall.value?.id == callId) {
+                            _activeCallerTune.value = tune
+                            CallerTunePlayer.startForOutgoingCall(appContext, callId, tune)
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+        } else null
 
         // 45-second Ringing Timeout
         ringingTimeoutJob?.cancel()
@@ -308,6 +339,8 @@ class CallManager(
 
     fun answerCall(call: CallModel) {
         if (_callState.value == CallState.ACTIVE && _activeCall.value?.id == call.id) return
+        CallerTunePlayer.stop()
+        _activeCallerTune.value = null
         CallRingtoneController.stop(call.id)
         IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, call.id)
         ringingTimeoutJob?.cancel()
@@ -441,7 +474,12 @@ class CallManager(
         _incomingCall.value = null
         _callState.value = CallState.IDLE
         try {
-            onCallEndedListener?.invoke(call, 0, "rejected")
+            val listener = onCallEndedListener
+            if (listener != null) {
+                listener.invoke(call, 0, "rejected")
+            } else {
+                CallHistoryLogger.logCallEnded(call, 0, "rejected")
+            }
         } catch (e: Throwable) {
             Log.e("CallManager", "Error invoking onCallEndedListener on reject", e)
         }
@@ -463,6 +501,10 @@ class CallManager(
                 if (session.status == "accepted") {
                     ringingTimeoutJob?.cancel()
                     ringingTimeoutJob = null
+                    callerTuneLookupJob?.cancel()
+                    callerTuneLookupJob = null
+                    CallerTunePlayer.stop(callId)
+                    _activeCallerTune.value = null
                 }
 
                 val offerSdp = session.offer?.get("sdp")
@@ -482,6 +524,10 @@ class CallManager(
                     answerSdp != lastAppliedRemoteAnswerSdp &&
                     answerSdp != lastSentAnswerSdp
                 ) {
+                    callerTuneLookupJob?.cancel()
+                    callerTuneLookupJob = null
+                    CallerTunePlayer.stop(callId)
+                    _activeCallerTune.value = null
                     lastAppliedRemoteAnswerSdp = answerSdp
                     val sdp = SessionDescription(SessionDescription.Type.ANSWER, answerSdp)
                     webRTCClient?.setRemoteDescription(
@@ -795,6 +841,10 @@ class CallManager(
         if (isCleaningUp) return
         isCleaningUp = true
         val endedId = _activeCall.value?.id ?: _incomingCall.value?.id
+        callerTuneLookupJob?.cancel()
+        callerTuneLookupJob = null
+        CallerTunePlayer.stop()
+        _activeCallerTune.value = null
         CallRingtoneController.stop(endedId)
         if (!endedId.isNullOrBlank()) {
             IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, endedId)
@@ -845,7 +895,12 @@ class CallManager(
 
         if (lastCall != null) {
             try {
-                onCallEndedListener?.invoke(lastCall, lastDuration, reason)
+                val listener = onCallEndedListener
+                if (listener != null) {
+                    listener.invoke(lastCall, lastDuration, reason)
+                } else {
+                    CallHistoryLogger.logCallEnded(lastCall, lastDuration, reason)
+                }
             } catch (e: Throwable) {
                 Log.e("CallManager", "Error invoking onCallEndedListener", e)
             }

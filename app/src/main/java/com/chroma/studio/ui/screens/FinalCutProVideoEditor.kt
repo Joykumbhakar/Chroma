@@ -13,7 +13,9 @@ import com.chroma.studio.ui.components.OscellionWebLogo
 import com.chroma.studio.ui.components.OscellionNotificationBadge
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -87,7 +89,9 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -1031,26 +1035,36 @@ internal fun Modifier.timelineTrimDragGesture(
     val latestOnStart by rememberUpdatedState(onStart)
     val latestOnDrag by rememberUpdatedState(onDragDeltaPx)
     val latestOnEnd by rememberUpdatedState(onEnd)
-    return this.pointerInput(*keys) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            down.consume()
-            latestOnStart()
-            var lastX = down.position.x
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                if (change == null || !change.pressed) break
-                val dx = change.position.x - lastX
-                lastX = change.position.x
-                change.consume()
-                if (kotlin.math.abs(dx) > 0.2f) {
-                    latestOnDrag(dx)
+    var layoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    return this
+        .onGloballyPositioned { coords -> layoutCoords = coords }
+        .pointerInput(*keys) {
+            fun toWindowX(localPos: Offset): Float =
+                layoutCoords?.takeIf { it.isAttached }?.localToWindow(localPos)?.x ?: localPos.x
+
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                down.consume()
+                latestOnStart()
+                var lastWindowX = toWindowX(down.position)
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) break
+                        val currentWindowX = toWindowX(change.position)
+                        val dx = currentWindowX - lastWindowX
+                        lastWindowX = currentWindowX
+                        change.consume()
+                        if (kotlin.math.abs(dx) > 0.1f && kotlin.math.abs(dx) < 350f) {
+                            latestOnDrag(dx)
+                        }
+                    }
+                } finally {
+                    latestOnEnd()
                 }
             }
-            latestOnEnd()
         }
-    }
 }
 data class FcpTimelineClipSpan(
     val clip: FcpClip,
@@ -1207,6 +1221,53 @@ data class FcpEditorSnapshot(
     val textLayers: List<FcpTextLayer>,
     val customAudio: FcpCustomAudio?
 )
+internal fun decodeScaledTimelineImageThumbnail(
+    context: Context,
+    uri: Uri,
+    maxDimPx: Int = 180
+): Bitmap? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        try {
+            val source = ImageDecoder.createSource(context.contentResolver, uri)
+            return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val w = info.size.width.coerceAtLeast(1)
+                val h = info.size.height.coerceAtLeast(1)
+                val maxSide = maxOf(w, h)
+                if (maxSide > maxDimPx) {
+                    val scale = maxDimPx.toFloat() / maxSide.toFloat()
+                    decoder.setTargetSize(
+                        (w * scale).roundToInt().coerceAtLeast(1),
+                        (h * scale).roundToInt().coerceAtLeast(1)
+                    )
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+    return try {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val srcW = boundsOpts.outWidth
+        val srcH = boundsOpts.outHeight
+        if (srcW <= 0 || srcH <= 0) return null
+        var inSample = 1
+        while ((srcW / (inSample * 2)) >= maxDimPx || (srcH / (inSample * 2)) >= maxDimPx) {
+            inSample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = inSample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 private val fcpPhotoMimeCache = java.util.concurrent.ConcurrentHashMap<Uri, Boolean>()
 fun isClipPhoto(context: Context, clip: FcpClip): Boolean =
     fcpPhotoMimeCache.getOrPut(clip.uri) {
@@ -1630,26 +1691,38 @@ fun FinalCutProVideoEditorScreen(
     }
     var activeClipPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(selectedClip?.uri) {
-        val uri = selectedClip?.uri ?: return@LaunchedEffect
-        val key = "${uri}_0"
+        val cur = selectedClip ?: return@LaunchedEffect
+        val uri = cur.uri
+        val isPhoto = isClipPhoto(context, cur)
+        val key = if (isPhoto) "${uri}_photo_thumb" else "${uri}_0"
         val cached = FcpThumbnailMemoryCache.get(key)
         if (cached != null) {
             activeClipPreviewBitmap = cached
         } else {
             withContext(Dispatchers.IO) {
                 try {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(context, uri)
-                        val bmp = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        if (bmp != null) {
-                            FcpThumbnailMemoryCache.put(key, bmp)
-                            withContext(Dispatchers.Main) {
-                                activeClipPreviewBitmap = bmp
+                    val bmp = if (isPhoto) {
+                        decodeScaledTimelineImageThumbnail(context, uri, 360)
+                    } else {
+                        val retriever = MediaMetadataRetriever()
+                        try {
+                            try {
+                                retriever.setDataSource(context, uri)
+                            } catch (_: Throwable) {
+                                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                                    retriever.setDataSource(pfd.fileDescriptor)
+                                }
                             }
+                            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        } finally {
+                            try { retriever.release() } catch (_: Throwable) {}
                         }
-                    } finally {
-                        retriever.release()
+                    }
+                    if (bmp != null) {
+                        FcpThumbnailMemoryCache.put(key, bmp)
+                        withContext(Dispatchers.Main) {
+                            activeClipPreviewBitmap = bmp
+                        }
                     }
                 } catch (_: Throwable) {}
             }
@@ -4042,30 +4115,21 @@ fun FinalCutProVideoEditorScreen(
                     saveStateForUndo()
                 },
                 onTrimLeft = { clipId, deltaSec ->
+                    var durDeltaSec = 0f
                     clips = clips.map { c ->
                         if (c.id == clipId) {
-                            val spd = c.speed.coerceAtLeast(0.1f)
-                            val deltaMediaSec = deltaSec * spd
-                            val isPhoto = isClipPhoto(c)
-                            if (isPhoto && c.trimStartSec <= 0.01f && deltaMediaSec < 0f) {
-                                val expandedEnd = (c.trimEndSec - deltaMediaSec).coerceIn(c.trimStartSec + 0.25f, 60f)
-                                c.copy(
-                                    trimEndSec = expandedEnd,
-                                    durationSec = maxOf(c.durationSec, expandedEnd)
-                                )
-                            } else {
-                                val maxStart = (c.trimEndSec - 0.25f).coerceAtLeast(0f)
-                                val newStart = (c.trimStartSec + deltaMediaSec).coerceIn(0f, maxStart)
-                                val trimmedShiftSec = (newStart - c.trimStartSec) / spd
-                                val oldTrimmedDur = ((c.trimEndSec - newStart) / spd).coerceAtLeast(0.2f)
-                                val shiftedKfs = if (c.keyframes.isEmpty()) emptyList() else {
-                                    c.keyframes.mapNotNull { kf ->
-                                        val nextT = kf.timeOffsetSec - trimmedShiftSec
-                                        if (nextT in -0.05f..oldTrimmedDur) kf.copy(timeOffsetSec = nextT.coerceAtLeast(0f)) else null
-                                    }
-                                }
-                                c.copy(trimStartSec = newStart, keyframes = shiftedKfs)
-                            }
+                            val adj = TimelineTrimEngine.applyLeftTrim(
+                                clip = c,
+                                deltaTimelineSec = deltaSec,
+                                isPhoto = isClipPhoto(c)
+                            )
+                            durDeltaSec = adj.timelineDurationDeltaSec
+                            c.copy(
+                                trimStartSec = adj.trimStartSec,
+                                trimEndSec = adj.trimEndSec,
+                                durationSec = adj.durationSec,
+                                keyframes = adj.keyframes
+                            )
                         } else c
                     }
                     val clipIdx = clips.indexOfFirst { it.id == clipId }
@@ -4073,24 +4137,21 @@ fun FinalCutProVideoEditorScreen(
                         clips.take(clipIdx).sumOf { it.trimmedDurationSec.toDouble() }.toFloat()
                     } else 0f
                     onScrubSec(prevSec)
+                    durDeltaSec
                 },
                 onTrimRight = { clipId, deltaSec ->
                     clips = clips.map { c ->
                         if (c.id == clipId) {
-                            val spd = c.speed.coerceAtLeast(0.1f)
-                            val deltaMediaSec = deltaSec * spd
-                            val isPhoto = isClipPhoto(c)
-                            val maxMediaEnd = if (isPhoto) 60f else maxOf(c.durationSec, c.trimEndSec)
-                            val newEnd = (c.trimEndSec + deltaMediaSec).coerceIn(c.trimStartSec + 0.25f, maxMediaEnd)
-                            val newTrimmedDur = ((newEnd - c.trimStartSec) / spd).coerceAtLeast(0.2f)
-                            val clampedKfs = if (c.keyframes.isEmpty()) emptyList() else {
-                                c.keyframes.filter { it.timeOffsetSec <= newTrimmedDur + 0.05f }
-                                    .map { it.copy(timeOffsetSec = it.timeOffsetSec.coerceAtMost(newTrimmedDur)) }
-                            }
+                            val adj = TimelineTrimEngine.applyRightTrim(
+                                clip = c,
+                                deltaTimelineSec = deltaSec,
+                                isPhoto = isClipPhoto(c)
+                            )
                             c.copy(
-                                trimEndSec = newEnd,
-                                durationSec = if (isPhoto) maxOf(c.durationSec, newEnd) else c.durationSec,
-                                keyframes = clampedKfs
+                                trimStartSec = adj.trimStartSec,
+                                trimEndSec = adj.trimEndSec,
+                                durationSec = adj.durationSec,
+                                keyframes = adj.keyframes
                             )
                         } else c
                     }
@@ -4100,6 +4161,24 @@ fun FinalCutProVideoEditorScreen(
                     } else 0f
                     val curDur = clips.find { it.id == clipId }?.trimmedDurationSec ?: 0f
                     onScrubSec((prevSec + curDur - 0.05f).coerceAtLeast(0f))
+                },
+                onSlipClip = { clipId, deltaSec ->
+                    clips = clips.map { c ->
+                        if (c.id == clipId) {
+                            val isPhoto = isClipPhoto(c)
+                            val (nextStart, nextEnd) = TimelineTrimEngine.applyClipSlip(
+                                clip = c,
+                                deltaMediaSec = deltaSec,
+                                isPhoto = isPhoto
+                            )
+                            c.copy(trimStartSec = nextStart, trimEndSec = nextEnd)
+                        } else c
+                    }
+                    val clipIdx = clips.indexOfFirst { it.id == clipId }
+                    val prevSec = if (clipIdx > 0) {
+                        clips.take(clipIdx).sumOf { it.trimmedDurationSec.toDouble() }.toFloat()
+                    } else 0f
+                    onScrubSec(prevSec)
                 },
                 onReorderClips = { fromIdx, toIdx ->
                     if (fromIdx in clips.indices && toIdx in clips.indices && fromIdx != toIdx) {
@@ -4716,6 +4795,24 @@ fun FinalCutProVideoEditorScreen(
                             capCutQuickTool = CapCutQuickTool.NONE
                             activeTab = FcpWorkspaceTab.EFFECTS
                         },
+                        onSlipToStartSec = { nextStartSec ->
+                            selectedClip?.let { cur ->
+                                if (!isClipPhoto(context, cur)) {
+                                    val (ns, ne) = TimelineTrimEngine.applyClipSlip(
+                                        clip = cur,
+                                        deltaMediaSec = nextStartSec - cur.trimStartSec,
+                                        isPhoto = false
+                                    )
+                                    clips = clips.map {
+                                        if (it.id == cur.id) it.copy(trimStartSec = ns, trimEndSec = ne) else it
+                                    }
+                                    val span = timelineSpans.find { it.clip.id == cur.id }
+                                    if (span != null) {
+                                        seekToGlobalTime(span.timelineStartSec, autoPlay = false)
+                                    }
+                                }
+                            }
+                        },
                         onDone = { capCutQuickTool = CapCutQuickTool.NONE }
                     )
 
@@ -5290,11 +5387,29 @@ internal fun FcpClipFilmstrip(
     val tileWidthDp = 38.dp
     val tileCount = (clipWidthDp / tileWidthDp).toInt().coerceIn(2, 44)
     val actualTileWidthDp = clipWidthDp / tileCount
+    val isPhoto = remember(clip.id, clip.uri) { isClipPhoto(context, clip) }
     // Keep loaded tiles across zoom & continuous trim drags so thumbnails never flash blank
     val tileBitmaps = remember(clip.id, clip.uri) {
         mutableStateMapOf<Int, Bitmap>()
     }
-    LaunchedEffect(clip.uri, clip.trimStartSec, clip.trimEndSec, tileCount) {
+    LaunchedEffect(clip.uri, isPhoto, clip.trimStartSec, clip.trimEndSec, tileCount) {
+        if (isPhoto) {
+            val photoKey = "${clip.uri}_photo_thumb"
+            val cached = FcpThumbnailMemoryCache.get(photoKey)
+            if (cached != null) {
+                tileBitmaps[0] = cached
+                return@LaunchedEffect
+            }
+            val decoded = withContext(Dispatchers.IO) {
+                decodeScaledTimelineImageThumbnail(context, clip.uri, 180)
+            }
+            if (decoded != null) {
+                FcpThumbnailMemoryCache.put(photoKey, decoded)
+                tileBitmaps[0] = decoded
+            }
+            return@LaunchedEffect
+        }
+
         // Seed synchronously from memory cache before waiting or touching MediaMetadataRetriever
         var allCached = true
         for (i in 0 until tileCount) {
@@ -5311,7 +5426,7 @@ internal fun FcpClipFilmstrip(
         }
         if (allCached) return@LaunchedEffect
         // Debounce decoder creation slightly while actively dragging trim or zooming
-        delay(70L)
+        delay(60L)
         withContext(Dispatchers.IO) {
             var retriever: MediaMetadataRetriever? = null
             try {
@@ -5327,7 +5442,13 @@ internal fun FcpClipFilmstrip(
                     } else {
                         if (!opened) {
                             retriever = MediaMetadataRetriever()
-                            retriever.setDataSource(context, clip.uri)
+                            try {
+                                retriever.setDataSource(context, clip.uri)
+                            } catch (_: Throwable) {
+                                context.contentResolver.openFileDescriptor(clip.uri, "r")?.use { pfd ->
+                                    retriever?.setDataSource(pfd.fileDescriptor)
+                                }
+                            }
                             opened = true
                         }
                         val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -5358,8 +5479,9 @@ internal fun FcpClipFilmstrip(
         modifier = modifier.fillMaxSize(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val fallbackBmp = tileBitmaps[0] ?: tileBitmaps.values.firstOrNull()
         for (i in 0 until tileCount) {
-            val bmp = tileBitmaps[i]
+            val bmp = if (isPhoto) tileBitmaps[0] else (tileBitmaps[i] ?: fallbackBmp)
             Box(
                 modifier = Modifier
                     .width(actualTileWidthDp)
@@ -5371,15 +5493,15 @@ internal fun FcpClipFilmstrip(
                     val imgBmp = remember(bmp) { bmp.asImageBitmap() }
                     Image(
                         bitmap = imgBmp,
-                        contentDescription = "Clip thumbnail",
+                        contentDescription = if (isPhoto) "Photo thumbnail" else "Clip thumbnail",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     Icon(
-                        imageVector = Lucide.Film,
-                        contentDescription = "Video placeholder",
-                        tint = if (colors.isDark) Color.White.copy(alpha = 0.2f) else Color.Black.copy(alpha = 0.12f),
+                        imageVector = if (isPhoto) Lucide.Image else Lucide.Film,
+                        contentDescription = if (isPhoto) "Photo placeholder" else "Video placeholder",
+                        tint = if (colors.isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.14f),
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -5454,8 +5576,9 @@ data class FcpTimelineActions(
     val onPlayToggle: () -> Unit = {},
     val onSelectClip: (String) -> Unit = {},
     val onDoubleTapClip: (String) -> Unit = {},
-    val onTrimLeft: (String, Float) -> Unit = { _, _ -> },
+    val onTrimLeft: (String, Float) -> Float = { _, _ -> 0f },
     val onTrimRight: (String, Float) -> Unit = { _, _ -> },
+    val onSlipClip: (String, Float) -> Unit = { _, _ -> },
     val onTrimStart: () -> Unit = {},
     val onReorderClips: (Int, Int) -> Unit = { _, _ -> },
     val onScrubStart: () -> Unit = {},
@@ -5639,10 +5762,12 @@ internal fun TimelineClipCard(
     onScrubSec: (Float) -> Unit,
     onScrubEnd: (Float) -> Unit,
     onTrimStart: () -> Unit,
-    onTrimLeft: (String, Float) -> Unit,
+    onTrimLeft: (String, Float) -> Float,
     onTrimRight: (String, Float) -> Unit,
     currentTimeSecProvider: () -> Float,
-    capCutStyle: Boolean = false
+    capCutStyle: Boolean = false,
+    onTrimActiveChange: (Boolean) -> Unit = {},
+    onTrimScrollShiftPx: (Float) -> Unit = {}
 ) {
     val colors = LocalOscellionColors.current
     val haptic = LocalHapticFeedback.current
@@ -5653,6 +5778,8 @@ internal fun TimelineClipCard(
     val latestOnScrubStart by rememberUpdatedState(onScrubStart)
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
     val latestOnTrimStart by rememberUpdatedState(onTrimStart)
+    val latestOnTrimActiveChange by rememberUpdatedState(onTrimActiveChange)
+    val latestOnTrimScrollShiftPx by rememberUpdatedState(onTrimScrollShiftPx)
     val latestCurrentTimeProvider by rememberUpdatedState(currentTimeSecProvider)
     val clip = span.clip
     var activeTrimSide by remember(clip.id) { mutableStateOf<String?>(null) }
@@ -5677,13 +5804,19 @@ internal fun TimelineClipCard(
     val textColor = if (isSelected) Color.White else colors.textMain
     val subTextColor = if (isSelected) Color.White.copy(alpha = 0.8f) else colors.textMuted
     val dragOffsetX = if (isClipDragging) dragCumulativeOffsetPx else 0f
+    val handleWidth = if (capCutStyle) {
+        if (clipWidthDp < 28.dp) 13.dp else 16.dp
+    } else {
+        if (clipWidthDp < 36.dp) 10.dp else 14.dp
+    }
+    val touchHandleWidth = 38.dp
     Box(
         modifier = Modifier
             .width(clipWidthDp)
             .fillMaxHeight()
             .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
             .scale(if (isClipDragging) 1.05f else 1f)
-            .zIndex(if (isClipDragging || activeTrimSide != null) 100f else 1f)
+            .zIndex(if (isClipDragging || activeTrimSide != null) 100f else if (isSelected) 45f else 1f)
     ) {
         Box(
             modifier = Modifier
@@ -5811,67 +5944,6 @@ internal fun TimelineClipCard(
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
-                }
-            }
-        }
-        val handleWidth = if (clipWidthDp < 36.dp) 10.dp else 14.dp
-        val touchHandleWidth = 36.dp
-        // Left Trim Handle (Immediate Initial-Pass drag — immune to horizontalScroll stealing)
-        if (isSelected && !isClipDragging) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(touchHandleWidth)
-                    .fillMaxHeight()
-                    .zIndex(25f)
-                    .timelineTrimDragGesture(
-                        clip.id,
-                        "left",
-                        onStart = {
-                            activeTrimSide = "LEFT"
-                            lastHapticHalfSec = (span.durationSec * 2f).roundToInt()
-                            latestOnScrubStart()
-                            latestOnTrimStart()
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        },
-                        onDragDeltaPx = { dragX ->
-                            val deltaSec = dragX / (latestPps * density)
-                            latestOnTrimLeft(clip.id, deltaSec)
-                            val curHalf = (clip.trimmedDurationSec * 2f).roundToInt()
-                            if (curHalf != lastHapticHalfSec) {
-                                lastHapticHalfSec = curHalf
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                        },
-                        onEnd = {
-                            activeTrimSide = null
-                            latestOnScrubEnd(latestCurrentTimeProvider())
-                        }
-                    ),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(handleWidth)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(topStart = if (capCutStyle) 6.dp else 4.dp, bottomStart = if (capCutStyle) 6.dp else 4.dp))
-                        .background(
-                            when {
-                                activeTrimSide == "LEFT" -> Color(0xFF00CAE0)
-                                capCutStyle -> Color.White
-                                else -> Color(0xFFF59E0B)
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (capCutStyle) {
-                        Box(Modifier.width(2.dp).height(16.dp).clip(RoundedCornerShape(1.dp)).background(Color(0xFF141414)))
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
-                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
-                        }
-                    }
                 }
             }
         }
@@ -6091,19 +6163,92 @@ internal fun TimelineClipCard(
                 }
             }
         }
-        // Right Trim Handle (Immediate Initial-Pass drag — immune to horizontalScroll stealing)
+        }
+        // Floating Protruding Left Trim Bracket (outside clipped filmstrip so touch zone stays wide even on tiny clips)
         if (isSelected && !isClipDragging) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(Alignment.CenterStart)
+                    .offset(x = -(touchHandleWidth * 0.45f))
                     .width(touchHandleWidth)
                     .fillMaxHeight()
-                    .zIndex(25f)
+                    .zIndex(65f)
+                    .timelineTrimDragGesture(
+                        clip.id,
+                        "left",
+                        onStart = {
+                            activeTrimSide = "LEFT"
+                            latestOnTrimActiveChange(true)
+                            lastHapticHalfSec = (span.durationSec * 2f).roundToInt()
+                            latestOnScrubStart()
+                            latestOnTrimStart()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        },
+                        onDragDeltaPx = { dragX ->
+                            val ppsPx = (latestPps * density).coerceAtLeast(1f)
+                            val deltaSec = dragX / ppsPx
+                            val durDeltaSec = latestOnTrimLeft(clip.id, deltaSec)
+                            if (durDeltaSec != 0f) {
+                                latestOnTrimScrollShiftPx(durDeltaSec * ppsPx)
+                            }
+                            val curHalf = (clip.trimmedDurationSec * 2f).roundToInt()
+                            if (curHalf != lastHapticHalfSec) {
+                                lastHapticHalfSec = curHalf
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onEnd = {
+                            activeTrimSide = null
+                            latestOnTrimActiveChange(false)
+                            latestOnScrubEnd(latestCurrentTimeProvider())
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(handleWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(topStart = if (capCutStyle) 7.dp else 5.dp, bottomStart = if (capCutStyle) 7.dp else 5.dp))
+                        .background(
+                            when {
+                                activeTrimSide == "LEFT" -> Color(0xFF00CAE0)
+                                capCutStyle -> Color.White
+                                else -> Color(0xFFF59E0B)
+                            }
+                        )
+                        .border(
+                            0.6.dp,
+                            Color.Black.copy(alpha = 0.25f),
+                            RoundedCornerShape(topStart = if (capCutStyle) 7.dp else 5.dp, bottomStart = if (capCutStyle) 7.dp else 5.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (capCutStyle) {
+                        Box(Modifier.width(2.5.dp).height(18.dp).clip(RoundedCornerShape(1.2.dp)).background(Color(0xFF141414)))
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                            Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
+                        }
+                    }
+                }
+            }
+
+            // Floating Protruding Right Trim Bracket
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .offset(x = touchHandleWidth * 0.45f)
+                    .width(touchHandleWidth)
+                    .fillMaxHeight()
+                    .zIndex(65f)
                     .timelineTrimDragGesture(
                         clip.id,
                         "right",
                         onStart = {
                             activeTrimSide = "RIGHT"
+                            latestOnTrimActiveChange(true)
                             lastHapticHalfSec = (span.durationSec * 2f).roundToInt()
                             latestOnScrubStart()
                             latestOnTrimStart()
@@ -6120,27 +6265,33 @@ internal fun TimelineClipCard(
                         },
                         onEnd = {
                             activeTrimSide = null
+                            latestOnTrimActiveChange(false)
                             latestOnScrubEnd(latestCurrentTimeProvider())
                         }
                     ),
-                contentAlignment = Alignment.CenterEnd
+                contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .width(handleWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(topEnd = if (capCutStyle) 6.dp else 4.dp, bottomEnd = if (capCutStyle) 6.dp else 4.dp))
+                        .clip(RoundedCornerShape(topEnd = if (capCutStyle) 7.dp else 5.dp, bottomEnd = if (capCutStyle) 7.dp else 5.dp))
                         .background(
                             when {
                                 activeTrimSide == "RIGHT" -> Color(0xFF00CAE0)
                                 capCutStyle -> Color.White
                                 else -> Color(0xFFF59E0B)
                             }
+                        )
+                        .border(
+                            0.6.dp,
+                            Color.Black.copy(alpha = 0.25f),
+                            RoundedCornerShape(topEnd = if (capCutStyle) 7.dp else 5.dp, bottomEnd = if (capCutStyle) 7.dp else 5.dp)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (capCutStyle) {
-                        Box(Modifier.width(2.dp).height(16.dp).clip(RoundedCornerShape(1.dp)).background(Color(0xFF141414)))
+                        Box(Modifier.width(2.5.dp).height(18.dp).clip(RoundedCornerShape(1.2.dp)).background(Color(0xFF141414)))
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                             Box(Modifier.width(1.dp).height(14.dp).background(Color.Black.copy(alpha = 0.6f)))
@@ -6150,21 +6301,21 @@ internal fun TimelineClipCard(
                 }
             }
         }
-        }
-        // Floating Live Duration Pill when actively expanding/trimming either edge
+        // Floating Live Duration & Edge Pill when actively expanding/trimming either edge
         if (activeTrimSide != null && !isClipDragging) {
+            val edgeLabel = if (activeTrimSide == "LEFT") "◀ ${"%.1f".format(span.durationSec)}s" else "${"%.1f".format(span.durationSec)}s ▶"
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-18).dp)
-                    .clip(RoundedCornerShape(5.dp))
+                    .offset(y = (-20).dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(Color(0xFF00CAE0))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
                     .zIndex(150f)
             ) {
                 Text(
-                    text = "${"%.1f".format(span.durationSec)}s",
-                    fontSize = 8.5.sp,
+                    text = edgeLabel,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF090C14),
                     fontFamily = FontFamily.Monospace
@@ -6180,14 +6331,19 @@ internal fun TimelineTransitionBadges(
     pixelsPerSec: Float,
     timelineStartPaddingDp: Dp,
     onEditTransition: (String) -> Unit,
-    topYOffsetDp: Dp = 31.dp
+    topYOffsetDp: Dp = 31.dp,
+    selectedClipId: String? = null
 ) {
     val colors = LocalOscellionColors.current
     if (timelineSpans.size <= 1) return
-    timelineSpans.take(timelineSpans.size - 1).forEach { span ->
+    for (i in 0 until timelineSpans.size - 1) {
+        val span = timelineSpans[i]
+        val nextSpan = timelineSpans[i + 1]
         val clip = span.clip
         val trans = clip.transitionToNext
         val hasTrans = trans != FcpTransitionType.NONE
+        val touchesSelectedClip = selectedClipId != null && (clip.id == selectedClipId || nextSpan.clip.id == selectedClipId)
+        if (touchesSelectedClip && !hasTrans) continue
         val isTransitionActive = hasTrans || activeTransitionClipId == clip.id
         val cutX = timelineStartPaddingDp + (span.timelineEndSec * pixelsPerSec).dp
         // Apple-style machined bevel transition add button
@@ -6196,7 +6352,7 @@ internal fun TimelineTransitionBadges(
         Box(
             modifier = Modifier
                 .offset(x = cutX - outerHalfSize, y = topYOffsetDp)
-                .zIndex(35f)
+                .zIndex(if (touchesSelectedClip) 20f else 35f)
         ) {
             AppleBeveledTransitionButton(
                 isActive = isTransitionActive,
@@ -7018,7 +7174,8 @@ private fun TimelineTabContent(
                     activeTransitionClipId = state.activeTransitionClipId,
                     pixelsPerSec = state.pixelsPerSec,
                     timelineStartPaddingDp = timelineStartPaddingDp,
-                    onEditTransition = actions.onEditTransition
+                    onEditTransition = actions.onEditTransition,
+                    selectedClipId = state.selectedId
                 )
                 // 2b. Custom Soundtrack Lane (Positioned directly under Video Clips Track)
                 if (state.customAudio != null) {

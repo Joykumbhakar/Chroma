@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +34,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -44,9 +48,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +70,7 @@ import com.chroma.studio.model.VideoTemplateRecord
 import com.chroma.studio.ui.theme.ChromaIcons
 import com.chroma.studio.ui.theme.InterFontFamily
 import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.Eye
 import com.composables.icons.lucide.Heart
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lucide
@@ -488,6 +496,17 @@ fun LazyListScope.exploreVerticalCardsRailSection(
     if (items.isEmpty()) return
 
     item(key = "${keyPrefix}_rail_section") {
+        val firstCategory = items.firstOrNull()?.category
+        val isFlashRail = firstCategory == ExploreFeedCategory.FLASH
+        val isAudioRail = firstCategory == ExploreFeedCategory.AUDIO
+        val fivePxGap = with(LocalDensity.current) { 5.toDp() }
+        val railListState = rememberLazyListState()
+        @OptIn(ExperimentalFoundationApi::class)
+        val snapFlingBehavior = if (isAudioRail) {
+            rememberSnapFlingBehavior(lazyListState = railListState)
+        } else {
+            androidx.compose.foundation.gestures.ScrollableDefaults.flingBehavior()
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -502,17 +521,58 @@ fun LazyListScope.exploreVerticalCardsRailSection(
             Spacer(modifier = Modifier.height(10.dp))
 
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                state = railListState,
+                flingBehavior = snapFlingBehavior,
+                contentPadding = PaddingValues(horizontal = if (isFlashRail) 12.dp else 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(
+                    when {
+                        isFlashRail -> fivePxGap
+                        isAudioRail -> 12.dp
+                        else -> 10.dp
+                    }
+                )
             ) {
-                items(items, key = { it.id }) { cardItem ->
-                    ExploreVerticalCard9x16(
-                        item = cardItem,
-                        isPlaying = cardItem.category == ExploreFeedCategory.AUDIO && playingAudioId == cardItem.id,
-                        isDark = isDark,
-                        onClick = { onCardClick(cardItem) },
-                        onAudioToggle = { onAudioToggle(cardItem) }
-                    )
+                itemsIndexed(items, key = { _, item -> item.id }) { index, cardItem ->
+                    when (cardItem.category) {
+                        ExploreFeedCategory.FLASH -> {
+                            ExploreFlashVideoCard(
+                                title = cardItem.title,
+                                authorUsername = cardItem.subtitle,
+                                authorAvatarUrl = cardItem.avatarUrl,
+                                authorVerified = cardItem.post?.authorVerified == true,
+                                authorVerifiedTone = cardItem.post?.authorVerifiedTone,
+                                authorId = cardItem.post?.creatorId.orEmpty(),
+                                viewsLabel = cardItem.meta,
+                                durationLabel = cardItem.badge,
+                                imageUrl = cardItem.imageUrl,
+                                gradientColors = cardItem.gradientColors,
+                                isDark = isDark,
+                                modifier = Modifier.width(126.dp),
+                                onClick = { onCardClick(cardItem) }
+                            )
+                        }
+
+                        ExploreFeedCategory.AUDIO -> {
+                            ExploreAppleMusicCard(
+                                item = cardItem,
+                                paletteIndex = index,
+                                isPlaying = playingAudioId == cardItem.id,
+                                modifier = Modifier.width(140.dp),
+                                onClick = { onCardClick(cardItem) },
+                                onAudioToggle = { onAudioToggle(cardItem) }
+                            )
+                        }
+
+                        else -> {
+                            ExploreVerticalCard9x16(
+                                item = cardItem,
+                                isPlaying = false,
+                                isDark = isDark,
+                                onClick = { onCardClick(cardItem) },
+                                onAudioToggle = { onAudioToggle(cardItem) }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -623,6 +683,184 @@ fun LazyListScope.exploreSuggestedAccounts4x3RailSection(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun ExploreFlashVideoCard(
+    title: String,
+    authorUsername: String,
+    authorAvatarUrl: String?,
+    authorVerified: Boolean,
+    authorVerifiedTone: String?,
+    authorId: String,
+    viewsLabel: String,
+    durationLabel: String,
+    imageUrl: String,
+    gradientColors: List<Color>,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val footerBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF2F3F6)
+    val footerInk = if (isDark) Color(0xFFF5F5F7) else Color(0xFF111111)
+    val outerBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val handleText = authorUsername.let { if (it.startsWith("@") || it.isBlank()) it else "@$it" }
+        .ifBlank { "@creator" }
+
+    Column(
+        modifier = modifier
+            .aspectRatio(9f / 16f)
+            .clip(RectangleShape)
+            .background(Brush.linearGradient(colors = gradientColors))
+            .border(0.5.dp, outerBorder, RectangleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            if (imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.08f),
+                            0.48f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.72f)
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = title.ifBlank { "Untitled Flash" },
+                    color = Color.White,
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(gradientColors))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!authorAvatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(authorAvatarUrl)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = handleText,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Text(
+                                text = handleText.removePrefix("@").take(1).uppercase().ifBlank { "C" },
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = handleText,
+                        color = Color.White.copy(alpha = 0.95f),
+                        fontFamily = InterFontFamily,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+
+                    if (authorVerified) {
+                        VerifiedBadge(
+                            size = 12.dp,
+                            tone = authorVerifiedTone,
+                            userId = authorId.takeIf { it.isNotBlank() }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom rounded-top footer strip flush against sharp outer bottom corners
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                .background(footerBg)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = viewsLabel,
+                    color = footerInk,
+                    fontFamily = InterFontFamily,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = Lucide.Eye,
+                    contentDescription = "Views",
+                    tint = footerInk,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+
+            Text(
+                text = durationLabel,
+                color = footerInk,
+                fontFamily = InterFontFamily,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1
+            )
         }
     }
 }
@@ -903,7 +1141,7 @@ private fun DiscoverGlassPill(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun DiscoverAnimatedEqualizerBars() {
+internal fun DiscoverAnimatedEqualizerBars() {
     val transition = rememberInfiniteTransition(label = "ExploreAudioEq")
     val barHeights = listOf(0, 150, 300, 450).map { delayMs ->
         transition.animateFloat(

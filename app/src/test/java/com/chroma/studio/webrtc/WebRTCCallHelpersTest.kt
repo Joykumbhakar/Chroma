@@ -140,4 +140,102 @@ class WebRTCCallHelpersTest {
         // Unlocked foreground app user -> handled cleanly via in-app UI
         assertFalse(shouldDispatchSystemCallAlert(isAppForeground = true, isScreenInteractive = true, isDeviceLocked = false))
     }
+
+    @Test
+    fun `shouldAttachFullScreenIntent attaches fullScreenIntent whenever permitted`() {
+        assertTrue(shouldAttachFullScreenIntent(isScreenInteractive = false, isDeviceLocked = true, canUseFullScreenIntent = true))
+        assertTrue(shouldAttachFullScreenIntent(isScreenInteractive = true, isDeviceLocked = false, canUseFullScreenIntent = true))
+        assertFalse(shouldAttachFullScreenIntent(isScreenInteractive = false, isDeviceLocked = true, canUseFullScreenIntent = false))
+    }
+
+    @Test
+    fun `isIncomingCallPushFresh enforces max age window and handles missing timestamp`() {
+        val now = 1_700_000_000_000L
+        assertTrue(isIncomingCallPushFresh(pushTimestampMs = 0L, nowMs = now))
+        assertTrue(isIncomingCallPushFresh(pushTimestampMs = now - 30_000L, nowMs = now))
+        assertTrue(isIncomingCallPushFresh(pushTimestampMs = now - 75_000L, nowMs = now))
+        assertFalse(isIncomingCallPushFresh(pushTimestampMs = now - 75_001L, nowMs = now))
+    }
+
+    @Test
+    fun `shouldPromptFullScreenPermission gates on Android 14 notifications permission and cooldown`() {
+        val now = 1_700_000_000_000L
+        val oneDayMs = 24L * 60L * 60L * 1000L
+
+        // Below Android 14 (API 33) -> never prompt
+        assertFalse(CallPermissionHelper.shouldPromptFullScreenPermission(33, notificationsEnabled = true, canUseFullScreen = false, lastDismissedAtMs = 0L, nowMs = now))
+        // Android 14+, notifications disabled or permission already granted -> do not prompt
+        assertFalse(CallPermissionHelper.shouldPromptFullScreenPermission(34, notificationsEnabled = false, canUseFullScreen = false, lastDismissedAtMs = 0L, nowMs = now))
+        assertFalse(CallPermissionHelper.shouldPromptFullScreenPermission(34, notificationsEnabled = true, canUseFullScreen = true, lastDismissedAtMs = 0L, nowMs = now))
+        // Android 14+, notifications allowed, full-screen missing -> prompt when not recently dismissed
+        assertTrue(CallPermissionHelper.shouldPromptFullScreenPermission(34, notificationsEnabled = true, canUseFullScreen = false, lastDismissedAtMs = 0L, nowMs = now))
+        assertFalse(CallPermissionHelper.shouldPromptFullScreenPermission(34, notificationsEnabled = true, canUseFullScreen = false, lastDismissedAtMs = now - oneDayMs, nowMs = now))
+        assertTrue(CallPermissionHelper.shouldPromptFullScreenPermission(34, notificationsEnabled = true, canUseFullScreen = false, lastDismissedAtMs = now - (8L * oneDayMs), nowMs = now))
+    }
+
+    @Test
+    fun `reminder helpers and CallHistoryLogger format outputs cleanly`() {
+        assertEquals(CallPermissionHelper.CALL_REMINDER_DELAY_1H_MS, CallPermissionHelper.resolveReminderDelayMs("In 1 hour"))
+        assertEquals(CallPermissionHelper.CALL_REMINDER_DELAY_WHEN_LEAVE_MS, CallPermissionHelper.resolveReminderDelayMs("When I leave"))
+
+        val (title, body) = CallPermissionHelper.buildReminderNotificationText("Alice", isVideo = true, option = "In 1 hour")
+        assertEquals("Call back Alice", title)
+        assertTrue(body.contains("Alice"))
+        assertTrue(body.contains("video call"))
+
+        assertEquals("Declined", CallHistoryLogger.formatDurationLabel(0, "rejected"))
+        assertEquals("Missed", CallHistoryLogger.formatDurationLabel(0, "missed"))
+        assertEquals("2m 5s", CallHistoryLogger.formatDurationLabel(125, "ended"))
+        assertEquals("Video call ended • 2m 5s", CallHistoryLogger.formatSnippet("Video", "2m 5s", "ended"))
+        assertEquals("Missed Audio call", CallHistoryLogger.formatSnippet("Audio", "Missed", "missed"))
+    }
+
+    @Test
+    fun `CallAudioPreferences trim window clamping handles full track, bounds, and micro clips`() {
+        // Full track -> 0 to 0 (native MediaPlayer looping)
+        assertEquals(0L to 0L, CallAudioPreferences.resolveTrimWindowMs(30_000L, 0f, 30f))
+        assertEquals(0L to 0L, CallAudioPreferences.resolveTrimWindowMs(30_000L, 0.1f, 29.8f))
+        // Sub-1s window or invalid total -> fallback 0 to 0
+        assertEquals(0L to 0L, CallAudioPreferences.resolveTrimWindowMs(0L, 5f, 15f))
+        assertEquals(0L to 0L, CallAudioPreferences.resolveTrimWindowMs(30_000L, 10f, 10.4f))
+        // Valid sub-clip -> clamped milliseconds
+        assertEquals(12_000L to 27_000L, CallAudioPreferences.resolveTrimWindowMs(40_000L, 12f, 27f))
+        assertEquals(0L to 10_000L, CallAudioPreferences.resolveTrimWindowMs(15_000L, -3f, 10f))
+        // Oversized trim range covering whole track optimizes to 0 to 0 native loop
+        assertEquals(0L to 0L, CallAudioPreferences.resolveTrimWindowMs(15_000L, -3f, 25f))
+    }
+
+    @Test
+    fun `CallAudioPreferences CallerTune validation rejects local URIs and hydrates from UserProfile`() {
+        assertTrue(CallAudioPreferences.isValidCallerTune("https://res.cloudinary.com/demo/video/upload/song.mp3", "Midnight"))
+        assertTrue(CallAudioPreferences.isValidCallerTune("http://res.cloudinary.com/demo/video/upload/song.mp3", "Midnight"))
+        assertFalse(CallAudioPreferences.isValidCallerTune("content://media/external/audio/media/42", "Local Track"))
+        assertFalse(CallAudioPreferences.isValidCallerTune("file:///storage/emulated/0/Music/song.mp3", "Local Track"))
+        assertFalse(CallAudioPreferences.isValidCallerTune("https://res.cloudinary.com/demo/song.mp3", ""))
+
+        val profile = com.chroma.studio.model.UserProfile(
+            uid = "u1",
+            callertuneTrackId = "tr_1",
+            callertuneTitle = "Neon Sky",
+            callertuneArtist = "Aria",
+            callertuneAudioUrl = "http://res.cloudinary.com/demo/song.mp3",
+            callertuneStartSec = 18,
+            callertuneDurationSec = 25
+        )
+        val ct = CallAudioPreferences.fromUserProfile(profile)
+        assertEquals("tr_1", ct?.trackId)
+        assertEquals("Neon Sky", ct?.title)
+        assertEquals("https://res.cloudinary.com/demo/song.mp3", ct?.audioUrl)
+        assertEquals(18, ct?.startSec)
+        assertEquals(25, ct?.durationSec)
+
+        assertEquals(
+            "0:10 – 0:35",
+            CallAudioPreferences.formatTrimRangeLabel(10f, 35f, 120f)
+        )
+        assertEquals(
+            "Full track",
+            CallAudioPreferences.formatTrimRangeLabel(0f, 0f, 0f)
+        )
+    }
 }

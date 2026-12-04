@@ -394,6 +394,7 @@ fun StoryMusicPickerModal(
     isOpen: Boolean,
     initialTrackId: String? = null,
     headerTitle: String = "Add Music",
+    allowDeviceAudioImport: Boolean = true,
     onDismiss: () -> Unit,
     onClipConfirmed: (AttachedMusicSelection) -> Unit
 ) {
@@ -412,6 +413,7 @@ fun StoryMusicPickerModal(
             initialDarkTheme = colors.isDark,
             initialTrackId = initialTrackId,
             headerTitle = headerTitle,
+            allowDeviceAudioImport = allowDeviceAudioImport,
             onCancel = onDismiss,
             onClipConfirmed = { selection ->
                 onClipConfirmed(selection)
@@ -427,6 +429,7 @@ fun StoryMusicPickerScreen(
     initialDarkTheme: Boolean = LocalOscellionColors.current.isDark,
     initialTrackId: String? = null,
     headerTitle: String = "Add Music",
+    allowDeviceAudioImport: Boolean = true,
     onCancel: () -> Unit = {},
     onClipConfirmed: (AttachedMusicSelection) -> Unit = {}
 ) {
@@ -845,10 +848,10 @@ fun StoryMusicPickerScreen(
                                     activeCollection = null
                                 },
                                 onRetryCatalog = { catalogReloadNonce += 1 },
-                                onPickDeviceAudio = {
+                                onPickDeviceAudio = if (allowDeviceAudioImport) ({
                                     stopPlayback(clearTrack = false)
                                     showDeviceAudioPicker = true
-                                }
+                                }) else null
                             )
                         }
                     } else {
@@ -1048,7 +1051,7 @@ fun StoryMusicPickerScreen(
                 }
             }
 
-            if (showDeviceAudioPicker) {
+            if (allowDeviceAudioImport && showDeviceAudioPicker) {
                 DeviceMusicTrimmerModal(
                     videoDurationSec = 60f,
                     onAudioSelected = { uri, name, dur, start, end ->

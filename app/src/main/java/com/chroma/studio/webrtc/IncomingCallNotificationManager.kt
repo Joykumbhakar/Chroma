@@ -2,6 +2,7 @@ package com.chroma.studio.webrtc
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -45,10 +46,13 @@ import kotlinx.coroutines.launch
 object IncomingCallNotificationManager {
     private const val TAG = "IncomingCallNotif"
     const val CALL_CHANNEL_ID = "incoming_calls_v2"
+    const val CUSTOM_CALL_CHANNEL_ID = "incoming_calls_custom_v1"
+    const val REMINDER_CHANNEL_ID = "call_reminders_v1"
 
     const val ACTION_DECLINE_CALL = "com.chroma.studio.action.CALL_DECLINE"
     const val ACTION_DISMISS_CALL = "com.chroma.studio.action.CALL_DISMISSED"
     const val ACTION_HANG_UP_CALL = "com.chroma.studio.action.CALL_HANG_UP"
+    const val ACTION_CALL_REMINDER = "com.chroma.studio.action.CALL_REMINDER"
 
     const val EXTRA_CALL_ID = "extra_call_id"
     const val EXTRA_ROOM_ID = "extra_room_id"
@@ -61,6 +65,7 @@ object IncomingCallNotificationManager {
     const val EXTRA_CALLER_HANDLE = "extra_caller_handle"
     const val EXTRA_CALLER_VERIFIED = "extra_caller_verified"
     const val EXTRA_AUTO_ANSWER = "extra_auto_answer"
+    const val EXTRA_REMINDER_OPTION = "extra_reminder_option"
 
     private data class ActiveCallNotifMeta(
         val call: CallModel,
@@ -71,42 +76,66 @@ object IncomingCallNotificationManager {
     private val avatarCache = LruCache<String, Bitmap>(16)
     private val activeCallMeta = ConcurrentHashMap<String, ActiveCallNotifMeta>()
     private val silencedCallIds = Collections.synchronizedSet(HashSet<String>())
+    private val customChannelCallIds = Collections.synchronizedSet(HashSet<String>())
 
     fun isNotificationActiveForCall(callId: String): Boolean =
         callId.isNotBlank() && activeCallMeta.containsKey(callId)
 
+    fun isSystemNotificationPlayingAudioForCall(callId: String): Boolean =
+        isNotificationActiveForCall(callId) && !customChannelCallIds.contains(callId)
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CALL_CHANNEL_ID) != null) return
 
-        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        if (nm.getNotificationChannel(CALL_CHANNEL_ID) == null) {
+            val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-        val channel = NotificationChannel(
-            CALL_CHANNEL_ID,
-            "Incoming Calls",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Incoming Oscellion audio and video calls"
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 750, 950, 750)
-            enableLights(true)
-            lightColor = Color.parseColor("#34C759")
-            setShowBadge(false)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setBypassDnd(true)
-            if (ringtoneUri != null) {
-                setSound(
-                    ringtoneUri,
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
+            val channel = NotificationChannel(
+                CALL_CHANNEL_ID,
+                "Incoming Calls",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming Oscellion audio and video calls"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 750, 950, 750)
+                enableLights(true)
+                lightColor = Color.parseColor("#34C759")
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
+                if (ringtoneUri != null) {
+                    setSound(
+                        ringtoneUri,
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }
             }
+            nm.createNotificationChannel(channel)
         }
-        nm.createNotificationChannel(channel)
+
+        // Silent channel (vibration handled coherently) so custom in-app local ringtones play without OS default collision
+        if (nm.getNotificationChannel(CUSTOM_CALL_CHANNEL_ID) == null) {
+            val customChannel = NotificationChannel(
+                CUSTOM_CALL_CHANNEL_ID,
+                "Incoming Calls (Custom Ringtone)",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming Oscellion calls using your selected custom app ringtone"
+                enableVibration(false)
+                enableLights(true)
+                lightColor = Color.parseColor("#34C759")
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
+                setSound(null, null)
+            }
+            nm.createNotificationChannel(customChannel)
+        }
     }
 
     fun notificationIdForCall(callId: String): Int {
@@ -200,6 +229,7 @@ object IncomingCallNotificationManager {
         silentUpdate: Boolean,
         triggerScreenLaunch: Boolean
     ) {
+        if (!activeCallMeta.containsKey(call.id)) return
         val nm = NotificationManagerCompat.from(app)
         if (!nm.areNotificationsEnabled()) return
 
@@ -270,7 +300,15 @@ object IncomingCallNotificationManager {
             app.applicationInfo.icon
         }
 
-        val builder = NotificationCompat.Builder(app, CALL_CHANNEL_ID)
+        val useCustomRingtone = CallAudioPreferences.hasValidCustomRingtone(app)
+        val channelId = if (useCustomRingtone) CUSTOM_CALL_CHANNEL_ID else CALL_CHANNEL_ID
+        if (useCustomRingtone) {
+            customChannelCallIds.add(call.id)
+        } else {
+            customChannelCallIds.remove(call.id)
+        }
+
+        val builder = NotificationCompat.Builder(app, channelId)
             .setSmallIcon(smallIconRes)
             .setColor(Color.parseColor("#34C759"))
             .setContentTitle(callerName)
@@ -292,26 +330,138 @@ object IncomingCallNotificationManager {
             )
             .addPerson(callerPerson)
 
-        if (mode == CallPresentationMode.FULL_SCREEN) {
-            if (triggerScreenLaunch) {
-                ChatNotificationBuilder.wakeUpScreen(app)
-            }
+        val canFullScreen = CallPermissionHelper.canUseFullScreenIntent(app)
+        val attachFullScreen = shouldAttachFullScreenIntent(
+            isScreenInteractive = isScreenInteractive,
+            isDeviceLocked = isDeviceLocked,
+            canUseFullScreenIntent = canFullScreen
+        )
+
+        if (triggerScreenLaunch && mode == CallPresentationMode.FULL_SCREEN) {
+            ChatNotificationBuilder.wakeUpScreen(app)
+        }
+        if (triggerScreenLaunch && useCustomRingtone && !silentUpdate) {
+            CallRingtoneController.start(app, call.id, playAudio = true, vibrate = true)
+        }
+        if (attachFullScreen) {
             builder.setFullScreenIntent(fullScreenPi, true)
         }
 
+        if (!activeCallMeta.containsKey(call.id)) return
+
         val notification = builder.build()
-        if (!silentUpdate) {
+        if (!silentUpdate && !useCustomRingtone) {
             notification.flags = notification.flags or Notification.FLAG_INSISTENT
         }
         nm.notify(notifId, notification)
 
-        if (triggerScreenLaunch && mode == CallPresentationMode.FULL_SCREEN) {
+        if (triggerScreenLaunch && mode == CallPresentationMode.FULL_SCREEN && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             try {
                 app.startActivity(fullScreenIntent)
             } catch (e: Throwable) {
-                Log.w(TAG, "Direct startActivity from background skipped (relying on fullScreenIntent): ${e.message}")
+                Log.w(TAG, "Direct startActivity skipped (relying on fullScreenIntent): ${e.message}")
             }
         }
+    }
+
+    fun scheduleCallReminder(context: Context, call: CallModel, option: String) {
+        val app = context.applicationContext
+        val delayMs = CallPermissionHelper.resolveReminderDelayMs(option)
+        val triggerAtMs = System.currentTimeMillis() + delayMs
+        val reqCode = ("call_reminder:" + call.id + ":" + option).hashCode()
+        val intent = Intent(app, CallActionReceiver::class.java).apply {
+            action = ACTION_CALL_REMINDER
+            putExtra(EXTRA_CALL_ID, call.id)
+            putExtra(EXTRA_ROOM_ID, call.roomId)
+            putExtra(EXTRA_CALLER_ID, call.callerId)
+            putExtra(EXTRA_CALLER_NAME, call.callerName)
+            putExtra(EXTRA_CALLER_AVATAR, call.callerAvatar)
+            putExtra(EXTRA_CALL_TYPE, call.type)
+            putExtra(EXTRA_REMINDER_OPTION, option)
+        }
+        val pi = PendingIntent.getBroadcast(
+            app,
+            reqCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            } else {
+                am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Unable to schedule call reminder: ${e.message}")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showCallReminderNotification(
+        context: Context,
+        callId: String,
+        roomId: String,
+        callerId: String,
+        callerName: String,
+        isVideo: Boolean,
+        option: String
+    ) {
+        val app = context.applicationContext
+        if (!CallPermissionHelper.areCallNotificationsAllowed(app)) return
+        ensureReminderChannel(app)
+
+        val (title, body) = CallPermissionHelper.buildReminderNotificationText(
+            callerName = callerName,
+            isVideo = isVideo,
+            option = option
+        )
+        val launch = (app.packageManager.getLaunchIntentForPackage(app.packageName) ?: Intent()).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (roomId.isNotBlank()) putExtra("room_id", roomId)
+            if (callerId.isNotBlank()) putExtra("sender_id", callerId)
+            putExtra("from_notification", true)
+        }
+        val notifId = ("call_reminder_notif:" + callId.ifBlank { callerId }).hashCode()
+        val contentPi = PendingIntent.getActivity(
+            app,
+            notifId,
+            launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val smallIconRes = try {
+            val resId = app.resources.getIdentifier("ic_oscellion_notification", "drawable", app.packageName)
+            if (resId != 0) resId else app.applicationInfo.icon
+        } catch (_: Exception) {
+            app.applicationInfo.icon
+        }
+        val notification = NotificationCompat.Builder(app, REMINDER_CHANNEL_ID)
+            .setSmallIcon(smallIconRes)
+            .setColor(Color.parseColor("#0A84FF"))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(contentPi)
+            .build()
+        NotificationManagerCompat.from(app).notify(notifId, notification)
+    }
+
+    private fun ensureReminderChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(REMINDER_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            REMINDER_CHANNEL_ID,
+            "Call Reminders",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Scheduled reminders to return missed or declined calls"
+            enableVibration(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(channel)
     }
 
     fun cancelIncomingCallNotification(context: Context, callId: String) {
@@ -319,6 +469,7 @@ object IncomingCallNotificationManager {
         val app = context.applicationContext
         activeCallMeta.remove(callId)
         silencedCallIds.remove(callId)
+        customChannelCallIds.remove(callId)
         CallRingtoneController.stop(callId)
         try {
             NotificationManagerCompat.from(app).cancel(notificationIdForCall(callId))

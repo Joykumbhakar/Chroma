@@ -204,6 +204,7 @@
             android:name=".webrtc.IncomingCallActivity"
             android:exported="false"
             android:launchMode="singleTop"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
@@ -228,6 +229,7 @@
                 <action android:name="com.chroma.studio.action.CALL_DECLINE" />
                 <action android:name="com.chroma.studio.action.CALL_DISMISSED" />
                 <action android:name="com.chroma.studio.action.CALL_HANG_UP" />
+                <action android:name="com.chroma.studio.action.CALL_REMINDER" />
             </intent-filter>
         </receiver>
 

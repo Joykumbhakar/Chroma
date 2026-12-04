@@ -2070,170 +2070,140 @@ fun SearchScreen(
                         )
                     }
 
-                    // Right Action Controls matching Chat Header: Pill CTA, Search Trigger, Concentric Theme/Options, Circular Scan/Action Badge
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val pillLabel = if (selectedCategory != "All") "All" else sortOrder.label.substringBefore(" ")
-                        Box(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (!isDark) Color.White
-                                    else Color.White.copy(alpha = 0.08f)
-                                )
-                                .clickable {
-                                    SoundManager.playReaction()
-                                    if (selectedCategory != "All") {
-                                        selectedCategory = "All"
-                                    } else {
-                                        val entries = OneUiSortOrder.entries
-                                        val next = entries[(entries.indexOf(sortOrder) + 1) % entries.size]
-                                        sortOrder = next
-                                        prefs.edit().putString("oneui_search_sort_order", next.name).apply()
-                                        ToastManager.showToast("Sorted by ${next.label}")
-                                    }
-                                }
-                                .padding(horizontal = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = pillLabel,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = activeAccent
-                            )
-                        }
-
+                    // Right Action Control: Clean Three-Dot Menu holding Filter By, Search, Scanner & Options
+                    Box {
                         IconButton(
                             onClick = {
                                 SoundManager.playReaction()
-                                isSearchFieldFocused = true
-                                runCatching { searchFocusRequester.requestFocus() }
-                                keyboardController?.show()
+                                showMoreOptionsMenu = true
                             },
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
-                                imageVector = Lucide.Search,
-                                contentDescription = "Focus search",
-                                tint = if (isSearchActive) activeAccent else textDark,
-                                modifier = Modifier.size(19.dp)
+                                imageVector = Lucide.EllipsisVertical,
+                                contentDescription = "More options",
+                                tint = textDark,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
-                        // Appearance & Explore Options Concentric Ring Icon
-                        Box {
-                            IconButton(
+                        IosDropdownMenu(
+                            expanded = showMoreOptionsMenu,
+                            onDismissRequest = { showMoreOptionsMenu = false },
+                            minWidth = 236.dp,
+                            maxWidth = 264.dp
+                        ) {
+                            IosDropdownSectionHeader(title = "QUICK ACTIONS")
+
+                            IosDropdownMenuItem(
+                                text = "Search Creations & Users",
+                                icon = Lucide.Search,
+                                accentColor = activeAccent,
                                 onClick = {
-                                    SoundManager.playReaction()
-                                    showMoreOptionsMenu = true
-                                },
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Canvas(modifier = Modifier.size(18.dp)) {
-                                    drawCircle(
-                                        color = textDark,
-                                        radius = size.minDimension * 0.42f,
-                                        style = Stroke(width = 1.9.dp.toPx())
-                                    )
-                                    drawCircle(
-                                        color = activeAccent,
-                                        radius = size.minDimension * 0.16f
-                                    )
+                                    showMoreOptionsMenu = false
+                                    isSearchFieldFocused = true
+                                    runCatching { searchFocusRequester.requestFocus() }
+                                    keyboardController?.show()
                                 }
-                            }
+                            )
 
-                            IosDropdownMenu(
-                                expanded = showMoreOptionsMenu,
-                                onDismissRequest = { showMoreOptionsMenu = false },
-                                minWidth = 236.dp,
-                                maxWidth = 264.dp
-                            ) {
-                                IosDropdownSectionHeader(title = "EXPLORE OPTIONS")
-
-                                if (onOpenMusicPlayer != null) {
-                                    IosDropdownMenuItem(
-                                        text = "Music Player",
-                                        icon = Lucide.Music,
-                                        accentColor = activeAccent,
-                                        onClick = {
-                                            showMoreOptionsMenu = false
-                                            onOpenMusicPlayer()
-                                        }
-                                    )
-                                }
-
+                            if (onOpenQrScanner != null) {
                                 IosDropdownMenuItem(
-                                    text = "Refresh Feed",
-                                    icon = Lucide.RotateCw,
+                                    text = "Scan Profile QR",
+                                    icon = Lucide.ScanLine,
                                     accentColor = activeAccent,
                                     onClick = {
                                         showMoreOptionsMenu = false
-                                        handleRefresh()
-                                    }
-                                )
-
-                                IosDropdownMenuDivider()
-
-                                IosDropdownMenuItem(
-                                    text = "Theme: ${gradientStyle.label}",
-                                    iconContent = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (gradientStyle == OneUiGradientStyle.SOLID) colors.primary
-                                                    else gradientStyle.orbColor
-                                                )
-                                        )
-                                    },
-                                    onClick = {
-                                        cycleGradientStyle()
-                                    }
-                                )
-
-                                if (searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()) {
-                                    IosDropdownSectionGap()
-                                    IosDropdownMenuItem(
-                                        text = "Clear Search History",
-                                        icon = Lucide.Trash2,
-                                        isDestructive = true,
-                                        onClick = {
-                                            showMoreOptionsMenu = false
-                                            showClearHistoryConfirmDialog = true
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Circular 34.dp Badge Button (QR Scanner / Explore) matching Chat Header Avatar slot
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(activeAccent.copy(alpha = 0.14f))
-                                .clickable {
-                                    SoundManager.playReaction()
-                                    if (onOpenQrScanner != null) {
                                         onOpenQrScanner()
-                                    } else {
-                                        isSearchFieldFocused = true
-                                        runCatching { searchFocusRequester.requestFocus() }
                                     }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (onOpenQrScanner != null) Lucide.ScanLine else Lucide.Sparkles,
-                                contentDescription = if (onOpenQrScanner != null) "Scan Profile QR" else "Explore",
-                                tint = activeAccent,
-                                modifier = Modifier.size(16.dp)
+                                )
+                            }
+
+                            if (onOpenMusicPlayer != null) {
+                                IosDropdownMenuItem(
+                                    text = "Music Player",
+                                    icon = Lucide.Music,
+                                    accentColor = activeAccent,
+                                    onClick = {
+                                        showMoreOptionsMenu = false
+                                        onOpenMusicPlayer()
+                                    }
+                                )
+                            }
+
+                            IosDropdownMenuDivider()
+                            IosDropdownSectionHeader(title = "FILTER BY")
+
+                            OneUiSortOrder.entries.forEach { order ->
+                                IosDropdownMenuItem(
+                                    text = order.label,
+                                    icon = Lucide.ArrowUpDown,
+                                    isSelected = order == sortOrder,
+                                    accentColor = activeAccent,
+                                    onClick = {
+                                        sortOrder = order
+                                        prefs.edit().putString("oneui_search_sort_order", order.name).apply()
+                                        showMoreOptionsMenu = false
+                                        ToastManager.showToast("Filtered by ${order.label}")
+                                    }
+                                )
+                            }
+
+                            if (selectedCategory != "All") {
+                                IosDropdownMenuItem(
+                                    text = "Show All Categories",
+                                    icon = Lucide.LayoutGrid,
+                                    accentColor = activeAccent,
+                                    onClick = {
+                                        selectedCategory = "All"
+                                        showMoreOptionsMenu = false
+                                    }
+                                )
+                            }
+
+                            IosDropdownMenuDivider()
+                            IosDropdownSectionHeader(title = "EXPLORE OPTIONS")
+
+                            IosDropdownMenuItem(
+                                text = "Refresh Feed",
+                                icon = Lucide.RotateCw,
+                                accentColor = activeAccent,
+                                onClick = {
+                                    showMoreOptionsMenu = false
+                                    handleRefresh()
+                                }
                             )
+
+                            IosDropdownMenuItem(
+                                text = "Theme: ${gradientStyle.label}",
+                                iconContent = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (gradientStyle == OneUiGradientStyle.SOLID) colors.primary
+                                                else gradientStyle.orbColor
+                                            )
+                                    )
+                                },
+                                onClick = {
+                                    cycleGradientStyle()
+                                }
+                            )
+
+                            if (searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()) {
+                                IosDropdownSectionGap()
+                                IosDropdownMenuItem(
+                                    text = "Clear Search History",
+                                    icon = Lucide.Trash2,
+                                    isDestructive = true,
+                                    onClick = {
+                                        showMoreOptionsMenu = false
+                                        showClearHistoryConfirmDialog = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -3364,7 +3334,68 @@ fun SearchScreen(
                         }
                     }
 
-                    if (selectedCategory != "Templates" && selectedCategory != "Creators" && selectedCategory != "Audio") {
+                    if (selectedCategory == "Flash") {
+                        // Dedicated sharp-corner 2-column Flash Video grid matching the 5px card spacing
+                        val flashGridWorks = filteredArtworks.filter { com.chroma.studio.ui.components.isDiscoverVideoPost(it) }
+                            .ifEmpty { filteredArtworks }
+                        if (flashGridWorks.isEmpty()) {
+                            item {
+                                val emptyState = rememberAppleGraphicAnimationState()
+                                AppleEmptyTabState(
+                                    graphic = {
+                                        AppleTrendingFireGraphic(
+                                            modifier = Modifier.size(150.dp),
+                                            state = emptyState,
+                                            enableClickToAnimate = true
+                                        )
+                                    },
+                                    title = "No Flash Videos",
+                                    subtitle = "No Flash videos found right now."
+                                )
+                            }
+                        } else {
+                            val flashRows = flashGridWorks.chunked(2)
+                            itemsIndexed(
+                                items = flashRows,
+                                key = { idx, row -> "explore_flash_row_${idx}_${row.firstOrNull()?.id ?: ""}" }
+                            ) { rowIndex, rowWorks ->
+                                val fivePxGap = with(LocalDensity.current) { 5.toDp() }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = fivePxGap),
+                                    horizontalArrangement = Arrangement.spacedBy(fivePxGap)
+                                ) {
+                                    rowWorks.forEach { post ->
+                                        val handle = post.authorUsername.ifBlank { post.authorDisplayName.ifBlank { "creator" } }
+                                        val viewsOrLikes = maxOf(post.likesCount + post.shareCount * 3 + post.downloadCount * 2, post.likesCount)
+                                        val durSec = if (post.musicDurationSec > 0) post.musicDurationSec else 15
+                                        com.chroma.studio.ui.components.ExploreFlashVideoCard(
+                                            title = post.title.ifBlank { "Flash by @$handle" },
+                                            authorUsername = "@$handle",
+                                            authorAvatarUrl = post.authorAvatarUrl.takeIf { it.isNotBlank() },
+                                            authorVerified = post.authorVerified,
+                                            authorVerifiedTone = post.authorVerifiedTone,
+                                            authorId = post.creatorId,
+                                            viewsLabel = com.chroma.studio.ui.components.formatCompactMetric(viewsOrLikes),
+                                            durationLabel = com.chroma.studio.ui.components.formatDurationClock(durSec),
+                                            imageUrl = com.chroma.studio.ui.components.resolvePostCoverUrl(post),
+                                            gradientColors = com.chroma.studio.ui.components.discoverGradientForKey(post.id),
+                                            isDark = isDark,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { openSectionScrollFeed("Flash", flashGridWorks, post.id) }
+                                        )
+                                    }
+                                    if (rowWorks.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                                if (rowIndex < flashRows.lastIndex) {
+                                    Spacer(modifier = Modifier.height(fivePxGap))
+                                }
+                            }
+                        }
+                    } else if (selectedCategory != "Templates" && selectedCategory != "Creators" && selectedCategory != "Audio") {
                     // ── Explore Mode: Unified Grid Header & Compact Sort Capsule ──
                     item(key = "explore_grid_section_header") {
                         val gridTitle = if (selectedCategory == "All") "More to Explore" else selectedCategory

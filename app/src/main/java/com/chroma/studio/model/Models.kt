@@ -72,7 +72,16 @@ data class UserProfile(
     val musicAudioUrl: String? = null,
     val musicStartSec: Int = 0,
     val musicDurationSec: Int = 15,
-    val musicShowLyrics: Boolean = true
+    val musicShowLyrics: Boolean = true,
+    // In-App CallerTune (Online Music Library track heard by callers while ringing)
+    val callertuneTrackId: String? = null,
+    val callertuneTitle: String? = null,
+    val callertuneArtist: String? = null,
+    val callertuneAlbum: String? = null,
+    val callertuneCoverUrl: String? = null,
+    val callertuneAudioUrl: String? = null,
+    val callertuneStartSec: Int = 0,
+    val callertuneDurationSec: Int = 20
 ) {
     @get:com.google.firebase.firestore.Exclude
     val createdAtAsLong: Long?

@@ -292,7 +292,7 @@ open class ChromaMessagingService : FirebaseMessagingService() {
         if (callerId.isNotBlank() && currentUserId != null && callerId == currentUserId) return
 
         val pushTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
-        if (System.currentTimeMillis() - pushTs > 75_000L) return
+        if (!com.chroma.studio.webrtc.isIncomingCallPushFresh(pushTs, System.currentTimeMillis())) return
 
         synchronized(seenMessageIds) {
             val dedupKey = "call:$callId"
@@ -318,13 +318,24 @@ open class ChromaMessagingService : FirebaseMessagingService() {
         val callerHandle = data["callerHandle"].orEmpty()
         val isVerified = data["callerVerified"]?.toBooleanStrictOrNull() ?: false
 
-        val callManager = com.chroma.studio.webrtc.CallManager.getInstance(applicationContext)
-        callManager.presentIncomingCallFromPush(call)
-
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val isScreenInteractive = powerManager?.isInteractive ?: true
         val isDeviceLocked = keyguardManager?.isKeyguardLocked ?: false
+
+        val cpuWakeLock = try {
+            powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "oscellion:fcm_incoming_call_wake")
+                ?.apply { acquire(12_000L) }
+        } catch (_: Throwable) {
+            null
+        }
+
+        val callManager = com.chroma.studio.webrtc.CallManager.getInstance(applicationContext)
+        callManager.presentIncomingCallFromPush(call)
+
+        if (!isScreenInteractive || isDeviceLocked) {
+            ChatNotificationBuilder.wakeUpScreen(applicationContext)
+        }
 
         if (com.chroma.studio.webrtc.shouldDispatchSystemCallAlert(
                 isAppForeground = ChatStateManager.isAppInForeground.value,
@@ -340,22 +351,29 @@ open class ChromaMessagingService : FirebaseMessagingService() {
             )
         }
 
-        // Concurrently validate Firestore state without stalling cold-start ring or lock-screen wakeup
+        // Concurrently validate Firestore state while holding bounded CPU wake lock against Doze
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val remoteCall = withTimeoutOrNull(4_500L) {
+                val remoteCall = withTimeoutOrNull(7_000L) {
                     com.chroma.studio.webrtc.CallSignalingClient().getCall(callId)
-                } ?: return@launch
-                if (remoteCall.status !in listOf("calling", "ringing")) {
-                    com.chroma.studio.webrtc.IncomingCallNotificationManager.cancelIncomingCallNotification(
-                        applicationContext,
-                        callId
-                    )
-                    callManager.handleRemoteCallCancelledFromPush(callId, remoteCall.status)
-                } else {
-                    callManager.presentIncomingCallFromPush(remoteCall)
                 }
-            } catch (_: Throwable) {}
+                if (remoteCall != null) {
+                    if (remoteCall.status !in listOf("calling", "ringing")) {
+                        com.chroma.studio.webrtc.IncomingCallNotificationManager.cancelIncomingCallNotification(
+                            applicationContext,
+                            callId
+                        )
+                        callManager.handleRemoteCallCancelledFromPush(callId, remoteCall.status)
+                    } else {
+                        callManager.presentIncomingCallFromPush(remoteCall)
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    if (cpuWakeLock?.isHeld == true) cpuWakeLock.release()
+                } catch (_: Throwable) {}
+            }
         }
     }
 }

@@ -58,6 +58,30 @@ fun shouldDispatchSystemCallAlert(
     isDeviceLocked: Boolean
 ): Boolean = !isAppForeground || !isScreenInteractive || isDeviceLocked
 
+/**
+ * Determines whether the system CallStyle notification should attach `fullScreenIntent`.
+ * On Android 10+, OS automatically auto-launches the full-screen Activity when locked/asleep
+ * and renders a high-priority heads-up pop-up banner when unlocked and outside the app.
+ */
+fun shouldAttachFullScreenIntent(
+    isScreenInteractive: Boolean,
+    isDeviceLocked: Boolean,
+    canUseFullScreenIntent: Boolean
+): Boolean = canUseFullScreenIntent
+
+/**
+ * Validates that an incoming call push is still within the active ringing window
+ * before waking the lock screen or displaying a full-screen alert.
+ */
+fun isIncomingCallPushFresh(
+    pushTimestampMs: Long,
+    nowMs: Long,
+    maxAgeMs: Long = 75_000L
+): Boolean {
+    if (pushTimestampMs <= 0L) return true
+    return (nowMs - pushTimestampMs) <= maxAgeMs
+}
+
 @Keep
 enum class CallConnectionQuality {
     CONNECTING,

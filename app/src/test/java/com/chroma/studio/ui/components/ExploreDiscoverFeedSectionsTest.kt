@@ -161,4 +161,39 @@ class ExploreDiscoverFeedSectionsTest {
         )
         assertTrue(result.newestItems.all { it.badge == "NEW" })
     }
+
+    @Test
+    fun appleMusicShelfMapping_rotatesPalettesAndFormatsLiveMetadataCleanly() {
+        assertEquals(11, AppleMusicCardPalettes.size)
+        assertEquals("apple-red", paletteForAudioRailIndex(0).id)
+        assertEquals("pacific-blue", paletteForAudioRailIndex(1).id)
+        assertEquals("apple-red", paletteForAudioRailIndex(11).id)
+        assertEquals("deep-forest-pine", paletteForAudioRailIndex(-1).id)
+
+        val catalogTrack = CatalogMusicTrack(
+            id = "t_1",
+            title = "Dekhechi Rupsagore",
+            artist = "Mahtim Shakib",
+            audioUrl = "https://cdn.example.com/song.mp3",
+            durationSec = 192,
+            useCount = 100_000
+        )
+        val itemWithTrack = ExploreFeedCardItem(
+            id = "audio_t_1",
+            category = ExploreFeedCategory.AUDIO,
+            title = catalogTrack.title,
+            subtitle = catalogTrack.artist,
+            meta = "${catalogTrack.artist} · 3:12",
+            badge = "100K uses",
+            actionLabel = "Use Audio",
+            imageUrl = "",
+            audioUrl = catalogTrack.audioUrl,
+            gradientColors = emptyList(),
+            musicTrack = catalogTrack
+        )
+        val resolved = resolveAppleMusicDisplayMeta(itemWithTrack)
+        assertEquals("100K", resolved.usesCount)
+        assertEquals("Mahtim Shakib", resolved.artist)
+        assertEquals("3:12", resolved.duration)
+    }
 }

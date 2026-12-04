@@ -2622,44 +2622,11 @@ class ChatViewModel : ViewModel() {
     }
 
     private fun logCallHistory(call: com.chroma.studio.webrtc.CallModel, durationSec: Int, status: String) {
-        val targetRoomId = call.roomId.takeIf { it.isNotBlank() } ?: return
-        val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
-        // Only the caller logs the call message to Firestore to prevent duplicates
-        if (call.callerId != currentUid) return
-
-        viewModelScope.launch {
-            try {
-                val callTypeStr = if (call.isVideo) "Video" else "Audio"
-                val durationStr = when (status) {
-                    "missed" -> "Missed"
-                    "rejected" -> "Declined"
-                    "busy" -> "Busy"
-                    else -> {
-                        val m = durationSec / 60
-                        val s = durationSec % 60
-                        if (m > 0) "${m}m ${s}s" else "${s}s"
-                    }
-                }
-                val textSnippet = when (status) {
-                    "missed" -> "Missed $callTypeStr call"
-                    "rejected" -> "Declined $callTypeStr call"
-                    "busy" -> "$callTypeStr call • Busy"
-                    else -> "$callTypeStr call ended • $durationStr"
-                }
-
-                repository.sendMessage(
-                    roomId = targetRoomId,
-                    text = textSnippet,
-                    messageType = "call",
-                    mediaType = "call",
-                    callDuration = durationStr,
-                    callType = callTypeStr
-                )
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                android.util.Log.e("ChatViewModel", "Error logging call history", e)
-            }
-        }
+        com.chroma.studio.webrtc.CallHistoryLogger.logCallEnded(
+            call = call,
+            durationSec = durationSec,
+            status = status
+        )
     }
 
     fun startCall(

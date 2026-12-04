@@ -2363,6 +2363,26 @@ class DiscoverRepository {
         }
     }
 
+    /**
+     * Fetches the latest UserProfile directly from Firestore before falling back to cache,
+     * ensuring callers hear newly-updated CallerTunes immediately.
+     */
+    suspend fun getUserProfileFresh(uid: String): UserProfile? {
+        if (uid.isBlank()) return null
+        return try {
+            val doc = usersCollection.document(uid).get().await()
+            val fresh = doc.toUserProfileSafe()
+            if (fresh != null) {
+                profileCache[uid] = fresh
+                OfflineDataCacheManager.saveUserProfile(com.chroma.studio.ChromaApp.instance, fresh)
+            }
+            fresh ?: profileCache[uid]
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            getUserProfile(uid)
+        }
+    }
+
     suspend fun getProfilesByIds(userIds: List<String>, limit: Int = 10): List<UserProfile> {
         val targetIds = userIds.filter { it.isNotBlank() }.distinct().take(limit)
         if (targetIds.isEmpty()) return emptyList()
@@ -3126,6 +3146,45 @@ class DiscoverRepository {
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("DiscoverRepository", "Failed to update profile music", e)
+            false
+        }
+    }
+
+    suspend fun updateProfileCallertune(
+        userId: String,
+        selection: AttachedMusicSelection?
+    ): Boolean {
+        if (userId.isBlank()) return false
+        return try {
+            val payload = if (selection == null) {
+                mapOf<String, Any?>(
+                    "callertuneTrackId" to null,
+                    "callertuneTitle" to null,
+                    "callertuneArtist" to null,
+                    "callertuneAlbum" to null,
+                    "callertuneCoverUrl" to null,
+                    "callertuneAudioUrl" to null,
+                    "callertuneStartSec" to 0,
+                    "callertuneDurationSec" to 0
+                )
+            } else {
+                mapOf<String, Any?>(
+                    "callertuneTrackId" to selection.trackId.trim().take(128),
+                    "callertuneTitle" to selection.title.trim().take(200),
+                    "callertuneArtist" to selection.artist.trim().take(200),
+                    "callertuneAlbum" to selection.album.trim().take(200),
+                    "callertuneCoverUrl" to selection.coverUrl.trim().take(2048),
+                    "callertuneAudioUrl" to normalizeMusicStreamUrl(selection.audioUrl).take(2048),
+                    "callertuneStartSec" to selection.startSec.coerceIn(0, 36000),
+                    "callertuneDurationSec" to selection.durationSec.coerceIn(5, 60)
+                )
+            }
+            usersCollection.document(userId).set(payload, SetOptions.merge()).await()
+            invalidateProfile(userId)
+            true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("DiscoverRepository", "Failed to update profile callertune", e)
             false
         }
     }

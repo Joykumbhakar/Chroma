@@ -443,6 +443,7 @@ fun AppleIncomingCallScreen(
     val rtcRemoteVideoFlow = remember(callManager) { callManager?.hasRemoteVideo }
     val rtcSpeakerFlow = remember(callManager) { callManager?.isSpeakerOn }
     val rtcStateFlow = remember(callManager) { callManager?.callState }
+    val rtcCallerTuneFlow = remember(callManager) { callManager?.activeCallerTune }
 
     val rtcDuration by (rtcDurationFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsState()
     val rtcMuted by (rtcMutedFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
@@ -450,6 +451,7 @@ fun AppleIncomingCallScreen(
     val rtcHasRemoteVideo by (rtcRemoteVideoFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     val rtcSpeakerOn by (rtcSpeakerFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(initialVideoOn) }).collectAsState()
     val rtcCallState by (rtcStateFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(CallState.IDLE) }).collectAsState()
+    val rtcCallerTune by (rtcCallerTuneFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
 
     LaunchedEffect(rtcDuration, state.callStatus) {
         if (callManager != null && state.callStatus == CallStatus.ACTIVE) {
@@ -1259,6 +1261,28 @@ fun AppleIncomingCallScreen(
                         Text(
                             text = "Lock Screen • Pick up or decline without unlocking",
                             color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (state.callStatus == CallStatus.ACTIVE && callManager != null && rtcCallState == CallState.CALLING && rtcCallerTune != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val tune = rtcCallerTune!!
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        val artistSuffix = if (tune.artist.isNotBlank()) " • ${tune.artist}" else ""
+                        Text(
+                            text = "♪ Callertune: ${tune.title}$artistSuffix",
+                            color = Color.White.copy(alpha = 0.94f),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,

@@ -284,7 +284,7 @@ private fun AuthenticatedRoute(
                     "chat", "group_info", "create_group",
                     "story_editor", "create_text_status", "story_viewer", "story",
                     "settings", "profile_identity", "security", "privacy",
-                    "notifications", "notifications_settings", "notifications_feed", "archives",
+                    "notifications", "notifications_settings", "call_audio_settings", "notifications_feed", "archives",
                     "activity_history", "trash", "appearance_settings", "switch_lab", "upgrade_to_pro",
                     "backgrounds",
                     "flash_feed", "flash_picker", "flash_remix_camera", "flash_video_editor", "flash_photo_editor", "flash_post",
@@ -2571,6 +2571,7 @@ private fun AuthenticatedRoute(
                                 onNavigateToSecurity = { navController.navigate("security") },
                                 onNavigateToPrivacy = { navController.navigate("privacy") },
                                 onNavigateToNotifications = { navController.navigate("notifications") },
+                                onNavigateToCallAudio = { navController.navigate("call_audio_settings") },
                                 onNavigateToArchives = { navController.navigate("archives") },
                                 onNavigateToActivityHistory = { navController.navigate("activity_history") },
                                 onNavigateToAppearance = { navController.navigate("appearance_settings") },
@@ -2812,10 +2813,19 @@ private fun AuthenticatedRoute(
                                             }
                                             navController.popBackStack()
                                         },
-                                        onBack = { navController.popBackStack() }
+                                        onBack = { navController.popBackStack() },
+                                        onOpenCallAudioSettings = { navController.navigate("call_audio_settings") }
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    composable("call_audio_settings") {
+                        AuthenticatedRoute(navController, "Callertune & Ringtone") {
+                            com.chroma.studio.ui.screens.CallAudioSettingsScreen(
+                                onBack = { navController.popBackStack() }
+                            )
                         }
                     }
                     composable("archives") {
@@ -3548,9 +3558,12 @@ private fun AuthenticatedRoute(
                     rtcCallState == com.chroma.studio.webrtc.CallState.CALLING)
 
             val displayedCallModel = if (showFullScreenIncoming) rtcIncomingCall else if (showFullScreenActive) (rtcActiveCall ?: activeSession) else null
+            val isExternalCallActivityOwningCall = displayedCallModel?.id?.let {
+                com.chroma.studio.webrtc.IncomingCallActivity.isShowingForCall(it)
+            } == true
 
             androidx.compose.animation.AnimatedVisibility(
-                visible = displayedCallModel != null,
+                visible = displayedCallModel != null && !isExternalCallActivityOwningCall,
                 enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(250)) + androidx.compose.animation.slideInVertically { -it },
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) + androidx.compose.animation.slideOutVertically { -it }
             ) {
@@ -3613,12 +3626,15 @@ private fun AuthenticatedRoute(
                         onQuickMessageReply = { replyText ->
                             val rId = callForOverlay.roomId
                             if (rId.isNotBlank()) {
-                                coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    try {
-                                        com.chroma.studio.data.SupabaseChatRepository().sendMessage(rId, replyText)
-                                    } catch (_: Throwable) {}
-                                }
+                                com.chroma.studio.webrtc.CallHistoryLogger.sendQuickReply(rId, replyText)
                             }
+                        },
+                        onRemindLater = { option ->
+                            com.chroma.studio.webrtc.IncomingCallNotificationManager.scheduleCallReminder(
+                                context = this@HomeActivity,
+                                call = callForOverlay,
+                                option = option
+                            )
                         }
                     )
                 }
@@ -3766,6 +3782,54 @@ private fun AuthenticatedRoute(
 
             // ── Primary Cinematic Oscellion Logo Reveal Splash Screen ──
             var showComposeSplash by remember { mutableStateOf(true) }
+
+            // ── Android 14+ Full-Screen Lock Screen Incoming Call Permission Prompt ──
+            var showFullScreenCallPermissionPrompt by remember {
+                mutableStateOf(
+                    !isFirstLaunch &&
+                        hasAcceptedTerms &&
+                        com.chroma.studio.webrtc.CallPermissionHelper.shouldShowFullScreenCallPermissionBanner(this@HomeActivity)
+                )
+            }
+            if (showFullScreenCallPermissionPrompt && !showComposeSplash) {
+                AlertDialog(
+                    onDismissRequest = {
+                        com.chroma.studio.webrtc.CallPermissionHelper.dismissFullScreenCallPermissionBanner(this@HomeActivity)
+                        showFullScreenCallPermissionPrompt = false
+                    },
+                    title = {
+                        Text(
+                            text = "Enable Full-Screen Calls on Lock Screen",
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = "Android 14+ requires explicit permission so incoming audio and video calls wake your lock screen with the full-screen call interface like WhatsApp."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showFullScreenCallPermissionPrompt = false
+                                com.chroma.studio.webrtc.CallPermissionHelper.openFullScreenIntentSettings(this@HomeActivity)
+                            }
+                        ) {
+                            Text("Allow", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                com.chroma.studio.webrtc.CallPermissionHelper.dismissFullScreenCallPermissionBanner(this@HomeActivity)
+                                showFullScreenCallPermissionPrompt = false
+                            }
+                        ) {
+                            Text("Not Now")
+                        }
+                    }
+                )
+            }
 
             // ── App-Wide Biometric Passkey Lock Enforcement (Settings -> Security) ──
             val appSecurityPrefs = remember {

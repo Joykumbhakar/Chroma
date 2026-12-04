@@ -68,6 +68,7 @@ fun AccountCenterScreen(
     onNavigateToSecurity: (UserProfile) -> Unit,
     onNavigateToPrivacy: (UserProfile) -> Unit,
     onNavigateToNotifications: (UserProfile) -> Unit,
+    onNavigateToCallAudio: (() -> Unit)? = null,
     onNavigateToArchives: (UserProfile) -> Unit,
     onNavigateToActivityHistory: (UserProfile) -> Unit,
     onNavigateToAppearance: (() -> Unit)? = null,
@@ -591,12 +592,13 @@ fun AccountCenterScreen(
                         val showSecurityRow = matchesSearch("Security", "Access", "Password", "Delete Account", "logins", "biometric")
                         val showPrivacyRow = matchesSearch("Privacy", "Interaction", "visibility", "mentions", "blocking", "blocked")
                         val showNotifRow = matchesSearch("Notifications", "Alerts", "Push", "tones", "vibration")
+                        val showCallAudioRow = onNavigateToCallAudio != null && matchesSearch("Callertune", "Ringtone", "Call", "Music", "Audio", "Tune")
                         val showArchivesRow = matchesSearch("Archived", "Creatives", "restore")
                         val showActivityRow = matchesSearch("Activity", "Liked", "saved", "shared", "history")
                         val showAppearanceRow = matchesSearch("Appearance", "Themes", "Dark mode", "chat bubbles", "accent", "wallpaper")
                         val showSwitchLabRow = isDebugBuild && onNavigateToSwitchLab != null && matchesSearch("Switch", "Toggle", "Lab", "Spring", "Physics")
 
-                        if (showProfileRow || showSecurityRow || showPrivacyRow || showNotifRow || showArchivesRow || showActivityRow || showAppearanceRow || showSwitchLabRow) {
+                        if (showProfileRow || showSecurityRow || showPrivacyRow || showNotifRow || showCallAudioRow || showArchivesRow || showActivityRow || showAppearanceRow || showSwitchLabRow) {
                             OneUiSettingsCardGroup(
                                 title = "Core Preferences & Privacy",
                                 cardBgColor = cardBgColor,
@@ -659,6 +661,18 @@ fun AccountCenterScreen(
                                         textDark = textDark,
                                         textMuted = textMuted,
                                         onClick = { withProfile(onNavigateToNotifications) }
+                                    )
+                                }
+                                if (showCallAudioRow && onNavigateToCallAudio != null) {
+                                    maybeDivider()
+                                    OneUiSettingsRow(
+                                        title = "Callertune & Ringtone",
+                                        subtitle = "Online CallerTune & local device ringtone (app only)",
+                                        icon = Lucide.Music,
+                                        iconTint = Color(0xFFEC4899),
+                                        textDark = textDark,
+                                        textMuted = textMuted,
+                                        onClick = onNavigateToCallAudio
                                     )
                                 }
                                 if (showArchivesRow) {

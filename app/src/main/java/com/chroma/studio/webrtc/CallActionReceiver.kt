@@ -60,6 +60,22 @@ class CallActionReceiver : BroadcastReceiver() {
                 CallManager.getInstance(app).endCall("ended")
                 IncomingCallActivity.dismissIfShowing(callId)
             }
+
+            IncomingCallNotificationManager.ACTION_CALL_REMINDER -> {
+                val roomId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_ROOM_ID).orEmpty()
+                val callerName = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_NAME).orEmpty()
+                val isVideo = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALL_TYPE) == "video"
+                val option = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_REMINDER_OPTION).orEmpty()
+                IncomingCallNotificationManager.showCallReminderNotification(
+                    context = app,
+                    callId = callId,
+                    roomId = roomId,
+                    callerId = callerId,
+                    callerName = callerName,
+                    isVideo = isVideo,
+                    option = option
+                )
+            }
         }
     }
 }

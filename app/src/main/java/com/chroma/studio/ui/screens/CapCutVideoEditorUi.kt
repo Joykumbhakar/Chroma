@@ -136,7 +136,8 @@ internal enum class CapCutQuickTool(val title: String) {
     VOLUME("Volume & Mute"),
     TRANSFORM("Transform & Crop"),
     KEYFRAME("Keyframes & Curve"),
-    AI_CUTOUT("Cutout & Bokeh")
+    AI_CUTOUT("Cutout & Bokeh"),
+    SLIP("Slide Media Window")
 }
 
 internal data class CapCutKeyframeUiState(
@@ -885,6 +886,7 @@ internal fun CapCutMultiTrackTimeline(
     var dragCumulativeOffsetPx by remember { mutableFloatStateOf(0f) }
     var programmaticScrollLock by remember { mutableStateOf(false) }
     var userInteractingTimeline by remember { mutableStateOf(false) }
+    var isUserTrimming by remember { mutableStateOf(false) }
 
     val ppsLatest by rememberUpdatedState(state.pixelsPerSec)
     val actionsLatest by rememberUpdatedState(actions)
@@ -916,7 +918,7 @@ internal fun CapCutMultiTrackTimeline(
     // Center-playhead sync: when user is NOT scrolling/flinging timeline, follow playback/external seeks smoothly
     LaunchedEffect(state.pixelsPerSec, viewportWidthPx) {
         snapshotFlow {
-            val interacting = userInteractingTimeline || isUserDraggingScroll || timelineScrollState.isScrollInProgress
+            val interacting = userInteractingTimeline || isUserTrimming || isUserDraggingScroll || timelineScrollState.isScrollInProgress
             Pair(currentTimeSecProvider(), interacting)
         }.collect { (time, interacting) ->
             if (!interacting && !state.isUserScrubbing && viewportWidthPx > 0 && pendingZoomScrollPx < 0) {
@@ -1227,7 +1229,16 @@ internal fun CapCutMultiTrackTimeline(
                                 onTrimLeft = actions.onTrimLeft,
                                 onTrimRight = actions.onTrimRight,
                                 currentTimeSecProvider = currentTimeSecProvider,
-                                capCutStyle = true
+                                capCutStyle = true,
+                                onTrimActiveChange = { active -> isUserTrimming = active },
+                                onTrimScrollShiftPx = { shiftPx ->
+                                    programmaticScrollLock = true
+                                    try {
+                                        timelineScrollState.dispatchRawDelta(shiftPx)
+                                    } finally {
+                                        programmaticScrollLock = false
+                                    }
+                                }
                             )
                         }
                     }
@@ -1261,7 +1272,8 @@ internal fun CapCutMultiTrackTimeline(
                     pixelsPerSec = state.pixelsPerSec,
                     timelineStartPaddingDp = startSpacerDp,
                     onEditTransition = actions.onEditTransition,
-                    topYOffsetDp = 39.dp
+                    topYOffsetDp = 39.dp,
+                    selectedClipId = if (isClipEditMode) state.selectedId else null
                 )
 
                 val subLaneWidthDp = trackClipsWidthDp.coerceAtLeast(220.dp)
@@ -1740,6 +1752,7 @@ internal fun CapCutQuickAdjustBar(
     onBokehChange: (Float) -> Unit,
     onOpenFullAudioStudio: () -> Unit,
     onOpenFullEffectsStudio: () -> Unit,
+    onSlipToStartSec: (Float) -> Unit = {},
     onDone: () -> Unit
 ) {
     AnimatedVisibility(
@@ -2053,6 +2066,66 @@ internal fun CapCutQuickAdjustBar(
 
                 CapCutQuickTool.KEYFRAME -> {
                     CapCutKeyframeStudioPanel(state = keyframeState)
+                }
+
+                CapCutQuickTool.SLIP -> {
+                    val clip = selectedClip
+                    val windowLen = clip?.sourceTrimmedDurationSec ?: 0f
+                    val maxStart = ((clip?.durationSec ?: 0f) - windowLen).coerceAtLeast(0f)
+                    val curStart = (clip?.trimStartSec ?: 0f).coerceIn(0f, maxStart)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (maxStart > 0.1f) {
+                                "Window: ${capCutShortTime(curStart)} – ${capCutShortTime(curStart + windowLen)} / ${capCutShortTime(clip?.durationSec ?: 0f)}"
+                            } else {
+                                "Trim either clip edge inward first to unlock Slip Slide"
+                            },
+                            color = CapCutColors.TextSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
+                        )
+                    }
+                    if (maxStart > 0.1f) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(CapCutColors.ElevatedBg)
+                                    .clickable { onSlipToStartSec((curStart - 0.5f).coerceIn(0f, maxStart)) }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text("◀ 0.5s", color = CapCutColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            AppleSlider(
+                                value = curStart,
+                                sliderId = "CapCutQuickSlip",
+                                onValueChange = { onSlipToStartSec(it.coerceIn(0f, maxStart)) },
+                                valueRange = 0f..maxStart,
+                                gradientColors = listOf(CapCutColors.CyanAccent, Color(0xFF38BDF8)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(28.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(CapCutColors.ElevatedBg)
+                                    .clickable { onSlipToStartSec((curStart + 0.5f).coerceIn(0f, maxStart)) }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text("0.5s ▶", color = CapCutColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
 
                 CapCutQuickTool.NONE -> Unit
@@ -2436,6 +2509,11 @@ internal fun CapCutContextualBottomDock(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     CapCutDockToolButton("Split", Lucide.Scissors) { onSplitClip() }
+                    CapCutDockToolButton(
+                        label = "Slide",
+                        icon = Lucide.ArrowLeftRight,
+                        isSelected = activeQuickTool == CapCutQuickTool.SLIP
+                    ) { onSelectQuickTool(CapCutQuickTool.SLIP) }
                     CapCutDockToolButton(
                         label = "Speed",
                         icon = Lucide.Activity,
