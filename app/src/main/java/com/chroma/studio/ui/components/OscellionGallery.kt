@@ -37,10 +37,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -251,6 +254,14 @@ fun OscellionGalleryLayout(
 
     // Multi-selection state
     val selectedUris = remember { mutableStateListOf<Uri>().apply { addAll(initialSelectedUris) } }
+    LaunchedEffect(maxSelection) {
+        if (selectedUris.size > maxSelection) {
+            val trimmed = selectedUris.take(maxSelection.coerceAtLeast(1))
+            selectedUris.clear()
+            selectedUris.addAll(trimmed)
+            onSelectionChanged?.invoke(selectedUris.toList())
+        }
+    }
     var captionText by remember { mutableStateOf("") }
 
     // Direct native System PhotoPicker fallback (zero permission barrier)
@@ -695,7 +706,7 @@ fun OscellionGalleryLayout(
                 // Fullscreen Screen Header with Reachability & Clean Flat Icons
                 ChromaScreenHeader(
                     title = title,
-                    badgeText = null,
+                    badgeText = if (selectedUris.isNotEmpty()) "${selectedUris.size}/$maxSelection" else badgeText.ifBlank { null },
                     showBackButton = true,
                     circularBackButton = false,
                     onBack = onClose,
@@ -963,10 +974,17 @@ private fun GalleryTopBar(
                 ) {
                     Text(
                         text = badgeText,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isSelectionBadge) Color(0xFF0381FE) else colors.textMuted,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                            color = if (isSelectionBadge) Color(0xFF0381FE) else colors.textMuted,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -2522,24 +2540,28 @@ private fun GalleryMediaCard(
             )
 
             // Numbered badge
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(5.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF0381FE))
-                    .border(1.5.dp, Color.White, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                if (selectionIndex != null) {
-                    Text(
-                        text = "$selectionIndex",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                } else {
+            val badgeMinSize = if (gridColumns >= 5) 20.dp else 22.dp
+            val badgeFontSize = if (gridColumns >= 5) 10.sp else 11.sp
+            if (selectionIndex != null) {
+                GallerySelectionOrderBadge(
+                    orderNumber = selectionIndex,
+                    minSize = badgeMinSize,
+                    fontSize = badgeFontSize,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(if (gridColumns >= 5) 4.dp else 5.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(if (gridColumns >= 5) 4.dp else 5.dp)
+                        .size(badgeMinSize)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0381FE))
+                        .border(1.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         Lucide.Check,
                         contentDescription = "Selected",
@@ -2550,11 +2572,12 @@ private fun GalleryMediaCard(
             }
         } else if (hasAnySelection) {
             // Unselected indicator in multi-selection mode
+            val badgeMinSize = if (gridColumns >= 5) 20.dp else 22.dp
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(5.dp)
-                    .size(22.dp)
+                    .padding(if (gridColumns >= 5) 4.dp else 5.dp)
+                    .size(badgeMinSize)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.25f))
                     .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
@@ -2616,9 +2639,12 @@ private fun GalleryFloatingSelectionDock(
                     )
                     Text(
                         text = "${selectedUris.size}/$maxSelection selected",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textMain
+                        style = TextStyle(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                            color = colors.textMain
+                        )
                     )
                 }
 
@@ -2686,22 +2712,16 @@ private fun GalleryFloatingSelectionDock(
                         )
 
                         // Order number badge on top-start
-                        Box(
+                        GallerySelectionOrderBadge(
+                            orderNumber = index + 1,
+                            minSize = 17.dp,
+                            fontSize = 9.5.sp,
+                            borderWidth = 1.dp,
+                            borderColor = Color.White.copy(alpha = 0.9f),
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(2.dp)
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF0381FE)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${index + 1}",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
+                        )
 
                         // Remove X button on top-end
                         Box(
@@ -3342,6 +3362,20 @@ private fun GalleryLightboxDialog(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                if (isItemSel) {
+                                    val thumbOrder = selectedUris.indexOf(thumbItem.uri) + 1
+                                    if (thumbOrder > 0) {
+                                        GallerySelectionOrderBadge(
+                                            orderNumber = thumbOrder,
+                                            minSize = 16.dp,
+                                            fontSize = 9.sp,
+                                            borderWidth = 1.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(2.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -3350,6 +3384,7 @@ private fun GalleryLightboxDialog(
                 // Bottom Action Row
                 currentItem?.let { item ->
                     val isSelected = selectedUris.contains(item.uri)
+                    val selectedOrder = if (isSelected) selectedUris.indexOf(item.uri) + 1 else 0
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3374,7 +3409,7 @@ private fun GalleryLightboxDialog(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isSelected) "Selected" else "Select",
+                                text = if (isSelected && selectedOrder > 0) "Selected #$selectedOrder" else if (isSelected) "Selected" else "Select",
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp
@@ -3405,6 +3440,46 @@ private fun GalleryLightboxDialog(
                 }
             }
         }
+    }
+}
+
+/**
+ * Shared numbered count badge used on gallery grid thumbnails, selection dock strips, and lightboxes.
+ */
+@Composable
+internal fun GallerySelectionOrderBadge(
+    orderNumber: Int,
+    modifier: Modifier = Modifier,
+    minSize: Dp = 22.dp,
+    fontSize: TextUnit = 11.sp,
+    borderWidth: Dp = 1.5.dp,
+    badgeColor: Color = Color(0xFF0381FE),
+    borderColor: Color = Color.White
+) {
+    val isMultiDigit = orderNumber >= 10
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = minSize, minHeight = minSize)
+            .clip(CircleShape)
+            .background(badgeColor)
+            .border(borderWidth, borderColor, CircleShape)
+            .padding(horizontal = if (isMultiDigit) 5.dp else 0.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "$orderNumber",
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                fontSize = fontSize,
+                lineHeight = fontSize,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            )
+        )
     }
 }
 

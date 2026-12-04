@@ -1,6 +1,7 @@
 package com.chroma.studio.ui.components
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -65,8 +66,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -133,8 +137,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -390,9 +392,10 @@ private fun highlightQueryMatch(
 // ============================================================================
 
 /**
- * Full-screen Apple HIG Music Picker & Precision Clip Trimmer backed by Firebase `music_tracks`
+ * Apple HIG Music Player & Precision Clip Trimmer bottom sheet backed by Firebase `music_tracks`
  * and Music Cloudinary audio streaming. Use across Flash Video Editor, Post Creation, Stories, and Chats.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoryMusicPickerModal(
     isOpen: Boolean,
@@ -404,16 +407,21 @@ fun StoryMusicPickerModal(
 ) {
     if (!isOpen) return
     val colors = LocalOscellionColors.current
-    Dialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetSurface = if (colors.isDark) Color(0xFF1C1C1E) else Color.White
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true
-        )
+        sheetState = sheetState,
+        containerColor = sheetSurface,
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        windowInsets = WindowInsets(0.dp)
     ) {
         StoryMusicPickerScreen(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.92f),
+            isBottomSheet = true,
             initialDarkTheme = colors.isDark,
             initialTrackId = initialTrackId,
             headerTitle = headerTitle,
@@ -430,6 +438,7 @@ fun StoryMusicPickerModal(
 @Composable
 fun StoryMusicPickerScreen(
     modifier: Modifier = Modifier,
+    isBottomSheet: Boolean = false,
     initialDarkTheme: Boolean = LocalOscellionColors.current.isDark,
     initialTrackId: String? = null,
     headerTitle: String = "Add Music",
@@ -861,13 +870,17 @@ fun StoryMusicPickerScreen(
 
     val hasActiveFilters = searchQuery.isNotBlank() || activeGenre != "All" || activeCollection != null
 
+    BackHandler(enabled = selectedTrackForTrimmer != null) {
+        isDraggingTrimmer = false
+        selectedTrackForTrimmer = null
+    }
+
     CompositionLocalProvider(LocalMusicPickerColors provides colors) {
-        ConfigureDialogEdgeToEdge(isDark = isDark)
+        ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = isBottomSheet)
         Box(
             modifier = modifier
-                .fillMaxSize()
                 .background(colors.surface)
-                .statusBarsPadding()
+                .then(if (isBottomSheet) Modifier else Modifier.fillMaxSize().statusBarsPadding())
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 PickerHeader(

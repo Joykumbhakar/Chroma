@@ -361,12 +361,12 @@ fun ExploreCompactProfileCard4x3(
     onCardClick: () -> Unit,
     onFollowClick: () -> Unit,
     onRemoveClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cardWidth: Dp = 212.dp,
+    cardHeight: Dp = 159.dp
 ) {
     val context = LocalContext.current
-    val cardWidth = 184.dp
-    val cardHeight = 138.dp
-    val visibleBannerHeight = 46.dp
+    val visibleBannerHeight = 52.dp
 
     val canvasColor = if (isDark) Color(0xFF17171A) else Color.White
     val hairlineBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE5E7EB)
@@ -405,7 +405,7 @@ fun ExploreCompactProfileCard4x3(
 
     Surface(
         modifier = modifier
-            .width(cardWidth)
+            .then(if (cardWidth != Dp.Unspecified) Modifier.width(cardWidth) else Modifier.fillMaxWidth())
             .height(cardHeight)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onCardClick),
@@ -414,17 +414,17 @@ fun ExploreCompactProfileCard4x3(
         border = BorderStroke(1.dp, hairlineBorder)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 1. Top Banner Layer (54.dp tall so 14.dp top radius overlaps at y = 46.dp) — real user banner
+            // 1. Top Banner Layer (60.dp tall so 14.dp top radius overlaps at y = 52.dp) — real user banner
             ProfileCardBannerBackdrop(
                 bannerUrl = user.bannerUrl,
                 displayName = displayName,
                 isDark = isDark,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(60.dp)
             )
 
-            // 2. Overlapping Surface Sheet (Starts strictly at y = 46.dp)
+            // 2. Overlapping Surface Sheet (Starts strictly at y = 52.dp)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -436,7 +436,7 @@ fun ExploreCompactProfileCard4x3(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(top = 20.dp, start = 10.dp, end = 10.dp, bottom = 2.dp),
+                        .padding(top = 24.dp, start = 12.dp, end = 12.dp, bottom = 3.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
@@ -448,17 +448,17 @@ fun ExploreCompactProfileCard4x3(
                             text = displayName,
                             color = primaryText,
                             fontFamily = InterFontFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            lineHeight = 13.sp,
+                            lineHeight = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = if (user.verified) 136.dp else 156.dp)
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (user.verified) {
                             Spacer(modifier = Modifier.width(3.dp))
                             VerifiedBadge(
-                                size = 13.dp,
+                                size = 14.dp,
                                 tone = user.verifiedTone,
                                 userId = user.uid
                             )
@@ -469,8 +469,8 @@ fun ExploreCompactProfileCard4x3(
                         text = handle,
                         color = secondaryText,
                         fontFamily = InterFontFamily,
-                        fontSize = 8.5.sp,
-                        lineHeight = 10.sp,
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -479,8 +479,8 @@ fun ExploreCompactProfileCard4x3(
                         text = bioLine,
                         color = bioText,
                         fontFamily = InterFontFamily,
-                        fontSize = 8.5.sp,
-                        lineHeight = 10.5.sp,
+                        fontSize = 9.5.sp,
+                        lineHeight = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
@@ -497,13 +497,13 @@ fun ExploreCompactProfileCard4x3(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(canvasColor)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(22.dp)
+                            .height(26.dp)
                             .clip(CircleShape)
                             .background(followBg)
                             .clickable(onClick = onFollowClick),
@@ -514,14 +514,14 @@ fun ExploreCompactProfileCard4x3(
                             imageVector = if (isFollowing) Lucide.UserCheck else Lucide.UserPlus,
                             contentDescription = null,
                             tint = followContent,
-                            modifier = Modifier.size(10.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = if (isFollowing) "Following" else "Follow",
                             color = followContent,
                             fontFamily = InterFontFamily,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1
                         )
@@ -530,7 +530,7 @@ fun ExploreCompactProfileCard4x3(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(22.dp)
+                            .height(26.dp)
                             .clip(CircleShape)
                             .background(canvasColor)
                             .border(1.dp, outlineBlue, CircleShape)
@@ -542,14 +542,14 @@ fun ExploreCompactProfileCard4x3(
                             imageVector = Lucide.UserX,
                             contentDescription = null,
                             tint = outlineBlue,
-                            modifier = Modifier.size(10.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = "Remove",
                             color = outlineBlue,
                             fontFamily = InterFontFamily,
-                            fontSize = 9.5.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1
                         )
@@ -557,12 +557,12 @@ fun ExploreCompactProfileCard4x3(
                 }
             }
 
-            // 3. Centered Half-In / Half-Out Avatar (40.dp straddling y = 46.dp)
+            // 3. Centered Half-In / Half-Out Avatar (46.dp straddling y = 52.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = visibleBannerHeight - 20.dp)
-                    .size(40.dp)
+                    .offset(y = visibleBannerHeight - 23.dp)
+                    .size(46.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -576,14 +576,14 @@ fun ExploreCompactProfileCard4x3(
                     IosAvatarView(
                         name = displayName,
                         avatarUrl = user.avatarUrl,
-                        size = 35.dp
+                        size = 40.dp
                     )
                 }
 
                 ProfileCardOnlineDot(
                     isOnline = isUserOnline,
                     ringColor = canvasColor,
-                    dotSize = 11.dp,
+                    dotSize = 12.dp,
                     strokeWidth = 1.5.dp,
                     modifier = Modifier.align(Alignment.BottomEnd)
                 )

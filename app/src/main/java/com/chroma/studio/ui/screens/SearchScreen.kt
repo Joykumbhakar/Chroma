@@ -3315,7 +3315,9 @@ fun SearchScreen(
                                                 isDark = isDark,
                                                 onCardClick = { handleUserClick(account) },
                                                 onFollowClick = { handleToggleSuggestionFollow(account, isFollowing) },
-                                                onRemoveClick = { handleDismissSuggestion(account) }
+                                                onRemoveClick = { handleDismissSuggestion(account) },
+                                                cardWidth = androidx.compose.ui.unit.Dp.Unspecified,
+                                                cardHeight = 156.dp
                                             )
                                         }
                                     }

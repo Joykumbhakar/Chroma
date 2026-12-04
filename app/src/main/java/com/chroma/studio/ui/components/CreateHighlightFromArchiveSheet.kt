@@ -337,31 +337,31 @@ fun CreateHighlightFromArchiveSheet(
                                         )
 
                                         // Selection Badge (Top Right)
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(6.dp)
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isSelected) brandBlue
-                                                    else Color.Black.copy(alpha = 0.45f)
-                                                )
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.6f),
-                                                    shape = CircleShape
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (isSelected) {
-                                                Text(
-                                                    text = selectionIndex.toString(),
-                                                    color = Color.White,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
+                                        if (isSelected) {
+                                            GallerySelectionOrderBadge(
+                                                orderNumber = selectionIndex,
+                                                minSize = 24.dp,
+                                                fontSize = 11.sp,
+                                                borderWidth = 1.dp,
+                                                badgeColor = brandBlue,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(6.dp)
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.45f))
+                                                    .border(
+                                                        width = 1.dp,
+                                                        color = Color.White.copy(alpha = 0.6f),
+                                                        shape = CircleShape
+                                                    )
+                                            )
                                         }
                                     }
                                 }
