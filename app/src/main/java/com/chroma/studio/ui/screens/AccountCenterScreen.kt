@@ -1069,45 +1069,54 @@ private fun SettingsSoftwareUpdatesSection(
             }
 
             if (release == null) {
-                // Up to date Check CTA
-                Button(
+                // Up to date Check CTA (custom HIG tactile capsule without hairline border)
+                HigPressable(
                     onClick = {
-                        SoundManager.playReaction()
-                        onCheckNow()
+                        if (!isChecking) {
+                            SoundManager.playReaction()
+                            onCheckNow()
+                        }
                     },
                     enabled = !isChecking,
-                    shape = CircleShape,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFF1F4FA),
-                        contentColor = textDark,
-                        disabledContainerColor = if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFF1F4FA),
-                        disabledContentColor = textMuted
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    pressedScale = 0.96f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
                 ) {
-                    if (isChecking) {
-                        CircularProgressIndicator(
-                            color = activeAccent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(15.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(
+                                if (isChecking) {
+                                    if (isDark) Color.White.copy(alpha = 0.05f) else Color(0xFFF1F4FA)
+                                } else {
+                                    if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFEEF2F8)
+                                }
+                            )
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val contentTint = if (isChecking) textMuted else textDark
+                        if (isChecking) {
+                            CircularProgressIndicator(
+                                color = activeAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        } else {
+                            Icon(Lucide.RefreshCw, contentDescription = null, tint = contentTint, modifier = Modifier.size(15.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isChecking) "Checking for Updates…" else "Check for Updates",
+                            color = contentTint,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = InterFontFamily
                         )
-                    } else {
-                        Icon(Lucide.RefreshCw, contentDescription = null, modifier = Modifier.size(15.dp))
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (isChecking) "Checking for Updates…" else "Check for Updates",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = InterFontFamily
-                    )
                 }
             } else {
                 // Summary & Expandable Release Highlights
@@ -1338,7 +1347,12 @@ private fun SettingsSoftwareUpdatesSection(
 
                     // Primary Action Pill: Install Now (when cached) OR Download (when remote)
                     val targetApkPath = cachedApkPath ?: errorState?.downloadedApkPath
-                    Button(
+                    val pillColor = if (!targetApkPath.isNullOrBlank() && permissionState == null) {
+                        Color(0xFF10B981)
+                    } else {
+                        activeAccent
+                    }
+                    HigPressable(
                         onClick = {
                             SoundManager.playReaction()
                             if (permissionState != null) {
@@ -1349,40 +1363,47 @@ private fun SettingsSoftwareUpdatesSection(
                                 onDownload(release)
                             }
                         },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (!targetApkPath.isNullOrBlank() && permissionState == null) {
-                                Color(0xFF10B981)
-                            } else {
-                                activeAccent
-                            },
-                            contentColor = Color.White
-                        ),
+                        pressedScale = 0.96f,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                     ) {
-                        Icon(
-                            imageVector = when {
-                                permissionState != null -> Lucide.ShieldCheck
-                                !targetApkPath.isNullOrBlank() -> Lucide.PackageCheck
-                                else -> Lucide.Download
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = when {
-                                permissionState != null -> "Allow Permission & Install"
-                                !targetApkPath.isNullOrBlank() -> "Install v${release.latestVersion} Now"
-                                errorState != null -> "Retry Download v${release.latestVersion}"
-                                else -> "Download v${release.latestVersion}"
-                            },
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = InterFontFamily
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(pillColor, pillColor.copy(alpha = 0.88f))
+                                    )
+                                ),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    permissionState != null -> Lucide.ShieldCheck
+                                    !targetApkPath.isNullOrBlank() -> Lucide.PackageCheck
+                                    else -> Lucide.Download
+                                },
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    permissionState != null -> "Allow Permission & Install"
+                                    !targetApkPath.isNullOrBlank() -> "Install v${release.latestVersion} Now"
+                                    errorState != null -> "Retry Download v${release.latestVersion}"
+                                    else -> "Download v${release.latestVersion}"
+                                },
+                                color = Color.White,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = InterFontFamily
+                            )
+                        }
                     }
 
                     // Secondary Actions: Install Later | Schedule Install

@@ -34,14 +34,14 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ButtonDefaults
+import com.chroma.studio.model.DiscoverPost
+import com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge
 import com.chroma.studio.ui.components.IosAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -98,7 +98,9 @@ fun ArchivesScreen(
     onRequireLogin: () -> Unit,
     onOpenProfile: (String) -> Unit = {},
     onOpenPost: (String) -> Unit = {},
-    onOpenFlash: (String) -> Unit = {}
+    onOpenFlash: (String) -> Unit = {},
+    onDownloadWork: (DiscoverPost) -> Unit = {},
+    onRemixWork: (DiscoverPost) -> Unit = {}
 ) {
     val colors = LocalOscellionColors.current
     val scope = rememberCoroutineScope()
@@ -192,8 +194,30 @@ fun ArchivesScreen(
                                             else onRequireLogin()
                                         },
                                         onAuthorClick = { uid -> onOpenProfile(uid) },
-                                        onDownloadClick = {},
-                                        onRemixClick = {},
+                                        onDownloadClick = {
+                                            if (currentUserId != null) {
+                                                discoverVm.trackDownload(work.id)
+                                                onDownloadWork(work)
+                                            } else {
+                                                onRequireLogin()
+                                            }
+                                        },
+                                        onRemixWork = {
+                                            if (currentUserId != null) {
+                                                discoverVm.trackRemix(work.id)
+                                                onRemixWork(work)
+                                            } else {
+                                                onRequireLogin()
+                                            }
+                                        },
+                                        onRemixClick = {
+                                            if (currentUserId != null) {
+                                                discoverVm.trackRemix(work.id)
+                                                onRemixWork(work)
+                                            } else {
+                                                onRequireLogin()
+                                            }
+                                        },
                                         onDeleteWork = { workId -> discoverVm.deleteWork(workId) },
                                         onArchiveWork = { workId ->
                                             discoverVm.unarchiveWork(workId, userId)
@@ -288,6 +312,7 @@ fun ArchivesScreen(
     // Story Preview Modal
     previewStory?.let { story ->
         Dialog(onDismissRequest = { previewStory = null }) {
+            ConfigureDialogEdgeToEdge(isDark = colors.isDark)
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = colors.cardSurfaceElevated,
@@ -351,16 +376,30 @@ fun ArchivesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(
-                            onClick = {
-                                pendingDeleteStory = story
-                                previewStory = null
-                            },
-                            colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFF3B30))
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFFFF3B30).copy(alpha = 0.14f))
+                                .clickable {
+                                    pendingDeleteStory = story
+                                    previewStory = null
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Lucide.Trash2, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = Lucide.Trash2,
+                                contentDescription = null,
+                                tint = Color(0xFFFF3B30),
+                                modifier = Modifier.size(15.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text("Delete Story", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "Delete Story",
+                                color = Color(0xFFFF3B30),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

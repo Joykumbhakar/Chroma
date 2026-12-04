@@ -11273,109 +11273,62 @@ fun CommunityUploadProgressBanner(
 
 
                 Row(
-
                     modifier = Modifier.fillMaxWidth(),
-
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
-
                 ) {
-
-                    Button(
-
-                        onClick = onRetry,
-
+                    Row(
                         modifier = Modifier
-
                             .weight(1f)
-
-                            .height(36.dp),
-
-                        shape = RoundedCornerShape(8.dp),
-
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0381FE)),
-
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0381FE))
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-
                         Icon(
-
                             imageVector = Lucide.RotateCw,
-
                             contentDescription = null,
-
                             tint = Color.White,
-
                             modifier = Modifier.size(13.dp)
-
                         )
-
                         Spacer(Modifier.width(6.dp))
-
                         Text(
-
                             text = "Re-Upload",
-
                             color = Color.White,
-
                             fontSize = 12.sp,
-
                             fontWeight = FontWeight.SemiBold
-
                         )
-
                     }
 
-
-
-                    OutlinedButton(
-
-                        onClick = onViewDrafts,
-
+                    Row(
                         modifier = Modifier
-
                             .weight(1f)
-
-                            .height(36.dp),
-
-                        shape = RoundedCornerShape(8.dp),
-
-                        border = BorderStroke(1.dp, if (colors.isDark) Color.White.copy(alpha = 0.2f) else Color(0xFFCBD5E1)),
-
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textMain),
-
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (colors.isDark) Color.White.copy(alpha = 0.10f) else Color(0xFFE2E8F0)
+                            )
+                            .clickable(onClick = onViewDrafts)
+                            .padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-
                         Icon(
-
                             imageVector = Lucide.FileText,
-
                             contentDescription = null,
-
                             tint = colors.textMain,
-
                             modifier = Modifier.size(13.dp)
-
                         )
-
                         Spacer(Modifier.width(6.dp))
-
                         Text(
-
                             text = "View Saved Drafts",
-
                             color = colors.textMain,
-
                             fontSize = 12.sp,
-
                             fontWeight = FontWeight.SemiBold
-
                         )
-
                     }
-
                 }
 
             }

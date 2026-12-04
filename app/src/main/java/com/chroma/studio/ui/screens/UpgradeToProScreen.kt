@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,17 +49,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge
+import com.chroma.studio.ui.components.HigPressable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -623,6 +622,7 @@ fun UpgradeToProScreen(
             containerColor = PricingPalette.SheetBgTop,
             contentColor = Color.White,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            windowInsets = WindowInsets(0.dp),
             dragHandle = {
                 Box(
                     modifier = Modifier
@@ -634,6 +634,7 @@ fun UpgradeToProScreen(
                 )
             }
         ) {
+            ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = true)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -642,8 +643,9 @@ fun UpgradeToProScreen(
                             colors = listOf(PricingPalette.SheetBgTop, PricingPalette.SheetBgBottom)
                         )
                     )
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp)
+                    .padding(bottom = 24.dp)
             ) {
                 BadgesCatalogSheetContent(
                     profile = profile,
@@ -826,10 +828,9 @@ private fun BadgePlansScreenContent(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .background(Color.White.copy(alpha = 0.08f))
-                                            .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                            .background(Color.White.copy(alpha = 0.11f))
                                             .clickable(onClick = onToggleCurrency)
-                                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
                                             text = if (isInr) "INR ₹ ⇄" else "USD $ ⇄",
@@ -1369,7 +1370,7 @@ private fun StatusTrackingScreenContent(
                 showCheckBadge = true,
                 fontFamily = fontFamily,
                 modifier = Modifier.weight(1f),
-                onClick = {},
+                onClick = null,
                 iconContent = {
                     if (idx == 2) {
                         VerifiedBadge(
@@ -1638,13 +1639,17 @@ private fun StatusTrackingScreenContent(
                         color = PricingPalette.TextSecondary,
                         fontFamily = fontFamily
                     )
-                    TextButton(
-                        onClick = { onCopy("Invoice Ref", request.paymentReference) },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0x2E8A6BFF))
+                            .clickable { onCopy("Invoice Ref", request.paymentReference) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Lucide.Copy, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(12.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Copy", fontSize = 11.sp, color = PricingPalette.VioletAccentText)
+                        Text("Copy", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = PricingPalette.VioletAccentText, fontFamily = fontFamily)
                     }
                 }
             }
@@ -1654,28 +1659,36 @@ private fun StatusTrackingScreenContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { onCopy("Payment Link", request.paymentQrPayload) },
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.09f))
+                            .clickable { onCopy("Payment Link", request.paymentQrPayload) },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Lucide.Copy, null, tint = PricingPalette.TextPrimary, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Copy Link", fontSize = 11.sp, color = PricingPalette.TextPrimary)
+                        Text("Copy Link", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = PricingPalette.TextPrimary, fontFamily = fontFamily)
                     }
                     if (request.paymentQrPayload.startsWith("http", ignoreCase = true) ||
                         request.paymentQrPayload.startsWith("upi://", ignoreCase = true)
                     ) {
-                        OutlinedButton(
-                            onClick = { onOpenPaymentUrl(request.paymentQrPayload) },
-                            shape = RoundedCornerShape(50),
-                            border = BorderStroke(1.dp, PricingPalette.VioletBright.copy(alpha = 0.5f)),
-                            modifier = Modifier.weight(1f)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(CircleShape)
+                                .background(PricingPalette.VioletBright.copy(alpha = 0.22f))
+                                .clickable { onOpenPaymentUrl(request.paymentQrPayload) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(Lucide.ExternalLink, null, tint = PricingPalette.VioletAccentText, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Pay App", fontSize = 11.sp, color = PricingPalette.VioletAccentText)
+                            Text("Pay App", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = PricingPalette.VioletAccentText, fontFamily = fontFamily)
                         }
                     }
                 }
@@ -2198,7 +2211,6 @@ private fun ScreenMetaRow(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .background(PricingPalette.PillDark)
-                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(50))
                 .clickable(onClick = onPillClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2260,8 +2272,7 @@ private fun StatusMicroPill(text: String, fontFamily: FontFamily) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color(0x406D45FF))
-            .border(1.dp, Color(0x738D6BFF), RoundedCornerShape(50))
+            .background(Color(0x526D45FF))
             .padding(horizontal = 9.dp, vertical = 3.dp)
     ) {
         Text(
@@ -2287,8 +2298,7 @@ private fun LiveProfileBadgePill(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color(0x8F080612))
-            .border(1.dp, Color(0x57C4B8FF), RoundedCornerShape(50))
+            .background(Color(0xA6080612))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2379,8 +2389,7 @@ private fun SegmentedPillSwitcher(
             .width(widthDp.dp)
             .height(34.dp)
             .clip(RoundedCornerShape(50))
-            .background(Color(0x8A080612))
-            .border(1.dp, Color(0x57C4B8FF), RoundedCornerShape(50))
+            .background(Color(0x9E080612))
             .padding(innerPadding)
     ) {
         val segmentWidth = maxWidth / labels.size.toFloat()
@@ -2676,7 +2685,7 @@ private fun SquircleGlassCard(
     showCheckBadge: Boolean,
     fontFamily: FontFamily,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     iconContent: @Composable () -> Unit
 ) {
     val rimColors = remember(positionIndex, isSelected) {
@@ -2703,10 +2712,16 @@ private fun SquircleGlassCard(
     Box(
         modifier = modifier
             .height(92.dp)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -2877,13 +2892,6 @@ private fun ActionPillButton(
                 Brush.linearGradient(
                     colors = listOf(PricingPalette.VioletBright, PricingPalette.VioletCore)
                 )
-            )
-            .border(
-                width = 0.8.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = 0.3f), Color.Transparent)
-                ),
-                shape = RoundedCornerShape(50)
             )
             .clickable(enabled = !isLoading, onClick = onClick)
             .padding(start = 15.dp, end = 5.dp),
@@ -3338,25 +3346,23 @@ private fun PrimarySheetButton(
     isLoading: Boolean = false,
     onClick: () -> Unit
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(50),
-        contentPadding = PaddingValues(0.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
-            disabledContainerColor = Color.Transparent
-        ),
-        modifier = modifier.height(44.dp)
+    HigPressable(
+        onClick = { if (enabled && !isLoading) onClick() },
+        enabled = enabled && !isLoading,
+        modifier = modifier.height(44.dp),
+        pressedScale = 0.96f
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clip(RoundedCornerShape(50))
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(PricingPalette.VioletBright, PricingPalette.VioletCore)
-                    ),
-                    shape = RoundedCornerShape(50)
+                        colors = listOf(
+                            PricingPalette.VioletBright.copy(alpha = if (enabled) 1f else 0.45f),
+                            PricingPalette.VioletCore.copy(alpha = if (enabled) 1f else 0.45f)
+                        )
+                    )
                 ),
             contentAlignment = Alignment.Center
         ) {

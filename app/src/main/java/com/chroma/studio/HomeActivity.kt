@@ -244,6 +244,7 @@ private fun AuthenticatedRoute(
 
                 LaunchedEffect(Unit) {
                     chatVm.initializeCallManager(this@HomeActivity)
+                    com.chroma.studio.ui.components.DynamicIslandManager.syncAlertsEnabled(this@HomeActivity)
                     com.chroma.studio.data.AppUpdateManager.startObserving(this@HomeActivity)
                     if (intent?.getBooleanExtra(com.chroma.studio.data.AppUpdateManager.EXTRA_OPEN_APP_UPDATE, false) == true) {
                         com.chroma.studio.data.AppUpdateManager.openUpdateSheet(this@HomeActivity)
@@ -2829,7 +2830,9 @@ private fun AuthenticatedRoute(
                                     onRequireLogin = { navController.navigate("login") },
                                     onOpenProfile = { uid -> navController.navigate("userProfile/$uid") },
                                     onOpenPost = { postId -> navController.navigate("post_detail/${android.net.Uri.encode(postId)}") },
-                                    onOpenFlash = { flashId -> navController.navigate("flash_feed?videoId=${android.net.Uri.encode(flashId)}") }
+                                    onOpenFlash = { flashId -> navController.navigate("flash_feed?videoId=${android.net.Uri.encode(flashId)}") },
+                                    onDownloadWork = onDownloadCommunityPost,
+                                    onRemixWork = onRemixCommunityPost
                                 )
                             }
                         }

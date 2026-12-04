@@ -27,7 +27,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.chroma.studio.data.StorageCacheHelper
+import com.chroma.studio.data.StorageCacheLogic
+import com.chroma.studio.ui.components.DynamicIslandManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -81,6 +89,8 @@ fun ProfileSettingsScreen(
 ) {
     val colors = LocalChatColors.current
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val coroutineScope = rememberCoroutineScope()
     val settingsManager = remember { SettingsManager.getInstance(context) }
     val pendingAppUpdate by com.chroma.studio.data.AppUpdateManager.availableRelease.collectAsState()
     val isCheckingAppUpdate by com.chroma.studio.data.AppUpdateManager.isChecking.collectAsState()
@@ -99,6 +109,9 @@ fun ProfileSettingsScreen(
     var hapticsEnabled by remember {
         mutableStateOf(chatSecurityPrefs.getBoolean("haptics_enabled", true))
     }
+    var dynamicIslandAlertsEnabled by remember {
+        mutableStateOf(chatSecurityPrefs.getBoolean("dynamic_island_alerts_enabled", true))
+    }
     var readReceiptsEnabled by remember {
         mutableStateOf(chatSecurityPrefs.getBoolean("read_receipts_enabled", true))
     }
@@ -116,21 +129,13 @@ fun ProfileSettingsScreen(
     }
     var showPinSetupDialog by remember { mutableStateOf(false) }
 
-    // Real cache size computed off main thread
-    var cacheSizeMb by remember { mutableFloatStateOf(0f) }
+    // Real cache size across app cache dirs computed off main thread
+    var cacheSizeBytes by remember { mutableLongStateOf(0L) }
+    var isClearingCache by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        val measuredMb = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            try {
-                var totalBytes = 0L
-                context.cacheDir.walkBottomUp().forEach { f ->
-                    if (f.isFile) totalBytes += f.length()
-                }
-                totalBytes / (1024f * 1024f)
-            } catch (_: Exception) {
-                0f
-            }
+        cacheSizeBytes = withContext(Dispatchers.IO) {
+            StorageCacheHelper.measureAppCacheBytes(context)
         }
-        cacheSizeMb = measuredMb
     }
 
     val blockedChats = remember(chats) { chats.filter { it.isBlocked } }
@@ -403,19 +408,33 @@ fun ProfileSettingsScreen(
                         onCheckedChange = {
                             hapticsEnabled = it
                             chatSecurityPrefs.edit().putBoolean("haptics_enabled", it).apply()
+                            if (it) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                             onShowToast(if (it) "Haptics enabled" else "Haptics disabled")
                         }
                     )
 
                     SettingsDivider()
 
-                    // Dynamic Island Preview Toggle
+                    // Dynamic Island Alerts Toggle (persisted and wired to DynamicIslandManager)
                     SettingsToggleRow(
                         icon = { LucideBell(tint = Color(0xFFFF9500), size = 18.dp) },
                         title = "Dynamic Island Alerts",
-                        subtitle = "Show top pill overlay for active calls & audio notes",
-                        checked = true,
-                        onCheckedChange = { onShowToast("Dynamic Island is always active") }
+                        subtitle = "Show floating pill banners for messages, likes & updates",
+                        checked = dynamicIslandAlertsEnabled,
+                        onCheckedChange = { enabled ->
+                            dynamicIslandAlertsEnabled = enabled
+                            chatSecurityPrefs.edit().putBoolean("dynamic_island_alerts_enabled", enabled).apply()
+                            DynamicIslandManager.isAlertsEnabled = enabled
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onShowToast(
+                                if (enabled) "Dynamic Island alerts enabled"
+                                else "Dynamic Island alerts muted (calls remain active)"
+                            )
+                        }
                     )
                 }
             }
@@ -530,39 +549,44 @@ fun ProfileSettingsScreen(
                         title = "Auto-Download Media",
                         value = autoDownloadMode,
                         onClick = {
-                            val options = listOf("Wi-Fi and Cellular", "Wi-Fi Only", "Never")
-                            val next = options[(options.indexOf(autoDownloadMode) + 1) % options.size]
+                            val next = StorageCacheLogic.cycleAutoDownloadMode(autoDownloadMode)
                             autoDownloadMode = next
                             chatSecurityPrefs.edit().putString("auto_download_media", next).apply()
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                             onShowToast("Auto-download set to $next")
                         }
                     )
 
                     SettingsDivider()
 
-                    // Clear Cache Row (measures and deletes real cacheDir files)
+                    // Clear Cache Row (measures & clears cache dirs asynchronously on Dispatchers.IO)
                     SettingsActionRow(
                         icon = { LucideTrash(tint = Color(0xFFFF3B30), size = 18.dp) },
                         title = "Clear Cached Files",
-                        value = if (cacheSizeMb > 0.05f) "${"%.1f".format(cacheSizeMb)} MB" else "Clean",
+                        value = if (isClearingCache) "Clearing…" else StorageCacheLogic.formatCacheSizeLabel(cacheSizeBytes),
                         onClick = {
-                            val freedBytes = try {
-                                var total = 0L
-                                context.cacheDir.walkBottomUp().forEach { f ->
-                                    if (f != context.cacheDir && f.isFile) {
-                                        val len = f.length()
-                                        if (f.delete()) total += len
-                                    }
+                            if (isClearingCache) return@SettingsActionRow
+                            isClearingCache = true
+                            coroutineScope.launch {
+                                val (freedBytes, remainingBytes) = withContext(Dispatchers.IO) {
+                                    val freed = StorageCacheHelper.clearAppCacheBytes(context)
+                                    val remaining = StorageCacheHelper.measureAppCacheBytes(context)
+                                    freed to remaining
                                 }
-                                total
-                            } catch (_: Exception) { 0L }
-                            cacheSizeMb = 0f
-                            SoundManager.playReaction()
-                            val freedMb = freedBytes / (1024f * 1024f)
-                            if (freedMb >= 0.1f) {
-                                onShowToast("Cleared ${"%.1f".format(freedMb)} MB of cached files")
-                            } else {
-                                onShowToast("Cache is clean")
+                                cacheSizeBytes = remainingBytes
+                                isClearingCache = false
+                                SoundManager.playReaction()
+                                if (hapticsEnabled) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                val freedLabel = StorageCacheLogic.formatCacheSizeLabel(freedBytes)
+                                if (freedLabel != "Clean") {
+                                    onShowToast("Cleared $freedLabel of cached files")
+                                } else {
+                                    onShowToast("Cache is already clean")
+                                }
                             }
                         }
                     )

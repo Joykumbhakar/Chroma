@@ -1011,7 +1011,14 @@ fun ScheduleUpdateBottomSheet(
                         color = colors.primaryBlue,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onCancelExistingSchedule) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(colors.coralRed.copy(alpha = 0.14f))
+                            .clickable(onClick = onCancelExistingSchedule)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Text(
                             text = "Clear",
                             fontFamily = quicksandFont,

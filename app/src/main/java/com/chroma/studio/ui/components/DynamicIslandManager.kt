@@ -1,9 +1,11 @@
 package com.chroma.studio.ui.components
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.chroma.studio.data.StorageCacheLogic
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -311,6 +313,16 @@ object DynamicIslandManager {
 
     private var _isSuppressedState by mutableStateOf(false)
 
+    var isAlertsEnabled by mutableStateOf(true)
+
+    fun syncAlertsEnabled(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(
+            "chroma_chat_security_prefs",
+            Context.MODE_PRIVATE
+        )
+        isAlertsEnabled = prefs.getBoolean("dynamic_island_alerts_enabled", true)
+    }
+
     // True when ChatScreen's live Call or Voice Recording Dynamic Island occupies the notch area.
     var isLiveActivityActive by mutableStateOf(false)
 
@@ -327,6 +339,13 @@ object DynamicIslandManager {
 
     fun post(event: DynamicIslandEvent) {
         if (isSuppressed) return
+        if (!StorageCacheLogic.shouldPostDynamicIslandEvent(
+                alertsEnabled = isAlertsEnabled,
+                isIncomingCall = event is DynamicIslandEvent.IncomingCall
+            )
+        ) {
+            return
+        }
         // Avoid overlapping passive Status toasts when a live Call / Voice Memo Globe island is active
         if (isLiveActivityActive && event is DynamicIslandEvent.Status) return
         coordinator.enqueue(event)
