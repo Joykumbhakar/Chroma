@@ -110,6 +110,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -139,6 +140,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import coil.compose.AsyncImage
 import com.chroma.studio.R
 import com.chroma.studio.data.AttachedMusicSelection
@@ -146,6 +149,7 @@ import com.chroma.studio.data.CatalogMusicTrack
 import com.chroma.studio.data.MusicLyricLine
 import com.chroma.studio.data.MusicMoodCollection
 import com.chroma.studio.data.MusicRepository
+import com.chroma.studio.media.OscellionMusicPlaybackCoordinator
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -455,12 +459,16 @@ fun StoryMusicPickerScreen(
 
     // Playback, Trimmer & Applied Selection State
     var playingTrackId by remember { mutableStateOf<String?>(null) }
+    var userWantsPlayback by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(false) }
     var selectedTrackForTrimmer by remember { mutableStateOf<PickerMusicTrack?>(null) }
     var appliedClip by remember { mutableStateOf<SelectedMusicClip?>(null) }
     var clipStartSec by remember { mutableIntStateOf(0) }
     var clipDurationSec by remember { mutableIntStateOf(15) }
+    var activePreviewTrackId by remember { mutableStateOf<String?>(null) }
+    var activePreviewStartSec by remember { mutableIntStateOf(0) }
+    var activePreviewDurationSec by remember { mutableIntStateOf(15) }
     var showLyricsSticker by remember { mutableStateOf(true) }
     var playheadProgress by remember { mutableFloatStateOf(0f) }
     var isDraggingTrimmer by remember { mutableStateOf(false) }
@@ -481,9 +489,13 @@ fun StoryMusicPickerScreen(
         }
     }
 
-    // Real Media3 ExoPlayer backed by Music Cloudinary URLs
+    // Real Media3 ExoPlayer backed by Music Cloudinary URLs with CBR/VBR MP3 seek accuracy
+    @Suppress("UnsafeOptInUsageError")
     val exoPlayer = remember(context) {
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
         ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(context, extractorsFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -497,6 +509,7 @@ fun StoryMusicPickerScreen(
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                userWantsPlayback = false
                 isPlaying = false
                 isBuffering = false
                 playheadProgress = 0f
@@ -504,16 +517,57 @@ fun StoryMusicPickerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING && exoPlayer.playWhenReady
+                isBuffering = userWantsPlayback && playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY && playingTrackId != null) {
-                    isPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
+                    isPlaying = exoPlayer.isPlaying || (userWantsPlayback && exoPlayer.playWhenReady &&
+                        exoPlayer.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
+                } else if (playbackState == Player.STATE_ENDED && playingTrackId != null && userWantsPlayback) {
+                    val active = selectedTrackForTrimmer ?: tracks.firstOrNull { it.id == playingTrackId }
+                    val (loopStart, _) = MusicPickerPlaybackLogic.resolveMiniPlayerWindow(
+                        playingTrackId = playingTrackId,
+                        activePreviewTrackId = activePreviewTrackId,
+                        previewStartSec = clipStartSec,
+                        previewDurationSec = clipDurationSec,
+                        trackChorusSec = active?.chorusSec ?: 0,
+                        trackDurationSec = active?.durationSec ?: 30
+                    )
+                    lastSeekAtMs = System.currentTimeMillis()
+                    playheadProgress = 0f
+                    try {
+                        exoPlayer.seekTo(loopStart * 1000L)
+                        exoPlayer.playWhenReady = true
+                        exoPlayer.play()
+                    } catch (_: Throwable) {}
+                }
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playingTrackId != null && !playWhenReady &&
+                    reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
+                ) {
+                    userWantsPlayback = false
+                    isPlaying = false
+                    isBuffering = false
+                }
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                if (playingTrackId != null && playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    userWantsPlayback = false
+                    isPlaying = false
+                    isBuffering = false
                 }
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
-                if (playingTrackId != null) {
-                    isPlaying = playing
-                    if (playing) isBuffering = false
+                if (playingTrackId == null) return
+                if (playing) {
+                    isPlaying = true
+                    isBuffering = false
+                } else if (!userWantsPlayback || exoPlayer.playbackState == Player.STATE_IDLE ||
+                    exoPlayer.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                ) {
+                    isPlaying = false
                 }
             }
         }
@@ -530,10 +584,11 @@ fun StoryMusicPickerScreen(
     fun seekPlaybackTo(sec: Int) {
         val active = selectedTrackForTrimmer ?: tracks.firstOrNull { it.id == playingTrackId } ?: return
         if (playingTrackId != active.id || active.audioUrl.isBlank()) return
+        val targetMs = (sec.coerceIn(0, max(0, active.durationSec - 1))) * 1000L
         lastSeekAtMs = System.currentTimeMillis()
         playheadProgress = 0f
         try {
-            exoPlayer.seekTo((sec.coerceIn(0, active.durationSec)) * 1000L)
+            exoPlayer.seekTo(targetMs)
         } catch (_: Throwable) {}
     }
 
@@ -543,26 +598,52 @@ fun StoryMusicPickerScreen(
             showToast("Preview stream unavailable for this track")
             return
         }
+        // Pause global notification music player cleanly so AudioFocus stays uncontested
+        try {
+            OscellionMusicPlaybackCoordinator.pausePlayback(context)
+        } catch (_: Throwable) {}
+
+        val clampedStartSec = startFromSec.coerceIn(0, max(0, track.durationSec - 1))
+        val clampedStartMs = clampedStartSec * 1000L
+        val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
+        val isSameTrack = currentUri == streamUrl && playingTrackId == track.id
+
         playingTrackId = track.id
+        userWantsPlayback = true
         isPlaying = true
-        isBuffering = true
         lastSeekAtMs = System.currentTimeMillis()
         playheadProgress = 0f
         try {
-            val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
-            if (currentUri != streamUrl) {
-                exoPlayer.setMediaItem(MediaItem.fromUri(streamUrl))
-                exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
+            if (!isSameTrack) {
+                // Stop previous stream immediately so old audio never bleeds into the next loading track
+                isBuffering = true
+                exoPlayer.pause()
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+                exoPlayer.setMediaItem(MediaItem.fromUri(streamUrl), clampedStartMs)
+                // Use REPEAT_MODE_OFF so EOF enters STATE_ENDED and loops back cleanly to clipStartSec rather than 0:00
+                exoPlayer.repeatMode = Player.REPEAT_MODE_OFF
                 exoPlayer.prepare()
-            } else if (exoPlayer.playbackState == Player.STATE_IDLE) {
-                exoPlayer.prepare()
-            } else if (exoPlayer.playbackState == Player.STATE_READY) {
-                isBuffering = false
+            } else {
+                when (exoPlayer.playbackState) {
+                    Player.STATE_IDLE, Player.STATE_ENDED -> {
+                        isBuffering = true
+                        exoPlayer.setMediaItem(MediaItem.fromUri(streamUrl), clampedStartMs)
+                        exoPlayer.prepare()
+                    }
+                    else -> {
+                        isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
+                        // Only seek when caller moved to a distinctly different start offset; otherwise resume smoothly
+                        if (kotlin.math.abs(exoPlayer.currentPosition - clampedStartMs) > 1500L) {
+                            exoPlayer.seekTo(clampedStartMs)
+                        }
+                    }
+                }
             }
-            exoPlayer.seekTo((startFromSec.coerceIn(0, track.durationSec)) * 1000L)
             exoPlayer.playWhenReady = true
             exoPlayer.play()
         } catch (_: Throwable) {
+            userWantsPlayback = false
             isPlaying = false
             isBuffering = false
             showToast("Failed to start audio preview")
@@ -570,24 +651,52 @@ fun StoryMusicPickerScreen(
     }
 
     fun stopPlayback(clearTrack: Boolean = false) {
+        userWantsPlayback = false
         try {
             exoPlayer.pause()
-            if (clearTrack) exoPlayer.stop()
+            if (clearTrack) {
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+            }
         } catch (_: Throwable) {}
         isPlaying = false
         isBuffering = false
         if (clearTrack) {
             playingTrackId = null
             playheadProgress = 0f
+            activePreviewTrackId = null
         }
     }
 
     fun togglePlayback(track: PickerMusicTrack) {
-        if (playingTrackId == track.id && isPlaying) {
+        if (playingTrackId == track.id && (isPlaying || userWantsPlayback)) {
             stopPlayback(clearTrack = false)
         } else {
-            val startAt = if (selectedTrackForTrimmer?.id == track.id) clipStartSec else track.chorusSec
-            startPlayback(track, startAt)
+            val isSamePlayingTrackPaused = playingTrackId == track.id &&
+                exoPlayer.playbackState != Player.STATE_IDLE &&
+                exoPlayer.mediaItemCount > 0
+            if (isSamePlayingTrackPaused) {
+                try {
+                    OscellionMusicPlaybackCoordinator.pausePlayback(context)
+                    userWantsPlayback = true
+                    isPlaying = true
+                    isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
+                    exoPlayer.playWhenReady = true
+                    exoPlayer.play()
+                } catch (_: Throwable) {
+                    startPlayback(track, if (selectedTrackForTrimmer?.id == track.id) clipStartSec else track.chorusSec)
+                }
+            } else {
+                val startAt = if (selectedTrackForTrimmer?.id == track.id) {
+                    activePreviewTrackId = track.id
+                    activePreviewStartSec = clipStartSec
+                    activePreviewDurationSec = clipDurationSec
+                    clipStartSec
+                } else {
+                    track.chorusSec
+                }
+                startPlayback(track, startAt)
+            }
         }
     }
 
@@ -610,13 +719,31 @@ fun StoryMusicPickerScreen(
             val maxStart = max(0, track.durationSec - clipDurationSec)
             clipStartSec = track.chorusSec.coerceIn(0, maxStart)
         }
+        activePreviewTrackId = track.id
+        activePreviewStartSec = clipStartSec
+        activePreviewDurationSec = clipDurationSec
         playheadProgress = 0f
-        if (playingTrackId != track.id || !isPlaying) {
+        if (playingTrackId != track.id || (!isPlaying && !userWantsPlayback)) {
             startPlayback(track, clipStartSec)
         } else {
             seekPlaybackTo(clipStartSec)
         }
     }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+            ) {
+                stopPlayback(clearTrack = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var hasAppliedInitialTrack by remember { mutableStateOf(false) }
 
     // Load live catalog from Firebase Firestore
     LaunchedEffect(catalogReloadNonce) {
@@ -633,48 +760,58 @@ fun StoryMusicPickerScreen(
                 )
             }
         )
+        if (playingTrackId != null && tracks.none { it.id == playingTrackId }) {
+            stopPlayback(clearTrack = true)
+        }
         catalogError = result.errorMessage
         isCatalogLoading = false
-        if (!initialTrackId.isNullOrBlank()) {
+        if (!hasAppliedInitialTrack && !initialTrackId.isNullOrBlank()) {
+            hasAppliedInitialTrack = true
             tracks.firstOrNull { it.id == initialTrackId }?.let { openTrimmer(it) }
         }
     }
 
-    // Clean seek only after user finishes dragging (or discrete button adjustment) — prevents audio/playhead flicker
-    LaunchedEffect(clipStartSec, selectedTrackForTrimmer?.id, isPlaying, isDraggingTrimmer) {
-        val activeTrack = selectedTrackForTrimmer ?: return@LaunchedEffect
-        if (isDraggingTrimmer) return@LaunchedEffect
-        if (playingTrackId != activeTrack.id || activeTrack.audioUrl.isBlank()) return@LaunchedEffect
-        delay(90L)
-        seekPlaybackTo(clipStartSec)
-    }
-
-    // Smooth 30fps playhead loop reading latest bounds without restarting during drag
-    LaunchedEffect(isPlaying, isDraggingTrimmer, playingTrackId, selectedTrackForTrimmer?.id) {
-        if (!isPlaying || isDraggingTrimmer) return@LaunchedEffect
+    // Smooth 30fps playhead loop — never re-seeks during buffering or unpause; wraps only cleanly at clip end
+    LaunchedEffect(userWantsPlayback, isDraggingTrimmer, playingTrackId, selectedTrackForTrimmer?.id) {
+        if (!userWantsPlayback || isDraggingTrimmer || playingTrackId == null) return@LaunchedEffect
         val stepMs = 32L
-        while (isActive && isPlaying && !isDraggingTrimmer) {
+        while (isActive && userWantsPlayback && !isDraggingTrimmer) {
             delay(stepMs)
             val active = selectedTrackForTrimmer ?: tracks.firstOrNull { it.id == playingTrackId }
-            val startSec = if (selectedTrackForTrimmer != null) latestClipStartSec else (active?.chorusSec ?: 0)
-            val loopDur = if (selectedTrackForTrimmer != null) latestClipDurationSec else min(20, active?.durationSec ?: 20)
-            val safeLoopDurMs = max(1, loopDur) * 1000L
+            val (startSec, loopDur) = if (selectedTrackForTrimmer != null) {
+                latestClipStartSec to latestClipDurationSec
+            } else {
+                MusicPickerPlaybackLogic.resolveMiniPlayerWindow(
+                    playingTrackId = playingTrackId,
+                    activePreviewTrackId = activePreviewTrackId,
+                    previewStartSec = activePreviewStartSec,
+                    previewDurationSec = activePreviewDurationSec,
+                    trackChorusSec = active?.chorusSec ?: 0,
+                    trackDurationSec = active?.durationSec ?: 20
+                )
+            }
 
             if (exoPlayer.playbackState == Player.STATE_READY) {
-                val nowMs = System.currentTimeMillis()
-                val relMs = exoPlayer.currentPosition - startSec * 1000L
-                val next = relMs.toFloat() / safeLoopDurMs.toFloat()
-                if (next >= 1f && (nowMs - lastSeekAtMs) > 320L) {
-                    lastSeekAtMs = nowMs
-                    playheadProgress = 0f
-                    if (active != null && active.audioUrl.isNotBlank()) {
-                        try { exoPlayer.seekTo(startSec * 1000L) } catch (_: Throwable) {}
+                isBuffering = false
+                if (exoPlayer.isPlaying) {
+                    val nowMs = System.currentTimeMillis()
+                    val tick = MusicPickerPlaybackLogic.evaluateClipPlaybackTick(
+                        positionMs = exoPlayer.currentPosition,
+                        startSec = startSec,
+                        loopDurationSec = loopDur
+                    )
+                    if (tick.shouldWrapToStart && (nowMs - lastSeekAtMs) > 400L) {
+                        lastSeekAtMs = nowMs
+                        playheadProgress = 0f
+                        if (active != null && active.audioUrl.isNotBlank()) {
+                            try { exoPlayer.seekTo(startSec * 1000L) } catch (_: Throwable) {}
+                        }
+                    } else {
+                        playheadProgress = tick.progress
                     }
-                } else if (relMs >= 0L) {
-                    playheadProgress = next.coerceIn(0f, 1f)
-                } else if ((nowMs - lastSeekAtMs) > 320L) {
-                    playheadProgress = 0f
                 }
+            } else if (exoPlayer.playbackState == Player.STATE_BUFFERING && userWantsPlayback) {
+                isBuffering = true
             }
         }
     }
@@ -739,6 +876,7 @@ fun StoryMusicPickerScreen(
                     activeTab = activeTab,
                     savedCount = savedCount,
                     isDark = isDark,
+                    allowDeviceAudioImport = allowDeviceAudioImport,
                     onCancel = {
                         stopPlayback(clearTrack = true)
                         appliedClip = null
@@ -897,11 +1035,14 @@ fun StoryMusicPickerScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 playingTrack?.let { track ->
-                    val miniDurSec = if (appliedClip?.track?.id == track.id) {
-                        appliedClip!!.durationSec
-                    } else {
-                        min(20, track.durationSec)
-                    }
+                    val (_, miniDurSec) = MusicPickerPlaybackLogic.resolveMiniPlayerWindow(
+                        playingTrackId = playingTrackId,
+                        activePreviewTrackId = activePreviewTrackId,
+                        previewStartSec = activePreviewStartSec,
+                        previewDurationSec = activePreviewDurationSec,
+                        trackChorusSec = track.chorusSec,
+                        trackDurationSec = track.durationSec
+                    )
                     FloatingMiniPlayer(
                         track = track,
                         isPlaying = isPlaying,
@@ -998,30 +1139,54 @@ fun StoryMusicPickerScreen(
                             }
                         },
                         onLyricsToggle = { showLyricsSticker = it },
-                        onDraggingChange = { isDraggingTrimmer = it },
+                        onDraggingChange = { dragging ->
+                            val wasDragging = isDraggingTrimmer
+                            isDraggingTrimmer = dragging
+                            if (wasDragging && !dragging) {
+                                activePreviewTrackId = track.id
+                                activePreviewStartSec = clipStartSec
+                                activePreviewDurationSec = clipDurationSec
+                                seekPlaybackTo(clipStartSec)
+                            }
+                        },
                         onDurationPresetSelect = { dur ->
                             val effective = dur.coerceAtMost(track.durationSec)
+                            val prevStart = clipStartSec
                             clipDurationSec = effective
                             val maxStart = max(0, track.durationSec - effective)
-                            clipStartSec = clipStartSec.coerceIn(0, maxStart)
-                            playheadProgress = 0f
-                            seekPlaybackTo(clipStartSec)
+                            val nextStart = clipStartSec.coerceIn(0, maxStart)
+                            clipStartSec = nextStart
+                            activePreviewTrackId = track.id
+                            activePreviewStartSec = nextStart
+                            activePreviewDurationSec = effective
+                            if (nextStart != prevStart) {
+                                playheadProgress = 0f
+                                seekPlaybackTo(nextStart)
+                            }
                         },
                         onClipWindowChange = { newStart, newDur ->
                             val startChanged = newStart != clipStartSec
                             clipDurationSec = newDur
                             clipStartSec = newStart
-                            if (startChanged) {
+                            activePreviewTrackId = track.id
+                            activePreviewStartSec = newStart
+                            activePreviewDurationSec = newDur
+                            if (startChanged && !isDraggingTrimmer) {
                                 playheadProgress = 0f
+                                seekPlaybackTo(newStart)
                             }
                         },
                         onJumpToChorus = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             val maxStart = max(0, track.durationSec - clipDurationSec)
-                            clipStartSec = min(maxStart, track.chorusSec)
+                            val chorusTarget = min(maxStart, track.chorusSec)
+                            clipStartSec = chorusTarget
+                            activePreviewTrackId = track.id
+                            activePreviewStartSec = chorusTarget
+                            activePreviewDurationSec = clipDurationSec
                             playheadProgress = 0f
-                            seekPlaybackTo(clipStartSec)
-                            showToast("Best part (${formatMusicTime(clipStartSec)})")
+                            seekPlaybackTo(chorusTarget)
+                            showToast("Best part (${formatMusicTime(chorusTarget)})")
                         }
                     )
                 }
@@ -1093,6 +1258,7 @@ private fun PickerHeader(
     activeTab: PickerTab,
     savedCount: Int,
     isDark: Boolean,
+    allowDeviceAudioImport: Boolean = false,
     onCancel: () -> Unit,
     onToggleTheme: () -> Unit,
     onSearchChange: (String) -> Unit,
@@ -1145,6 +1311,21 @@ private fun PickerHeader(
                 color = colors.textPrimary,
                 modifier = Modifier.align(Alignment.Center)
             )
+
+            if (allowDeviceAudioImport) {
+                Text(
+                    text = "Device",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.accent,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(CircleShape)
+                        .background(colors.accent.copy(alpha = if (isDark) 0.16f else 0.10f))
+                        .clickable(onClick = onOpenDeviceAudio)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -2110,23 +2291,23 @@ private fun ClipTrimmerBottomSheet(
                             .padding(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val effectivePresets = listOf(15, 30, 60)
-                        effectivePresets.forEach { preset ->
-                            val targetDuration = preset.coerceAtMost(track.durationSec)
-                            val active = clipDurationSec == targetDuration &&
-                                (preset == effectivePresets.first { it.coerceAtMost(track.durationSec) == clipDurationSec })
+                        val effectiveDurations = listOf(15, 30, 60)
+                            .map { it.coerceAtMost(max(1, track.durationSec)) }
+                            .distinct()
+                        effectiveDurations.forEach { targetDuration ->
+                            val active = clipDurationSec == targetDuration
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(if (active) colors.activeThumb else Color.Transparent)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onDurationPresetSelect(preset)
+                                        onDurationPresetSelect(targetDuration)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 5.dp)
                             ) {
                                 Text(
-                                    text = if (targetDuration < preset && track.durationSec < preset) "${targetDuration}s" else "${preset}s",
+                                    text = "${targetDuration}s",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (active) colors.textPrimary else colors.textTertiary
@@ -2187,19 +2368,30 @@ private fun ClipTrimmerBottomSheet(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     val liveElapsed = (playheadProgress.coerceIn(0f, 1f) * clipDurationSec).roundToInt()
-                    Text(
-                        text = buildString {
-                            append(if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist)
-                            if (isPlaying || playheadProgress > 0.01f) {
-                                append("  •  ${formatMusicTime(liveElapsed)} / ${formatMusicTime(clipDurationSec)}")
-                            }
-                        },
-                        fontSize = 13.5.sp,
-                        color = colors.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist,
+                            fontSize = 13.sp,
+                            color = colors.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isPlaying || playheadProgress > 0.01f) {
+                            Text(
+                                text = "${formatMusicTime(liveElapsed)} / ${formatMusicTime(clipDurationSec)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.accent,
+                                maxLines = 1,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.width(10.dp))
 
@@ -2483,7 +2675,7 @@ private fun WaveformTrimmerControl(
                         .padding(horizontal = 10.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "${displayDurInt}s clip",
+                        text = "${displayDurInt}s clip • ${formatMusicTime(totalSec)}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.accent,

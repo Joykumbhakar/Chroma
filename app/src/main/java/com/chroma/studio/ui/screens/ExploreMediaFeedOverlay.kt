@@ -65,6 +65,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -297,8 +298,10 @@ fun ExploreAudioScrollFeedScreen(
 
     BackHandler(onBack = onClose)
 
+    LaunchedEffect(audioItems.isEmpty()) {
+        if (audioItems.isEmpty()) onClose()
+    }
     if (audioItems.isEmpty()) {
-        onClose()
         return
     }
 
@@ -433,13 +436,14 @@ fun ExploreAudioScrollFeedScreen(
     var trackPositionMs by remember { mutableLongStateOf(0L) }
     var trackDurationMs by remember { mutableLongStateOf(1L) }
     var isAudioPlaying by remember { mutableStateOf(false) }
+    val latestCurrentTrack by rememberUpdatedState(currentTrack)
 
     LaunchedEffect(audioPlayer, pagerState.currentPage, userPaused) {
         while (true) {
             isAudioPlaying = try { audioPlayer.isPlaying } catch (_: Throwable) { false }
             trackPositionMs = try { audioPlayer.currentPosition.coerceAtLeast(0L) } catch (_: Throwable) { 0L }
             val d = try { audioPlayer.duration } catch (_: Throwable) { C.TIME_UNSET }
-            trackDurationMs = if (d > 0L && d != C.TIME_UNSET) d else maxOf(1L, (currentTrack?.durationSec ?: 15) * 1000L)
+            trackDurationMs = if (d > 0L && d != C.TIME_UNSET) d else maxOf(1L, (latestCurrentTrack?.durationSec ?: 15) * 1000L)
             delay(180L)
         }
     }
@@ -472,7 +476,7 @@ fun ExploreAudioScrollFeedScreen(
                 originInfo = originInfo,
                 linkedPost = linkedPost,
                 linkedPostVideoUrl = if (hasLinkedVideo) linkedPostVideoUrl else null,
-                isActive = isActive && activeAudioModalState == null,
+                isActive = isActive && activeAudioModalState == null && canRunLifecycle,
                 isPlaying = isActive && isAudioPlaying && !userPaused,
                 userPaused = isActive && userPaused,
                 isLiked = isLiked,
@@ -604,45 +608,19 @@ fun ExploreAudioScrollFeedScreen(
                 )
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { isMuted = !isMuted },
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { isMuted = !isMuted },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isMuted) Lucide.VolumeX else Lucide.Volume2,
-                        contentDescription = if (isMuted) "Unmute" else "Mute",
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.34f))
-                        .clickable {
-                            currentTrack?.let { trk ->
-                                val orig = resolveAudioOriginInfo(trk, currentCard?.post, allWorks)
-                                activeAudioModalState = trk to orig.firstOriginalPost
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Lucide.Info,
-                        contentDescription = "Audio Info",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Icon(
+                    imageVector = if (isMuted) Lucide.VolumeX else Lucide.Volume2,
+                    contentDescription = if (isMuted) "Unmute" else "Mute",
+                    tint = Color.White,
+                    modifier = Modifier.size(19.dp)
+                )
             }
         }
     }
@@ -921,22 +899,39 @@ private fun AudioFeedPageItem(
                     prepare()
                 }
             }
+            var videoRatio by remember(linkedPostVideoUrl) { mutableFloatStateOf(9f / 16f) }
+            var attachedTextureView by remember(linkedPostVideoUrl) { mutableStateOf<android.view.TextureView?>(null) }
             DisposableEffect(bgVideoPlayer) {
+                val sizeListener = object : Player.Listener {
+                    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                        if (videoSize.width > 0 && videoSize.height > 0) {
+                            videoRatio = resolveVideoDisplayAspectRatio(
+                                videoSize.width,
+                                videoSize.height,
+                                fallbackRatio = 9f / 16f
+                            ).coerceIn(0.25f, 4f)
+                        }
+                    }
+                }
+                bgVideoPlayer.addListener(sizeListener)
                 onDispose {
+                    bgVideoPlayer.removeListener(sizeListener)
+                    runCatching {
+                        attachedTextureView?.let { bgVideoPlayer.clearVideoTextureView(it) }
+                    }
+                    attachedTextureView = null
                     try {
                         bgVideoPlayer.stop()
                         bgVideoPlayer.release()
                     } catch (_: Throwable) {}
                 }
             }
-            LaunchedEffect(isActive, userPaused) {
+            LaunchedEffect(bgVideoPlayer, isActive, userPaused) {
                 try {
                     if (isActive && !userPaused) bgVideoPlayer.play() else bgVideoPlayer.pause()
                 } catch (_: Throwable) {}
             }
-            val safeRatio = remember(linkedPost) {
-                resolveVideoDisplayAspectRatio(0, 0, fallbackRatio = 9f / 16f).coerceIn(0.25f, 4f)
-            }
+            val safeRatio = videoRatio.coerceIn(0.25f, 4f)
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize().background(Color.Black),
                 contentAlignment = Alignment.Center
@@ -962,12 +957,16 @@ private fun AudioFeedPageItem(
                     },
                     update = { frame ->
                         val tv = frame.tag as android.view.TextureView
+                        attachedTextureView = tv
                         bgVideoPlayer.setVideoTextureView(tv)
                         frame.setAspectRatio(safeRatio)
                     },
                     onRelease = { frame ->
                         val tv = (frame as? AspectRatioFrameLayout)?.tag as? android.view.TextureView
-                        if (tv != null) bgVideoPlayer.clearVideoTextureView(tv)
+                        attachedTextureView = null
+                        if (tv != null) {
+                            runCatching { bgVideoPlayer.clearVideoTextureView(tv) }
+                        }
                     },
                     modifier = fitMod
                 )
@@ -1092,7 +1091,7 @@ private fun AudioFeedPageItem(
             animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
             label = "audioPlayPauseScale"
         )
-        if ((showPlayPauseFeedback || userPaused) && centerAlpha > 0.01f) {
+        if (centerAlpha > 0.01f) {
             GradientFlashPlayPauseIcon(
                 isPause = showPlayPauseFeedback && !userPaused,
                 modifier = Modifier
@@ -1195,12 +1194,12 @@ private fun AudioFeedPageItem(
             }
         }
 
-        // ── Bottom-Left Track Metadata + Original Audio Creator & First Post Card + Quick Actions ──
+        // ── Bottom-Left Track Metadata & Creator Attribution (clean, zero duplicate pills or bordered cards) ──
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(start = 16.dp, end = 78.dp, bottom = 28.dp + navBarBottomDp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Original Audio / Creator Row
             Row(
@@ -1229,6 +1228,7 @@ private fun AudioFeedPageItem(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                             style = TextStyle(shadow = textShadow)
                         )
                         if (originInfo.creatorVerified) {
@@ -1269,107 +1269,6 @@ private fun AudioFeedPageItem(
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(shadow = textShadow)
                 )
-            }
-
-            // First Original Post Banner when Original Audio or uploaded post is present
-            originInfo.firstOriginalPost?.let { firstPost ->
-                val thumbUrl = resolvePostCoverUrl(firstPost)
-                val firstTitle = firstPost.title.ifBlank { firstPost.description.ifBlank { "Original Post" } }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onFirstPostClick)
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    if (thumbUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = thumbUrl,
-                            contentDescription = firstTitle,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color(0xFF007AFF).copy(alpha = 0.35f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Lucide.Film, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (originInfo.isOriginalAudio) "ORIGINAL AUDIO · FIRST POST" else "FIRST FEATURED POST",
-                            color = Color(0xFF93C5FD),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.3.sp
-                        )
-                        Text(
-                            text = "$firstTitle · ${formatRelativeTimeLabel(firstPost.timestamp)}",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(Lucide.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
-                }
-            }
-
-            // Explicit Create Post with this Audio + Flash + Info Pill Row
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Brush.horizontalGradient(listOf(Color(0xFF3897F0), Color(0xFF007AFF))))
-                        .clickable(onClick = onCreatePostClick)
-                        .padding(horizontal = 13.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(Lucide.Plus, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                    Text("Create Post", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .clickable(onClick = onUseInFlashClick)
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(Lucide.Film, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                    Text("Use in Flash", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .clickable(onClick = onInfoClick)
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(Lucide.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                    Text("Info", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                }
             }
         }
 

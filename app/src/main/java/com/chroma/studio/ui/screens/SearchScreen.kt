@@ -84,7 +84,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -112,12 +115,14 @@ import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.MusicRepository
 import com.chroma.studio.data.OnlineStatusManager
 import com.chroma.studio.data.PendingMusicHandoff
+import com.chroma.studio.data.normalizeMusicStreamUrl
 import com.chroma.studio.data.SavedAccountManager
 import com.chroma.studio.data.SearchHistoryManager
 import com.chroma.studio.data.VideoTemplateRepository
 import com.chroma.studio.data.WorkRepository
 import com.chroma.studio.data.mutation.OptimisticFollowManager
 import com.chroma.studio.data.toAttachedSelection
+import com.chroma.studio.media.OscellionMusicPlaybackCoordinator
 import com.chroma.studio.model.FlashVideo
 import com.chroma.studio.model.VideoTemplateRecord
 import com.google.firebase.auth.FirebaseAuth
@@ -1227,9 +1232,29 @@ fun SearchScreen(
     }
 
     var playingAudioId by remember { mutableStateOf<String?>(null) }
+    var audioPrepareToken by remember { mutableIntStateOf(0) }
     val audioPreviewPlayer = remember { android.media.MediaPlayer() }
-    DisposableEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun stopInlineAudioPreview() {
+        audioPrepareToken++
+        runCatching {
+            if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
+            audioPreviewPlayer.reset()
+        }
+        playingAudioId = null
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                stopInlineAudioPreview()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            audioPrepareToken++
             runCatching {
                 if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
             }
@@ -1238,13 +1263,9 @@ fun SearchScreen(
     }
 
     fun toggleDiscoverAudioPreview(item: ExploreFeedCardItem) {
-        val audioUrl = item.audioUrl?.trim().orEmpty()
+        val audioUrl = normalizeMusicStreamUrl(item.audioUrl?.trim().orEmpty())
         if (playingAudioId == item.id) {
-            runCatching {
-                if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
-                audioPreviewPlayer.reset()
-            }
-            playingAudioId = null
+            stopInlineAudioPreview()
             ToastManager.showToast("Paused ${item.title}")
             return
         }
@@ -1253,8 +1274,10 @@ fun SearchScreen(
             return
         }
         SoundManager.playTap(context)
+        val reqToken = ++audioPrepareToken
         playingAudioId = item.id
         runCatching {
+            OscellionMusicPlaybackCoordinator.pausePlayback(context)
             audioPreviewPlayer.reset()
             audioPreviewPlayer.setAudioAttributes(
                 android.media.AudioAttributes.Builder()
@@ -1264,19 +1287,32 @@ fun SearchScreen(
             )
             audioPreviewPlayer.setDataSource(audioUrl)
             audioPreviewPlayer.setOnPreparedListener { mp ->
-                mp.start()
+                if (reqToken == audioPrepareToken && playingAudioId == item.id) {
+                    runCatching { mp.start() }
+                } else {
+                    runCatching {
+                        if (mp.isPlaying) mp.stop()
+                        mp.reset()
+                    }
+                }
             }
             audioPreviewPlayer.setOnCompletionListener {
-                playingAudioId = null
+                if (reqToken == audioPrepareToken) {
+                    playingAudioId = null
+                }
             }
             audioPreviewPlayer.setOnErrorListener { _, _, _ ->
-                playingAudioId = null
+                if (reqToken == audioPrepareToken) {
+                    playingAudioId = null
+                }
                 true
             }
             audioPreviewPlayer.prepareAsync()
             ToastManager.showToast("Playing ${item.title}")
         }.onFailure {
-            playingAudioId = null
+            if (reqToken == audioPrepareToken) {
+                playingAudioId = null
+            }
             ToastManager.showToast("Could not play audio preview")
         }
     }
@@ -1405,14 +1441,6 @@ fun SearchScreen(
         )
     }
 
-    fun stopInlineAudioPreview() {
-        runCatching {
-            if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
-            audioPreviewPlayer.reset()
-        }
-        playingAudioId = null
-    }
-
     fun openSectionScrollFeed(title: String, posts: List<DiscoverPost>, initialPostId: String) {
         val cleanPosts = posts.filter { !it.isTakedown && !it.isArchived }.distinctBy { it.id }
         if (cleanPosts.isEmpty()) return
@@ -1464,41 +1492,35 @@ fun SearchScreen(
     }
 
     // Debounced User Search with instant local cache + parallel case-insensitive Firestore lookup
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, allWorks) {
         val q = searchQuery.trim()
-        if (q.isBlank()) {
+        val cleanQ = q.removePrefix("@").trim()
+        if (q.isBlank() || cleanQ.isBlank()) {
             userResults = emptyList()
             isSearchingUsers = false
             return@LaunchedEffect
         }
-        val cleanQ = q.removePrefix("@").trim()
-        if (cleanQ.isNotBlank()) {
-            // Instant 0ms local match from in-memory works to eliminate perceived latency
-            val localMatches = allWorks.mapNotNull { work ->
-                if (work.creatorId.isBlank()) null
-                else {
-                    val uName = work.authorUsername
-                    val dName = work.authorDisplayName
-                    val matches = uName.contains(cleanQ, ignoreCase = true) ||
-                                  dName.contains(cleanQ, ignoreCase = true)
-                    if (matches) {
-                        UserProfile(
-                            uid = work.creatorId,
-                            username = work.authorUsername,
-                            displayName = work.authorDisplayName,
-                            avatarUrl = work.authorAvatarUrl,
-                            verified = work.authorVerified
-                        )
-                    } else null
-                }
-            }.distinctBy { it.uid }
-
-            if (localMatches.isNotEmpty()) {
-                userResults = localMatches
-            } else if (userResults.isNotEmpty()) {
-                userResults = emptyList()
+        // Instant 0ms local match from in-memory works to eliminate perceived latency
+        val localMatches = allWorks.mapNotNull { work ->
+            if (work.creatorId.isBlank()) null
+            else {
+                val uName = work.authorUsername
+                val dName = work.authorDisplayName
+                val matches = uName.contains(cleanQ, ignoreCase = true) ||
+                              dName.contains(cleanQ, ignoreCase = true)
+                if (matches) {
+                    UserProfile(
+                        uid = work.creatorId,
+                        username = work.authorUsername,
+                        displayName = work.authorDisplayName,
+                        avatarUrl = work.authorAvatarUrl,
+                        verified = work.authorVerified
+                    )
+                } else null
             }
-        }
+        }.distinctBy { it.uid }
+
+        userResults = localMatches
         isSearchingUsers = true
         delay(150)
         try {
@@ -1507,13 +1529,12 @@ fun SearchScreen(
             }
             if (remoteResults.isNotEmpty()) {
                 val remoteIds = remoteResults.map { it.uid }.toSet()
-                val merged = remoteResults + userResults.filter { it.uid !in remoteIds }
-                userResults = merged
-            } else if (userResults.isEmpty()) {
-                userResults = emptyList()
+                userResults = remoteResults + localMatches.filter { it.uid !in remoteIds }
+            } else {
+                userResults = localMatches
             }
         } catch (_: Exception) {
-            // Keep local matches if any, else empty
+            userResults = localMatches
         } finally {
             isSearchingUsers = false
         }
@@ -1536,10 +1557,10 @@ fun SearchScreen(
             else -> allWorks
         }
 
-        val queriedList = if (searchQuery.isBlank()) {
+        val q = searchQuery.trim().removePrefix("#").trim()
+        val queriedList = if (q.isBlank()) {
             baseList
         } else {
-            val q = searchQuery.trim().removePrefix("#")
             baseList.filter {
                 it.title.contains(q, ignoreCase = true) ||
                 it.description.contains(q, ignoreCase = true) ||
@@ -1572,11 +1593,7 @@ fun SearchScreen(
 
     LaunchedEffect(isSearchActive) {
         if (isSearchActive && playingAudioId != null) {
-            runCatching {
-                if (audioPreviewPlayer.isPlaying) audioPreviewPlayer.stop()
-                audioPreviewPlayer.reset()
-            }
-            playingAudioId = null
+            stopInlineAudioPreview()
         }
     }
 
@@ -1593,29 +1610,35 @@ fun SearchScreen(
         onNavigateToProfile(user.uid)
     }
 
+    var refreshJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
     fun handleRefresh() {
-        coroutineScope.launch {
+        if (isRefreshing || refreshJob?.isActive == true) return
+        refreshJob = coroutineScope.launch {
             isRefreshing = true
-            discoverVm.loadWorks()
-            discoverVm.loadTrending()
-            launch(Dispatchers.IO) {
-                runCatching { templateRepo.loadTemplates(limit = 30) }
-                val refreshedTracks = runCatching { musicRepo.fetchActiveCatalog(context) }.getOrDefault(emptyList())
-                if (refreshedTracks.isNotEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        catalogTracks = refreshedTracks
+            try {
+                discoverVm.loadWorks()
+                discoverVm.loadTrending()
+                withContext(Dispatchers.IO) {
+                    runCatching { templateRepo.loadTemplates(limit = 30) }
+                    val refreshedTracks = runCatching { musicRepo.fetchActiveCatalog(context) }.getOrDefault(emptyList())
+                    if (refreshedTracks.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            catalogTracks = refreshedTracks
+                        }
+                    }
+                    val refreshedCreators = runCatching { discoverVm.repository.getSuggestedCreators(limit = 16) }.getOrDefault(emptyList())
+                    if (refreshedCreators.isNotEmpty()) {
+                        withContext(Dispatchers.Main) {
+                            suggestedAccounts = refreshedCreators
+                        }
                     }
                 }
-                val refreshedCreators = runCatching { discoverVm.repository.getSuggestedCreators(limit = 16) }.getOrDefault(emptyList())
-                if (refreshedCreators.isNotEmpty()) {
-                    withContext(Dispatchers.Main) {
-                        suggestedAccounts = refreshedCreators
-                    }
-                }
+                delay(350)
+                SoundManager.playRefresh(context)
+            } finally {
+                isRefreshing = false
             }
-            delay(600)
-            isRefreshing = false
-            SoundManager.playRefresh(context)
         }
     }
 
@@ -1650,9 +1673,10 @@ fun SearchScreen(
     }
 
     // Persist state whenever the user leaves the screen (only when not temporarily collapsed by Search focus)
+    val latestIsSearchActive by rememberUpdatedState(isSearchActive)
     DisposableEffect(Unit) {
         onDispose {
-            if (!isSearchActive) {
+            if (!latestIsSearchActive) {
                 val fraction = if (maxCollapsePx <= 0f) 0f else (collapseOffsetPx / maxCollapsePx).coerceIn(0f, 1f)
                 prefs.edit().putFloat("oneui_search_appbar_collapse_fraction", fraction).apply()
             }
@@ -1701,6 +1725,12 @@ fun SearchScreen(
     }
 
     val gridState = rememberLazyListState()
+
+    LaunchedEffect(selectedCategory) {
+        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+            gridState.scrollToItem(0)
+        }
+    }
 
     LaunchedEffect(isSearchActive) {
         if (isSearchActive) {
@@ -2070,11 +2100,13 @@ fun SearchScreen(
                         )
                     }
 
-                    // Right Action Control: Clean Three-Dot Menu holding Filter By, Search, Scanner & Options
+                    // Right Action Control: Clean Three-Dot Menu holding Filter (> dropdown), Search, Scanner & Options with hairline <hr> dividers
+                    var showFilterSubmenu by remember { mutableStateOf(false) }
                     Box {
                         IconButton(
                             onClick = {
                                 SoundManager.playReaction()
+                                showFilterSubmenu = false
                                 showMoreOptionsMenu = true
                             },
                             modifier = Modifier.size(38.dp)
@@ -2089,120 +2121,180 @@ fun SearchScreen(
 
                         IosDropdownMenu(
                             expanded = showMoreOptionsMenu,
-                            onDismissRequest = { showMoreOptionsMenu = false },
+                            onDismissRequest = {
+                                showMoreOptionsMenu = false
+                                showFilterSubmenu = false
+                            },
                             minWidth = 236.dp,
                             maxWidth = 264.dp
                         ) {
-                            IosDropdownSectionHeader(title = "QUICK ACTIONS")
-
-                            IosDropdownMenuItem(
-                                text = "Search Creations & Users",
-                                icon = Lucide.Search,
-                                accentColor = activeAccent,
-                                onClick = {
-                                    showMoreOptionsMenu = false
-                                    isSearchFieldFocused = true
-                                    runCatching { searchFocusRequester.requestFocus() }
-                                    keyboardController?.show()
-                                }
-                            )
-
-                            if (onOpenQrScanner != null) {
-                                IosDropdownMenuItem(
-                                    text = "Scan Profile QR",
-                                    icon = Lucide.ScanLine,
-                                    accentColor = activeAccent,
-                                    onClick = {
-                                        showMoreOptionsMenu = false
-                                        onOpenQrScanner()
+                            AnimatedContent(
+                                targetState = showFilterSubmenu,
+                                transitionSpec = {
+                                    if (targetState) {
+                                        (slideInHorizontally(tween(180)) { it / 3 } + fadeIn(tween(180)))
+                                            .togetherWith(slideOutHorizontally(tween(150)) { -it / 4 } + fadeOut(tween(140)))
+                                    } else {
+                                        (slideInHorizontally(tween(180)) { -it / 3 } + fadeIn(tween(180)))
+                                            .togetherWith(slideOutHorizontally(tween(150)) { it / 4 } + fadeOut(tween(140)))
                                     }
-                                )
-                            }
-
-                            if (onOpenMusicPlayer != null) {
-                                IosDropdownMenuItem(
-                                    text = "Music Player",
-                                    icon = Lucide.Music,
-                                    accentColor = activeAccent,
-                                    onClick = {
-                                        showMoreOptionsMenu = false
-                                        onOpenMusicPlayer()
-                                    }
-                                )
-                            }
-
-                            IosDropdownMenuDivider()
-                            IosDropdownSectionHeader(title = "FILTER BY")
-
-                            OneUiSortOrder.entries.forEach { order ->
-                                IosDropdownMenuItem(
-                                    text = order.label,
-                                    icon = Lucide.ArrowUpDown,
-                                    isSelected = order == sortOrder,
-                                    accentColor = activeAccent,
-                                    onClick = {
-                                        sortOrder = order
-                                        prefs.edit().putString("oneui_search_sort_order", order.name).apply()
-                                        showMoreOptionsMenu = false
-                                        ToastManager.showToast("Filtered by ${order.label}")
-                                    }
-                                )
-                            }
-
-                            if (selectedCategory != "All") {
-                                IosDropdownMenuItem(
-                                    text = "Show All Categories",
-                                    icon = Lucide.LayoutGrid,
-                                    accentColor = activeAccent,
-                                    onClick = {
-                                        selectedCategory = "All"
-                                        showMoreOptionsMenu = false
-                                    }
-                                )
-                            }
-
-                            IosDropdownMenuDivider()
-                            IosDropdownSectionHeader(title = "EXPLORE OPTIONS")
-
-                            IosDropdownMenuItem(
-                                text = "Refresh Feed",
-                                icon = Lucide.RotateCw,
-                                accentColor = activeAccent,
-                                onClick = {
-                                    showMoreOptionsMenu = false
-                                    handleRefresh()
-                                }
-                            )
-
-                            IosDropdownMenuItem(
-                                text = "Theme: ${gradientStyle.label}",
-                                iconContent = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                if (gradientStyle == OneUiGradientStyle.SOLID) colors.primary
-                                                else gradientStyle.orbColor
-                                            )
-                                    )
                                 },
-                                onClick = {
-                                    cycleGradientStyle()
-                                }
-                            )
+                                label = "ExploreMoreMenuSubmenu"
+                            ) { inFilterMenu ->
+                                if (!inFilterMenu) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        IosDropdownSectionHeader(title = "QUICK ACTIONS")
+                                        IosDropdownMenuDivider()
 
-                            if (searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()) {
-                                IosDropdownSectionGap()
-                                IosDropdownMenuItem(
-                                    text = "Clear Search History",
-                                    icon = Lucide.Trash2,
-                                    isDestructive = true,
-                                    onClick = {
-                                        showMoreOptionsMenu = false
-                                        showClearHistoryConfirmDialog = true
+                                        IosDropdownMenuItem(
+                                            text = "Search Creations & Users",
+                                            icon = Lucide.Search,
+                                            accentColor = activeAccent,
+                                            onClick = {
+                                                showMoreOptionsMenu = false
+                                                isSearchFieldFocused = true
+                                                coroutineScope.launch {
+                                                    delay(150)
+                                                    runCatching { searchFocusRequester.requestFocus() }
+                                                    keyboardController?.show()
+                                                }
+                                            }
+                                        )
+
+                                        if (onOpenQrScanner != null) {
+                                            IosDropdownMenuDivider()
+                                            IosDropdownMenuItem(
+                                                text = "Scan Profile QR",
+                                                icon = Lucide.ScanLine,
+                                                accentColor = activeAccent,
+                                                onClick = {
+                                                    showMoreOptionsMenu = false
+                                                    onOpenQrScanner()
+                                                }
+                                            )
+                                        }
+
+                                        if (onOpenMusicPlayer != null) {
+                                            IosDropdownMenuDivider()
+                                            IosDropdownMenuItem(
+                                                text = "Music Player",
+                                                icon = Lucide.Music,
+                                                accentColor = activeAccent,
+                                                onClick = {
+                                                    showMoreOptionsMenu = false
+                                                    onOpenMusicPlayer()
+                                                }
+                                            )
+                                        }
+
+                                        IosDropdownMenuDivider()
+                                        IosDropdownMenuItem(
+                                            text = "Filter",
+                                            badgeText = sortOrder.label,
+                                            icon = Lucide.ChevronRight,
+                                            accentColor = activeAccent,
+                                            onClick = {
+                                                showFilterSubmenu = true
+                                            }
+                                        )
+
+                                        if (selectedCategory != "All") {
+                                            IosDropdownMenuDivider()
+                                            IosDropdownMenuItem(
+                                                text = "Show All Categories",
+                                                icon = Lucide.LayoutGrid,
+                                                accentColor = activeAccent,
+                                                onClick = {
+                                                    selectedCategory = "All"
+                                                    showMoreOptionsMenu = false
+                                                }
+                                            )
+                                        }
+
+                                        IosDropdownMenuDivider()
+                                        IosDropdownMenuItem(
+                                            text = "Refresh Feed",
+                                            icon = Lucide.RotateCw,
+                                            accentColor = activeAccent,
+                                            onClick = {
+                                                showMoreOptionsMenu = false
+                                                handleRefresh()
+                                            }
+                                        )
+
+                                        IosDropdownMenuDivider()
+                                        IosDropdownMenuItem(
+                                            text = "Theme: ${gradientStyle.label}",
+                                            iconContent = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(12.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (gradientStyle == OneUiGradientStyle.SOLID) colors.primary
+                                                            else gradientStyle.orbColor
+                                                        )
+                                                )
+                                            },
+                                            onClick = {
+                                                cycleGradientStyle()
+                                            }
+                                        )
+
+                                        if (searchHistory.isNotEmpty() || recentTextQueries.isNotEmpty()) {
+                                            IosDropdownMenuDivider()
+                                            IosDropdownMenuItem(
+                                                text = "Clear Search History",
+                                                icon = Lucide.Trash2,
+                                                isDestructive = true,
+                                                onClick = {
+                                                    showMoreOptionsMenu = false
+                                                    showClearHistoryConfirmDialog = true
+                                                }
+                                            )
+                                        }
                                     }
-                                )
+                                } else {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        IosDropdownMenuItem(
+                                            text = "Filter By",
+                                            badgeText = "Back",
+                                            icon = Lucide.ChevronLeft,
+                                            accentColor = activeAccent,
+                                            onClick = {
+                                                showFilterSubmenu = false
+                                            }
+                                        )
+                                        OneUiSortOrder.entries.forEach { order ->
+                                            IosDropdownMenuDivider()
+                                            IosDropdownMenuItem(
+                                                text = order.label,
+                                                isSelected = order == sortOrder,
+                                                accentColor = activeAccent,
+                                                onClick = {
+                                                    sortOrder = order
+                                                    prefs.edit().putString("oneui_search_sort_order", order.name).apply()
+                                                    showFilterSubmenu = false
+                                                    showMoreOptionsMenu = false
+                                                    ToastManager.showToast("Filtered by ${order.label}")
+                                                }
+                                            )
+                                        }
+                                        if (selectedCategory != "All") {
+                                            IosDropdownMenuDivider()
+                                            IosDropdownMenuItem(
+                                                text = "All Categories",
+                                                icon = Lucide.LayoutGrid,
+                                                accentColor = activeAccent,
+                                                onClick = {
+                                                    selectedCategory = "All"
+                                                    showFilterSubmenu = false
+                                                    showMoreOptionsMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -3624,7 +3716,12 @@ fun SearchScreen(
                 item = previewItem,
                 isLiked = isItemLiked,
                 isAudioPlaying = playingAudioId == previewItem.id,
-                onDismiss = { selectedDiscoverPreviewItem = null },
+                onDismiss = {
+                    if (playingAudioId == previewItem.id) {
+                        stopInlineAudioPreview()
+                    }
+                    selectedDiscoverPreviewItem = null
+                },
                 onToggleLike = {
                     val uid = FirebaseAuth.getInstance().currentUser?.uid
                     if (uid.isNullOrBlank() || com.chroma.studio.data.SavedAccountManager.isGuest(context)) {
@@ -3963,7 +4060,8 @@ private fun CreatorSearchResultCard(
                         lineHeight = 18.sp,
                         fontFamily = InterFontFamily,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (user.verified) {
                         VerifiedBadge(
@@ -4047,7 +4145,8 @@ private fun SpotlightCreatorBanner(
                             fontSize = 15.sp,
                             fontFamily = InterFontFamily,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (post.authorVerified) {
                             Spacer(Modifier.width(4.dp))
@@ -4597,7 +4696,8 @@ fun ExploreQuickLookSheet(
                                         fontWeight = FontWeight.SemiBold,
                                         fontFamily = InterFontFamily,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (post.authorVerified) {
                                         Spacer(Modifier.width(4.dp))

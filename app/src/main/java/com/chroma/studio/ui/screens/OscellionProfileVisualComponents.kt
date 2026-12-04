@@ -7,7 +7,10 @@ package com.chroma.studio.ui.screens
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -78,6 +81,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +111,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import com.chroma.studio.media.OscellionMusicPlaybackCoordinator
+import com.chroma.studio.webrtc.CallerTunePlayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -1560,19 +1567,19 @@ internal fun VinylDiscCanvas(
     coverUrl: String = "",
     modifier: Modifier = Modifier
 ) {
-    val spinTransition = rememberInfiniteTransition(label = "vinylSpin")
-    val rotation by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "vinylDeg"
-    )
     var frozenRotation by remember { mutableFloatStateOf(0f) }
-    if (isPlaying) {
-        frozenRotation = rotation
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) return@LaunchedEffect
+        var lastFrameNanos = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { frameNanos ->
+                if (lastFrameNanos != 0L) {
+                    val deltaSec = (frameNanos - lastFrameNanos) / 1_000_000_000f
+                    frozenRotation = (frozenRotation + deltaSec * 40f) % 360f
+                }
+                lastFrameNanos = frameNanos
+            }
+        }
     }
 
     Box(
@@ -1780,29 +1787,86 @@ internal fun FloatingDraggableProfileMusicPlayer(
     if (tracks.isEmpty()) return
 
     var trackIndex by remember { mutableIntStateOf(0) }
-    val safeTrack = tracks[trackIndex.coerceIn(0, tracks.lastIndex)]
+    val clampedIdx = trackIndex.coerceIn(0, tracks.lastIndex)
+    if (clampedIdx != trackIndex) trackIndex = clampedIdx
+    val safeTrack = tracks[clampedIdx]
     var isPlaying by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
     var isShuffle by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var panelExpanded by remember { mutableStateOf(false) }
     var currentPosMs by remember { mutableIntStateOf(0) }
-    var totalDurMs by remember(safeTrack.id) { mutableIntStateOf(safeTrack.fallbackDurationSec * 1000) }
-    var isPrepared by remember(safeTrack.id) { mutableStateOf(false) }
+    var isSeekingSlider by remember { mutableStateOf(false) }
+    var totalDurMs by remember(safeTrack.id, safeTrack.audioUrl) { mutableIntStateOf(safeTrack.fallbackDurationSec * 1000) }
+    var isPrepared by remember(safeTrack.id, safeTrack.audioUrl) { mutableStateOf(false) }
+    var prepareToken by remember { mutableIntStateOf(0) }
+
+    val latestTracks by rememberUpdatedState(tracks)
+    val latestTrackIdx by rememberUpdatedState(clampedIdx)
+    val latestIsShuffle by rememberUpdatedState(isShuffle)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestIsMuted by rememberUpdatedState(isMuted)
 
     fun pickNextIndex(step: Int): Int {
-        if (tracks.size <= 1) return 0
-        if (isShuffle) {
-            val candidates = tracks.indices.filter { it != trackIndex }
-            return candidates.randomOrNull() ?: ((trackIndex + step + tracks.size) % tracks.size)
+        val list = latestTracks
+        val cur = latestTrackIdx
+        if (list.size <= 1) return 0
+        if (latestIsShuffle) {
+            val candidates = list.indices.filter { it != cur }
+            return candidates.randomOrNull() ?: ((cur + step + list.size) % list.size)
         }
-        return (trackIndex + step + tracks.size) % tracks.size
+        return (cur + step + list.size) % list.size
     }
 
     val mediaPlayer = remember { MediaPlayer() }
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    var focusRequestRef by remember { mutableStateOf<AudioFocusRequest?>(null) }
+
+    val focusChangeListener = remember {
+        AudioManager.OnAudioFocusChangeListener { focusChange ->
+            if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+                focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+            ) {
+                isPlaying = false
+            }
+        }
+    }
+
+    fun abandonFocus() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequestRef?.let { audioManager?.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.abandonAudioFocus(focusChangeListener)
+            }
+        } catch (_: Throwable) {
+        } finally {
+            focusRequestRef = null
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+            ) {
+                isPlaying = false
+                try {
+                    if (isPrepared && mediaPlayer.isPlaying) mediaPlayer.pause()
+                } catch (_: Exception) {}
+                abandonFocus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
+            prepareToken += 1
+            abandonFocus()
             try {
                 if (mediaPlayer.isPlaying) mediaPlayer.stop()
                 mediaPlayer.release()
@@ -1810,18 +1874,44 @@ internal fun FloatingDraggableProfileMusicPlayer(
         }
     }
 
-    LaunchedEffect(safeTrack.audioUrl, isPlaying) {
+    LaunchedEffect(safeTrack.id, safeTrack.audioUrl, isPlaying) {
         if (!isPlaying) {
             try {
-                if (mediaPlayer.isPlaying) mediaPlayer.pause()
+                if (isPrepared && mediaPlayer.isPlaying) mediaPlayer.pause()
             } catch (_: Exception) {}
+            abandonFocus()
             return@LaunchedEffect
         }
         if (safeTrack.audioUrl.isBlank()) {
             isPlaying = false
             return@LaunchedEffect
         }
+        try {
+            CallerTunePlayer.stopPreview()
+            OscellionMusicPlaybackCoordinator.pausePlayback(context)
+        } catch (_: Throwable) {}
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequestRef == null) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(focusChangeListener)
+                    .build()
+                focusRequestRef = req
+                audioManager?.requestAudioFocus(req)
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                audioManager?.requestAudioFocus(focusChangeListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+        } catch (_: Throwable) {}
+
         if (!isPrepared) {
+            val token = ++prepareToken
             try {
                 mediaPlayer.reset()
                 mediaPlayer.setAudioAttributes(
@@ -1832,27 +1922,39 @@ internal fun FloatingDraggableProfileMusicPlayer(
                 )
                 mediaPlayer.setDataSource(safeTrack.audioUrl)
                 mediaPlayer.setOnPreparedListener { mp ->
+                    if (token != prepareToken) return@setOnPreparedListener
                     isPrepared = true
                     totalDurMs = mp.duration.takeIf { it > 0 } ?: (safeTrack.fallbackDurationSec * 1000)
-                    val vol = if (isMuted) 0f else 1f
+                    val vol = if (latestIsMuted) 0f else 1f
                     mp.setVolume(vol, vol)
-                    if (isPlaying) mp.start()
+                    if (latestIsPlaying) {
+                        try { mp.start() } catch (_: Exception) {}
+                    }
                 }
-                mediaPlayer.setOnCompletionListener {
-                    if (tracks.size > 1) {
+                mediaPlayer.setOnCompletionListener { mp ->
+                    if (token != prepareToken) return@setOnCompletionListener
+                    if (latestTracks.size > 1) {
                         isPrepared = false
+                        currentPosMs = 0
                         trackIndex = pickNextIndex(1)
                     } else {
                         isPlaying = false
                         currentPosMs = 0
+                        try { mp.seekTo(0) } catch (_: Exception) {}
                     }
                 }
-                mediaPlayer.setOnErrorListener { _, _, _ ->
-                    isPlaying = false
+                mediaPlayer.setOnErrorListener { mp, _, _ ->
+                    if (token == prepareToken) {
+                        isPrepared = false
+                        isPlaying = false
+                        currentPosMs = 0
+                        try { mp.reset() } catch (_: Exception) {}
+                    }
                     true
                 }
                 mediaPlayer.prepareAsync()
             } catch (_: Exception) {
+                isPrepared = false
                 isPlaying = false
             }
         } else {
@@ -1860,7 +1962,9 @@ internal fun FloatingDraggableProfileMusicPlayer(
                 val vol = if (isMuted) 0f else 1f
                 mediaPlayer.setVolume(vol, vol)
                 if (!mediaPlayer.isPlaying) mediaPlayer.start()
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                isPrepared = false
+            }
         }
     }
 
@@ -1871,8 +1975,8 @@ internal fun FloatingDraggableProfileMusicPlayer(
         } catch (_: Exception) {}
     }
 
-    LaunchedEffect(isPlaying, safeTrack.id) {
-        while (isActive && isPlaying) {
+    LaunchedEffect(isPlaying, safeTrack.id, isSeekingSlider) {
+        while (isActive && isPlaying && !isSeekingSlider) {
             try {
                 if (isPrepared && mediaPlayer.isPlaying) {
                     currentPosMs = mediaPlayer.currentPosition
@@ -1947,10 +2051,11 @@ internal fun FloatingDraggableProfileMusicPlayer(
                 val defaultPanelH = with(density) { 148.dp.toPx() }
                 val panelW = if (measuredPanelSize.width > 0) measuredPanelSize.width.toFloat() else defaultPanelW
                 val panelH = if (measuredPanelSize.height > 0) measuredPanelSize.height.toFloat() else defaultPanelH
+                val maxPx = (containerSize.width - panelW - sidePadPx).coerceAtLeast(sidePadPx)
                 val px = if (isOnRightHalf) {
-                    (animX + discPx - defaultPanelW).coerceAtLeast(sidePadPx)
+                    (animX + discPx - panelW).coerceIn(sidePadPx, maxPx)
                 } else {
-                    animX.coerceAtMost(containerSize.width - defaultPanelW - sidePadPx)
+                    animX.coerceIn(sidePadPx, maxPx)
                 }
                 val panelAbove = animY - panelH - with(density) { 12.dp.toPx() } > topLimitPx
                 val py = if (panelAbove) {
@@ -2017,11 +2122,15 @@ internal fun FloatingDraggableProfileMusicPlayer(
                             showQueue = false
                         },
                         onSeek = { ratio ->
+                            isSeekingSlider = true
                             val targetMs = (ratio * totalDurMs).roundToInt().coerceIn(0, totalDurMs)
                             currentPosMs = targetMs
                             try {
                                 if (isPrepared) mediaPlayer.seekTo(targetMs)
                             } catch (_: Exception) {}
+                        },
+                        onSeekFinished = {
+                            isSeekingSlider = false
                         },
                         onToggleMute = { isMuted = !isMuted },
                         onToggleShuffle = { isShuffle = !isShuffle },
@@ -2031,6 +2140,10 @@ internal fun FloatingDraggableProfileMusicPlayer(
                         hasPinnedProfileSong = !profile?.musicAudioUrl.isNullOrBlank(),
                         isSavingSong = isSavingProfileSong,
                         onChangeSongClick = {
+                            isPlaying = false
+                            try {
+                                if (mediaPlayer.isPlaying) mediaPlayer.pause()
+                            } catch (_: Exception) {}
                             panelExpanded = false
                             showQueue = false
                             showProfileSongPicker = true
@@ -2200,6 +2313,7 @@ private fun ProfileMusicControlPanel(
     onNext: () -> Unit,
     onSelectTrack: (Int) -> Unit,
     onSeek: (Float) -> Unit,
+    onSeekFinished: () -> Unit = {},
     onToggleMute: () -> Unit,
     onToggleShuffle: () -> Unit,
     onToggleQueue: () -> Unit,
@@ -2214,7 +2328,7 @@ private fun ProfileMusicControlPanel(
     val progress = (currentMs.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
     fun fmt(ms: Int): String {
         val s = (ms / 1000).coerceAtLeast(0)
-        return "%d:%02d".format(s / 60, s % 60)
+        return String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60)
     }
 
     val shape = RoundedCornerShape(18.dp)
@@ -2391,6 +2505,7 @@ private fun ProfileMusicControlPanel(
             Slider(
                 value = progress,
                 onValueChange = onSeek,
+                onValueChangeFinished = onSeekFinished,
                 modifier = Modifier
                     .weight(1f)
                     .height(20.dp),

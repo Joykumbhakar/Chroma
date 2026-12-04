@@ -23,7 +23,11 @@ class CallActionReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             IncomingCallNotificationManager.ACTION_DISMISS_CALL -> {
-                CallRingtoneController.stop(callId.ifBlank { null })
+                if (callId.isNotBlank()) {
+                    IncomingCallNotificationManager.cancelIncomingCallNotification(app, callId)
+                } else {
+                    CallRingtoneController.stop(null)
+                }
             }
 
             IncomingCallNotificationManager.ACTION_DECLINE_CALL -> {

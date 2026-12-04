@@ -1044,24 +1044,42 @@ internal fun Modifier.timelineTrimDragGesture(
 
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                down.consume()
-                latestOnStart()
-                var lastWindowX = toWindowX(down.position)
+                if (down.isConsumed) return@awaitEachGesture
+                val touchSlop = viewConfiguration.touchSlop
+                val startWindowX = toWindowX(down.position)
+                var lastWindowX = startWindowX
+                var gestureStarted = false
                 try {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } >= 2) break
                         val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                        if (change == null || !change.pressed) break
+                        if (change == null || !change.pressed || change.isConsumed) break
                         val currentWindowX = toWindowX(change.position)
-                        val dx = currentWindowX - lastWindowX
-                        lastWindowX = currentWindowX
-                        change.consume()
-                        if (kotlin.math.abs(dx) > 0.1f && kotlin.math.abs(dx) < 350f) {
-                            latestOnDrag(dx)
+                        if (!gestureStarted) {
+                            val totalDx = currentWindowX - startWindowX
+                            if (kotlin.math.abs(totalDx) > touchSlop) {
+                                gestureStarted = true
+                                latestOnStart()
+                                change.consume()
+                                if (kotlin.math.abs(totalDx) < 350f) {
+                                    latestOnDrag(totalDx)
+                                }
+                                lastWindowX = currentWindowX
+                            }
+                        } else {
+                            val dx = currentWindowX - lastWindowX
+                            lastWindowX = currentWindowX
+                            change.consume()
+                            if (kotlin.math.abs(dx) > 0.1f && kotlin.math.abs(dx) < 350f) {
+                                latestOnDrag(dx)
+                            }
                         }
                     }
                 } finally {
-                    latestOnEnd()
+                    if (gestureStarted) {
+                        latestOnEnd()
+                    }
                 }
             }
         }
@@ -1691,7 +1709,11 @@ fun FinalCutProVideoEditorScreen(
     }
     var activeClipPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(selectedClip?.uri) {
-        val cur = selectedClip ?: return@LaunchedEffect
+        val cur = selectedClip
+        if (cur == null) {
+            activeClipPreviewBitmap = null
+            return@LaunchedEffect
+        }
         val uri = cur.uri
         val isPhoto = isClipPhoto(context, cur)
         val key = if (isPhoto) "${uri}_photo_thumb" else "${uri}_0"
@@ -1699,7 +1721,9 @@ fun FinalCutProVideoEditorScreen(
         if (cached != null) {
             activeClipPreviewBitmap = cached
         } else {
+            activeClipPreviewBitmap = null
             withContext(Dispatchers.IO) {
+                var resolvedBmp: Bitmap? = null
                 try {
                     val bmp = if (isPhoto) {
                         decodeScaledTimelineImageThumbnail(context, uri, 360)
@@ -1713,18 +1737,23 @@ fun FinalCutProVideoEditorScreen(
                                     retriever.setDataSource(pfd.fileDescriptor)
                                 }
                             }
-                            retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 360, 640)
+                            } else {
+                                retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            }
                         } finally {
                             try { retriever.release() } catch (_: Throwable) {}
                         }
                     }
                     if (bmp != null) {
                         FcpThumbnailMemoryCache.put(key, bmp)
-                        withContext(Dispatchers.Main) {
-                            activeClipPreviewBitmap = bmp
-                        }
+                        resolvedBmp = bmp
                     }
                 } catch (_: Throwable) {}
+                withContext(Dispatchers.Main) {
+                    activeClipPreviewBitmap = resolvedBmp
+                }
             }
         }
     }
@@ -2561,17 +2590,20 @@ fun FinalCutProVideoEditorScreen(
         }
     }
     // Track playback duration once media is ready
+    val latestSelectedClip by rememberUpdatedState(selectedClip)
+    val latestClipsForListener by rememberUpdatedState(clips)
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     isClipSwitching = false
                     val durMs = exoPlayer.duration
-                    if (durMs > 0 && selectedClip != null) {
+                    val curSelected = latestSelectedClip
+                    if (durMs > 0 && curSelected != null) {
                         val durSec = durMs / 1000f
-                        if (abs(selectedClip.durationSec - durSec) > 0.5f && selectedClip.durationSec == 15f) {
-                            clips = clips.map {
-                                if (it.id == selectedClip.id) it.copy(durationSec = durSec, trimEndSec = durSec, isDurationLoaded = true) else it
+                        if (abs(curSelected.durationSec - durSec) > 0.5f && curSelected.durationSec == 15f) {
+                            clips = latestClipsForListener.map {
+                                if (it.id == curSelected.id) it.copy(durationSec = durSec, trimEndSec = durSec, isDurationLoaded = true) else it
                             }
                         }
                     }
@@ -2787,7 +2819,7 @@ fun FinalCutProVideoEditorScreen(
     // Set playback speed when clip speed changes
     LaunchedEffect(selectedClip?.speed) {
         selectedClip?.let {
-            exoPlayer.setPlaybackSpeed(it.speed)
+            exoPlayer.setPlaybackSpeed(it.speed.coerceAtLeast(0.1f))
         }
     }
     // Audio Gain, Voice Isolation & Custom Audio Volume/Muting mapping
@@ -2861,7 +2893,13 @@ fun FinalCutProVideoEditorScreen(
                 var retriever: MediaMetadataRetriever? = null
                 try {
                     retriever = MediaMetadataRetriever()
-                    retriever.setDataSource(context, curClip.uri)
+                    try {
+                        retriever.setDataSource(context, curClip.uri)
+                    } catch (_: Throwable) {
+                        context.contentResolver.openFileDescriptor(curClip.uri, "r")?.use { pfd ->
+                            retriever?.setDataSource(pfd.fileDescriptor)
+                        }
+                    }
                     val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                         retriever.getScaledFrameAtTime(
                             timeUs,
@@ -3413,10 +3451,11 @@ fun FinalCutProVideoEditorScreen(
                             exoPlayer.setVideoTextureView(textureView)
                             aspectRatioLayout
                         },
-                        onRelease = {
+                        onRelease = { layout ->
+                            val tv = (layout.getChildAt(0) as? TextureView) ?: activeTextureView
                             aspectRatioLayoutRef = null
                             activeTextureView = null
-                            try { exoPlayer.clearVideoTextureView(null) } catch (_: Throwable) {}
+                            try { exoPlayer.clearVideoTextureView(tv) } catch (_: Throwable) {}
                         },
                         update = { _ -> },
                         modifier = Modifier
@@ -3529,7 +3568,7 @@ fun FinalCutProVideoEditorScreen(
                                                     val newPanY = (curT.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
                                                     val rawRot = curT.rotationAngle + rotationChange
                                                     val snappedRot = if (abs(rawRot % 90f) < 1.2f) (rawRot / 90f).roundToInt() * 90f else rawRot
-                                                    clips = clips.map {
+                                                    clips = currentClips.map {
                                                         if (it.id == active.id) {
                                                             applyTransformToClipAtPlayhead(it, elapsed, newScale, newPanX, newPanY, snappedRot)
                                                         } else it
@@ -3563,7 +3602,7 @@ fun FinalCutProVideoEditorScreen(
                                                     val maxPanY = kotlin.math.max(100f, (curT.scale - 0.7f).coerceAtLeast(0f) * 800f)
                                                     val newPanX = (curT.panX + panChange.x).coerceIn(-maxPanX, maxPanX)
                                                     val newPanY = (curT.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
-                                                    clips = clips.map {
+                                                    clips = currentClips.map {
                                                         if (it.id == active.id) {
                                                             applyTransformToClipAtPlayhead(it, elapsed, curT.scale, newPanX, newPanY, curT.rotationAngle)
                                                         } else it
@@ -3597,7 +3636,7 @@ fun FinalCutProVideoEditorScreen(
                                                     val nextScale = if (curT.scale > 1.15f) 1.0f else 1.35f
                                                     val nextPanX = if (nextScale == 1.0f) 0f else curT.panX
                                                     val nextPanY = if (nextScale == 1.0f) 0f else curT.panY
-                                                    clips = clips.map { c ->
+                                                    clips = currentClips.map { c ->
                                                         if (c.id == active.id) applyTransformToClipAtPlayhead(c, elapsed, nextScale, nextPanX, nextPanY, curT.rotationAngle) else c
                                                     }
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -4871,11 +4910,24 @@ fun FinalCutProVideoEditorScreen(
                                                 srcClip.uri
                                             } else {
                                                 val mmr = MediaMetadataRetriever()
+                                                var capturedBmp: Bitmap? = null
                                                 try {
-                                                    mmr.setDataSource(context, srcClip.uri)
+                                                    try {
+                                                        mmr.setDataSource(context, srcClip.uri)
+                                                    } catch (_: Throwable) {
+                                                        context.contentResolver.openFileDescriptor(srcClip.uri, "r")?.use { pfd ->
+                                                            mmr.setDataSource(pfd.fileDescriptor)
+                                                        }
+                                                    }
                                                     val frameUs = (mediaSec * 1_000_000L).toLong().coerceAtLeast(0L)
-                                                    val bmp = mmr.getFrameAtTime(frameUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                                        ?: mmr.getFrameAtTime(frameUs)
+                                                    val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                                        mmr.getScaledFrameAtTime(frameUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1440, 1440)
+                                                            ?: mmr.getScaledFrameAtTime(frameUs, MediaMetadataRetriever.OPTION_CLOSEST, 1440, 1440)
+                                                    } else {
+                                                        mmr.getFrameAtTime(frameUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                                            ?: mmr.getFrameAtTime(frameUs)
+                                                    }
+                                                    capturedBmp = bmp
                                                     if (bmp != null) {
                                                         val dir = File(context.cacheDir, "freeze_frames").apply { mkdirs() }
                                                         val file = File(dir, "freeze_${UUID.randomUUID()}.png")
@@ -4887,6 +4939,7 @@ fun FinalCutProVideoEditorScreen(
                                                 } catch (_: Throwable) {
                                                     null
                                                 } finally {
+                                                    try { capturedBmp?.recycle() } catch (_: Throwable) {}
                                                     try { mmr.release() } catch (_: Throwable) {}
                                                 }
                                             }
@@ -4918,8 +4971,10 @@ fun FinalCutProVideoEditorScreen(
                                                     (currentTimeSec <= freezeSpan.timelineEndSec - 0.1f)
                                                 val mutable = clips.toMutableList()
                                                 if (canSplit) {
-                                                    val firstHalf = srcClip.copy(trimEndSec = mediaSec, transitionToNext = FcpTransitionType.NONE)
-                                                    val secondHalf = srcClip.copy(id = UUID.randomUUID().toString(), name = "${srcClip.name}_b", trimStartSec = mediaSec)
+                                                    val splitElapsed = ((mediaSec - srcClip.trimStartSec) / srcClip.speed.coerceAtLeast(0.1f)).coerceIn(0f, srcClip.trimmedDurationSec)
+                                                    val (firstKfs, secondKfs) = splitClipKeyframes(srcClip, splitElapsed)
+                                                    val firstHalf = srcClip.copy(trimEndSec = mediaSec, transitionToNext = FcpTransitionType.NONE, keyframes = firstKfs)
+                                                    val secondHalf = srcClip.copy(id = UUID.randomUUID().toString(), name = "${srcClip.name}_b", trimStartSec = mediaSec, keyframes = secondKfs)
                                                     mutable[idx] = firstHalf
                                                     mutable.add(idx + 1, freezeClip)
                                                     mutable.add(idx + 2, secondHalf)
@@ -5438,7 +5493,9 @@ internal fun FcpClipFilmstrip(
                     val key = "${clip.uri}_${timeUs / 500_000L}"
                     val cached = FcpThumbnailMemoryCache.get(key)
                     if (cached != null) {
-                        tileBitmaps[i] = cached
+                        withContext(Dispatchers.Main) {
+                            tileBitmaps[i] = cached
+                        }
                     } else {
                         if (!opened) {
                             retriever = MediaMetadataRetriever()
@@ -5463,7 +5520,9 @@ internal fun FcpClipFilmstrip(
                         }
                         if (bmp != null) {
                             FcpThumbnailMemoryCache.put(key, bmp)
-                            tileBitmaps[i] = bmp
+                            withContext(Dispatchers.Main) {
+                                tileBitmaps[i] = bmp
+                            }
                         }
                         kotlinx.coroutines.yield()
                     }
@@ -5781,6 +5840,13 @@ internal fun TimelineClipCard(
     val latestOnTrimActiveChange by rememberUpdatedState(onTrimActiveChange)
     val latestOnTrimScrollShiftPx by rememberUpdatedState(onTrimScrollShiftPx)
     val latestCurrentTimeProvider by rememberUpdatedState(currentTimeSecProvider)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragMove by rememberUpdatedState(onDragMove)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnSelectClip by rememberUpdatedState(onSelectClip)
+    val latestOnScrubSec by rememberUpdatedState(onScrubSec)
+    val latestOnDoubleTapClip by rememberUpdatedState(onDoubleTapClip)
+    val latestTotalDurationSec by rememberUpdatedState(totalDurationSec)
     val clip = span.clip
     var activeTrimSide by remember(clip.id) { mutableStateOf<String?>(null) }
     var lastHapticHalfSec by remember(clip.id) { mutableIntStateOf(-1) }
@@ -5836,38 +5902,38 @@ internal fun TimelineClipCard(
                 .pointerInput(clip.id) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = {
-                            onDragStart(clip.id)
+                            latestOnDragStart(clip.id)
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDragMove(clip.id, dragAmount.x)
+                            latestOnDragMove(clip.id, dragAmount.x)
                         },
                         onDragEnd = {
-                            onDragEnd()
+                            latestOnDragEnd()
                         },
                         onDragCancel = {
-                            onDragEnd()
+                            latestOnDragEnd()
                         }
                     )
                 }
-                .pointerInput(clip.id, span.timelineStartSec, span.durationSec, pixelsPerSec, density) {
+                .pointerInput(clip.id, span.timelineStartSec, span.durationSec, pixelsPerSec, density, totalDurationSec) {
                     detectTapGestures(
                         onTap = { offset ->
-                            onSelectClip(clip.id)
-                            val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, totalDurationSec)
-                            onScrubStart()
-                            onScrubSec(tappedSec)
-                            onScrubEnd(tappedSec)
+                            latestOnSelectClip(clip.id)
+                            val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, latestTotalDurationSec)
+                            latestOnScrubStart()
+                            latestOnScrubSec(tappedSec)
+                            latestOnScrubEnd(tappedSec)
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         },
                         onDoubleTap = { offset ->
-                            onSelectClip(clip.id)
-                            val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, totalDurationSec)
-                            onScrubStart()
-                            onScrubSec(tappedSec)
-                            onScrubEnd(tappedSec)
+                            latestOnSelectClip(clip.id)
+                            val tappedSec = (span.timelineStartSec + (offset.x / (pixelsPerSec * density))).coerceIn(0f, latestTotalDurationSec)
+                            latestOnScrubStart()
+                            latestOnScrubSec(tappedSec)
+                            latestOnScrubEnd(tappedSec)
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onDoubleTapClip(clip.id)
+                            latestOnDoubleTapClip(clip.id)
                         }
                     )
                 }
@@ -13901,90 +13967,106 @@ private fun FcpActiveTransitionOverlay(
     val clipB = spanB.clip
     val cutSec = activeTransition.cutSec
     val effect = activeTransition.type.effect ?: VideoTransitionEffect.CROSS_DISSOLVE
-    var liveFrameA by remember { mutableStateOf<Bitmap?>(null) }
-    var liveFrameB by remember { mutableStateOf<Bitmap?>(null) }
+    var liveFrameA by remember(clipA.id, clipB.id, cutSec) { mutableStateOf<Bitmap?>(null) }
+    var liveFrameB by remember(clipA.id, clipB.id, cutSec) { mutableStateOf<Bitmap?>(null) }
     var cachedFrameA by remember(clipA.id) { mutableStateOf<Bitmap?>(null) }
     var cachedFrameB by remember(clipB.id) { mutableStateOf<Bitmap?>(null) }
-    // Proactively capture live frames from activeTextureView
-    val tv = activeTextureViewProvider()
-    if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
-        try {
-            if (currentTime <= cutSec + 0.04f) {
-                val targetW = (tv.width / 2).coerceIn(320, 1080)
-                val targetH = (tv.height / 2).coerceIn(180, 1920)
-                val bmp = tv.getBitmap(targetW, targetH)
-                if (bmp != null) {
-                    liveFrameA = bmp
+    // Capture live frames post-composition off the render pass (avoids UI-pass GPU readbacks & snapshot mutation in composition)
+    LaunchedEffect(currentTime, cutSec, clipA.id, clipB.id) {
+        val tv = activeTextureViewProvider()
+        if (tv != null && tv.isAvailable && tv.width > 0 && tv.height > 0) {
+            try {
+                if (currentTime <= cutSec + 0.04f) {
+                    val targetW = (tv.width / 2).coerceIn(320, 1080)
+                    val targetH = (tv.height / 2).coerceIn(180, 1920)
+                    val bmp = tv.getBitmap(targetW, targetH)
+                    if (bmp != null) {
+                        liveFrameA = bmp
+                    }
+                } else if (currentTime >= cutSec - 0.04f) {
+                    val targetW = (tv.width / 2).coerceIn(320, 1080)
+                    val targetH = (tv.height / 2).coerceIn(180, 1920)
+                    val bmp = tv.getBitmap(targetW, targetH)
+                    if (bmp != null) {
+                        liveFrameB = bmp
+                    }
                 }
-            } else if (currentTime >= cutSec - 0.04f) {
-                val targetW = (tv.width / 2).coerceIn(320, 1080)
-                val targetH = (tv.height / 2).coerceIn(180, 1920)
-                val bmp = tv.getBitmap(targetW, targetH)
-                if (bmp != null) {
-                    liveFrameB = bmp
-                }
-            }
-        } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
+        }
     }
     // Preload fallback frames from thumbnail cache or MediaMetadataRetriever
     LaunchedEffect(clipA.id, clipA.uri, clipA.trimEndSec) {
         if (isClipPhoto(context, clipA)) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
+        val loadedA = withContext(Dispatchers.IO) {
             val keyA = "trans_out_${clipA.id}_${(clipA.trimEndSec * 10).toLong()}"
             val existing = FcpThumbnailMemoryCache.get(keyA)
                 ?: FcpThumbnailMemoryCache.get("${clipA.uri}_${(clipA.trimEndSec * 2).toLong()}")
                 ?: FcpThumbnailMemoryCache.get("${clipA.uri}_0")
             if (existing != null) {
-                cachedFrameA = existing
+                existing
             } else {
                 val mmr = MediaMetadataRetriever()
                 try {
-                    mmr.setDataSource(context, clipA.uri)
+                    try {
+                        mmr.setDataSource(context, clipA.uri)
+                    } catch (_: Throwable) {
+                        context.contentResolver.openFileDescriptor(clipA.uri, "r")?.use { pfd ->
+                            mmr.setDataSource(pfd.fileDescriptor)
+                        }
+                    }
                     val targetUs = ((clipA.trimEndSec - 0.05f).coerceAtLeast(0f) * 1_000_000L).toLong()
                     val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                         mmr.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
                     } else {
                         mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     }
-                    if (bmp != null) {
-                        FcpThumbnailMemoryCache.put(keyA, bmp)
-                        cachedFrameA = bmp
-                    }
+                    bmp?.also { FcpThumbnailMemoryCache.put(keyA, it) }
                 } catch (_: Throwable) {
+                    null
                 } finally {
                     try { mmr.release() } catch (_: Throwable) {}
                 }
             }
         }
+        if (loadedA != null) {
+            cachedFrameA = loadedA
+        }
     }
     LaunchedEffect(clipB.id, clipB.uri, clipB.trimStartSec) {
         if (isClipPhoto(context, clipB)) return@LaunchedEffect
-        withContext(Dispatchers.IO) {
+        val loadedB = withContext(Dispatchers.IO) {
             val keyB = "trans_in_${clipB.id}_${(clipB.trimStartSec * 10).toLong()}"
             val existing = FcpThumbnailMemoryCache.get(keyB)
                 ?: FcpThumbnailMemoryCache.get("${clipB.uri}_${(clipB.trimStartSec * 2).toLong()}")
                 ?: FcpThumbnailMemoryCache.get("${clipB.uri}_0")
             if (existing != null) {
-                cachedFrameB = existing
+                existing
             } else {
                 val mmr = MediaMetadataRetriever()
                 try {
-                    mmr.setDataSource(context, clipB.uri)
+                    try {
+                        mmr.setDataSource(context, clipB.uri)
+                    } catch (_: Throwable) {
+                        context.contentResolver.openFileDescriptor(clipB.uri, "r")?.use { pfd ->
+                            mmr.setDataSource(pfd.fileDescriptor)
+                        }
+                    }
                     val targetUs = (clipB.trimStartSec * 1_000_000L).toLong()
                     val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                         mmr.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
                     } else {
                         mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     }
-                    if (bmp != null) {
-                        FcpThumbnailMemoryCache.put(keyB, bmp)
-                        cachedFrameB = bmp
-                    }
+                    bmp?.also { FcpThumbnailMemoryCache.put(keyB, it) }
                 } catch (_: Throwable) {
+                    null
                 } finally {
                     try { mmr.release() } catch (_: Throwable) {}
                 }
             }
+        }
+        if (loadedB != null) {
+            cachedFrameB = loadedB
         }
     }
     // Render through VideoTransitionRenderer
@@ -14965,64 +15047,78 @@ fun FcpTransitionDialog(
     var cachedBmpB by remember(nextClip?.id) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(clip.id, clip.uri) {
         if (!isClipPhoto(context, clip)) {
-            withContext(Dispatchers.IO) {
+            val loadedA = withContext(Dispatchers.IO) {
                 val keyA = "trans_out_${clip.id}_${(clip.trimEndSec * 10).toLong()}"
                 val existing = FcpThumbnailMemoryCache.get(keyA)
                     ?: FcpThumbnailMemoryCache.get("${clip.uri}_${(clip.trimEndSec * 2).toLong()}")
                     ?: FcpThumbnailMemoryCache.get("${clip.uri}_0")
                 if (existing != null) {
-                    cachedBmpA = existing
+                    existing
                 } else {
-                val mmr = MediaMetadataRetriever()
-                try {
-                    mmr.setDataSource(context, clip.uri)
-                    val targetUs = ((clip.trimEndSec - 0.05f).coerceAtLeast(0f) * 1_000_000L).toLong()
-                    val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                        mmr.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
-                    } else {
-                        mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        try {
+                            mmr.setDataSource(context, clip.uri)
+                        } catch (_: Throwable) {
+                            context.contentResolver.openFileDescriptor(clip.uri, "r")?.use { pfd ->
+                                mmr.setDataSource(pfd.fileDescriptor)
+                            }
+                        }
+                        val targetUs = ((clip.trimEndSec - 0.05f).coerceAtLeast(0f) * 1_000_000L).toLong()
+                        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            mmr.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
+                        } else {
+                            mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        }
+                        bmp?.also { FcpThumbnailMemoryCache.put(keyA, it) }
+                    } catch (_: Throwable) {
+                        null
+                    } finally {
+                        try { mmr.release() } catch (_: Throwable) {}
                     }
-                    if (bmp != null) {
-                        FcpThumbnailMemoryCache.put(keyA, bmp)
-                        cachedBmpA = bmp
-                    }
-                } catch (_: Throwable) {
-                } finally {
-                    try { mmr.release() } catch (_: Throwable) {}
                 }
-                }
+            }
+            if (loadedA != null) {
+                cachedBmpA = loadedA
             }
         }
     }
     LaunchedEffect(nextClip?.id, nextClip?.uri) {
         val nc = nextClip ?: return@LaunchedEffect
         if (!isClipPhoto(context, nc)) {
-            withContext(Dispatchers.IO) {
+            val loadedB = withContext(Dispatchers.IO) {
                 val keyB = "trans_in_${nc.id}_${(nc.trimStartSec * 10).toLong()}"
                 val existing = FcpThumbnailMemoryCache.get(keyB)
                     ?: FcpThumbnailMemoryCache.get("${nc.uri}_${(nc.trimStartSec * 2).toLong()}")
                     ?: FcpThumbnailMemoryCache.get("${nc.uri}_0")
                 if (existing != null) {
-                    cachedBmpB = existing
+                    existing
                 } else {
-                val mmr = MediaMetadataRetriever()
-                try {
-                    mmr.setDataSource(context, nc.uri)
-                    val targetUs = (nc.trimStartSec * 1_000_000L).toLong()
-                    val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                        mmr.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
-                    } else {
-                        mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    val mmr = MediaMetadataRetriever()
+                    try {
+                        try {
+                            mmr.setDataSource(context, nc.uri)
+                        } catch (_: Throwable) {
+                            context.contentResolver.openFileDescriptor(nc.uri, "r")?.use { pfd ->
+                                mmr.setDataSource(pfd.fileDescriptor)
+                            }
+                        }
+                        val targetUs = (nc.trimStartSec * 1_000_000L).toLong()
+                        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                            mmr.getScaledFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280)
+                        } else {
+                            mmr.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        }
+                        bmp?.also { FcpThumbnailMemoryCache.put(keyB, it) }
+                    } catch (_: Throwable) {
+                        null
+                    } finally {
+                        try { mmr.release() } catch (_: Throwable) {}
                     }
-                    if (bmp != null) {
-                        FcpThumbnailMemoryCache.put(keyB, bmp)
-                        cachedBmpB = bmp
-                    }
-                } catch (_: Throwable) {
-                } finally {
-                    try { mmr.release() } catch (_: Throwable) {}
                 }
-                }
+            }
+            if (loadedB != null) {
+                cachedBmpB = loadedB
             }
         }
     }

@@ -76,6 +76,7 @@ import com.composables.icons.lucide.Trash2
 import com.google.firebase.auth.FirebaseAuth
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -105,6 +106,7 @@ fun CallAudioSettingsScreen(
     var isSavingCallerTune by remember { mutableStateOf(false) }
     var isSavingRingtone by remember { mutableStateOf(false) }
     var activePreviewMode by remember { mutableStateOf<String?>(null) } // "callertune" or "ringtone"
+    var hasEditedCallerTune by remember { mutableStateOf(false) }
 
     // Hydrate CallerTune from Firestore in case user updated it on another device
     LaunchedEffect(currentUid) {
@@ -112,7 +114,7 @@ fun CallAudioSettingsScreen(
             val freshProfile = withContext(Dispatchers.IO) {
                 DiscoverRepository.getInstance().getUserProfileFresh(currentUid)
             }
-            if (freshProfile != null) {
+            if (freshProfile != null && !hasEditedCallerTune) {
                 CallAudioPreferences.syncCallerTuneFromProfile(context, freshProfile)
                 callerTuneCfg = CallAudioPreferences.getCallerTuneConfig(context)
             }
@@ -194,6 +196,7 @@ fun CallAudioSettingsScreen(
     fun applyCallerTune(selection: AttachedMusicSelection?) {
         CallerTunePlayer.stopPreview()
         activePreviewMode = null
+        hasEditedCallerTune = true
         if (currentUid.isBlank()) {
             ToastManager.showToast("Sign in required to save your CallerTune")
             return
@@ -204,7 +207,10 @@ fun CallAudioSettingsScreen(
                 DiscoverRepository.getInstance().updateProfileCallertune(currentUid, selection)
             }
             if (savedRemote) {
-                callerTuneCfg = CallAudioPreferences.saveCallerTuneSelection(context, selection)
+                val updated = withContext(NonCancellable) {
+                    CallAudioPreferences.saveCallerTuneSelection(context, selection)
+                }
+                callerTuneCfg = updated
                 ToastManager.showToast(
                     if (selection == null) "CallerTune removed" else "CallerTune updated: ${selection.title}"
                 )
@@ -463,6 +469,9 @@ fun CallAudioSettingsScreen(
                             value = ringtoneVolume,
                             onValueChange = { v ->
                                 ringtoneVolume = v.coerceIn(0f, 1f)
+                                if (activePreviewMode == "ringtone") {
+                                    CallerTunePlayer.setVolume(ringtoneVolume)
+                                }
                             },
                             onValueChangeFinished = {
                                 ringtoneCfg = CallAudioPreferences.updateRingtonePlaybackSettings(

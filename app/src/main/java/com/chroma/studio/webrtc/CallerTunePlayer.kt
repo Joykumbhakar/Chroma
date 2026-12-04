@@ -171,6 +171,15 @@ object CallerTunePlayer {
         }
     }
 
+    fun setVolume(volume: Float) {
+        val safe = volume.coerceIn(0f, 1f)
+        runOnMain {
+            try {
+                player?.volume = safe
+            } catch (_: Throwable) {}
+        }
+    }
+
     private fun releasePlayerOnMain() {
         val callback = onPreviewStopped
         onPreviewStopped = null

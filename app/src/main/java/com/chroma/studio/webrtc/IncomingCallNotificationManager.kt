@@ -180,18 +180,20 @@ object IncomingCallNotificationManager {
             triggerScreenLaunch = true
         )
 
-        // Hydrate caller photo off-thread without stalling cold-start ring/lock-screen wakeup
+        // Hydrate caller photo off-thread without silencing an active OS default ringtone
         if (call.callerAvatar.startsWith("http") && avatarCache.get(call.callerAvatar) == null) {
             CoroutineScope(Dispatchers.IO).launch {
                 val downloaded = loadCircularAvatar(call.callerAvatar, callerName)
                 val meta = activeCallMeta[call.id] ?: return@launch
+                val isCurrentlySilenced = call.id in silencedCallIds
                 postCallNotificationInternal(
                     app = app,
                     call = meta.call,
                     callerHandle = meta.callerHandle,
                     isVerified = meta.isVerified,
                     avatar = downloaded,
-                    silentUpdate = true,
+                    silentUpdate = isCurrentlySilenced,
+                    onlyAlertOnce = true,
                     triggerScreenLaunch = false
                 )
             }
@@ -215,11 +217,13 @@ object IncomingCallNotificationManager {
             isVerified = meta.isVerified,
             avatar = avatar,
             silentUpdate = true,
+            onlyAlertOnce = true,
             triggerScreenLaunch = false
         )
     }
 
     @SuppressLint("MissingPermission")
+    @Synchronized
     private fun postCallNotificationInternal(
         app: Context,
         call: CallModel,
@@ -227,7 +231,8 @@ object IncomingCallNotificationManager {
         isVerified: Boolean,
         avatar: Bitmap,
         silentUpdate: Boolean,
-        triggerScreenLaunch: Boolean
+        triggerScreenLaunch: Boolean,
+        onlyAlertOnce: Boolean = silentUpdate
     ) {
         if (!activeCallMeta.containsKey(call.id)) return
         val nm = NotificationManagerCompat.from(app)
@@ -308,6 +313,13 @@ object IncomingCallNotificationManager {
             customChannelCallIds.remove(call.id)
         }
 
+        val canFullScreen = CallPermissionHelper.canUseFullScreenIntent(app)
+        val attachFullScreen = shouldAttachFullScreenIntent(
+            isScreenInteractive = isScreenInteractive,
+            isDeviceLocked = isDeviceLocked,
+            canUseFullScreenIntent = canFullScreen
+        )
+
         val builder = NotificationCompat.Builder(app, channelId)
             .setSmallIcon(smallIconRes)
             .setColor(Color.parseColor("#34C759"))
@@ -319,32 +331,34 @@ object IncomingCallNotificationManager {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setOnlyAlertOnce(silentUpdate)
+            .setOnlyAlertOnce(onlyAlertOnce)
             .setSilent(silentUpdate)
             .setTimeoutAfter(48_000L)
             .setContentIntent(fullScreenPi)
             .setDeleteIntent(dismissPi)
-            .setStyle(
-                NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi)
-                    .setIsVideo(call.isVideo)
-            )
             .addPerson(callerPerson)
 
-        val canFullScreen = CallPermissionHelper.canUseFullScreenIntent(app)
-        val attachFullScreen = shouldAttachFullScreenIntent(
-            isScreenInteractive = isScreenInteractive,
-            isDeviceLocked = isDeviceLocked,
-            canUseFullScreenIntent = canFullScreen
-        )
+        // CallStyle from a non-FGS context on Android 12+ requires a fullScreenIntent;
+        // if fullScreenIntent is suppressed, fall back cleanly to heads-up Answer/Decline actions.
+        if (attachFullScreen) {
+            builder
+                .setStyle(
+                    NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi)
+                        .setIsVideo(call.isVideo)
+                )
+                .setFullScreenIntent(fullScreenPi, true)
+        } else {
+            builder
+                .setStyle(NotificationCompat.BigTextStyle().bigText("Incoming $callLabel from $callerName"))
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", declinePi)
+                .addAction(android.R.drawable.ic_menu_call, "Answer", answerPi)
+        }
 
         if (triggerScreenLaunch && mode == CallPresentationMode.FULL_SCREEN) {
             ChatNotificationBuilder.wakeUpScreen(app)
         }
         if (triggerScreenLaunch && useCustomRingtone && !silentUpdate) {
             CallRingtoneController.start(app, call.id, playAudio = true, vibrate = true)
-        }
-        if (attachFullScreen) {
-            builder.setFullScreenIntent(fullScreenPi, true)
         }
 
         if (!activeCallMeta.containsKey(call.id)) return
@@ -353,7 +367,11 @@ object IncomingCallNotificationManager {
         if (!silentUpdate && !useCustomRingtone) {
             notification.flags = notification.flags or Notification.FLAG_INSISTENT
         }
-        nm.notify(notifId, notification)
+        try {
+            nm.notify(notifId, notification)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Unable to post incoming call notification: ${e.message}")
+        }
 
         if (triggerScreenLaunch && mode == CallPresentationMode.FULL_SCREEN && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             try {
@@ -464,6 +482,7 @@ object IncomingCallNotificationManager {
         nm.createNotificationChannel(channel)
     }
 
+    @Synchronized
     fun cancelIncomingCallNotification(context: Context, callId: String) {
         if (callId.isBlank()) return
         val app = context.applicationContext
@@ -511,9 +530,18 @@ object IncomingCallNotificationManager {
                 conn = URL(url).openConnection() as HttpURLConnection
                 conn.connectTimeout = 3500
                 conn.readTimeout = 3500
-                val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                if (bmp != null) {
+                val rawBytes = conn.inputStream.use { it.readBytes() }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                var sample = 1
+                while ((bounds.outWidth / (sample * 2)) >= size && (bounds.outHeight / (sample * 2)) >= size) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                if (bmp != null && bmp.width > 0 && bmp.height > 0) {
                     val circle = toCircle(bmp, size)
+                    bmp.recycle()
                     avatarCache.put(url, circle)
                     return circle
                 }
@@ -526,8 +554,9 @@ object IncomingCallNotificationManager {
     }
 
     private fun toCircle(src: Bitmap, size: Int): Bitmap {
-        val min = minOf(src.width, src.height)
-        val square = Bitmap.createBitmap(src, (src.width - min) / 2, (src.height - min) / 2, min, min)
+        val minDim = minOf(src.width, src.height)
+        if (minDim <= 0) return src
+        val square = Bitmap.createBitmap(src, (src.width - minDim) / 2, (src.height - minDim) / 2, minDim, minDim)
         val scaled = Bitmap.createScaledBitmap(square, size, size, true)
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

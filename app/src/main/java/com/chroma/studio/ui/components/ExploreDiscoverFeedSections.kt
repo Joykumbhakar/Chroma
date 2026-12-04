@@ -254,22 +254,28 @@ fun buildExploreDiscoverSections(
             )
         }
 
-    val existingAudioKeys = catalogAudioItems
-        .mapNotNull { it.musicTrack?.id?.takeIf(String::isNotBlank) ?: it.audioUrl }
-        .toMutableSet()
+    val existingAudioKeys = mutableSetOf<String>()
+    catalogAudioItems.forEach { item ->
+        item.musicTrack?.id?.takeIf { it.isNotBlank() }?.let { existingAudioKeys.add(it) }
+        item.audioUrl?.takeIf { it.isNotBlank() }?.let { existingAudioKeys.add(it) }
+    }
 
     val postAudioFallbacks = activeWorks.asSequence()
         .filter { !it.musicAudioUrl.isNullOrBlank() }
         .mapNotNull { post ->
             val normalizedUrl = normalizeMusicStreamUrl(post.musicAudioUrl)
-            val dedupKey = post.musicTrackId?.takeIf { it.isNotBlank() } ?: normalizedUrl
-            if (!existingAudioKeys.add(dedupKey)) return@mapNotNull null
+            if (normalizedUrl.isBlank()) return@mapNotNull null
+            val trackId = post.musicTrackId?.takeIf { it.isNotBlank() } ?: "post_audio_${post.id}"
+            val idAdded = existingAudioKeys.add(trackId)
+            val urlAdded = existingAudioKeys.add(normalizedUrl)
+            if (!idAdded || !urlAdded) return@mapNotNull null
             val track = CatalogMusicTrack(
-                id = post.musicTrackId ?: "post_audio_${post.id}",
-                title = post.musicTitle ?: post.title.ifBlank { "Original Audio" },
-                artist = post.musicArtist ?: post.authorDisplayName.ifBlank { post.authorUsername.ifBlank { "Creator" } },
+                id = trackId,
+                title = post.musicTitle?.takeIf { it.isNotBlank() } ?: post.title.ifBlank { "Original Audio" },
+                artist = post.musicArtist?.takeIf { it.isNotBlank() }
+                    ?: post.authorDisplayName.ifBlank { post.authorUsername.ifBlank { "Creator" } },
                 album = post.musicAlbum.orEmpty(),
-                coverUrl = post.musicCoverUrl ?: resolvePostCoverUrl(post),
+                coverUrl = post.musicCoverUrl?.takeIf { it.isNotBlank() } ?: resolvePostCoverUrl(post),
                 audioUrl = normalizedUrl,
                 durationSec = maxOf(5, post.musicDurationSec),
                 bestPartStartSec = post.musicStartSec,
@@ -557,7 +563,7 @@ fun LazyListScope.exploreVerticalCardsRailSection(
                                 item = cardItem,
                                 paletteIndex = index,
                                 isPlaying = playingAudioId == cardItem.id,
-                                modifier = Modifier.width(140.dp),
+                                modifier = Modifier.width(126.dp),
                                 onClick = { onCardClick(cardItem) },
                                 onAudioToggle = { onAudioToggle(cardItem) }
                             )
@@ -710,7 +716,7 @@ fun ExploreFlashVideoCard(
     val handleText = authorUsername.let { if (it.startsWith("@") || it.isBlank()) it else "@$it" }
         .ifBlank { "@creator" }
 
-    Column(
+    Box(
         modifier = modifier
             .aspectRatio(9f / 16f)
             .clip(RectangleShape)
@@ -718,38 +724,38 @@ fun ExploreFlashVideoCard(
             .border(0.5.dp, outerBorder, RectangleShape)
             .clickable(onClick = onClick)
     ) {
+        if (imageUrl.isNotBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(imageUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         Box(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.08f),
+                        0.45f to Color.Transparent,
+                        1.0f to Color.Black.copy(alpha = 0.78f)
+                    )
+                )
+        )
+
+        // Overlay Column: Title + Author row sitting right above the bottom white bar OVER the full-bleed thumbnail
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
         ) {
-            if (imageUrl.isNotBlank()) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(imageUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.08f),
-                            0.48f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.72f)
-                        )
-                    )
-            )
-
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 7.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
@@ -819,48 +825,48 @@ fun ExploreFlashVideoCard(
                     }
                 }
             }
-        }
 
-        // Bottom rounded-top footer strip flush against sharp outer bottom corners
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
-                .background(footerBg)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // Bottom rounded-top footer strip hovering directly OVER the bottom of the full-bleed thumbnail
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                    .background(footerBg)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = viewsLabel,
+                        color = footerInk,
+                        fontFamily = InterFontFamily,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Lucide.Eye,
+                        contentDescription = "Views",
+                        tint = footerInk,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+
                 Text(
-                    text = viewsLabel,
+                    text = durationLabel,
                     color = footerInk,
                     fontFamily = InterFontFamily,
                     fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     maxLines = 1
                 )
-                Icon(
-                    imageVector = Lucide.Eye,
-                    contentDescription = "Views",
-                    tint = footerInk,
-                    modifier = Modifier.size(13.dp)
-                )
             }
-
-            Text(
-                text = durationLabel,
-                color = footerInk,
-                fontFamily = InterFontFamily,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1
-            )
         }
     }
 }
@@ -878,7 +884,7 @@ private fun ExploreVerticalCard9x16(
 
     Box(
         modifier = Modifier
-            .width(114.dp)
+            .width(126.dp)
             .aspectRatio(9f / 16f)
             .clip(RoundedCornerShape(16.dp))
             .background(Brush.linearGradient(colors = item.gradientColors))
@@ -1058,7 +1064,9 @@ private fun ExploreVerticalCard9x16(
                                 color = Color.White,
                                 fontFamily = InterFontFamily,
                                 fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1091,7 +1099,9 @@ private fun ExploreVerticalCard9x16(
                                 color = Color.White,
                                 fontFamily = InterFontFamily,
                                 fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

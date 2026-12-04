@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,8 +58,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.chroma.studio.data.CatalogMusicTrack
 import com.chroma.studio.data.MusicRepository
+import com.chroma.studio.data.normalizeMusicStreamUrl
+import com.chroma.studio.media.OscellionMusicPlaybackCoordinator
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.FlashVideo
+import com.chroma.studio.ui.screens.OscellionPrimaryGradientButton
+import com.chroma.studio.ui.screens.OscellionProfilePalette
 import com.chroma.studio.ui.theme.ChromaIcons
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.composables.icons.lucide.Bookmark
@@ -138,6 +144,7 @@ fun AudioDetailModal(
     var selectedGridTab by remember(stateKey, prioritizeFlashes) {
         mutableStateOf(if (prioritizeFlashes) 0 else 1) // 0 = Flash Videos only, 1 = All / Posts+Flashes
     }
+    var loadedAudioUri by remember(stateKey) { mutableStateOf("") }
 
     val exoPlayer = remember(context) {
         ExoPlayer.Builder(context)
@@ -151,8 +158,24 @@ fun AudioDetailModal(
             .build()
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isPlaying = false
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                if (playing || exoPlayer.playbackState == Player.STATE_IDLE ||
+                    !exoPlayer.playWhenReady ||
+                    exoPlayer.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                ) {
+                    isPlaying = playing
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
         onDispose {
+            exoPlayer.removeListener(listener)
             try {
                 exoPlayer.stop()
                 exoPlayer.release()
@@ -160,7 +183,27 @@ fun AudioDetailModal(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+            ) {
+                try { exoPlayer.pause() } catch (_: Throwable) {}
+                isPlaying = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(stateKey) {
+        try {
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+        } catch (_: Throwable) {}
+        loadedAudioUri = ""
+        isPlaying = false
         isLoading = true
         val fetchedTrack = if (cleanTrackId.isNotBlank()) repo.fetchTrackById(context, cleanTrackId) else null
         val (usedFlashes, usedPosts) = repo.fetchMediaUsingTrack(
@@ -171,7 +214,9 @@ fun AudioDetailModal(
         isSaved = fetchedTrack?.saved ?: (cleanTrackId.isNotBlank() && cleanTrackId in repo.getSavedTrackIds(context))
         flashes = usedFlashes
         posts = usedPosts
-        if (!prioritizeFlashes && usedFlashes.isEmpty() && usedPosts.isNotEmpty()) {
+        if (usedPosts.isEmpty() && usedFlashes.isNotEmpty()) {
+            selectedGridTab = 0
+        } else if (!prioritizeFlashes && usedFlashes.isEmpty() && usedPosts.isNotEmpty()) {
             selectedGridTab = 1
         }
         isLoading = false
@@ -179,8 +224,8 @@ fun AudioDetailModal(
 
     val effectiveTitle = track?.title ?: fallbackTitle.orEmpty().ifBlank { "Music Track" }
     val effectiveArtist = track?.artist ?: fallbackArtist.orEmpty().ifBlank { "Oscellion Audio" }
-    val effectiveCover = track?.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCoverUrl.orEmpty()
-    val effectiveAudio = track?.audioUrl?.takeIf { it.isNotBlank() } ?: fallbackAudioUrl.orEmpty()
+    val effectiveCover = normalizeMusicStreamUrl(track?.coverUrl?.takeIf { it.isNotBlank() } ?: fallbackCoverUrl.orEmpty())
+    val effectiveAudio = normalizeMusicStreamUrl(track?.audioUrl?.takeIf { it.isNotBlank() } ?: fallbackAudioUrl.orEmpty())
 
     val gridItems = remember(flashes, posts, selectedGridTab, prioritizeFlashes) {
         if (selectedGridTab == 0 || prioritizeFlashes && selectedGridTab == 0) {
@@ -270,19 +315,25 @@ fun AudioDetailModal(
                             modifier = Modifier
                                 .size(76.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(colors.glassBg)
-                                .border(0.75.dp, colors.glassBorder, RoundedCornerShape(16.dp))
+                                .background(OscellionProfilePalette.softPill(colors.isDark))
                                 .clickable(enabled = effectiveAudio.isNotBlank()) {
                                     if (isPlaying) {
                                         try { exoPlayer.pause() } catch (_: Throwable) {}
                                         isPlaying = false
                                     } else {
                                         try {
-                                            exoPlayer.setMediaItem(MediaItem.fromUri(effectiveAudio))
-                                            exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
-                                            exoPlayer.prepare()
-                                            val startSec = track?.bestPartStartSec ?: 0
-                                            exoPlayer.seekTo(startSec * 1000L)
+                                            OscellionMusicPlaybackCoordinator.pausePlayback(context)
+                                        } catch (_: Throwable) {}
+                                        try {
+                                            val maxStart = maxOf(0, (track?.durationSec ?: 1) - 1)
+                                            val startSec = (track?.bestPartStartSec ?: 0).coerceIn(0, maxStart)
+                                            if (loadedAudioUri != effectiveAudio || exoPlayer.playbackState == Player.STATE_IDLE) {
+                                                exoPlayer.setMediaItem(MediaItem.fromUri(effectiveAudio), startSec * 1000L)
+                                                exoPlayer.repeatMode = Player.REPEAT_MODE_ONE
+                                                exoPlayer.prepare()
+                                                loadedAudioUri = effectiveAudio
+                                            }
+                                            exoPlayer.playWhenReady = true
                                             exoPlayer.play()
                                             isPlaying = true
                                         } catch (_: Throwable) {
@@ -342,21 +393,17 @@ fun AudioDetailModal(
                                 if (track?.isTrending == true) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFFF9F0A).copy(alpha = 0.18f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
                                         Icon(
                                             imageVector = Lucide.Flame,
                                             contentDescription = null,
                                             tint = Color(0xFFFF9F0A),
-                                            modifier = Modifier.size(10.dp)
+                                            modifier = Modifier.size(12.dp)
                                         )
                                         Text(
                                             text = "Trending",
-                                            fontSize = 10.sp,
+                                            fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color(0xFFFF9F0A)
                                         )
@@ -405,29 +452,20 @@ fun AudioDetailModal(
                     track?.let { t ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFF9F0A).copy(alpha = 0.14f))
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Lucide.Sparkles,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFF9F0A),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = "Best part: ${formatTrackSec(t.bestPartStartSec)}–${formatTrackSec(t.bestPartEndSec)}",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFFF9F0A)
-                                )
-                            }
+                            Icon(
+                                imageVector = Lucide.Sparkles,
+                                contentDescription = null,
+                                tint = Color(0xFFFF9F0A),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Best part ${formatTrackSec(t.bestPartStartSec)}–${formatTrackSec(t.bestPartEndSec)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFFF9F0A)
+                            )
                         }
                     }
 
@@ -481,25 +519,27 @@ fun AudioDetailModal(
                         (originDisplayName.isNotBlank() && effectiveArtist.equals(originDisplayName, ignoreCase = true))
 
                     if (originCreatorId.isNotBlank() && (earliestFlash != null || earliestPost != null)) {
+                        HorizontalDivider(thickness = 0.6.dp, color = OscellionProfilePalette.hairline(colors.isDark))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.glassBg)
-                                .border(0.75.dp, colors.glassBorder, RoundedCornerShape(14.dp))
                                 .clickable {
-                                    if (originIsFlash && earliestFlash != null) {
-                                        onFlashClick?.invoke(earliestFlash)
-                                        onDismiss()
-                                    } else if (!originIsFlash && earliestPost != null) {
-                                        onPostClick?.invoke(earliestPost)
-                                        onDismiss()
-                                    } else if (originCreatorId.isNotBlank()) {
-                                        onAuthorClick?.invoke(originCreatorId)
-                                        onDismiss()
+                                    when {
+                                        originIsFlash && earliestFlash != null && onFlashClick != null -> {
+                                            onFlashClick(earliestFlash)
+                                            onDismiss()
+                                        }
+                                        !originIsFlash && earliestPost != null && onPostClick != null -> {
+                                            onPostClick(earliestPost)
+                                            onDismiss()
+                                        }
+                                        originCreatorId.isNotBlank() && onAuthorClick != null -> {
+                                            onAuthorClick(originCreatorId)
+                                            onDismiss()
+                                        }
                                     }
                                 }
-                                .padding(10.dp),
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -523,7 +563,7 @@ fun AudioDetailModal(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = if (isOriginalAudioTrack) "ORIGINAL AUDIO • FIRST UPLOAD" else "FIRST FEATURED POST",
-                                    color = Color(0xFF007AFF),
+                                    color = OscellionProfilePalette.BlueAccent,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -570,46 +610,39 @@ fun AudioDetailModal(
                         }
                     }
 
+                    // Exact User Profile Tab Screen Action Pill Buttons (43dp CircleShape, borderless)
                     if ((onUseAudio != null || onCreatePostWithAudio != null) && actionTrack != null && actionTrack.status == "active") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (onUseAudio != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
-                                        .clickable {
-                                            onUseAudio(actionTrack)
-                                            onDismiss()
-                                        },
-                                    contentAlignment = Alignment.Center
+                                OscellionPrimaryGradientButton(
+                                    onClick = {
+                                        onUseAudio(actionTrack)
+                                        onDismiss()
+                                    },
+                                    height = 43.dp,
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(Lucide.Film, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                        Text(
-                                            text = if (onCreatePostWithAudio != null) "Use in Flash" else "Use Audio",
-                                            color = Color.White,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
+                                    Icon(Lucide.Film, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    Text(
+                                        text = if (onCreatePostWithAudio != null) "Use in Flash" else "Use Audio",
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                             if (onCreatePostWithAudio != null) {
+                                val secondaryBg = if (colors.isDark) Color(0xFF182030) else Color(0xFFF4F7FD)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (colors.isDark) Color(0xFF1E293B) else Color(0xFFE8F2FC))
-                                        .border(1.dp, Color(0xFF0381FE).copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                        .height(43.dp)
+                                        .clip(CircleShape)
+                                        .background(secondaryBg)
                                         .clickable {
                                             onCreatePostWithAudio(actionTrack)
                                             onDismiss()
@@ -623,13 +656,13 @@ fun AudioDetailModal(
                                         Icon(
                                             Lucide.Plus,
                                             contentDescription = null,
-                                            tint = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF0066C0),
+                                            tint = OscellionProfilePalette.BlueAccent,
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
                                             text = "Create Post",
-                                            color = if (colors.isDark) Color(0xFF60A5FA) else Color(0xFF0066C0),
-                                            fontSize = 13.5.sp,
+                                            color = OscellionProfilePalette.inkPrimary(colors.isDark),
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -639,13 +672,14 @@ fun AudioDetailModal(
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+                // Flat Profile-style Underline Tabs (no bordered capsule chips)
                 if (posts.isNotEmpty() || flashes.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
                         val tabs = if (posts.isNotEmpty()) {
                             listOf(0 to "Flash Videos (${flashes.size})", 1 to "All (${flashes.size + posts.size})")
@@ -654,34 +688,31 @@ fun AudioDetailModal(
                         }
                         tabs.forEach { (tabIdx, label) ->
                             val selected = selectedGridTab == tabIdx
-                            Box(
+                            Column(
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (selected) colors.primary.copy(alpha = 0.16f) else colors.glassBg)
-                                    .border(
-                                        0.75.dp,
-                                        if (selected) colors.primary else colors.glassBorder,
-                                        CircleShape
-                                    )
                                     .clickable { selectedGridTab = tabIdx }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    .padding(top = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
                                     text = label,
-                                    fontSize = 12.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) colors.primary else colors.textMuted
+                                    color = if (selected) OscellionProfilePalette.inkPrimary(colors.isDark) else colors.textMuted,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (selected) 36.dp else 0.dp)
+                                        .height(2.dp)
+                                        .clip(CircleShape)
+                                        .background(if (selected) OscellionProfilePalette.BlueAccent else Color.Transparent)
                                 )
                             }
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.75.dp)
-                        .background(colors.glassBorder)
-                )
+                HorizontalDivider(thickness = 0.75.dp, color = OscellionProfilePalette.hairline(colors.isDark))
 
                 if (isLoading) {
                     Box(

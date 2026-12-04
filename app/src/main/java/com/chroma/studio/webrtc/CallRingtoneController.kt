@@ -2,6 +2,7 @@ package com.chroma.studio.webrtc
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -30,6 +31,8 @@ object CallRingtoneController {
     @Volatile private var activeCallId: String? = null
     @Volatile private var mediaPlayer: MediaPlayer? = null
     @Volatile private var vibrator: Vibrator? = null
+    @Volatile private var audioManagerRef: AudioManager? = null
+    @Volatile private var focusRequest: AudioFocusRequest? = null
     private var trimMonitorRunnable: Runnable? = null
 
     @Synchronized
@@ -39,7 +42,7 @@ object CallRingtoneController {
         playAudio: Boolean = true,
         vibrate: Boolean = true
     ) {
-        if (callId.isBlank()) return
+        if (callId.isBlank() || (!playAudio && !vibrate)) return
         if (activeCallId == callId) return
         stop()
 
@@ -56,9 +59,11 @@ object CallRingtoneController {
         } catch (_: Throwable) {}
 
         val audioManager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        audioManagerRef = audioManager
         val ringerMode = audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
 
         if (playAudio && ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+            requestRingtoneAudioFocus(audioManager)
             val customUri = if (cfg.useCustom) {
                 CallAudioPreferences.resolvePlayableRingtoneUri(app, cfg)
             } else {
@@ -122,6 +127,7 @@ object CallRingtoneController {
     ): Boolean {
         var player: MediaPlayer? = null
         return try {
+            val safeVol = volume.coerceIn(0f, 1f)
             player = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
@@ -130,37 +136,62 @@ object CallRingtoneController {
                         .build()
                 )
                 setDataSource(app, uri)
-                prepare()
+                setVolume(safeVol, safeVol)
             }
-
-            val totalMs = player.duration.coerceAtLeast(0).toLong()
-            val (startMs, endMs) = CallAudioPreferences.resolveTrimWindowMs(
-                totalDurationMs = totalMs,
-                trimStartSec = trimStartSec,
-                trimEndSec = trimEndSec
-            )
-
-            val safeVol = volume.coerceIn(0f, 1f)
-            player.setVolume(safeVol, safeVol)
-            player.isLooping = endMs <= 0L
+            // Assign mediaPlayer before async/start callbacks so error listeners match failedPlayer deterministically
+            mediaPlayer = player
 
             player.setOnErrorListener { failedPlayer, _, _ ->
                 fallbackToDefaultOnMain(app, sessionToken, failedPlayer, fallbackUri, safeVol)
                 true
             }
 
-            if (startMs > 0L) {
-                player.seekTo(startMs.toInt())
+            player.setOnPreparedListener { preparedPlayer ->
+                synchronized(this@CallRingtoneController) {
+                    if (sessionCounter.get() != sessionToken || mediaPlayer !== preparedPlayer) {
+                        try { preparedPlayer.release() } catch (_: Throwable) {}
+                        return@synchronized
+                    }
+                    try {
+                        val totalMs = preparedPlayer.duration.coerceAtLeast(0).toLong()
+                        val (startMs, endMs) = CallAudioPreferences.resolveTrimWindowMs(
+                            totalDurationMs = totalMs,
+                            trimStartSec = trimStartSec,
+                            trimEndSec = trimEndSec
+                        )
+                        val isTrimmed = endMs > startMs + 1000L
+                        preparedPlayer.isLooping = !isTrimmed
+                        if (isTrimmed) {
+                            preparedPlayer.setOnCompletionListener { completed ->
+                                synchronized(this@CallRingtoneController) {
+                                    if (sessionCounter.get() == sessionToken && mediaPlayer === completed) {
+                                        try {
+                                            completed.seekTo(startMs.toInt())
+                                            completed.start()
+                                        } catch (_: Throwable) {}
+                                    }
+                                }
+                            }
+                        }
+                        if (startMs > 0L) {
+                            preparedPlayer.seekTo(startMs.toInt())
+                        }
+                        preparedPlayer.start()
+                        if (isTrimmed) {
+                            scheduleTrimLoopMonitor(sessionToken, preparedPlayer, startMs, endMs)
+                        }
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Unable to begin ringtone playback: ${e.message}")
+                        fallbackToDefaultOnMain(app, sessionToken, preparedPlayer, fallbackUri, safeVol)
+                    }
+                }
             }
-            player.start()
-            mediaPlayer = player
 
-            if (endMs > startMs + 1000L) {
-                scheduleTrimLoopMonitor(sessionToken, player, startMs, endMs)
-            }
+            player.prepareAsync()
             true
         } catch (e: Throwable) {
-            Log.w(TAG, "Unable to start ringtone from $uri: ${e.message}")
+            Log.w(TAG, "Unable to initialize ringtone from $uri: ${e.message}")
+            if (mediaPlayer === player) mediaPlayer = null
             try {
                 player?.release()
             } catch (_: Throwable) {}
@@ -247,6 +278,49 @@ object CallRingtoneController {
         } catch (_: Throwable) {
         } finally {
             vibrator = null
+        }
+        abandonRingtoneAudioFocus()
+    }
+
+    private fun requestRingtoneAudioFocus(audioManager: AudioManager?) {
+        audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setWillPauseWhenDucked(true)
+                    .build()
+                focusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_RING,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                )
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun abandonRingtoneAudioFocus() {
+        val am = audioManagerRef ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Throwable) {
+        } finally {
+            focusRequest = null
+            audioManagerRef = null
         }
     }
 

@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,6 +57,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.chroma.studio.ui.theme.InterFontFamily
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Pause
@@ -221,7 +225,7 @@ fun resolveAppleMusicDisplayMeta(item: ExploreFeedCardItem): ExploreAppleMusicDi
         ?: item.badge.substringBefore(" ").ifBlank { "1" }
     val artist = item.musicTrack?.artist?.takeIf { it.isNotBlank() }
         ?: item.subtitle.ifBlank { "Oscellion Audio" }
-    val duration = item.musicTrack?.let { formatDurationClock(it.durationSec) }
+    val duration = item.musicTrack?.durationSec?.takeIf { it > 0 }?.let { formatDurationClock(it) }
         ?: item.meta.substringAfter("·", "").trim().ifBlank { "0:15" }
     return ExploreAppleMusicDisplayMeta(
         usesCount = usesCount,
@@ -245,10 +249,12 @@ fun ExploreAppleMusicCard(
     onClick: () -> Unit,
     onAudioToggle: () -> Unit,
 ) {
+    val context = LocalContext.current
     val palette = remember(paletteIndex) { paletteForAudioRailIndex(paletteIndex) }
     val meta = remember(item) { resolveAppleMusicDisplayMeta(item) }
+    val hasCoverArt = item.imageUrl.isNotBlank()
     val haptic = LocalHapticFeedback.current
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(18.dp)
 
     Box(
         modifier = modifier
@@ -313,14 +319,40 @@ fun ExploreAppleMusicCard(
                 color = if (isPlaying) Color.White.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.20f),
                 shape = cardShape,
             )
-            .semantics(mergeDescendants = true) {
+            .semantics {
                 contentDescription =
                     "Music Track Card: ${item.title} by ${meta.artist}, ${meta.usesCount} uses, duration ${meta.duration}"
-            }
-            .padding(12.dp),
+            },
     ) {
+        if (hasCoverArt) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(item.imageUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "${item.title} album cover",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Top & bottom contrast scrims keep uses badge, play button, title & artist crisp over cover art
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.42f),
+                            0.32f to Color.Transparent,
+                            0.55f to Color.Black.copy(alpha = 0.12f),
+                            1.0f to Color.Black.copy(alpha = 0.84f),
+                        ),
+                    ),
+            )
+        }
+
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(11.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             // Top Row: Apple "100k Uses" plain metric + inline Play/Pause & live equalizer
@@ -362,7 +394,7 @@ fun ExploreAppleMusicCard(
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
                             fontFamily = InterFontFamily,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             letterSpacing = (-0.1).sp,
                             lineHeight = 12.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -372,15 +404,15 @@ fun ExploreAppleMusicCard(
 
                 Box(
                     modifier = Modifier
-                        .size(26.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(
                             if (isPlaying) Color.White
-                            else Color.Black.copy(alpha = 0.28f),
+                            else Color.Black.copy(alpha = 0.34f),
                         )
                         .border(
                             width = 0.75.dp,
-                            color = Color.White.copy(alpha = if (isPlaying) 0.95f else 0.30f),
+                            color = Color.White.copy(alpha = if (isPlaying) 0.95f else 0.34f),
                             shape = CircleShape,
                         )
                         .clickable(role = Role.Button) {
@@ -393,32 +425,34 @@ fun ExploreAppleMusicCard(
                         imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
                         contentDescription = if (isPlaying) "Pause preview" else "Play preview",
                         tint = if (isPlaying) palette.bgMid else Color.White,
-                        modifier = Modifier.size(11.dp),
+                        modifier = Modifier.size(10.dp),
                     )
                 }
             }
 
-            // Centerpiece: Gradient-Filled Lucide Music Icon (no background box, optically centered)
+            // Centerpiece: Show Apple gradient music note when track has no album cover art
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
-                AppleFilledMusicNoteIcon(
-                    gradientMid = palette.iconGradMid,
-                    gradientEnd = palette.iconGradEnd,
-                    shadowColor = palette.iconShadow,
-                    iconSize = 64.dp,
-                    modifier = Modifier.offset(y = (-2).dp),
-                )
+                if (!hasCoverArt) {
+                    AppleFilledMusicNoteIcon(
+                        gradientMid = palette.iconGradMid,
+                        gradientEnd = palette.iconGradEnd,
+                        shadowColor = palette.iconShadow,
+                        iconSize = 58.dp,
+                        modifier = Modifier.offset(y = (-2).dp),
+                    )
+                }
             }
 
             // Bottom-Left Track Metadata (left-aligned, no pill capsules)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = item.title.ifBlank { "Untitled Audio" },
@@ -426,10 +460,10 @@ fun ExploreAppleMusicCard(
                     overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
                         fontFamily = InterFontFamily,
-                        fontSize = 13.5.sp,
+                        fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 16.sp,
-                        letterSpacing = (-0.32).sp,
+                        lineHeight = 15.sp,
+                        letterSpacing = (-0.28).sp,
                         color = Color.White,
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
@@ -447,10 +481,10 @@ fun ExploreAppleMusicCard(
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
                             fontFamily = InterFontFamily,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = (-0.1).sp,
-                            color = Color.White.copy(alpha = 0.86f),
+                            color = Color.White.copy(alpha = 0.88f),
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
@@ -458,9 +492,9 @@ fun ExploreAppleMusicCard(
                         text = "·",
                         style = TextStyle(
                             fontFamily = InterFontFamily,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White.copy(alpha = 0.50f),
+                            color = Color.White.copy(alpha = 0.55f),
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
@@ -469,11 +503,11 @@ fun ExploreAppleMusicCard(
                         maxLines = 1,
                         style = TextStyle(
                             fontFamily = InterFontFamily,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = (-0.1).sp,
                             fontFeatureSettings = "tnum",
-                            color = Color.White.copy(alpha = 0.82f),
+                            color = Color.White.copy(alpha = 0.84f),
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                     )
