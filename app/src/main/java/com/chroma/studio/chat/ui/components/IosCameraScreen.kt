@@ -9,18 +9,23 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.ExifInterface
 import androidx.compose.foundation.layout.PaddingValues
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import android.view.ScaleGestureDetector
 import android.view.ViewGroup
-import android.widget.VideoView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +40,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -54,6 +61,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -63,6 +71,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
@@ -76,6 +85,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.cos
 import kotlin.math.PI
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -84,11 +94,16 @@ import coil.compose.AsyncImage
 import com.chroma.studio.chat.media.MediaStoreHelper
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.ui.components.AppleSlider
+import com.chroma.studio.ui.components.GalleryLayoutMode
+import com.chroma.studio.ui.components.GalleryMediaTypeFilter
+import com.chroma.studio.ui.components.OscellionGalleryModal
 import com.chroma.studio.ui.components.editorChromeFadeOnScrub
 import com.chroma.studio.ui.components.focusSliderContainer
 import com.chroma.studio.chat.util.PermissionHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -405,6 +420,37 @@ fun IosCameraScreen(
     var showFilterTray by remember { mutableStateOf(false) }
     var showGrid by remember { mutableStateOf(false) }
     var showLevel by remember { mutableStateOf(false) }
+    var horizonRollDeg by remember { mutableFloatStateOf(0f) }
+    var isGalleryPickerOpen by remember { mutableStateOf(false) }
+
+    // Real Accelerometer Horizon Level Sensor when Level is enabled
+    DisposableEffect(showLevel, context) {
+        if (!showLevel) {
+            onDispose {}
+        } else {
+            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            if (sensorManager == null || sensor == null) {
+                onDispose {}
+            } else {
+                var smoothedGx = 0f
+                var smoothedGy = 9.81f
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        val alpha = 0.18f
+                        smoothedGx = smoothedGx * (1f - alpha) + event.values[0] * alpha
+                        smoothedGy = smoothedGy * (1f - alpha) + event.values[1] * alpha
+                        horizonRollDeg = IosCameraMath.computeAccelerometerRollDegrees(smoothedGx, smoothedGy)
+                    }
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                }
+                sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+                onDispose {
+                    sensorManager.unregisterListener(listener)
+                }
+            }
+        }
+    }
 
     // Zoom state
     var currentZoomRatio by remember { mutableFloatStateOf(1f) }
@@ -622,6 +668,91 @@ fun IosCameraScreen(
         layer = com.chroma.studio.ui.components.SystemBarLayer.MODAL
     )
 
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+
+    // Cleanly unbind CameraX hardware while reviewing a captured photo/video, and rebind when resuming
+    LaunchedEffect(cameraSelector, aspectRatio, isReviewing, previewViewRef) {
+        if (isReviewing) {
+            runCatching { cameraProviderRef?.unbindAll() }
+            return@LaunchedEffect
+        }
+        val previewView = previewViewRef ?: return@LaunchedEffect
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        cameraProviderFuture.addListener({
+            try {
+                val cameraProvider = cameraProviderFuture.get()
+                cameraProviderRef = cameraProvider
+
+                val cameraAspect = when (aspectRatio) {
+                    ProAspectRatio.RATIO_16_9 -> AspectRatio.RATIO_16_9
+                    ProAspectRatio.RATIO_4_3, ProAspectRatio.RATIO_1_1 -> AspectRatio.RATIO_4_3
+                }
+
+                @Suppress("DEPRECATION")
+                val preview = Preview.Builder()
+                    .setTargetAspectRatio(cameraAspect)
+                    .build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+
+                @Suppress("DEPRECATION")
+                val capture = ImageCapture.Builder()
+                    .setTargetAspectRatio(cameraAspect)
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setFlashMode(
+                        when (flashMode) {
+                            IosFlashMode.ON -> ImageCapture.FLASH_MODE_ON
+                            IosFlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
+                            IosFlashMode.OFF, IosFlashMode.TORCH -> ImageCapture.FLASH_MODE_OFF
+                        }
+                    )
+                    .build()
+                imageCapture = capture
+
+                val recorder = Recorder.Builder()
+                    .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+                    .build()
+                val vidCapture = VideoCapture.withOutput(recorder)
+                videoCapture = vidCapture
+
+                cameraProvider.unbindAll()
+                val camera = cameraProvider.bindToLifecycle(
+                    lifecycleOwner,
+                    cameraSelector,
+                    preview,
+                    capture,
+                    vidCapture
+                )
+                cameraControl = camera.cameraControl
+                cameraInfo = camera.cameraInfo
+
+                if (camera.cameraInfo.hasFlashUnit()) {
+                    camera.cameraControl.enableTorch(flashMode == IosFlashMode.TORCH)
+                }
+
+                val expState = camera.cameraInfo.exposureState
+                minExposureIndex = expState.exposureCompensationRange.lower
+                maxExposureIndex = expState.exposureCompensationRange.upper
+                exposureCompensationIndex = expState.exposureCompensationIndex
+
+                camera.cameraInfo.zoomState.observe(lifecycleOwner) { zoomState ->
+                    currentZoomRatio = zoomState.zoomRatio
+                    minZoom = zoomState.minZoomRatio
+                    maxZoom = zoomState.maxZoomRatio
+                }
+            } catch (e: Exception) {
+                Log.e("IosCamera", "Failed to bind CameraX use cases", e)
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try { cameraProviderRef?.unbindAll() } catch (_: Exception) {}
+        }
+    }
+
     // If reviewing captured photo or video, show the Pro Review Screen
     if (isReviewing && (capturedPhotoUri != null || capturedVideoUri != null)) {
         IosCameraReviewScreen(
@@ -629,6 +760,8 @@ fun IosCameraScreen(
             videoUri = capturedVideoUri,
             captionText = captionText,
             activeFilter = selectedFilter,
+            filterIntensity = filterIntensity,
+            aspectRatio = aspectRatio,
             onFilterChange = { selectedFilter = it },
             onCaptionChange = { captionText = it },
             onRetake = {
@@ -641,7 +774,7 @@ fun IosCameraScreen(
                 captionText = ""
                 isReviewing = false
             },
-            onSend = {
+            onSend = { finalProcessedUri ->
                 if (capturedVideoUri != null) {
                     val vidUri = capturedVideoUri!!
                     val caption = captionText.takeIf { it.isNotBlank() }
@@ -651,10 +784,9 @@ fun IosCameraScreen(
                         onPhotoCaptured(vidUri, caption)
                     }
                     if (autoDismissOnCapture) onDismiss()
-                } else if (capturedPhotoUri != null) {
-                    val photoUri = capturedPhotoUri!!
+                } else if (finalProcessedUri != null) {
                     val caption = captionText.takeIf { it.isNotBlank() }
-                    onPhotoCaptured(photoUri, caption)
+                    onPhotoCaptured(finalProcessedUri, caption)
                     if (autoDismissOnCapture) onDismiss()
                 }
             }
@@ -662,82 +794,48 @@ fun IosCameraScreen(
         return
     }
 
+    // In-Camera Quick Media Picker Modal (opens from bottom-left Recent Thumbnail)
+    if (isGalleryPickerOpen) {
+        OscellionGalleryModal(
+            isOpen = true,
+            title = "Choose Photo or Video",
+            allowedMediaFilter = if (lockToVideoMode) GalleryMediaTypeFilter.VIDEOS else GalleryMediaTypeFilter.ALL,
+            maxSelection = 1,
+            showCameraTile = false,
+            layoutMode = GalleryLayoutMode.BOTTOM_SHEET,
+            onMediaSelected = { uris, _ ->
+                isGalleryPickerOpen = false
+                val picked = uris.firstOrNull() ?: return@OscellionGalleryModal
+                val mime = runCatching { context.contentResolver.getType(picked).orEmpty() }.getOrDefault("")
+                if (mime.startsWith("video/")) {
+                    if (onVideoCaptured != null) {
+                        onVideoCaptured(picked, captionText.takeIf { it.isNotBlank() })
+                    } else {
+                        onPhotoCaptured(picked, captionText.takeIf { it.isNotBlank() })
+                    }
+                    if (autoDismissOnCapture) onDismiss()
+                } else {
+                    onPhotoCaptured(picked, captionText.takeIf { it.isNotBlank() })
+                    if (autoDismissOnCapture) onDismiss()
+                }
+            },
+            onDismiss = { isGalleryPickerOpen = false }
+        )
+    }
+
     // Full Professional Camera Viewport
+    val density = LocalDensity.current
+    val latestZoomRatio by rememberUpdatedState(currentZoomRatio)
+    val latestMinZoom by rememberUpdatedState(minZoom)
+    val latestMaxZoom by rememberUpdatedState(maxZoom)
+    val latestCameraControl by rememberUpdatedState(cameraControl)
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // ── 1. CameraX Viewfinder (rebinds cleanly on cameraSelector flip & releases on dispose) ──
-        var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
-        var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-
-        LaunchedEffect(cameraSelector, previewViewRef) {
-            val previewView = previewViewRef ?: return@LaunchedEffect
-            val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-            cameraProviderFuture.addListener({
-                try {
-                    val cameraProvider = cameraProviderFuture.get()
-                    cameraProviderRef = cameraProvider
-                    val preview = Preview.Builder().build().also {
-                        it.setSurfaceProvider(previewView.surfaceProvider)
-                    }
-
-                    val capture = ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                        .setFlashMode(
-                            when (flashMode) {
-                                IosFlashMode.ON -> ImageCapture.FLASH_MODE_ON
-                                IosFlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
-                                IosFlashMode.OFF, IosFlashMode.TORCH -> ImageCapture.FLASH_MODE_OFF
-                            }
-                        )
-                        .build()
-                    imageCapture = capture
-
-                    val recorder = Recorder.Builder()
-                        .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
-                        .build()
-                    val vidCapture = VideoCapture.withOutput(recorder)
-                    videoCapture = vidCapture
-
-                    cameraProvider.unbindAll()
-                    val camera = cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        cameraSelector,
-                        preview,
-                        capture,
-                        vidCapture
-                    )
-                    cameraControl = camera.cameraControl
-                    cameraInfo = camera.cameraInfo
-
-                    if (camera.cameraInfo.hasFlashUnit()) {
-                        camera.cameraControl.enableTorch(flashMode == IosFlashMode.TORCH)
-                    }
-
-                    val expState = camera.cameraInfo.exposureState
-                    minExposureIndex = expState.exposureCompensationRange.lower
-                    maxExposureIndex = expState.exposureCompensationRange.upper
-                    exposureCompensationIndex = expState.exposureCompensationIndex
-
-                    camera.cameraInfo.zoomState.observe(lifecycleOwner) { zoomState ->
-                        currentZoomRatio = zoomState.zoomRatio
-                        minZoom = zoomState.minZoomRatio
-                        maxZoom = zoomState.maxZoomRatio
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }, ContextCompat.getMainExecutor(context))
-        }
-
-        DisposableEffect(Unit) {
-            onDispose {
-                try { cameraProviderRef?.unbindAll() } catch (_: Exception) {}
-            }
-        }
-
+        // ── 1. CameraX Viewfinder (aspect-aligned with ProAspectRatio + live zoom & tap metering) ──
         AndroidView(
             factory = { ctx ->
                 val previewView = PreviewView(ctx).apply {
@@ -748,20 +846,18 @@ fun IosCameraScreen(
                     scaleType = PreviewView.ScaleType.FILL_CENTER
                 }
 
-                // Pinch to Zoom gesture
+                // Pinch to Zoom gesture with fresh state refs
                 val scaleGestureDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                     override fun onScale(detector: ScaleGestureDetector): Boolean {
-                        val currentZoom = currentZoomRatio
-                        val delta = detector.scaleFactor
-                        val newZoom = (currentZoom * delta).coerceIn(minZoom, maxZoom)
-                        cameraControl?.setZoomRatio(newZoom)
+                        val newZoom = (latestZoomRatio * detector.scaleFactor).coerceIn(latestMinZoom, latestMaxZoom)
+                        latestCameraControl?.setZoomRatio(newZoom)
                         return true
                     }
                 })
 
                 previewView.setOnTouchListener { _, event ->
                     scaleGestureDetector.onTouchEvent(event)
-                    false
+                    event.pointerCount > 1
                 }
 
                 previewViewRef = previewView
@@ -776,9 +872,13 @@ fun IosCameraScreen(
                             isFocusing = true
                             isAeAfLocked = false
                             cameraControl?.let { control ->
-                                val meteringPointFactory = SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
-                                val meteringPoint = meteringPointFactory.createPoint(offset.x, offset.y)
-                                val action = FocusMeteringAction.Builder(meteringPoint, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
+                                val factory = previewViewRef?.meteringPointFactory
+                                    ?: SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
+                                val meteringPoint = factory.createPoint(offset.x, offset.y)
+                                val action = FocusMeteringAction.Builder(
+                                    meteringPoint,
+                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                ).build()
                                 control.startFocusAndMetering(action)
                             }
                         },
@@ -789,9 +889,13 @@ fun IosCameraScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             SoundManager.playPop()
                             cameraControl?.let { control ->
-                                val meteringPointFactory = SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
-                                val meteringPoint = meteringPointFactory.createPoint(offset.x, offset.y)
-                                val action = FocusMeteringAction.Builder(meteringPoint, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                                val factory = previewViewRef?.meteringPointFactory
+                                    ?: SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
+                                val meteringPoint = factory.createPoint(offset.x, offset.y)
+                                val action = FocusMeteringAction.Builder(
+                                    meteringPoint,
+                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                )
                                     .disableAutoCancel()
                                     .build()
                                 control.startFocusAndMetering(action)
@@ -812,7 +916,21 @@ fun IosCameraScreen(
             )
         }
 
-        // ── 3. Pro Composition Overlays (Grid & Level) ─────────────────────
+        // Portrait Mode optical edge vignette
+        if (selectedMode == IosCameraMode.PORTRAIT) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.42f)),
+                            radius = 950f
+                        )
+                    )
+            )
+        }
+
+        // ── 3. Pro Composition Overlays (Grid & Live Accelerometer Level) ──
         if (showGrid) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -820,47 +938,84 @@ fun IosCameraScreen(
                 val gridStroke = Stroke(width = 0.8.dp.toPx())
                 val gridColor = Color.White.copy(alpha = 0.28f)
 
-                // 2 vertical lines
                 drawLine(gridColor, Offset(w / 3f, 0f), Offset(w / 3f, h), strokeWidth = gridStroke.width)
                 drawLine(gridColor, Offset(2 * w / 3f, 0f), Offset(2 * w / 3f, h), strokeWidth = gridStroke.width)
-
-                // 2 horizontal lines
                 drawLine(gridColor, Offset(0f, h / 3f), Offset(w, h / 3f), strokeWidth = gridStroke.width)
                 drawLine(gridColor, Offset(0f, 2 * h / 3f), Offset(w, 2 * h / 3f), strokeWidth = gridStroke.width)
             }
         }
 
         if (showLevel) {
+            val isLeveled = IosCameraMath.isHorizonLeveled(horizonRollDeg)
+            val reticleTilt = IosCameraMath.normalizeReticleTiltDegrees(horizonRollDeg)
+            val levelColor by animateColorAsState(
+                targetValue = if (isLeveled) Color(0xFF34C759) else Color(0xFFFFCC00),
+                animationSpec = tween(140),
+                label = "horizonLevelColor"
+            )
             Box(
-                modifier = Modifier
-                    .fillMaxSize(),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                // Horizon center level reticle
-                Canvas(modifier = Modifier.size(70.dp, 16.dp)) {
-                    val levelColor = Color(0xFFFFCC00) // Golden leveled indicator
-                    drawLine(levelColor, Offset(0f, size.height / 2), Offset(24.dp.toPx(), size.height / 2), strokeWidth = 2.dp.toPx())
-                    drawLine(levelColor, Offset(size.width - 24.dp.toPx(), size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 2.dp.toPx())
-                    drawCircle(levelColor, radius = 2.dp.toPx(), center = Offset(size.width / 2, size.height / 2))
+                // Static outer reference ticks + rotating live horizon indicator
+                Canvas(modifier = Modifier.size(96.dp, 20.dp)) {
+                    val midY = size.height / 2f
+                    drawLine(
+                        Color.White.copy(alpha = 0.45f),
+                        Offset(0f, midY),
+                        Offset(16.dp.toPx(), midY),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                    drawLine(
+                        Color.White.copy(alpha = 0.45f),
+                        Offset(size.width - 16.dp.toPx(), midY),
+                        Offset(size.width, midY),
+                        strokeWidth = 1.5.dp.toPx()
+                    )
+                }
+                Canvas(
+                    modifier = Modifier
+                        .size(64.dp, 16.dp)
+                        .rotate(-reticleTilt)
+                ) {
+                    val midY = size.height / 2f
+                    drawLine(
+                        levelColor,
+                        Offset(0f, midY),
+                        Offset(size.width, midY),
+                        strokeWidth = if (isLeveled) 2.5.dp.toPx() else 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(
+                        levelColor,
+                        radius = 2.5.dp.toPx(),
+                        center = Offset(size.width / 2f, midY)
+                    )
                 }
             }
         }
 
-        // ── 4. Aspect Ratio Masking (1:1 Square & 16:9 Letterbox) ──────────
+        // ── 4. Aspect Ratio Masking (1:1 Square & 4:3 Viewfinder Framing) ────
         if (aspectRatio == ProAspectRatio.RATIO_1_1) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.85f)))
                 Spacer(modifier = Modifier.fillMaxWidth().aspectRatio(1f))
                 Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.85f)))
             }
+        } else if (aspectRatio == ProAspectRatio.RATIO_4_3 && !lockToVideoMode) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.65f)))
+                Spacer(modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f))
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.65f)))
+            }
         }
 
-        // ── 5. Tap to Focus with EV Sun Icon Slider ──────────────────
+        // ── 5. Tap to Focus with Accurate Pixel-Mapped Reticle + EV Sun Slider ─
         focusPoint?.let { pt ->
             LaunchedEffect(pt, isAeAfLocked) {
                 if (!isAeAfLocked) {
                     isFocusing = true
-                    delay(1800)
+                    delay(2000)
                     isFocusing = false
                 }
             }
@@ -868,23 +1023,32 @@ fun IosCameraScreen(
             AnimatedVisibility(
                 visible = isFocusing || isAeAfLocked,
                 enter = scaleIn(initialScale = 1.35f, animationSpec = tween(150)) + fadeIn(),
-                exit = fadeOut(animationSpec = tween(300))
+                exit = fadeOut(animationSpec = tween(300)),
+                modifier = Modifier.offset {
+                    with(density) {
+                        val halfBoxPx = 36.dp.toPx()
+                        IntOffset(
+                            x = (pt.x - halfBoxPx).roundToInt(),
+                            y = (pt.y - halfBoxPx).roundToInt()
+                        )
+                    }
+                }
             ) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = (pt.x - 36).dp, y = (pt.y - 36).dp)
-                        .size(72.dp)
-                        .border(1.2.dp, Color(0xFFFFCC00), RoundedCornerShape(2.dp))
-                ) {
-                    // Vertical EV Sun Icon Slider
+                Box(modifier = Modifier.wrapContentSize()) {
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .border(1.3.dp, Color(0xFFFFCC00), RoundedCornerShape(3.dp))
+                    )
+                    // Vertical EV Sun Icon Slider + Readout
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .offset(x = 32.dp)
-                            .height(80.dp)
+                            .offset(x = 38.dp)
+                            .height(84.dp)
                             .pointerInput(minExposureIndex, maxExposureIndex) {
                                 detectDragGestures { _, dragAmount ->
-                                    val delta = -dragAmount.y / 25f
+                                    val delta = -dragAmount.y / 22f
                                     val current = exposureCompensationIndex
                                     val newIndex = (current + delta.roundToInt()).coerceIn(minExposureIndex, maxExposureIndex)
                                     if (newIndex != current) {
@@ -896,14 +1060,24 @@ fun IosCameraScreen(
                             },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Canvas(modifier = Modifier.width(2.dp).height(50.dp)) {
-                            drawLine(Color(0xFFFFCC00).copy(alpha = 0.5f), Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 2.dp.toPx())
+                        Canvas(modifier = Modifier.width(2.dp).height(52.dp)) {
+                            drawLine(Color(0xFFFFCC00).copy(alpha = 0.6f), Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 2.dp.toPx())
                         }
-                        CameraSunIcon(
-                            tint = Color(0xFFFFCC00),
-                            size = 15.dp,
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.padding(start = 4.dp)
-                        )
+                        ) {
+                            CameraSunIcon(tint = Color(0xFFFFCC00), size = 15.dp)
+                            if (exposureCompensationIndex != 0) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = IosCameraMath.formatEvLabel(exposureCompensationIndex),
+                                    color = Color(0xFFFFCC00),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1524,7 +1698,7 @@ fun IosCameraScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Bottom-Left: Recent Device Photo Thumbnail
+                // Bottom-Left: Recent Device Photo Thumbnail (opens Inbuilt Gallery Picker)
                 Box(
                     modifier = Modifier
                         .size(48.dp)
@@ -1533,7 +1707,8 @@ fun IosCameraScreen(
                         .background(Color.DarkGray)
                         .clickable {
                             if (!isRecordingVideo) {
-                                onDismiss()
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isGalleryPickerOpen = true
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -1559,7 +1734,7 @@ fun IosCameraScreen(
                     label = "shutterScale"
                 )
 
-                // Shutter actions (Photo capture, Video start/stop, QuickTake hold)
+                // Shutter actions (Photo capture, Video start/stop, QuickTake hold + release)
                 Box(
                     modifier = Modifier
                         .size(80.dp)
@@ -1568,6 +1743,12 @@ fun IosCameraScreen(
                         .padding(4.5.dp)
                         .pointerInput(selectedMode, isRecordingVideo) {
                             detectTapGestures(
+                                onPress = {
+                                    tryAwaitRelease()
+                                    if (isQuickTake && isRecordingVideo) {
+                                        stopVideoRecording()
+                                    }
+                                },
                                 onTap = {
                                     if (selectedMode == IosCameraMode.VIDEO) {
                                         if (isRecordingVideo) {
@@ -1576,7 +1757,7 @@ fun IosCameraScreen(
                                             startVideoRecording(videoCapture)
                                         }
                                     } else {
-                                        // Still Photo Capture
+                                        // Still Photo Capture (keep raw file untouched until Review Save/Send)
                                         coroutineScope.launch {
                                             if (timerSeconds > 0) {
                                                 countdownValue = timerSeconds
@@ -1605,14 +1786,8 @@ fun IosCameraScreen(
                                                 ContextCompat.getMainExecutor(context),
                                                 object : ImageCapture.OnImageSavedCallback {
                                                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                                        // Process aspect ratio crop & filter application
-                                                        applyPostCaptureFiltersAndAspect(
-                                                            photoFile = photoFile,
-                                                            aspectRatio = aspectRatio,
-                                                            filter = selectedFilter
-                                                        )
-                                                        val savedUri = Uri.fromFile(photoFile)
-                                                        capturedPhotoUri = savedUri
+                                                        normalizeCapturedExifOrientation(photoFile)
+                                                        capturedPhotoUri = Uri.fromFile(photoFile)
                                                         capturedPhotoFile = photoFile
                                                         isReviewing = true
                                                     }
@@ -1627,7 +1802,7 @@ fun IosCameraScreen(
                                     }
                                 },
                                 onLongPress = {
-                                    // QuickTake: Hold shutter in PHOTO mode to record video!
+                                    // QuickTake: Hold shutter in PHOTO mode to record video, release stops automatically
                                     if (selectedMode != IosCameraMode.VIDEO && !isRecordingVideo) {
                                         isQuickTake = true
                                         startVideoRecording(videoCapture)
@@ -2030,23 +2205,70 @@ fun AnimatedZoomCircleSlider(
 }
 
 /**
- * Applies filter and aspect ratio crop to still photo bitmap.
+ * Applies physical EXIF orientation transform directly to [photoFile] pixel data so crop & preview
+ * match true upright sensor orientation on every device.
+ */
+private fun normalizeCapturedExifOrientation(photoFile: File) {
+    try {
+        val exif = ExifInterface(photoFile.absolutePath)
+        val orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        if (orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED) {
+            return
+        }
+        val bitmap = BitmapFactory.decodeFile(photoFile.absolutePath) ?: return
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.preScale(-1f, 1f)
+            }
+        }
+        val oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (oriented != bitmap) {
+            bitmap.recycle()
+        }
+        FileOutputStream(photoFile).use { out ->
+            oriented.compress(Bitmap.CompressFormat.JPEG, 96, out)
+        }
+        oriented.recycle()
+    } catch (e: Exception) {
+        Log.w("IosCamera", "Failed EXIF orientation normalize", e)
+    }
+}
+
+/**
+ * Applies aspect ratio crop and final color grading filter non-destructively from [sourceFile] to [targetFile].
  */
 private fun applyPostCaptureFiltersAndAspect(
-    photoFile: File,
+    sourceFile: File,
+    targetFile: File = sourceFile,
     aspectRatio: ProAspectRatio,
     filter: ProCameraFilter,
     intensity: Float = 0.8f
-) {
+): File {
     try {
-        val originalBitmap = BitmapFactory.decodeFile(photoFile.absolutePath) ?: return
+        val originalBitmap = BitmapFactory.decodeFile(sourceFile.absolutePath) ?: return sourceFile
 
-        // 1. Aspect Ratio Crop (if 1:1 Square)
-        val croppedBitmap = if (aspectRatio == ProAspectRatio.RATIO_1_1) {
-            val size = minOf(originalBitmap.width, originalBitmap.height)
-            val startX = (originalBitmap.width - size) / 2
-            val startY = (originalBitmap.height - size) / 2
-            Bitmap.createBitmap(originalBitmap, startX, startY, size, size)
+        // 1. Center Aspect Crop (aligned with portrait sensor dimensions)
+        val cropRect = IosCameraMath.resolveCenterCropRect(
+            sourceWidth = originalBitmap.width,
+            sourceHeight = originalBitmap.height,
+            targetWidthRatio = aspectRatio.ratioNumerator,
+            targetHeightRatio = aspectRatio.ratioDenominator
+        )
+        val croppedBitmap = if (cropRect.width != originalBitmap.width || cropRect.height != originalBitmap.height) {
+            Bitmap.createBitmap(originalBitmap, cropRect.left, cropRect.top, cropRect.width, cropRect.height).also {
+                if (it != originalBitmap) originalBitmap.recycle()
+            }
         } else {
             originalBitmap
         }
@@ -2054,7 +2276,9 @@ private fun applyPostCaptureFiltersAndAspect(
         // 2. Beauty Glow / Skin Smoothing Diffusion Pass
         val glowStrength = filter.beautyGlowStrength * intensity.coerceIn(0f, 1f)
         val glowBitmap = if (glowStrength > 0.02f) {
-            applyBeautyGlowDiffusion(croppedBitmap, glowStrength)
+            applyBeautyGlowDiffusion(croppedBitmap, glowStrength).also {
+                if (it != croppedBitmap) croppedBitmap.recycle()
+            }
         } else {
             croppedBitmap
         }
@@ -2068,17 +2292,20 @@ private fun applyPostCaptureFiltersAndAspect(
             val androidMatrix = android.graphics.ColorMatrix(finalMatrix.values)
             paint.colorFilter = ColorMatrixColorFilter(androidMatrix)
             canvas.drawBitmap(glowBitmap, 0f, 0f, paint)
+            glowBitmap.recycle()
             result
         } else {
             glowBitmap
         }
 
-        // Save back to file
-        FileOutputStream(photoFile).use { out ->
+        FileOutputStream(targetFile).use { out ->
             finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
         }
+        finalBitmap.recycle()
+        return targetFile
     } catch (e: Exception) {
-        e.printStackTrace()
+        Log.w("IosCamera", "Failed post capture processing", e)
+        return sourceFile
     }
 }
 
@@ -2116,56 +2343,158 @@ private fun applyBeautyGlowDiffusion(source: Bitmap, strength: Float): Bitmap {
  * Apple iOS Camera Review Screen for captured photo or video.
  * Displays interactive media playback, filter selector, device gallery save, and direct send.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun IosCameraReviewScreen(
     photoUri: Uri?,
     videoUri: Uri?,
     captionText: String,
     activeFilter: ProCameraFilter,
+    filterIntensity: Float = 0.85f,
+    aspectRatio: ProAspectRatio = ProAspectRatio.RATIO_4_3,
     onFilterChange: (ProCameraFilter) -> Unit,
     onCaptionChange: (String) -> Unit,
     onRetake: () -> Unit,
-    onSend: () -> Unit,
+    onSend: (Uri?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val reviewScope = rememberCoroutineScope()
+    var isProcessingOutput by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // Media Preview: Photo or Video
+        // Media Preview: Photo or Aspect-Preserving ExoPlayer Video
         if (videoUri != null) {
-            // Looping Video Player View
-            AndroidView(
-                factory = { ctx ->
-                    VideoView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setVideoURI(videoUri)
-                        setOnPreparedListener { mp ->
-                            mp.isLooping = true
-                            start()
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        } else if (photoUri != null) {
-            val reviewMatrix = remember(activeFilter) {
-                activeFilter.getInterpolatedMatrix(0.85f)
+            var isMuted by remember(videoUri) { mutableStateOf(false) }
+            var isVideoPaused by remember(videoUri) { mutableStateOf(false) }
+            val reviewPlayer = remember(videoUri, context) {
+                androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(androidx.media3.common.MediaItem.fromUri(videoUri))
+                    repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                    playWhenReady = true
+                    prepare()
+                    play()
+                }
             }
-            AsyncImage(
-                model = photoUri,
-                contentDescription = "Captured Photo",
-                colorFilter = reviewMatrix?.let { ColorFilter.colorMatrix(it) },
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
-            )
+            DisposableEffect(reviewPlayer) {
+                onDispose {
+                    runCatching {
+                        reviewPlayer.stop()
+                        reviewPlayer.release()
+                    }
+                }
+            }
+            LaunchedEffect(isMuted) {
+                reviewPlayer.volume = if (isMuted) 0f else 1f
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable {
+                        if (reviewPlayer.isPlaying) {
+                            reviewPlayer.pause()
+                            isVideoPaused = true
+                        } else {
+                            reviewPlayer.play()
+                            isVideoPaused = false
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        androidx.media3.ui.AspectRatioFrameLayout(ctx).apply {
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            val tv = android.view.TextureView(ctx)
+                            addView(
+                                tv,
+                                ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                            tag = tv
+                        }
+                    },
+                    update = { frame ->
+                        val tv = frame.tag as? android.view.TextureView
+                        val vs = reviewPlayer.videoSize
+                        if (vs.width > 0 && vs.height > 0) {
+                            frame.setAspectRatio(vs.width.toFloat() / vs.height.toFloat())
+                        }
+                        if (tv != null) {
+                            reviewPlayer.setVideoTextureView(tv)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                if (isVideoPaused) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.58f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Lucide.Play,
+                            contentDescription = "Play Video",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                // Floating Mute/Unmute button
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 60.dp, end = 16.dp)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { isMuted = !isMuted },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) Lucide.VolumeX else Lucide.Volume2,
+                        contentDescription = if (isMuted) "Unmute" else "Mute",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        } else if (photoUri != null) {
+            val reviewMatrix = remember(activeFilter, filterIntensity) {
+                activeFilter.getInterpolatedMatrix(filterIntensity)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 140.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val frameModifier = when (aspectRatio) {
+                    ProAspectRatio.RATIO_1_1 -> Modifier.fillMaxWidth().aspectRatio(1f)
+                    ProAspectRatio.RATIO_4_3 -> Modifier.fillMaxWidth().aspectRatio(3f / 4f)
+                    ProAspectRatio.RATIO_16_9 -> Modifier.fillMaxSize()
+                }
+                AsyncImage(
+                    model = photoUri,
+                    contentDescription = "Captured Photo",
+                    colorFilter = reviewMatrix?.let { ColorFilter.colorMatrix(it) },
+                    modifier = frameModifier.clip(RoundedCornerShape(4.dp)),
+                    contentScale = ContentScale.Crop
+                )
+            }
         }
 
         // Top Navigation: Retake Button + Save to Device Button
@@ -2182,7 +2511,7 @@ fun IosCameraReviewScreen(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable {
+                    .clickable(enabled = !isProcessingOutput) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onRetake()
                     }
@@ -2201,42 +2530,60 @@ fun IosCameraReviewScreen(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable {
+                    .clickable(enabled = !isProcessingOutput) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        try {
-                            if (photoUri != null) {
-                                val file = File(photoUri.path ?: "")
-                                if (file.exists()) {
-                                    val values = ContentValues().apply {
-                                        put(MediaStore.Images.Media.DISPLAY_NAME, "Chroma_${System.currentTimeMillis()}.jpg")
-                                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ChromaStudio")
-                                    }
-                                    context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)?.let { uri ->
-                                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                                            file.inputStream().use { input -> input.copyTo(out) }
-                                        }
-                                        Toast.makeText(context, "Saved to device gallery!", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            } else if (videoUri != null) {
-                                val file = File(videoUri.path ?: "")
-                                if (file.exists()) {
-                                    val values = ContentValues().apply {
-                                        put(MediaStore.Video.Media.DISPLAY_NAME, "Chroma_${System.currentTimeMillis()}.mp4")
-                                        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                                        put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/ChromaStudio")
-                                    }
-                                    context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)?.let { uri ->
-                                        context.contentResolver.openOutputStream(uri)?.use { out ->
-                                            file.inputStream().use { input -> input.copyTo(out) }
-                                        }
-                                        Toast.makeText(context, "Video saved to gallery!", Toast.LENGTH_SHORT).show()
-                                    }
+                        reviewScope.launch {
+                            isProcessingOutput = true
+                            val savedMsg = withContext(Dispatchers.IO) {
+                                try {
+                                    if (photoUri != null) {
+                                        val srcFile = File(photoUri.path ?: "")
+                                        if (srcFile.exists()) {
+                                            val exportFile = File(context.cacheDir, "camera_save_${System.currentTimeMillis()}.jpg")
+                                            applyPostCaptureFiltersAndAspect(
+                                                sourceFile = srcFile,
+                                                targetFile = exportFile,
+                                                aspectRatio = aspectRatio,
+                                                filter = activeFilter,
+                                                intensity = filterIntensity
+                                            )
+                                            val values = ContentValues().apply {
+                                                put(MediaStore.Images.Media.DISPLAY_NAME, "Chroma_${System.currentTimeMillis()}.jpg")
+                                                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ChromaStudio")
+                                            }
+                                            context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)?.let { uri ->
+                                                context.contentResolver.openOutputStream(uri)?.use { out ->
+                                                    exportFile.inputStream().use { input -> input.copyTo(out) }
+                                                }
+                                            }
+                                            runCatching { exportFile.delete() }
+                                            "Saved to device gallery!"
+                                        } else null
+                                    } else if (videoUri != null) {
+                                        val file = File(videoUri.path ?: "")
+                                        if (file.exists()) {
+                                            val values = ContentValues().apply {
+                                                put(MediaStore.Video.Media.DISPLAY_NAME, "Chroma_${System.currentTimeMillis()}.mp4")
+                                                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                                                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/ChromaStudio")
+                                            }
+                                            context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)?.let { uri ->
+                                                context.contentResolver.openOutputStream(uri)?.use { out ->
+                                                    file.inputStream().use { input -> input.copyTo(out) }
+                                                }
+                                            }
+                                            "Video saved to gallery!"
+                                        } else null
+                                    } else null
+                                } catch (_: Exception) {
+                                    "Saved to cache"
                                 }
                             }
-                        } catch (e: Exception) {
-                            Toast.makeText(context, "Saved to cache", Toast.LENGTH_SHORT).show()
+                            isProcessingOutput = false
+                            if (!savedMsg.isNullOrBlank()) {
+                                Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
@@ -2268,8 +2615,8 @@ fun IosCameraReviewScreen(
                 ) {
                     items(ProCameraFilter.values()) { filter ->
                         val isSelected = activeFilter == filter
-                        val fMatrix = remember(filter) {
-                            filter.getInterpolatedMatrix(0.85f)
+                        val fMatrix = remember(filter, filterIntensity) {
+                            filter.getInterpolatedMatrix(filterIntensity)
                         }
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2347,17 +2694,46 @@ fun IosCameraReviewScreen(
                     }
                 )
 
-                // Send Button
-                PhosphorSendArrowIcon(
-                    tint = Color(0xFF0381FE),
-                    size = 28.dp,
-                    modifier = Modifier
-                        .clickable {
-                            SoundManager.playSend()
-                            onSend()
-                        }
-                        .padding(4.dp)
-                )
+                // Send Button (bakes final filter + aspect crop once without double-filtering)
+                if (isProcessingOutput) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF0381FE),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(24.dp).padding(2.dp)
+                    )
+                } else {
+                    PhosphorSendArrowIcon(
+                        tint = Color(0xFF0381FE),
+                        size = 28.dp,
+                        modifier = Modifier
+                            .clickable {
+                                SoundManager.playSend()
+                                if (videoUri != null) {
+                                    onSend(videoUri)
+                                } else if (photoUri != null) {
+                                    reviewScope.launch {
+                                        isProcessingOutput = true
+                                        val finalUri = withContext(Dispatchers.IO) {
+                                            val src = File(photoUri.path ?: "")
+                                            if (!src.exists()) return@withContext photoUri
+                                            val outFile = File(context.cacheDir, "camera_final_${System.currentTimeMillis()}.jpg")
+                                            val produced = applyPostCaptureFiltersAndAspect(
+                                                sourceFile = src,
+                                                targetFile = outFile,
+                                                aspectRatio = aspectRatio,
+                                                filter = activeFilter,
+                                                intensity = filterIntensity
+                                            )
+                                            Uri.fromFile(produced)
+                                        }
+                                        isProcessingOutput = false
+                                        onSend(finalUri)
+                                    }
+                                }
+                            }
+                            .padding(4.dp)
+                    )
+                }
             }
         }
     }
