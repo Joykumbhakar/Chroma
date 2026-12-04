@@ -15,7 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.chroma.studio.chat.media.SpeechRecognitionManager
-import com.chroma.studio.ui.components.AppleHigSearchBar
+import com.chroma.studio.ui.components.ChromaGlobalExpandingSearchBar
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
@@ -1098,7 +1098,6 @@ fun SearchScreen(
     val historyManager = remember { SearchHistoryManager(context) }
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val searchFocusRequester = remember { FocusRequester() }
 
     val prefs = remember { context.getSharedPreferences("chat_ui_preferences", Context.MODE_PRIVATE) }
 
@@ -1126,6 +1125,7 @@ fun SearchScreen(
     var showClearHistoryConfirmDialog by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
+    var isSearchExpanded by remember { mutableStateOf(false) }
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf("All") }
     var selectedScope by remember { mutableStateOf(SearchScope.ALL) }
@@ -1567,7 +1567,7 @@ fun SearchScreen(
         }
     }
 
-    val isSearchActive = searchQuery.isNotBlank() || isSearchFieldFocused
+    val isSearchActive = isSearchExpanded || searchQuery.isNotBlank() || isSearchFieldFocused
 
     LaunchedEffect(isSearchActive) {
         if (isSearchActive && playingAudioId != null) {
@@ -1581,6 +1581,7 @@ fun SearchScreen(
 
     // BackHandler: Hardware/system back dismisses search first
     BackHandler(enabled = isSearchActive) {
+        isSearchExpanded = false
         searchQuery = ""
         isSearchFieldFocused = false
         focusManager.clearFocus()
@@ -1638,8 +1639,8 @@ fun SearchScreen(
         SoundManager.playReaction()
     }
 
-    // ── Compact Minimal Collapsing Header Engine ──
-    val expandedHeightDp = 88.dp
+    // ── Exact One UI Collapsing Header Engine (matching Message/Chat Tab) ──
+    val expandedHeightDp = 240.dp
     val maxCollapsePx = remember(density) { with(density) { expandedHeightDp.toPx() } }
 
     // Restore exact collapsed/expanded fraction from SharedPreferences (default: expanded = 0f)
@@ -1781,14 +1782,12 @@ fun SearchScreen(
 
     OscellionHigTheme(darkTheme = isDark) {
         val higColors = OscellionHigTheme.colors
-        // Clean pure #FFFFFF Discover canvas in light mode matching discover_feed_screen_jetpack_compose.kt
-        val headerBgColor = if (isDark) higColors.bgGrouped else Color.White
-        val screenBgColor = if (isDark) higColors.bgGrouped else Color.White
+        val screenBgColor = if (isDark) Color(0xFF000000) else Color(0xFFF2F4F7)
         val textPrimary = higColors.labelPrimary
         val textDark = higColors.labelPrimary
         val textMuted = higColors.labelSecondary
         val cardBgColor = higColors.bgSurface
-        val dividerColor = higColors.separator
+        val dividerColor = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
         val activeAccent = if (gradientStyle == OneUiGradientStyle.SOLID) higColors.accent else gradientStyle.primaryColor
         val keyboardController = LocalSoftwareKeyboardController.current
         var isVoiceListening by remember { mutableStateOf(false) }
@@ -1898,12 +1897,12 @@ fun SearchScreen(
         }
     }
 
-    // Auto-resize font size when title text is long
+    // Auto-resize font size when title text is long (38.sp default matching Message/Chat header)
     val extendedTitleFontSize = remember(resolvedHeaderTitle) {
         when {
-            resolvedHeaderTitle.length > 26 -> 22.sp
-            resolvedHeaderTitle.length > 16 -> 26.sp
-            else -> 32.sp
+            resolvedHeaderTitle.length > 26 -> 24.sp
+            resolvedHeaderTitle.length > 16 -> 30.sp
+            else -> 38.sp
         }
     }
 
@@ -1954,7 +1953,7 @@ fun SearchScreen(
                     .background(screenBgColor.copy(alpha = toolbarBgAlpha))
             )
 
-            // 1. EXPANDED VIEWING AREA (Collapses smoothly on scroll: 196dp -> 0dp)
+            // 1. EXPANDED VIEWING AREA (Collapses smoothly on scroll: 240dp -> 0dp matching Message/Chat Header)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2018,40 +2017,41 @@ fun SearchScreen(
                 }
             }
 
-            // 2. STICKY COMPACT ONE UI TOOLBAR + SEARCH BAR
+            // 2. STICKY COMPACT ONE UI TOOLBAR (Exact Match to Message/Chat Header)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(screenBgColor.copy(alpha = toolbarBgAlpha))
             ) {
-                // Compact Action Bar (Pinned 56dp height matching OneUiCollapsingConversationsScreen)
-                BoxWithConstraints(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
                         .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.CenterStart
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // LEFT: Always-visible Back chevron (in search mode) + Two-stage Compact Title
+                    // Left: Optional Search-mode Back chevron + Two-stage Compact Title
                     Row(
-                        modifier = Modifier.align(Alignment.CenterStart),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
                         if (isSearchActive) {
                             IconButton(
                                 onClick = {
+                                    isSearchExpanded = false
                                     searchQuery = ""
                                     isSearchFieldFocused = false
                                     keyboardController?.hide()
                                     focusManager.clearFocus()
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Icon(
                                     imageVector = Lucide.ChevronLeft,
                                     contentDescription = "Exit search",
                                     tint = textPrimary,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(2.dp))
@@ -2061,8 +2061,7 @@ fun SearchScreen(
                             text = resolvedHeaderTitle,
                             fontSize = 19.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.4).sp,
-                            color = textPrimary,
+                            color = textDark,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.graphicsLayer {
@@ -2072,47 +2071,91 @@ fun SearchScreen(
                         )
                     }
 
-                    // RIGHT: QR Scanner + More options action buttons (Apple HIG circular controls)
+                    // Right Action Controls matching Chat Header: Pill CTA, Slide-Out Search Bar, Concentric Theme/Options, Circular Scan/Action Badge
                     Row(
-                        modifier = Modifier.align(Alignment.CenterEnd),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (onOpenQrScanner != null) {
+                        AnimatedVisibility(
+                            visible = !isSearchExpanded,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(100))
+                        ) {
+                            val pillLabel = if (selectedCategory != "All") "All" else sortOrder.label.substringBefore(" ")
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(higColors.fillTertiary)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (!isDark) Color.White
+                                        else Color.White.copy(alpha = 0.08f)
+                                    )
                                     .clickable {
                                         SoundManager.playReaction()
-                                        onOpenQrScanner()
-                                    },
+                                        if (selectedCategory != "All") {
+                                            selectedCategory = "All"
+                                        } else {
+                                            val entries = OneUiSortOrder.entries
+                                            val next = entries[(entries.indexOf(sortOrder) + 1) % entries.size]
+                                            sortOrder = next
+                                            prefs.edit().putString("oneui_search_sort_order", next.name).apply()
+                                            ToastManager.showToast("Sorted by ${next.label}")
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Lucide.ScanLine,
-                                    contentDescription = "Scan Profile QR",
-                                    tint = textPrimary,
-                                    modifier = Modifier.size(17.dp)
+                                Text(
+                                    text = pillLabel,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = activeAccent
                                 )
                             }
                         }
+
+                        ChromaGlobalExpandingSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            isExpanded = isSearchExpanded,
+                            onToggleExpand = { expand ->
+                                isSearchExpanded = expand
+                                isSearchFieldFocused = expand
+                                if (!expand) {
+                                    searchQuery = ""
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                }
+                            },
+                            placeholder = "Search explore...",
+                            maxExpandedWidth = 220.dp,
+                            onSearchAction = {
+                                recordTextQuery(searchQuery)
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                            }
+                        )
+
+                        // Appearance & Explore Options Concentric Ring Icon
                         Box {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(higColors.fillTertiary)
-                                    .clickable { showMoreOptionsMenu = true },
-                                contentAlignment = Alignment.Center
+                            IconButton(
+                                onClick = {
+                                    SoundManager.playReaction()
+                                    showMoreOptionsMenu = true
+                                },
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                Icon(
-                                    imageVector = Lucide.Ellipsis,
-                                    contentDescription = "More options",
-                                    tint = textPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Canvas(modifier = Modifier.size(18.dp)) {
+                                    drawCircle(
+                                        color = textDark,
+                                        radius = size.minDimension * 0.42f,
+                                        style = Stroke(width = 1.9.dp.toPx())
+                                    )
+                                    drawCircle(
+                                        color = activeAccent,
+                                        radius = size.minDimension * 0.16f
+                                    )
+                                }
                             }
 
                             IosDropdownMenu(
@@ -2122,6 +2165,32 @@ fun SearchScreen(
                                 maxWidth = 264.dp
                             ) {
                                 IosDropdownSectionHeader(title = "EXPLORE OPTIONS")
+
+                                IosDropdownMenuItem(
+                                    text = if (isVoiceListening) "Stop Voice Search" else "Voice Search",
+                                    icon = Lucide.Mic,
+                                    accentColor = activeAccent,
+                                    onClick = {
+                                        showMoreOptionsMenu = false
+                                        if (!isVoiceListening) {
+                                            val hasMicPermission = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.RECORD_AUDIO
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (hasMicPermission) {
+                                                isSearchExpanded = true
+                                                isSearchFieldFocused = true
+                                                beginVoiceRecognition()
+                                            } else {
+                                                voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        } else {
+                                            SpeechRecognitionManager.stopListening()
+                                            isVoiceListening = false
+                                            voiceSessionActive = false
+                                        }
+                                    }
+                                )
 
                                 IosDropdownMenuItem(
                                     text = "Refresh Feed",
@@ -2167,49 +2236,41 @@ fun SearchScreen(
                                 }
                             }
                         }
+
+                        // Circular 34.dp Badge Button (QR Scanner / Explore) matching Chat Header Avatar slot
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(activeAccent.copy(alpha = 0.14f))
+                                .clickable {
+                                    SoundManager.playReaction()
+                                    if (onOpenQrScanner != null) {
+                                        onOpenQrScanner()
+                                    } else {
+                                        isSearchExpanded = !isSearchExpanded
+                                        isSearchFieldFocused = isSearchExpanded
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (onOpenQrScanner != null) Lucide.ScanLine else Lucide.Sparkles,
+                                contentDescription = if (onOpenQrScanner != null) "Scan Profile QR" else "Explore",
+                                tint = activeAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
 
-                // 3. PINNED SEARCH BAR (Clean Tactile Capsule + Hairline Separator)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AppleHigSearchBar(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        onSearch = { submittedQuery ->
-                            recordTextQuery(submittedQuery)
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
-                        },
-                        placeholder = "Search creations, styles, creators...",
-                        isListening = isVoiceListening,
-                        onListeningChange = { active ->
-                            if (active) {
-                                val hasMicPermission = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasMicPermission) {
-                                    beginVoiceRecognition()
-                                } else {
-                                    voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            } else {
-                                SpeechRecognitionManager.stopListening()
-                                isVoiceListening = false
-                                voiceSessionActive = false
-                            }
-                        },
-                        showSuggestions = false,
-                        isDark = isDark,
-                        focusRequester = searchFocusRequester,
-                        onFocusChange = { focused ->
-                            isSearchFieldFocused = focused
-                        }
+                // Bottom Hairline Divider when Collapsed (> 85%)
+                if (collapseProgress > 0.85f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.6.dp)
+                            .background(dividerColor)
                     )
                 }
             }
