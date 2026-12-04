@@ -118,23 +118,24 @@ fun buildGalleryVirtualLayout(
     var itemCursor = 0
 
     if (useDateGrouping) {
-        if (showCameraTile) {
+        if (groupSizes.isEmpty() && showCameraTile) {
             rows.add(GalleryRowEntry(startItemIndex = 0, isHeader = false, cumulativeTopPx = yCursor, heightPx = safeMediaH))
             yCursor += safeMediaH
             itemCursor = 1
         }
-        for (groupCount in groupSizes) {
+        groupSizes.forEachIndexed { idx, groupCount ->
             rows.add(GalleryRowEntry(startItemIndex = itemCursor, isHeader = true, cumulativeTopPx = yCursor, heightPx = safeHeaderH))
             yCursor += safeHeaderH
             itemCursor += 1
 
-            val mediaRows = (groupCount + safeCols - 1) / safeCols
+            val effectiveCount = groupCount + if (idx == 0 && showCameraTile) 1 else 0
+            val mediaRows = (effectiveCount + safeCols - 1) / safeCols
             for (r in 0 until mediaRows) {
                 val startIdx = itemCursor + r * safeCols
                 rows.add(GalleryRowEntry(startItemIndex = startIdx, isHeader = false, cumulativeTopPx = yCursor, heightPx = safeMediaH))
                 yCursor += safeMediaH
             }
-            itemCursor += groupCount
+            itemCursor += effectiveCount
         }
     } else {
         val totalItems = totalMediaCount + if (showCameraTile) 1 else 0

@@ -1234,7 +1234,7 @@ private fun DrawScope.drawSocial3DFullIcon(
  * Primary Oscellion electric-blue gradient pill button.
  */
 @Composable
-internal fun OscellionPrimaryGradientButton(
+fun OscellionPrimaryGradientButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     height: Dp = 43.dp,
@@ -1273,6 +1273,48 @@ internal fun OscellionPrimaryGradientButton(
                     }
                 )
             )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            content = content
+        )
+    }
+}
+
+/**
+ * Borderless soft-tinted capsule secondary button matching UserProfileScreen's action row.
+ */
+@Composable
+fun OscellionSecondaryPillButton(
+    onClick: () -> Unit,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    height: Dp = 43.dp,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        animationSpec = tween(110),
+        label = "secondaryPillScale"
+    )
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .scale(scale)
+            .clip(CircleShape)
+            .background(if (isDark) Color(0xFF182030) else Color(0xFFF4F7FD))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

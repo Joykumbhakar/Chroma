@@ -46,16 +46,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -78,8 +84,10 @@ import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.RotateCcw
+import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.UserPlus
 import com.composables.icons.lucide.X
+import com.composables.icons.lucide.Zap
 import java.util.Locale
 import kotlin.math.abs
 
@@ -502,17 +510,9 @@ fun LazyListScope.exploreVerticalCardsRailSection(
     if (items.isEmpty()) return
 
     item(key = "${keyPrefix}_rail_section") {
-        val firstCategory = items.firstOrNull()?.category
-        val isFlashRail = firstCategory == ExploreFeedCategory.FLASH
-        val isAudioRail = firstCategory == ExploreFeedCategory.AUDIO
-        val fivePxGap = with(LocalDensity.current) { 5.toDp() }
         val railListState = rememberLazyListState()
         @OptIn(ExperimentalFoundationApi::class)
-        val snapFlingBehavior = if (isAudioRail) {
-            rememberSnapFlingBehavior(lazyListState = railListState)
-        } else {
-            androidx.compose.foundation.gestures.ScrollableDefaults.flingBehavior()
-        }
+        val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = railListState)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -529,14 +529,8 @@ fun LazyListScope.exploreVerticalCardsRailSection(
             LazyRow(
                 state = railListState,
                 flingBehavior = snapFlingBehavior,
-                contentPadding = PaddingValues(horizontal = if (isFlashRail) 12.dp else 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(
-                    when {
-                        isFlashRail -> fivePxGap
-                        isAudioRail -> 12.dp
-                        else -> 10.dp
-                    }
-                )
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 itemsIndexed(items, key = { _, item -> item.id }) { index, cardItem ->
                     when (cardItem.category) {
@@ -553,6 +547,7 @@ fun LazyListScope.exploreVerticalCardsRailSection(
                                 imageUrl = cardItem.imageUrl,
                                 gradientColors = cardItem.gradientColors,
                                 isDark = isDark,
+                                paletteIndex = index,
                                 modifier = Modifier.width(126.dp),
                                 onClick = { onCardClick(cardItem) }
                             )
@@ -572,6 +567,7 @@ fun LazyListScope.exploreVerticalCardsRailSection(
                         else -> {
                             ExploreVerticalCard9x16(
                                 item = cardItem,
+                                paletteIndex = index,
                                 isPlaying = false,
                                 isDark = isDark,
                                 onClick = { onCardClick(cardItem) },
@@ -693,6 +689,116 @@ fun LazyListScope.exploreSuggestedAccounts4x3RailSection(
     }
 }
 
+/**
+ * Shared Apple-styled 9:16 card shell used across Flash, Templates, Followers, and Newest Explore rails:
+ * 18.dp rounded corners, vibrant palette gradient fallback with radial specular highlight,
+ * cover art + 4-stop contrast scrim, and crisp 1.dp glass rim.
+ */
+@Composable
+private fun ExploreAppleStyledCardShell(
+    imageUrl: String,
+    contentDescription: String,
+    paletteIndex: Int,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    overlayContent: @Composable androidx.compose.foundation.layout.BoxScope.(AppleMusicCardPalette) -> Unit = {},
+    cardContent: @Composable androidx.compose.foundation.layout.ColumnScope.(AppleMusicCardPalette) -> Unit
+) {
+    val context = LocalContext.current
+    val palette = remember(paletteIndex) { paletteForAudioRailIndex(paletteIndex) }
+    val cardShape = RoundedCornerShape(18.dp)
+    val hasImage = imageUrl.isNotBlank()
+
+    Box(
+        modifier = modifier
+            .aspectRatio(9f / 16f)
+            .clip(cardShape)
+            .clickable(onClick = onClick)
+            .drawWithCache {
+                val surfaceBrush = Brush.verticalGradient(
+                    colors = listOf(palette.bgTop, palette.bgMid, palette.bgBottom),
+                    startY = 0f,
+                    endY = size.height
+                )
+                val specularCenter = Offset(size.width * 0.04f, size.height * 0.02f)
+                val specularRadius = size.width * 0.96f
+                val specularBrush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.16f),
+                        Color.White.copy(alpha = 0.05f),
+                        Color.Transparent
+                    ),
+                    center = specularCenter,
+                    radius = specularRadius
+                )
+                val scrimStartY = size.height * 0.54f
+                val scrimSize = Size(size.width, size.height - scrimStartY)
+                val scrimBrush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Transparent,
+                        0.45f to palette.scrimMid,
+                        1.0f to palette.scrimBottom
+                    ),
+                    startY = scrimStartY,
+                    endY = size.height
+                )
+                onDrawBehind {
+                    drawRect(brush = surfaceBrush)
+                    drawCircle(
+                        brush = specularBrush,
+                        radius = specularRadius,
+                        center = specularCenter
+                    )
+                    drawRect(
+                        brush = scrimBrush,
+                        topLeft = Offset(0f, scrimStartY),
+                        size = scrimSize
+                    )
+                }
+            }
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.20f),
+                shape = cardShape
+            )
+    ) {
+        if (hasImage) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(imageUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.42f),
+                            0.32f to Color.Transparent,
+                            0.55f to Color.Black.copy(alpha = 0.14f),
+                            1.0f to Color.Black.copy(alpha = 0.86f)
+                        )
+                    )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(11.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            cardContent(palette)
+        }
+
+        overlayContent(palette)
+    }
+}
+
 @Composable
 fun ExploreFlashVideoCard(
     title: String,
@@ -707,165 +813,183 @@ fun ExploreFlashVideoCard(
     gradientColors: List<Color>,
     isDark: Boolean,
     modifier: Modifier = Modifier,
+    paletteIndex: Int = 0,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val footerBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF2F3F6)
-    val footerInk = if (isDark) Color(0xFFF5F5F7) else Color(0xFF111111)
-    val outerBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
     val handleText = authorUsername.let { if (it.startsWith("@") || it.isBlank()) it else "@$it" }
         .ifBlank { "@creator" }
 
-    Box(
-        modifier = modifier
-            .aspectRatio(9f / 16f)
-            .clip(RectangleShape)
-            .background(Brush.linearGradient(colors = gradientColors))
-            .border(0.5.dp, outerBorder, RectangleShape)
-            .clickable(onClick = onClick)
-    ) {
-        if (imageUrl.isNotBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(imageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+    ExploreAppleStyledCardShell(
+        imageUrl = imageUrl,
+        contentDescription = title,
+        paletteIndex = paletteIndex,
+        modifier = modifier,
+        onClick = onClick
+    ) { _ ->
+        // Top Row: Apple-style metric ("6 Views") + top-right duration & play pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(
+                        SpanStyle(
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        )
+                    ) {
+                        append(viewsLabel)
+                    }
+                    append(" ")
+                    withStyle(
+                        SpanStyle(
+                            color = Color.White.copy(alpha = 0.82f),
+                            fontWeight = FontWeight.Medium
+                        )
+                    ) {
+                        append("Views")
+                    }
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFamily = InterFontFamily,
+                    fontSize = 10.sp,
+                    letterSpacing = (-0.1).sp,
+                    lineHeight = 12.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                )
             )
+
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.36f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = Lucide.Play,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(8.5.dp)
+                )
+                Text(
+                    text = durationLabel,
+                    maxLines = 1,
+                    style = TextStyle(
+                        fontFamily = InterFontFamily,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                        color = Color.White,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    )
+                )
+            }
         }
 
+        // Centerpiece fallback emblem when video has no cover image
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.08f),
-                        0.45f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.78f)
-                    )
-                )
-        )
-
-        // Overlay Column: Title + Author row sitting right above the bottom white bar OVER the full-bleed thumbnail
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = title.ifBlank { "Untitled Flash" },
-                    color = Color.White,
+            if (imageUrl.isBlank()) {
+                Icon(
+                    imageVector = Lucide.Zap,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(44.dp)
+                )
+            }
+        }
+
+        // Bottom-Left Metadata: Title + Author row matching Apple Music Card typography
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title.ifBlank { "Untitled Flash" },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
                     fontFamily = InterFontFamily,
                     fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 15.sp,
+                    letterSpacing = (-0.28).sp,
+                    color = Color.White,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
                 )
+            )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(gradientColors))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(gradientColors))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.65f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!authorAvatarUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(authorAvatarUrl)
-                                    .crossfade(true)
-                                    .build(),
-                                contentDescription = handleText,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                            )
-                        } else {
-                            Text(
-                                text = handleText.removePrefix("@").take(1).uppercase().ifBlank { "C" },
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = handleText,
-                        color = Color.White.copy(alpha = 0.95f),
-                        fontFamily = InterFontFamily,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-
-                    if (authorVerified) {
-                        VerifiedBadge(
-                            size = 12.dp,
-                            tone = authorVerifiedTone,
-                            userId = authorId.takeIf { it.isNotBlank() }
+                    if (!authorAvatarUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(authorAvatarUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = handleText,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        Text(
+                            text = handleText.removePrefix("@").take(1).uppercase().ifBlank { "C" },
+                            color = Color.White,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
-            }
-
-            // Bottom rounded-top footer strip hovering directly OVER the bottom of the full-bleed thumbnail
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
-                    .background(footerBg)
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = viewsLabel,
-                        color = footerInk,
-                        fontFamily = InterFontFamily,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = Lucide.Eye,
-                        contentDescription = "Views",
-                        tint = footerInk,
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
 
                 Text(
-                    text = durationLabel,
-                    color = footerInk,
-                    fontFamily = InterFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1
+                    text = handleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = TextStyle(
+                        fontFamily = InterFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.1).sp,
+                        color = Color.White.copy(alpha = 0.88f),
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    )
                 )
+
+                if (authorVerified) {
+                    VerifiedBadge(
+                        size = 11.dp,
+                        tone = authorVerifiedTone,
+                        userId = authorId.takeIf { it.isNotBlank() }
+                    )
+                }
             }
         }
     }
@@ -874,264 +998,296 @@ fun ExploreFlashVideoCard(
 @Composable
 private fun ExploreVerticalCard9x16(
     item: ExploreFeedCardItem,
+    paletteIndex: Int,
     isPlaying: Boolean,
     isDark: Boolean,
     onClick: () -> Unit,
     onAudioToggle: () -> Unit
 ) {
     val context = LocalContext.current
-    val cardBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
 
-    Box(
-        modifier = Modifier
-            .width(126.dp)
-            .aspectRatio(9f / 16f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Brush.linearGradient(colors = item.gradientColors))
-            .border(0.75.dp, cardBorder, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    ) {
-        if (item.imageUrl.isNotBlank()) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(item.imageUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.35f),
-                        0.45f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.80f)
+    ExploreAppleStyledCardShell(
+        imageUrl = item.imageUrl,
+        contentDescription = item.title,
+        paletteIndex = paletteIndex,
+        modifier = Modifier.width(126.dp),
+        onClick = onClick,
+        overlayContent = {
+            // Signature top-right diagonal purple "NEW" corner ribbon for Newest Updates
+            if (item.category == ExploreFeedCategory.NEWEST) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .graphicsLayer {
+                            translationX = 23.dp.toPx()
+                            translationY = 6.dp.toPx()
+                            rotationZ = 45f
+                        }
+                        .width(72.dp)
+                        .height(17.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF9333EA), Color(0xFF7C3AED))
+                            )
+                        )
+                ) {
+                    Text(
+                        text = "NEW",
+                        color = Color.White,
+                        style = TextStyle(
+                            fontFamily = InterFontFamily,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.7.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
                     )
-                )
-        )
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            when (item.category) {
-                ExploreFeedCategory.FLASH -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        DiscoverGlassPill {
-                            Icon(
-                                imageVector = Lucide.Play,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(9.dp)
-                            )
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text(
-                                text = item.meta,
-                                color = Color.White,
-                                fontFamily = InterFontFamily,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        DiscoverGlassPill {
-                            Text(
-                                text = item.badge,
-                                color = Color.White,
-                                fontFamily = InterFontFamily,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
                 }
-
-                ExploreFeedCategory.AUDIO -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        DiscoverGlassPill {
-                            if (isPlaying) {
-                                DiscoverAnimatedEqualizerBars()
-                            } else {
-                                Icon(
-                                    imageVector = Lucide.Music,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(9.dp)
+            }
+        }
+    ) { _ ->
+        when (item.category) {
+            ExploreFeedCategory.TEMPLATES -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val clipNum = item.badge.substringBefore(" ").ifBlank { "1" }
+                    val clipUnit = item.badge.substringAfter(" ", "Clips")
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
                                 )
+                            ) {
+                                append(clipNum)
                             }
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = item.badge,
-                                color = Color.White,
-                                fontFamily = InterFontFamily,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isPlaying) Color(0xFF007AFF)
-                                    else Color.Black.copy(alpha = 0.45f)
+                            append(" ")
+                            withStyle(
+                                SpanStyle(
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    fontWeight = FontWeight.Medium
                                 )
-                                .clickable(onClick = onAudioToggle),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isPlaying) Lucide.Pause else Lucide.Play,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = Color.White,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                }
+                            ) {
+                                append(clipUnit)
+                            }
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontFamily = InterFontFamily,
+                            fontSize = 10.sp,
+                            letterSpacing = (-0.1).sp,
+                            lineHeight = 12.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
+                    )
 
-                ExploreFeedCategory.TEMPLATES -> {
-                    DiscoverGlassPill {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.34f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.34f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
                             imageVector = Lucide.Layers,
-                            contentDescription = null,
+                            contentDescription = "Template",
                             tint = Color.White,
-                            modifier = Modifier.size(9.dp)
+                            modifier = Modifier.size(11.dp)
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = item.badge,
-                            color = Color.White,
-                            fontFamily = InterFontFamily,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                ExploreFeedCategory.FOLLOWERS -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(1.5.dp, Color(0xFF007AFF), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!item.avatarUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
-                                        .data(item.avatarUrl)
-                                        .crossfade(true)
-                                        .build(),
-                                    contentDescription = item.subtitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(CircleShape)
-                                )
-                            } else {
-                                Text(
-                                    text = item.subtitle.removePrefix("@").take(1).uppercase(),
-                                    color = Color(0xFF0066C0),
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        DiscoverGlassPill {
-                            Text(
-                                text = item.meta,
-                                color = Color.White,
-                                fontFamily = InterFontFamily,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                ExploreFeedCategory.NEWEST -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xFF007AFF))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = item.badge,
-                                color = Color.White,
-                                fontFamily = InterFontFamily,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.4.sp
-                            )
-                        }
-                        DiscoverGlassPill {
-                            Text(
-                                text = item.meta,
-                                color = Color.White,
-                                fontFamily = InterFontFamily,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }
 
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = item.title,
+            ExploreFeedCategory.FOLLOWERS -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Follower avatar badge with active accent ring
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(1.5.dp, Color(0xFF007AFF), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!item.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(item.avatarUrl)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = item.subtitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape)
+                            )
+                        } else {
+                            Text(
+                                text = item.subtitle.removePrefix("@").take(1).uppercase().ifBlank { "U" },
+                                color = Color(0xFF0066C0),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = item.meta,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontFamily = InterFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                            color = Color.White.copy(alpha = 0.90f),
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
+                    )
+                }
+            }
+
+            ExploreFeedCategory.NEWEST -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 34.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Lucide.Sparkles,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = item.meta,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontFamily = InterFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                            color = Color.White.copy(alpha = 0.92f),
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
+                    )
+                }
+            }
+
+            else -> {
+                Spacer(modifier = Modifier.height(1.dp))
+            }
+        }
+
+        // Centerpiece fallback icon when card uses solid Apple gradient
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (item.imageUrl.isBlank()) {
+                val centerIcon = when (item.category) {
+                    ExploreFeedCategory.TEMPLATES -> Lucide.Layers
+                    ExploreFeedCategory.NEWEST -> Lucide.Sparkles
+                    else -> Lucide.Play
+                }
+                Icon(
+                    imageVector = centerIcon,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.90f),
+                    modifier = Modifier.size(44.dp)
+                )
+            }
+        }
+
+        // Bottom-Left Metadata (left-aligned, uniform Apple Music Card typography)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = item.title,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFamily = InterFontFamily,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 15.sp,
+                    letterSpacing = (-0.28).sp,
                     color = Color.White,
-                    fontFamily = InterFontFamily,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 Text(
-                    text = if (item.category == ExploreFeedCategory.AUDIO || item.category == ExploreFeedCategory.TEMPLATES) {
-                        item.meta
-                    } else {
-                        item.subtitle
-                    },
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontFamily = InterFontFamily,
-                    fontSize = 9.5.sp,
+                    text = item.subtitle,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                    style = TextStyle(
+                        fontFamily = InterFontFamily,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.1).sp,
+                        color = Color.White.copy(alpha = 0.88f),
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    )
                 )
+
+                val secondaryMeta = when (item.category) {
+                    ExploreFeedCategory.TEMPLATES -> item.meta
+                    ExploreFeedCategory.FOLLOWERS -> "Following"
+                    else -> null
+                }
+                if (!secondaryMeta.isNullOrBlank()) {
+                    Text(
+                        text = "·",
+                        style = TextStyle(
+                            fontFamily = InterFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.55f),
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
+                    )
+                    Text(
+                        text = secondaryMeta,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontFamily = InterFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (-0.1).sp,
+                            fontFeatureSettings = "tnum",
+                            color = if (item.category == ExploreFeedCategory.FOLLOWERS) Color(0xFF7DD3FC) else Color.White.copy(alpha = 0.84f),
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        )
+                    )
+                }
             }
         }
     }

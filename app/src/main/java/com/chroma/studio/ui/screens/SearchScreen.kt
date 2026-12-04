@@ -3453,14 +3453,13 @@ fun SearchScreen(
                                 items = flashRows,
                                 key = { idx, row -> "explore_flash_row_${idx}_${row.firstOrNull()?.id ?: ""}" }
                             ) { rowIndex, rowWorks ->
-                                val fivePxGap = with(LocalDensity.current) { 5.toDp() }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = fivePxGap),
-                                    horizontalArrangement = Arrangement.spacedBy(fivePxGap)
+                                        .padding(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    rowWorks.forEach { post ->
+                                    rowWorks.forEachIndexed { colIdx, post ->
                                         val handle = post.authorUsername.ifBlank { post.authorDisplayName.ifBlank { "creator" } }
                                         val viewsOrLikes = maxOf(post.likesCount + post.shareCount * 3 + post.downloadCount * 2, post.likesCount)
                                         val durSec = if (post.musicDurationSec > 0) post.musicDurationSec else 15
@@ -3476,6 +3475,7 @@ fun SearchScreen(
                                             imageUrl = com.chroma.studio.ui.components.resolvePostCoverUrl(post),
                                             gradientColors = com.chroma.studio.ui.components.discoverGradientForKey(post.id),
                                             isDark = isDark,
+                                            paletteIndex = rowIndex * 2 + colIdx,
                                             modifier = Modifier.weight(1f),
                                             onClick = { openSectionScrollFeed("Flash", flashGridWorks, post.id) }
                                         )
@@ -3485,7 +3485,7 @@ fun SearchScreen(
                                     }
                                 }
                                 if (rowIndex < flashRows.lastIndex) {
-                                    Spacer(modifier = Modifier.height(fivePxGap))
+                                    Spacer(modifier = Modifier.height(12.dp))
                                 }
                             }
                         }

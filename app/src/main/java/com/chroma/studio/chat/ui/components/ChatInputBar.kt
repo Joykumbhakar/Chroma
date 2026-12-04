@@ -213,46 +213,6 @@ fun ChatInputBar(
             .wrapContentHeight()
             .imePadding()
     ) {
-        // ── Liquid-glass action menu (GlassIcons) floating over the wallpaper ──
-        AnimatedVisibility(
-            visible = showAttachmentMenu,
-            enter = expandVertically(
-                animationSpec = tween(
-                    durationMillis = ACTION_MENU_ANIM_DURATION_MS,
-                    easing = ActionMenuPopEasing
-                )
-            ) + fadeIn(animationSpec = tween(260)),
-            exit = shrinkVertically(
-                animationSpec = tween(
-                    durationMillis = ACTION_MENU_CLOSE_DURATION_MS,
-                    easing = ActionMenuSmoothOutEasing
-                )
-            ) + fadeOut(animationSpec = tween(220))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                GlassIconsActionMenu(
-                    isOpen = showAttachmentMenu,
-                    onOptionSelected = { option ->
-                        showAttachmentMenu = false
-                        when (option) {
-                            ActionMenuOption.CAMERA -> onCameraClick()
-                            ActionMenuOption.PHOTOS -> onPhotoClick()
-                            ActionMenuOption.FILES -> onFileClick()
-                            ActionMenuOption.POLL -> onPollClick()
-                            ActionMenuOption.STICKER -> onStickerClick()
-                            ActionMenuOption.FLASH_VIDEO -> onFlashVideoClick()
-                            ActionMenuOption.MUSIC -> onMusicClick()
-                        }
-                    }
-                )
-            }
-        }
-
         Surface(
             color = colors.headerBg,
             modifier = Modifier
@@ -283,6 +243,52 @@ fun ChatInputBar(
                         else Modifier
                     )
             ) {
+
+                // ── Liquid-glass Attachment Menu inside bottom surface drawer ──
+                AnimatedVisibility(
+                    visible = showAttachmentMenu,
+                    enter = expandVertically(
+                        animationSpec = tween(
+                            durationMillis = ACTION_MENU_ANIM_DURATION_MS,
+                            easing = ActionMenuPopEasing
+                        )
+                    ) + fadeIn(animationSpec = tween(240)),
+                    exit = shrinkVertically(
+                        animationSpec = tween(
+                            durationMillis = ACTION_MENU_CLOSE_DURATION_MS,
+                            easing = ActionMenuSmoothOutEasing
+                        )
+                    ) + fadeOut(animationSpec = tween(200))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                if (colors.isLight) Color(0xFFFFFFFF) else Color(0xFF1F2024)
+                            )
+                            .border(0.5.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GlassIconsActionMenu(
+                            isOpen = showAttachmentMenu,
+                            onOptionSelected = { option ->
+                                showAttachmentMenu = false
+                                when (option) {
+                                    ActionMenuOption.CAMERA -> onCameraClick()
+                                    ActionMenuOption.PHOTOS -> onPhotoClick()
+                                    ActionMenuOption.FILES -> onFileClick()
+                                    ActionMenuOption.POLL -> onPollClick()
+                                    ActionMenuOption.STICKER -> onStickerClick()
+                                    ActionMenuOption.FLASH_VIDEO -> onFlashVideoClick()
+                                    ActionMenuOption.MUSIC -> onMusicClick()
+                                }
+                            }
+                        )
+                    }
+                }
 
                 // ── Reply / Edit Preview Banner ───────────────────
                 AnimatedVisibility(
@@ -586,7 +592,10 @@ fun ChatInputBar(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             showAttachmentMenu = !showAttachmentMenu
-                            if (showAttachmentMenu) showEmojiPicker = false
+                            if (showAttachmentMenu) {
+                                showEmojiPicker = false
+                                showFormatToolbar = false
+                            }
                         }
                     )
 

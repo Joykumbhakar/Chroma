@@ -2048,21 +2048,18 @@ private fun OneUiPostCreationTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (onSaveDraft != null && !isPublishing) {
-                // Borderless pill matching CupertinoSecondaryButton
-                Box(
+                OscellionSecondaryPillButton(
+                    onClick = onSaveDraft,
+                    isDark = isDark,
+                    height = 36.dp,
                     modifier = Modifier
-                        .height(36.dp)
-                        .clip(CircleShape)
-                        .background(draftBg)
-                        .clickable { onSaveDraft() }
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(Lucide.Save, contentDescription = "Save Draft", tint = textPrimary, modifier = Modifier.size(14.dp))
+                        Icon(Lucide.Save, contentDescription = "Save Draft", tint = Color(0xFF0064FA), modifier = Modifier.size(14.dp))
                         Text(
                             text = "Draft",
                             fontSize = 13.sp,
@@ -2075,22 +2072,17 @@ private fun OneUiPostCreationTopBar(
                 }
             }
 
-            // Borderless primary pill matching CupertinoPrimaryButton
+            // Primary gradient pill matching UserProfileScreen button
             val buttonLabel = when (currentStep) {
                 PostCreationStep.POST_DETAILS -> "Post"
                 else -> "Next"
             }
 
-            Box(
-                modifier = Modifier
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .background(postGradient)
-                    .clickable(enabled = isNextEnabled) {
-                        onNext()
-                    }
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center
+            OscellionPrimaryGradientButton(
+                onClick = onNext,
+                height = 36.dp,
+                enabled = isNextEnabled,
+                modifier = Modifier.widthIn(min = 74.dp)
             ) {
                 if (isPublishing) {
                     CircularProgressIndicator(
@@ -2102,10 +2094,11 @@ private fun OneUiPostCreationTopBar(
                     Text(
                         text = buttonLabel,
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.2).sp,
-                        color = if (isNextEnabled) Color.White else Color.White.copy(alpha = 0.72f),
-                        fontFamily = InterFontFamily
+                        color = Color.White,
+                        fontFamily = InterFontFamily,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
             }

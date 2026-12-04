@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +50,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,7 +81,7 @@ import kotlin.math.sqrt
 class GlassGradient(val from: Color, val to: Color) {
     companion object {
         val Blue = GlassGradient(Color(0xFF569DFB), Color(0xFF1949E6))
-        val Purple = GlassGradient(Color(0xFF38BDF8), Color(0xFF0381FE))
+        val Purple = GlassGradient(Color(0xFFA855F7), Color(0xFF6366F1))
         val Red = GlassGradient(Color(0xFFFB606F), Color(0xFFE7235D))
         val Indigo = GlassGradient(Color(0xFF60A5FA), Color(0xFF0052B4))
         val Orange = GlassGradient(Color(0xFFFFB83D), Color(0xFFF8651B))
@@ -124,6 +127,7 @@ fun GlassIcons(
     tile: Dp = 52.dp,
     columns: Int = items.size,
     gapRatio: Float = 0.5f,
+    slotWidth: Dp? = null,
     style: GlassStyle = GlassStyle(),
     labelColor: Color = Color(0xDBF4F4F5)
 ) {
@@ -133,22 +137,39 @@ fun GlassIcons(
 
     Column(
         modifier = modifier.padding(top = tile * 0.42f, bottom = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(tile * 0.5f),
+        verticalArrangement = Arrangement.spacedBy(maxOf(20.dp, tile * 0.45f)),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         rows.forEachIndexed { rowIndex, rowItems ->
-            Row(horizontalArrangement = Arrangement.spacedBy(tile * gapRatio)) {
+            val rowArrangement = if (slotWidth != null) {
+                Arrangement.Center
+            } else {
+                Arrangement.spacedBy(tile * gapRatio)
+            }
+            Row(horizontalArrangement = rowArrangement) {
                 rowItems.forEachIndexed { col, item ->
-                    GlassIconTile(
-                        item = item,
-                        index = rowIndex * perRow + col,
-                        total = items.size,
-                        visible = visible,
-                        tile = tile,
-                        style = style,
-                        agsl = agsl,
-                        labelColor = labelColor
-                    )
+                    val tileContent: @Composable () -> Unit = {
+                        GlassIconTile(
+                            item = item,
+                            index = rowIndex * perRow + col,
+                            total = items.size,
+                            visible = visible,
+                            tile = tile,
+                            style = style,
+                            agsl = agsl,
+                            labelColor = labelColor
+                        )
+                    }
+                    if (slotWidth != null) {
+                        Box(
+                            modifier = Modifier.width(slotWidth),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            tileContent()
+                        }
+                    } else {
+                        tileContent()
+                    }
                 }
             }
         }
@@ -167,13 +188,12 @@ fun GlassIconsActionMenu(
 ) {
     val chatColors = LocalChatColors.current
     val options = remember { ActionMenuOption.entries.toList() }
-    val gapRatio = 0.5f
-    val pokeRatio = 0.5f // the tilted plate sticks out to the right of the last tile
+    val columns = 4
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val n = options.size
-        val fitted = maxWidth / (n + (n - 1) * gapRatio + pokeRatio)
-        val tile = maxOf(36.dp, minOf(fitted, 58.dp))
+        // Reserve slight right overhang for the 30-degree tilted backplate on the rightmost slot
+        val slotWidth = ((maxWidth - 8.dp) / columns).coerceAtLeast(64.dp)
+        val tile = minOf(maxOf(42.dp, slotWidth * 0.56f), 50.dp)
 
         val items = remember(options) {
             options.map { option ->
@@ -190,11 +210,12 @@ fun GlassIconsActionMenu(
         GlassIcons(
             items = items,
             visible = isOpen,
+            modifier = Modifier.fillMaxWidth(),
             tile = tile,
-            columns = n,
-            gapRatio = gapRatio,
+            columns = columns,
+            slotWidth = slotWidth,
             style = GlassStyle(shade = if (chatColors.isLight) 0.22f else 0.35f),
-            labelColor = if (chatColors.isLight) Color(0xC7181B1B) else Color(0xDBF4F4F5)
+            labelColor = if (chatColors.isLight) Color(0xE6181B1B) else Color(0xF0F4F4F5)
         )
     }
 }
@@ -210,13 +231,13 @@ private fun ActionMenuOption.glassLabel(): String = when (this) {
 }
 
 private fun ActionMenuOption.glassGradient(): GlassGradient = when (this) {
-    ActionMenuOption.CAMERA -> GlassGradient.Pink
+    ActionMenuOption.CAMERA -> GlassGradient.Red
     ActionMenuOption.PHOTOS -> GlassGradient.Blue
     ActionMenuOption.FILES -> GlassGradient.Green
     ActionMenuOption.POLL -> GlassGradient.Purple
     ActionMenuOption.STICKER -> GlassGradient.Orange
     ActionMenuOption.FLASH_VIDEO -> GlassGradient.Pink
-    ActionMenuOption.MUSIC -> GlassGradient.Pink
+    ActionMenuOption.MUSIC -> GlassGradient.Teal
 }
 
 private fun ActionMenuOption.glassGlyph(): DrawScope.(Color) -> Unit = when (this) {
@@ -312,6 +333,9 @@ private fun GlassIconTile(
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
             modifier = Modifier.graphicsLayer {
                 alpha = glassFade(0.3f, 0.85f, enter.value)
             }
