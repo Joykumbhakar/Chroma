@@ -1084,7 +1084,7 @@ private fun GallerySegmentedTabs(
     val colors = LocalOscellionColors.current
     Surface(
         modifier = modifier.clip(CircleShape),
-        color = if (colors.isDark) Color(0xFF222226) else Color(0xFFF3F5F8),
+        color = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF1F3F6),
         shape = CircleShape
     ) {
         Row(
@@ -1094,28 +1094,30 @@ private fun GallerySegmentedTabs(
             GalleryViewMode.values().forEach { mode ->
                 val isSelected = mode == selectedMode
                 val bgAnim by animateColorAsState(
-                    targetValue = if (isSelected) Color(0xFF0381FE) else Color.Transparent,
+                    targetValue = if (isSelected) {
+                        if (colors.isDark) Color(0xFF2C2C2E) else Color.White
+                    } else Color.Transparent,
                     animationSpec = tween(180),
                     label = "tabBg"
                 )
                 val textAnim by animateColorAsState(
-                    targetValue = if (isSelected) Color.White else colors.textMuted,
+                    targetValue = if (isSelected) colors.textMain else colors.textMuted,
                     animationSpec = tween(180),
                     label = "tabText"
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(CircleShape)
                         .background(bgAnim)
                         .clickable { onModeChange(mode) }
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                        .padding(horizontal = 22.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = mode.label,
                         color = textAnim,
                         fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                     )
                 }
             }
@@ -1207,17 +1209,26 @@ private fun GalleryDateGroupHeader(
             )
         }
 
-        // Clean borderless 1-tap "Select day" control (highlights in blue when selected)
+        // Clean minimal 1-tap "Select day" control
         Box(
             modifier = Modifier
-                .size(24.dp)
+                .size(22.dp)
                 .clip(CircleShape)
                 .background(
                     when {
-                        allSelected -> Color(0xFF0064FA)
-                        someSelected -> Color(0xFF0064FA).copy(alpha = 0.2f)
-                        else -> if (colors.isDark) Color(0xFF222226) else Color(0xFFF3F5F8)
+                        allSelected -> Color(0xFF007AFF)
+                        someSelected -> Color(0xFF007AFF).copy(alpha = 0.18f)
+                        else -> Color.Transparent
                     }
+                )
+                .then(
+                    if (!allSelected && !someSelected) {
+                        Modifier.border(
+                            1.25.dp,
+                            colors.textMuted.copy(alpha = 0.35f),
+                            CircleShape
+                        )
+                    } else Modifier
                 )
                 .clickable {
                     onToggleSelectGroup(!allSelected)
@@ -1229,21 +1240,14 @@ private fun GalleryDateGroupHeader(
                     Lucide.Check,
                     contentDescription = "Select day",
                     tint = Color.White,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(12.dp)
                 )
             } else if (someSelected) {
                 Box(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF0064FA))
-                )
-            } else {
-                Icon(
-                    Lucide.Check,
-                    contentDescription = "Select day",
-                    tint = colors.textMuted.copy(alpha = 0.55f),
-                    modifier = Modifier.size(12.dp)
+                        .background(Color(0xFF007AFF))
                 )
             }
         }
@@ -1516,7 +1520,7 @@ private fun GalleryMainBody(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Dropdown Controls Toolbar
+            // Single Unified Controls Toolbar
             GalleryControlsBar(
                 selectedAlbum = selectedAlbum,
                 albumsWithCounts = albumsWithCounts,
@@ -1531,13 +1535,6 @@ private fun GalleryMainBody(
                 onTypeFilterChange = onTypeFilterChange,
                 onSortOrderChange = onSortOrderChange,
                 onToggleColumns = onToggleColumns
-            )
-
-            // Quick Category Filter Chips (usage-aware)
-            GalleryQuickCategoryChips(
-                selectedCategory = selectedCategory,
-                lockedFilter = if (lockMediaFilter) mediaTypeFilter else null,
-                onCategorySelected = onCategorySelected
             )
 
             // Animated Expandable Search Input
@@ -1570,8 +1567,8 @@ private fun GalleryMainBody(
                     columns = GridCells.Fixed(gridColumns),
                     userScrollEnabled = false,
                     contentPadding = PaddingValues(0.dp),
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.5.dp),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -1624,8 +1621,8 @@ private fun GalleryMainBody(
                             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
                                 if (selectedUris.isNotEmpty() || customBottomBar != null) 148.dp else 92.dp
                         ),
-                        horizontalArrangement = Arrangement.spacedBy(0.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.5.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(gridColumns) {
@@ -1965,10 +1962,10 @@ private fun GalleryExploreCapsulePill(
 ) {
     val colors = LocalOscellionColors.current
     val isDark = colors.isDark
-    val chipBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE5E7EB)
-    val activeChipBlue = if (isDark) Color(0xFF007AFF) else Color(0xFF0066C0)
-    val inactiveChipBg = if (isDark) Color(0xFF222226) else Color(0xFFF8FAFC)
-    val iconTintInactive = if (isDark) Color(0xFF38BDF8) else Color(0xFF007AFF)
+    val chipBorder = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFE5E7EB)
+    val activeChipBlue = Color(0xFF007AFF)
+    val inactiveChipBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF3F5F8)
+    val iconTintInactive = colors.textMuted
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -2039,10 +2036,10 @@ private fun GalleryExploreIconPill(
 ) {
     val colors = LocalOscellionColors.current
     val isDark = colors.isDark
-    val chipBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE5E7EB)
-    val activeChipBlue = if (isDark) Color(0xFF007AFF) else Color(0xFF0066C0)
-    val inactiveChipBg = if (isDark) Color(0xFF222226) else Color(0xFFF8FAFC)
-    val iconTintInactive = if (isDark) Color(0xFF38BDF8) else Color(0xFF007AFF)
+    val chipBorder = if (isDark) Color.White.copy(alpha = 0.06f) else Color(0xFFE5E7EB)
+    val activeChipBlue = Color(0xFF007AFF)
+    val inactiveChipBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF3F5F8)
+    val iconTintInactive = colors.textMain
 
     Box(
         modifier = Modifier
@@ -2548,8 +2545,8 @@ private fun GalleryMediaCard(
             }
         }
 
-        // Quick Lightbox / Zoom Preview Trigger (borderless subtle pill)
-        if (gridColumns <= 4) {
+        // Quick Lightbox / Zoom Preview Trigger shown only on selected items to keep grid thumbnails clean
+        if (isSelected && gridColumns <= 4) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -4066,15 +4063,19 @@ fun OscellionGalleryModal(
             decorFitsSystemWindows = false
         )
     ) {
-        ConfigureDialogEdgeToEdge(isDark = LocalOscellionColors.current.isDark)
+        val colors = LocalOscellionColors.current
+        val isSheet = layoutMode == GalleryLayoutMode.BOTTOM_SHEET
+        ConfigureDialogEdgeToEdge(
+            isDark = colors.isDark,
+            systemBarColor = if (isSheet) null else colors.bg,
+            isBottomSheet = isSheet,
+            clearPlatformDim = !isSheet
+        )
         BackHandler { onDismiss() }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    if (layoutMode == GalleryLayoutMode.BOTTOM_SHEET) Color.Transparent
-                    else LocalOscellionColors.current.bg
-                )
+                .background(if (isSheet) Color.Transparent else colors.bg)
         ) {
             OscellionGalleryLayout(
                 layoutMode = layoutMode,
