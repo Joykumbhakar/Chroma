@@ -1168,6 +1168,7 @@ fun SearchScreen(
     var selectedDiscoverPreviewItem by remember { mutableStateOf<ExploreFeedCardItem?>(null) }
     var activeSectionFeed by remember { mutableStateOf<ExploreSectionFeedState?>(null) }
     var activeAudioScrollIndex by remember { mutableStateOf<Int?>(null) }
+    var activeTemplateScrollConfig by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
     var suggestedAccounts by remember { mutableStateOf<List<UserProfile>>(emptyList()) }
@@ -1184,6 +1185,12 @@ fun SearchScreen(
     val musicRepo = remember { MusicRepository.getInstance() }
     val allTemplates by templateRepo.templates.collectAsState()
     val allStoryTemplates by storyTemplateRepo.templates.collectAsState()
+    val communityVideoTemplates = remember(allTemplates) {
+        allTemplates.filter { !it.isBuiltIn && !it.id.startsWith("builtin_", ignoreCase = true) && it.creatorId != "system_oscellion" }
+    }
+    val communityStoryTemplates = remember(allStoryTemplates) {
+        allStoryTemplates.filter { !it.isBuiltIn && !it.id.startsWith("builtin_", ignoreCase = true) && it.creatorId != "system_oscellion" }
+    }
     var selectedTemplateForUse by remember { mutableStateOf<VideoTemplateRecord?>(null) }
     var selectedStoryTemplateTarget by remember { mutableStateOf<com.chroma.studio.data.StoryTemplateRecord?>(null) }
 
@@ -1344,12 +1351,12 @@ fun SearchScreen(
         }
     }
 
-    val filteredTemplates = remember(allTemplates, searchQuery) {
+    val filteredTemplates = remember(communityVideoTemplates, searchQuery) {
         val q = searchQuery.trim()
         if (q.isBlank()) {
-            allTemplates
+            communityVideoTemplates
         } else {
-            allTemplates.filter { tpl ->
+            communityVideoTemplates.filter { tpl ->
                 tpl.title.contains(q, ignoreCase = true) ||
                     tpl.description.contains(q, ignoreCase = true) ||
                     tpl.category.contains(q, ignoreCase = true) ||
@@ -1427,7 +1434,7 @@ fun SearchScreen(
         allWorks,
         trendingWorks,
         catalogTracks,
-        allTemplates,
+        communityVideoTemplates,
         candidateSuggestedAccounts,
         followingUserIds
     ) {
@@ -1435,7 +1442,7 @@ fun SearchScreen(
             allWorks = allWorks,
             trendingWorks = trendingWorks,
             catalogTracks = catalogTracks,
-            allTemplates = allTemplates,
+            allTemplates = communityVideoTemplates,
             visibleSuggestedAccounts = candidateSuggestedAccounts,
             followingUserIds = followingUserIds
         )
@@ -1457,6 +1464,12 @@ fun SearchScreen(
         if (audioList.isEmpty()) return
         stopInlineAudioPreview()
         activeAudioScrollIndex = audioList.indexOfFirst { it.id == clickedItem.id }.coerceAtLeast(0)
+    }
+
+    fun openTemplateScrollFeed(templateId: String, storyFirst: Boolean = false) {
+        if (templateId.isBlank()) return
+        stopInlineAudioPreview()
+        activeTemplateScrollConfig = templateId to storyFirst
     }
 
     fun handleToggleSuggestionFollow(targetUser: UserProfile, currentlyFollowing: Boolean) {
@@ -2628,31 +2641,65 @@ fun SearchScreen(
                             )
                         }
                         if (selectedScope == SearchScope.ALL || selectedScope == SearchScope.TEMPLATES) {
+                            if (selectedScope == SearchScope.TEMPLATES && filteredTemplates.isEmpty()) {
+                                item(key = "search_templates_empty_blank") {
+                                    val emptyState = rememberAppleGraphicAnimationState()
+                                    AppleEmptyTabState(
+                                        graphic = {
+                                            AppleTrendingFireGraphic(
+                                                modifier = Modifier.size(140.dp),
+                                                state = emptyState,
+                                                enableClickToAnimate = true
+                                            )
+                                        },
+                                        title = "No Community Templates",
+                                        subtitle = "Published video templates from creators will appear here."
+                                    )
+                                }
+                            } else {
+                                videoTemplatesSection(
+                                    keyPrefix = "search_empty_templates",
+                                    templates = filteredTemplates,
+                                    isDark = isDark,
+                                    textMuted = textMuted,
+                                    activeAccent = activeAccent,
+                                    showAsGrid = (selectedScope == SearchScope.TEMPLATES),
+                                    onSeeAllClick = if (selectedScope == SearchScope.ALL) {
+                                        { selectedScope = SearchScope.TEMPLATES }
+                                    } else null,
+                                    onTemplateClick = { tpl -> openTemplateScrollFeed(tpl.id, storyFirst = false) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (searchQuery.isNotBlank() && (selectedScope == SearchScope.ALL || selectedScope == SearchScope.TEMPLATES)) {
+                        if (selectedScope == SearchScope.TEMPLATES && filteredTemplates.isEmpty()) {
+                            item(key = "search_templates_empty_query") {
+                                val emptyState = rememberAppleGraphicAnimationState()
+                                AppleEmptyTabState(
+                                    graphic = {
+                                        AppleTrendingFireGraphic(
+                                            modifier = Modifier.size(140.dp),
+                                            state = emptyState,
+                                            enableClickToAnimate = true
+                                        )
+                                    },
+                                    title = "No Templates Found",
+                                    subtitle = "No community template matched \"$searchQuery\"."
+                                )
+                            }
+                        } else {
                             videoTemplatesSection(
-                                keyPrefix = "search_empty_templates",
+                                keyPrefix = "search_query_templates",
                                 templates = filteredTemplates,
                                 isDark = isDark,
                                 textMuted = textMuted,
                                 activeAccent = activeAccent,
                                 showAsGrid = (selectedScope == SearchScope.TEMPLATES),
-                                onSeeAllClick = if (selectedScope == SearchScope.ALL) {
-                                    { selectedScope = SearchScope.TEMPLATES }
-                                } else null,
-                                onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
+                                onTemplateClick = { tpl -> openTemplateScrollFeed(tpl.id, storyFirst = false) }
                             )
                         }
-                    }
-
-                    if (searchQuery.isNotBlank() && (selectedScope == SearchScope.ALL || selectedScope == SearchScope.TEMPLATES)) {
-                        videoTemplatesSection(
-                            keyPrefix = "search_query_templates",
-                            templates = filteredTemplates,
-                            isDark = isDark,
-                            textMuted = textMuted,
-                            activeAccent = activeAccent,
-                            showAsGrid = (selectedScope == SearchScope.TEMPLATES),
-                            onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
-                        )
                     }
 
                     // ── Search Mode: Creators Section (Borderless Apple Card + HR Lines) ──
@@ -3061,7 +3108,7 @@ fun SearchScreen(
                             isDark = isDark,
                             onSeeAllClick = { selectedCategory = "Templates" },
                             onCardClick = { item ->
-                                item.template?.let { selectedTemplateForUse = it }
+                                item.template?.let { openTemplateScrollFeed(it.id, storyFirst = false) }
                                     ?: run { selectedDiscoverPreviewItem = item }
                             }
                         )
@@ -3136,116 +3183,132 @@ fun SearchScreen(
                         )
                         videoTemplatesSection(
                             keyPrefix = "explore_trending_templates",
-                            templates = allTemplates,
+                            templates = communityVideoTemplates,
                             isDark = isDark,
                             textMuted = textMuted,
                             activeAccent = activeAccent,
                             showAsGrid = false,
                             onSeeAllClick = { selectedCategory = "Templates" },
-                            onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
+                            onTemplateClick = { tpl -> openTemplateScrollFeed(tpl.id, storyFirst = false) }
                         )
                     } else if (selectedCategory == "Templates") {
-                        if (allStoryTemplates.isNotEmpty()) {
-                            item(key = "story_templates_header") {
-                                ExploreDiscoverSectionHeader(
-                                    title = "Story Templates (Photo & Short Video)",
-                                    icon = Lucide.Sparkles,
-                                    isDark = isDark,
-                                    actionLabel = "Create Story",
-                                    onSeeAllClick = onOpenStoryTemplateEditor
+                        if (communityStoryTemplates.isEmpty() && communityVideoTemplates.isEmpty()) {
+                            item(key = "explore_templates_empty_state") {
+                                val emptyState = rememberAppleGraphicAnimationState()
+                                AppleEmptyTabState(
+                                    graphic = {
+                                        AppleTrendingFireGraphic(
+                                            modifier = Modifier.size(150.dp),
+                                            state = emptyState,
+                                            enableClickToAnimate = true
+                                        )
+                                    },
+                                    title = "No Community Templates Yet",
+                                    subtitle = "Creator-published story and video templates will appear here."
                                 )
                             }
-                            item(key = "story_templates_rail") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(allStoryTemplates, key = { "stpl_${it.id}" }) { stpl ->
-                                        Box(
-                                            modifier = Modifier
-                                                .width(124.dp)
-                                                .aspectRatio(9f / 16f)
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .background(
-                                                    Brush.linearGradient(discoverGradientForKey(stpl.id))
-                                                )
-                                                .clickable {
-                                                    selectedStoryTemplateTarget = stpl
-                                                    storyTemplateMediaPicker.launch()
-                                                }
-                                        ) {
-                                            if (stpl.previewImageUrl.isNotBlank()) {
-                                                AsyncImage(
-                                                    model = stpl.previewImageUrl,
-                                                    contentDescription = stpl.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
+                        } else {
+                            if (communityStoryTemplates.isNotEmpty()) {
+                                item(key = "story_templates_header") {
+                                    ExploreDiscoverSectionHeader(
+                                        title = "Story Templates (Photo & Short Video)",
+                                        icon = Lucide.Sparkles,
+                                        isDark = isDark,
+                                        actionLabel = "Create Story",
+                                        onSeeAllClick = onOpenStoryTemplateEditor
+                                    )
+                                }
+                                item(key = "story_templates_rail") {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(communityStoryTemplates, key = { "stpl_${it.id}" }) { stpl ->
                                             Box(
                                                 modifier = Modifier
-                                                    .fillMaxSize()
+                                                    .width(126.dp)
+                                                    .aspectRatio(9f / 16f)
+                                                    .clip(RoundedCornerShape(18.dp))
                                                     .background(
-                                                        Brush.verticalGradient(
-                                                            listOf(
-                                                                Color.Black.copy(alpha = 0.25f),
-                                                                Color.Transparent,
-                                                                Color.Black.copy(alpha = 0.80f)
+                                                        Brush.linearGradient(discoverGradientForKey(stpl.id))
+                                                    )
+                                                    .clickable {
+                                                        openTemplateScrollFeed(stpl.id, storyFirst = true)
+                                                    }
+                                            ) {
+                                                if (stpl.previewImageUrl.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = stpl.previewImageUrl,
+                                                        contentDescription = stpl.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                listOf(
+                                                                    Color.Black.copy(alpha = 0.25f),
+                                                                    Color.Transparent,
+                                                                    Color.Black.copy(alpha = 0.80f)
+                                                                )
                                                             )
                                                         )
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF007AFF))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Story",
+                                                        color = Color.White,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold
                                                     )
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF007AFF))
-                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Story",
-                                                    color = Color.White,
-                                                    fontSize = 9.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                            Column(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomStart)
-                                                    .padding(10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = stpl.title,
-                                                    color = Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "Use · Photo/Video",
-                                                    color = Color(0xFF93C5FD),
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
+                                                }
+                                                Column(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = stpl.title,
+                                                        color = Color.White,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "Use · Photo/Video",
+                                                        color = Color(0xFF93C5FD),
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+                            videoTemplatesSection(
+                                keyPrefix = "explore_templates",
+                                templates = communityVideoTemplates,
+                                isDark = isDark,
+                                textMuted = textMuted,
+                                activeAccent = activeAccent,
+                                showAsGrid = true,
+                                onSeeAllClick = null,
+                                onTemplateClick = { tpl -> openTemplateScrollFeed(tpl.id, storyFirst = false) }
+                            )
                         }
-                        videoTemplatesSection(
-                            keyPrefix = "explore_templates",
-                            templates = allTemplates,
-                            isDark = isDark,
-                            textMuted = textMuted,
-                            activeAccent = activeAccent,
-                            showAsGrid = true,
-                            onSeeAllClick = null,
-                            onTemplateClick = { tpl -> selectedTemplateForUse = tpl }
-                        )
                     } else if (selectedCategory == "Creators") {
                         item(key = "creators_see_all_header") {
                             ExploreDiscoverSectionHeader(
@@ -3741,7 +3804,7 @@ fun SearchScreen(
                     when (previewItem.category) {
                         ExploreFeedCategory.TEMPLATES -> {
                             selectedDiscoverPreviewItem = null
-                            previewItem.template?.let { selectedTemplateForUse = it }
+                            previewItem.template?.let { openTemplateScrollFeed(it.id, storyFirst = false) }
                         }
                         ExploreFeedCategory.AUDIO -> {
                             selectedDiscoverPreviewItem = null
@@ -3905,6 +3968,94 @@ fun SearchScreen(
                         onRequireLogin()
                     }
                 )
+            }
+        }
+
+        // ── Full-Screen Flash-Style Explore Templates Scroll Feed ──
+        activeTemplateScrollConfig?.let { (initialTemplateId, storyFirst) ->
+            val scrollItems = remember(communityVideoTemplates, communityStoryTemplates, storyFirst) {
+                if (storyFirst) {
+                    communityStoryTemplates.map { ExploreTemplateScrollItem.StoryTemplate(it) } +
+                        communityVideoTemplates.map { ExploreTemplateScrollItem.VideoTemplate(it) }
+                } else {
+                    communityVideoTemplates.map { ExploreTemplateScrollItem.VideoTemplate(it) } +
+                        communityStoryTemplates.map { ExploreTemplateScrollItem.StoryTemplate(it) }
+                }
+            }
+            if (scrollItems.isNotEmpty()) {
+                Dialog(
+                    onDismissRequest = { activeTemplateScrollConfig = null },
+                    properties = DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        decorFitsSystemWindows = false
+                    )
+                ) {
+                    ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = false)
+                    ExploreTemplateScrollFeedScreen(
+                        items = scrollItems,
+                        initialTemplateId = initialTemplateId,
+                        storyFirst = storyFirst,
+                        onClose = { activeTemplateScrollConfig = null },
+                        onToggleLike = { item, forceLike ->
+                            val uid = FirebaseAuth.getInstance().currentUser?.uid
+                            if (uid.isNullOrBlank() || com.chroma.studio.data.SavedAccountManager.isGuest(context)) {
+                                activeTemplateScrollConfig = null
+                                onRequireLogin()
+                            } else {
+                                coroutineScope.launch {
+                                    when (item) {
+                                        is ExploreTemplateScrollItem.VideoTemplate ->
+                                            templateRepo.toggleLike(item.id, uid, forceLike = forceLike)
+                                        is ExploreTemplateScrollItem.StoryTemplate ->
+                                            storyTemplateRepo.toggleLike(item.id, uid, forceLike = forceLike)
+                                    }
+                                }
+                            }
+                        },
+                        onToggleSave = { item ->
+                            val uid = FirebaseAuth.getInstance().currentUser?.uid
+                            if (uid.isNullOrBlank() || com.chroma.studio.data.SavedAccountManager.isGuest(context)) {
+                                activeTemplateScrollConfig = null
+                                onRequireLogin()
+                            } else {
+                                coroutineScope.launch {
+                                    val nowSaved = !item.savedBy.contains(uid)
+                                    when (item) {
+                                        is ExploreTemplateScrollItem.VideoTemplate -> {
+                                            templateRepo.toggleSave(item.id, uid)
+                                        }
+                                        is ExploreTemplateScrollItem.StoryTemplate -> {
+                                            storyTemplateRepo.toggleSave(item.id, uid)
+                                        }
+                                    }
+                                    ToastManager.showToast(if (nowSaved) "Saved to Templates" else "Removed from Saved")
+                                }
+                            }
+                        },
+                        onUseTemplate = { item ->
+                            activeTemplateScrollConfig = null
+                            when (item) {
+                                is ExploreTemplateScrollItem.VideoTemplate -> {
+                                    selectedTemplateForUse = item.record
+                                }
+                                is ExploreTemplateScrollItem.StoryTemplate -> {
+                                    selectedStoryTemplateTarget = item.record
+                                    storyTemplateMediaPicker.launch()
+                                }
+                            }
+                        },
+                        onNavigateToProfile = { userId ->
+                            activeTemplateScrollConfig = null
+                            onNavigateToProfile(userId)
+                        },
+                        onRequireLogin = {
+                            activeTemplateScrollConfig = null
+                            onRequireLogin()
+                        }
+                    )
+                }
+            } else {
+                activeTemplateScrollConfig = null
             }
         }
 

@@ -123,6 +123,16 @@ class ExploreDiscoverFeedSectionsTest {
                 slotCount = 1,
                 totalDurationSec = 6f,
                 useCount = 1500
+            ),
+            VideoTemplateRecord(
+                id = "builtin_velocity_beat_sync",
+                title = "Placeholder Built-In",
+                authorUsername = "oscellion",
+                creatorId = "system_oscellion",
+                isBuiltIn = true,
+                slotCount = 3,
+                totalDurationSec = 7f,
+                useCount = 9999
             )
         )
 

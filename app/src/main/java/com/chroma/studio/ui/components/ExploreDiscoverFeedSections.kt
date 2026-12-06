@@ -311,8 +311,9 @@ fun buildExploreDiscoverSections(
 
     val audioItems = (catalogAudioItems + postAudioFallbacks).take(12)
 
-    // 4. Trending Templates (CapCut-style multi-slot video templates)
+    // 4. Trending Templates (community-published video templates only; exclude built-in placeholders)
     val templateItems = allTemplates
+        .filter { !it.isBuiltIn && !it.id.startsWith("builtin_", ignoreCase = true) && it.creatorId != "system_oscellion" }
         .sortedWith(compareByDescending<VideoTemplateRecord> { it.useCount }.thenByDescending { it.likesCount })
         .take(12)
         .map { tpl ->

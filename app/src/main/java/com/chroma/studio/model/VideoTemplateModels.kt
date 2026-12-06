@@ -176,6 +176,8 @@ data class VideoTemplateRecord(
     val compressedSizeBytes: Int = 0,
     val useCount: Int = 0,
     val likesCount: Int = 0,
+    val likedBy: List<String> = emptyList(),
+    val savedBy: List<String> = emptyList(),
     val timestamp: Long = System.currentTimeMillis(),
     @get:com.google.firebase.firestore.Exclude
     val isBuiltIn: Boolean = false

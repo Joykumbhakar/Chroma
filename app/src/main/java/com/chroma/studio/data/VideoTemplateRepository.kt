@@ -172,6 +172,67 @@ class VideoTemplateRepository(
         }
     }
 
+    suspend fun toggleLike(templateId: String, userId: String, forceLike: Boolean = false) {
+        if (templateId.isBlank() || userId.isBlank() || templateId.startsWith("builtin_")) return
+        var currentlyLiked = false
+        _templates.value = _templates.value.map { tpl ->
+            if (tpl.id != templateId) tpl
+            else {
+                currentlyLiked = tpl.likedBy.contains(userId)
+                if (forceLike && currentlyLiked) return@map tpl
+                val nextLiked = if (forceLike) true else !currentlyLiked
+                val nextLikedBy = if (nextLiked) (tpl.likedBy + userId).distinct() else (tpl.likedBy - userId)
+                val delta = if (nextLiked && !currentlyLiked) 1 else if (!nextLiked && currentlyLiked) -1 else 0
+                tpl.copy(
+                    likesCount = maxOf(0, tpl.likesCount + delta),
+                    likedBy = nextLikedBy
+                )
+            }
+        }
+        val shouldLike = if (forceLike) true else !currentlyLiked
+        if (forceLike && currentlyLiked) return
+        withContext(Dispatchers.IO) {
+            try {
+                val updates = if (shouldLike) {
+                    mapOf(
+                        "likedBy" to FieldValue.arrayUnion(userId),
+                        "likesCount" to FieldValue.increment(1L)
+                    )
+                } else {
+                    mapOf(
+                        "likedBy" to FieldValue.arrayRemove(userId),
+                        "likesCount" to FieldValue.increment(-1L)
+                    )
+                }
+                collection.document(templateId).update(updates).await()
+            } catch (_: Exception) {
+                // Non-fatal offline/network failure
+            }
+        }
+    }
+
+    suspend fun toggleSave(templateId: String, userId: String) {
+        if (templateId.isBlank() || userId.isBlank() || templateId.startsWith("builtin_")) return
+        var currentlySaved = false
+        _templates.value = _templates.value.map { tpl ->
+            if (tpl.id != templateId) tpl
+            else {
+                currentlySaved = tpl.savedBy.contains(userId)
+                val nextSavedBy = if (!currentlySaved) (tpl.savedBy + userId).distinct() else (tpl.savedBy - userId)
+                tpl.copy(savedBy = nextSavedBy)
+            }
+        }
+        val shouldSave = !currentlySaved
+        withContext(Dispatchers.IO) {
+            try {
+                val updateVal = if (shouldSave) FieldValue.arrayUnion(userId) else FieldValue.arrayRemove(userId)
+                collection.document(templateId).update("savedBy", updateVal).await()
+            } catch (_: Exception) {
+                // Non-fatal offline/network failure
+            }
+        }
+    }
+
     private fun saveLocalTemplateJson(context: Context, templateId: String, rawJson: String) {
         try {
             val dir = File(context.filesDir, "video_templates")
