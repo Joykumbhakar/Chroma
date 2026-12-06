@@ -99,6 +99,7 @@ fun FlashFeedScreen(
 
     val flashFeed by flashVm.flashFeed.collectAsState()
     val isLoading by flashVm.isLoading.collectAsState()
+    val isLoadingMore by flashVm.isLoadingMore.collectAsState()
     val isRefreshing by flashVm.isRefreshing.collectAsState()
     val refreshEvent by flashVm.refreshEvent.collectAsState()
     val likedVideoIds by flashVm.likedVideoIds.collectAsState()
@@ -259,6 +260,8 @@ fun FlashFeedScreen(
     // Pull-to-refresh state & Page-0 gated NestedScrollConnection so normal video swipes stay crisp
     val pullToRefreshState = rememberPullToRefreshState(positionalThreshold = 76.dp)
     var hasPullHapticFired by remember { mutableStateOf(false) }
+    var pinToTopOnRefresh by remember { mutableStateOf(false) }
+    var refreshedBannerLabel by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pullToRefreshState.progress, isRefreshing) {
         if (pullToRefreshState.progress >= 1f && !hasPullHapticFired && !isRefreshing) {
@@ -271,6 +274,7 @@ fun FlashFeedScreen(
 
     if (pullToRefreshState.isRefreshing) {
         LaunchedEffect(Unit) {
+            pinToTopOnRefresh = true
             flashVm.loadFeed(isRefresh = true, userInitiated = true)
         }
     }
@@ -282,6 +286,14 @@ fun FlashFeedScreen(
         }
     }
 
+    // Prevent VerticalPager key tracking from following the old Page-0 item down the list after a refresh
+    LaunchedEffect(displayedFeed.firstOrNull()?.id, pinToTopOnRefresh) {
+        if (pinToTopOnRefresh && !isRefreshing && displayedFeed.isNotEmpty()) {
+            pagerState.scrollToPage(0)
+            pinToTopOnRefresh = false
+        }
+    }
+
     LaunchedEffect(refreshEvent?.sequence) {
         val ev = refreshEvent ?: return@LaunchedEffect
         if (customFeed != null) return@LaunchedEffect
@@ -290,6 +302,7 @@ fun FlashFeedScreen(
         if (displayedFeed.isNotEmpty() && pagerState.currentPage != 0) {
             pagerState.scrollToPage(0)
         }
+        pinToTopOnRefresh = false
         for (i in 0 until minOf(2, displayedFeed.size)) {
             val url = displayedFeed[i].videoUrl
             if (url.isNotBlank()) {
@@ -298,17 +311,21 @@ fun FlashFeedScreen(
                 }
             }
         }
+        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
         com.chroma.studio.chat.sound.SoundManager.playRefresh(context)
-        ToastManager.showToast(
-            if (ev.hasUnseenFlashes) "Fresh Flashes loaded" else "Fresh mix loaded"
-        )
+        val label = if (ev.hasUnseenFlashes) "Fresh Flashes loaded" else "Fresh mix loaded"
+        refreshedBannerLabel = label
+        delay(850L)
+        if (refreshedBannerLabel == label) {
+            refreshedBannerLabel = null
+        }
     }
 
     val isDialogOrSheetOpen = shareVideoTarget != null || templateForUseFromFeed != null || showDraftSheet
     val canPullRefresh = customFeed == null &&
         !isDialogOrSheetOpen &&
         pagerState.currentPage == 0 &&
-        pagerState.currentPageOffsetFraction <= 0.01f
+        (kotlin.math.abs(pagerState.currentPageOffsetFraction) <= 0.03f || pullToRefreshState.progress > 0f)
 
     val latestCanPullRefresh by rememberUpdatedState(canPullRefresh)
     val gatedPullToRefreshConnection = remember(pullToRefreshState) {
@@ -411,6 +428,10 @@ fun FlashFeedScreen(
                 FlashEmptyState(
                     onUpload = {
                         if (requireSignedIn()) onNavigateToFlashPicker()
+                    },
+                    onRefresh = {
+                        pinToTopOnRefresh = true
+                        flashVm.loadFeed(isRefresh = true, userInitiated = true)
                     }
                 )
             }
@@ -606,6 +627,7 @@ fun FlashFeedScreen(
                                 .clickable {
                                     if (selected) {
                                         if (customFeed == null) {
+                                            pinToTopOnRefresh = true
                                             feedCoroutineScope.launch {
                                                 if (pagerState.currentPage > 0) {
                                                     pagerState.animateScrollToPage(0)
@@ -699,24 +721,45 @@ fun FlashFeedScreen(
             }
         }
 
-        // Dark frosted glass pull-to-refresh pill beneath the top tabs
+        // Dark frosted glass pull-to-refresh, completion confirmation, & end-of-feed mix pill
+        val isAtFeedEnd = customFeed == null &&
+            displayedFeed.size >= 2 &&
+            pagerState.currentPage == displayedFeed.lastIndex &&
+            !isLoadingMore &&
+            !isRefreshing &&
+            !pullToRefreshState.isRefreshing
         val showPullIndicator = isRefreshing || pullToRefreshState.isRefreshing || animatedPullFraction > 0.08f
-        if (showPullIndicator) {
-            val pillAlpha = if (isRefreshing || pullToRefreshState.isRefreshing) 1f else (animatedPullFraction / 0.35f).coerceIn(0f, 1f)
+        val showFloatingStatusPill = showPullIndicator || refreshedBannerLabel != null || isAtFeedEnd
+
+        AnimatedVisibility(
+            visible = showFloatingStatusPill,
+            enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { -it / 3 }),
+            exit = fadeOut(tween(220)) + slideOutVertically(targetOffsetY = { -it / 3 }),
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 56.dp)
+                .align(Alignment.TopCenter)
+        ) {
+            val pillAlpha = when {
+                isRefreshing || pullToRefreshState.isRefreshing || refreshedBannerLabel != null || isAtFeedEnd -> 1f
+                else -> (animatedPullFraction / 0.35f).coerceIn(0f, 1f)
+            }
             val statusLabel = when {
                 isRefreshing || pullToRefreshState.isRefreshing -> "Finding fresh Flashes…"
-                pullToRefreshState.progress >= 1f -> "Release for fresh Flashes"
-                else -> "Pull to refresh"
+                refreshedBannerLabel != null -> refreshedBannerLabel!!
+                showPullIndicator && pullToRefreshState.progress >= 1f -> "Release for fresh Flashes"
+                showPullIndicator -> "Pull to refresh"
+                else -> "Caught up • Tap for Fresh Mix"
             }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 56.dp)
-                    .align(Alignment.TopCenter)
                     .graphicsLayer {
                         alpha = pillAlpha
-                        translationY = (animatedPullFraction.coerceIn(0f, 1.2f) * 10.dp.toPx())
+                        translationY = if (showPullIndicator) {
+                            (animatedPullFraction.coerceIn(0f, 1.2f) * 10.dp.toPx())
+                        } else 0f
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -725,26 +768,56 @@ fun FlashFeedScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(Color(0xD6121217))
+                        .background(Color(0xD8121218))
                         .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .then(
+                            if (isAtFeedEnd && !showPullIndicator && refreshedBannerLabel == null) {
+                                Modifier.clickable {
+                                    pinToTopOnRefresh = true
+                                    feedCoroutineScope.launch {
+                                        pagerState.animateScrollToPage(0)
+                                        flashVm.loadFeed(isRefresh = true, userInitiated = true)
+                                    }
+                                }
+                            } else Modifier
+                        )
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    if (isRefreshing || pullToRefreshState.isRefreshing) {
-                        OscellionLoadingSpinner(color = Color.White, modifier = Modifier.size(16.dp))
-                    } else {
-                        val arcSweep = (animatedPullFraction.coerceIn(0f, 1f) * 300f)
-                        Canvas(modifier = Modifier.size(16.dp)) {
-                            val strokeW = 2.dp.toPx()
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.22f),
-                                style = Stroke(width = strokeW)
+                    when {
+                        isRefreshing || pullToRefreshState.isRefreshing -> {
+                            OscellionLoadingSpinner(color = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        refreshedBannerLabel != null -> {
+                            Icon(
+                                imageVector = Lucide.Check,
+                                contentDescription = null,
+                                tint = Color(0xFF34D399),
+                                modifier = Modifier.size(15.dp)
                             )
-                            drawArc(
-                                color = if (pullToRefreshState.progress >= 1f) Color(0xFF38BDF8) else Color.White,
-                                startAngle = -90f,
-                                sweepAngle = arcSweep,
-                                useCenter = false,
-                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                        }
+                        showPullIndicator -> {
+                            val arcSweep = (animatedPullFraction.coerceIn(0f, 1f) * 300f)
+                            Canvas(modifier = Modifier.size(16.dp)) {
+                                val strokeW = 2.dp.toPx()
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.22f),
+                                    style = Stroke(width = strokeW)
+                                )
+                                drawArc(
+                                    color = if (pullToRefreshState.progress >= 1f) Color(0xFF38BDF8) else Color.White,
+                                    startAngle = -90f,
+                                    sweepAngle = arcSweep,
+                                    useCenter = false,
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Lucide.RefreshCw,
+                                contentDescription = "Refresh Mix",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -3011,7 +3084,10 @@ internal fun ReelsActionButton(
 }
 
 @Composable
-private fun FlashEmptyState(onUpload: () -> Unit) {
+private fun FlashEmptyState(
+    onUpload: () -> Unit,
+    onRefresh: () -> Unit = {}
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3036,16 +3112,33 @@ private fun FlashEmptyState(onUpload: () -> Unit) {
         )
         Spacer(Modifier.height(24.dp))
         Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF0381FE))
-                .clickable(onClick = onUpload)
-                .padding(horizontal = 22.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Lucide.Plus, null, tint = Color.White, modifier = Modifier.size(18.dp))
-            Text("Create Flash", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF0381FE))
+                    .clickable(onClick = onUpload)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Lucide.Plus, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Text("Create Flash", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .clickable(onClick = onRefresh)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Lucide.RefreshCw, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Text("Refresh", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }

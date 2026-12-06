@@ -16,7 +16,8 @@ data class FlashFeedRankingSignals(
     val currentUserId: String? = null,
     val nowMs: Long = System.currentTimeMillis(),
     val refreshSeed: Long = 0L,
-    val previousFirstId: String? = null
+    val previousFirstId: String? = null,
+    val recentOpenerIds: List<String> = emptyList()
 )
 
 /**
@@ -46,12 +47,18 @@ object FlashFeedRanker {
             .filter { it.isNotEmpty() }
             .toSet()
 
-        val scored = candidates
+        val preScored = candidates
             .distinctBy { it.id }
             .map { video ->
                 val pinned = isOwnFreshPin(video, signals)
                 val seen = !pinned && signals.seenFlashIds.contains(video.id)
-                val score = computeScore(video, signals, normalizedTags, pinned, seen)
+                Triple(video, pinned, seen)
+            }
+        val allSeenMode = preScored.none { (_, pinned, seen) -> !pinned && !seen }
+
+        val scored = preScored
+            .map { (video, pinned, seen) ->
+                val score = computeScore(video, signals, normalizedTags, pinned, seen, allSeenMode)
                 ScoredFlash(video = video, isPinned = pinned, isSeen = seen, score = score)
             }
             .sortedWith(
@@ -131,14 +138,16 @@ object FlashFeedRanker {
         signals: FlashFeedRankingSignals,
         preferredTags: Set<String>,
         isPinned: Boolean,
-        isSeen: Boolean
+        isSeen: Boolean,
+        allSeenMode: Boolean
     ): Double {
         if (isPinned) {
             return OWN_PIN_BONUS + (video.timestamp / 1_000_000_000_000.0)
         }
 
+        val staticDamping = if (allSeenMode) 0.55 else 1.0
         val ageHours = (signals.nowMs - video.timestamp).coerceAtLeast(0L) / ONE_HOUR_MS
-        val freshnessScore = 26.0 * exp(-ageHours / 48.0)
+        val freshnessScore = 26.0 * exp(-ageHours / 48.0) * staticDamping
 
         val weightedEngagement = (
             video.likesCount * 1.2 +
@@ -147,7 +156,7 @@ object FlashFeedRanker {
                 video.saveCount * 2.0 +
                 (if (video.isFeatured) 8.0 else 0.0)
             ).coerceAtLeast(0.0)
-        val engagementScore = ln(1.0 + weightedEngagement) * 4.8
+        val engagementScore = ln(1.0 + weightedEngagement) * 4.8 * staticDamping
 
         val followingBoost = if (video.creatorId.isNotBlank() && signals.followingUserIds.contains(video.creatorId)) {
             14.0
@@ -170,30 +179,41 @@ object FlashFeedRanker {
         val trendingLift = if (video.isTrending && !video.trendingExcluded) 5.0 else 0.0
         val unseenBoost = if (!isSeen) UNSEEN_TIER_BONUS else 0.0
 
-        // Strong refresh-seed jitter ensures every pull-to-refresh re-shuffles visible discovery order
-        val jitter = CommunityFeedRanker.deterministicJitter(video.id, signals.refreshSeed) * 28.0
+        // Widen jitter when all items are already seen so repeated refreshes produce fresh mixes
+        val jitterWeight = if (allSeenMode) 56.0 else 28.0
+        val jitter = CommunityFeedRanker.deterministicJitter(video.id, signals.refreshSeed) * jitterWeight
 
         return unseenBoost + freshnessScore + engagementScore + followingBoost + tagBoost + templateBoost + trendingLift + jitter
     }
 
     /**
-     * When the viewer explicitly refreshes, ensure the #1 Flash is not the exact same opener they
-     * were just looking at (unless it is their own newly published <5m clip or only 1 clip exists).
+     * When the viewer explicitly refreshes, ensure the #1 Flash rotates away from recently
+     * shown openers so repeated refreshes never ping-pong A -> B -> A.
      */
     private fun rotateOpenerIfRepeated(
         ranked: List<FlashVideo>,
         signals: FlashFeedRankingSignals
     ): List<FlashVideo> {
-        val prevFirst = signals.previousFirstId?.takeIf { it.isNotBlank() } ?: return ranked
-        if (ranked.size < 2) return ranked
+        val blocked = LinkedHashSet<String>().apply {
+            signals.previousFirstId?.takeIf { it.isNotBlank() }?.let { add(it) }
+            signals.recentOpenerIds.filterTo(this) { it.isNotBlank() }
+        }
+        if (blocked.isEmpty() || ranked.size < 2) return ranked
         val first = ranked.first()
-        if (first.id != prevFirst || isOwnFreshPin(first, signals)) return ranked
+        if (first.id !in blocked || isOwnFreshPin(first, signals)) return ranked
 
         val firstSeen = signals.seenFlashIds.contains(first.id)
         val swapIdx = (1 until ranked.size).firstOrNull { idx ->
             val cand = ranked[idx]
-            !isOwnFreshPin(cand, signals) && signals.seenFlashIds.contains(cand.id) == firstSeen
-        } ?: 1
+            !isOwnFreshPin(cand, signals) &&
+                signals.seenFlashIds.contains(cand.id) == firstSeen &&
+                cand.id !in blocked
+        } ?: (1 until ranked.size).firstOrNull { idx ->
+            val cand = ranked[idx]
+            !isOwnFreshPin(cand, signals) && cand.id !in blocked
+        } ?: (1 until ranked.size).firstOrNull { idx ->
+            ranked[idx].id != first.id && !isOwnFreshPin(ranked[idx], signals)
+        } ?: return ranked
 
         val mutable = ranked.toMutableList()
         val promoted = mutable.removeAt(swapIdx)

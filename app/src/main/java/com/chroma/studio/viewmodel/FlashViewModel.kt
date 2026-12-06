@@ -18,6 +18,7 @@ import com.chroma.studio.model.FlashVideo
 import com.chroma.studio.utils.VideoProcessor
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,6 +83,7 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
     private val sessionSeenIds = LinkedHashSet<String>()
     private val persistedSeenIds: LinkedHashSet<String> = loadPersistedSeenIds()
     private val candidatePool = LinkedHashMap<String, FlashVideo>()
+    private val recentOpenerIds = ArrayDeque<String>(4)
     private var lastTimestamp: Long? = null
     private var discoverySliceCursor: Long? = null
     private var refreshSeed: Long = System.nanoTime()
@@ -239,10 +241,15 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
     fun loadFeed(isRefresh: Boolean = false, userInitiated: Boolean = false) {
         if (_isLoading.value || _isRefreshing.value) return
         viewModelScope.launch {
+            val fetchStartMs = System.currentTimeMillis()
             val previousFirstId = if (isRefresh) {
                 _flashFeed.value.firstOrNull { !it.id.startsWith("temp_") }?.id
             } else {
                 null
+            }
+            if (previousFirstId != null && recentOpenerIds.lastOrNull() != previousFirstId) {
+                if (recentOpenerIds.size >= 4) recentOpenerIds.removeFirst()
+                recentOpenerIds.addLast(previousFirstId)
             }
             if (isRefresh) {
                 _isRefreshing.value = true
@@ -313,9 +320,24 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                         seenFlashIds = seenIds,
                         currentUserId = uid,
                         refreshSeed = refreshSeed,
-                        previousFirstId = previousFirstId
+                        previousFirstId = previousFirstId,
+                        recentOpenerIds = recentOpenerIds.toList()
                     )
                 )
+
+                if (userInitiated) {
+                    val elapsed = System.currentTimeMillis() - fetchStartMs
+                    if (elapsed < 380L) {
+                        delay(380L - elapsed)
+                    }
+                }
+
+                ranked.firstOrNull { !it.id.startsWith("temp_") }?.id?.let { nextOpener ->
+                    if (recentOpenerIds.lastOrNull() != nextOpener) {
+                        if (recentOpenerIds.size >= 4) recentOpenerIds.removeFirst()
+                        recentOpenerIds.addLast(nextOpener)
+                    }
+                }
 
                 _flashFeed.value = ranked
                 lastTimestamp = freshBatch.lastOrNull()?.timestamp ?: discoverySliceCursor

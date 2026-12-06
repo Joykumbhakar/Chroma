@@ -166,4 +166,30 @@ class FlashFeedRankerTest {
         assertTrue(tpls.contains("tpl_cyber"))
         assertEquals("matching_new", ranked.first().id)
     }
+
+    @Test
+    fun recentOpenerIds_preventsPingPongAcrossRepeatedRefreshes() {
+        val pool = (1..5).map { i ->
+            sampleVideo(id = "v_$i", creatorId = "c_$i", likesCount = 50 - i * 3)
+        }
+
+        val seenOpeners = mutableListOf<String>()
+        repeat(4) { step ->
+            val ranked = FlashFeedRanker.rank(
+                candidates = pool,
+                signals = FlashFeedRankingSignals(
+                    seenFlashIds = setOf("v_1", "v_2", "v_3", "v_4", "v_5"),
+                    nowMs = now,
+                    refreshSeed = 1000L + step * 7919L,
+                    recentOpenerIds = seenOpeners.toList()
+                )
+            )
+            val opener = ranked.first().id
+            assertTrue(
+                "Opener $opener repeated earlier openers $seenOpeners at step $step",
+                opener !in seenOpeners
+            )
+            seenOpeners.add(opener)
+        }
+    }
 }
