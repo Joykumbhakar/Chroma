@@ -248,15 +248,24 @@ object CloudinaryClient {
                 override fun writeTo(sink: okio.BufferedSink) {
                     val buffer = ByteArray(32768)
                     var uploaded = 0L
+                    var lastEmittedPct = -1
                     file.inputStream().use { input ->
                         var read: Int
                         while (input.read(buffer).also { read = it } != -1) {
                             sink.write(buffer, 0, read)
                             uploaded += read
-                            if (totalBytes > 0L) {
-                                onProgress?.invoke(uploaded.toFloat() / totalBytes.toFloat())
+                            if (totalBytes > 0L && onProgress != null) {
+                                val fraction = (uploaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                val pct = (fraction * 100f).toInt()
+                                if (pct != lastEmittedPct) {
+                                    lastEmittedPct = pct
+                                    onProgress.invoke(fraction)
+                                }
                             }
                         }
+                    }
+                    if (totalBytes > 0L && lastEmittedPct < 100) {
+                        onProgress?.invoke(1f)
                     }
                 }
             }

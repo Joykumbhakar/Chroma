@@ -254,11 +254,14 @@ fun PostCreationFlowScreen(
     remixedFromPostId: String? = null,
     remixedFromAuthorUsername: String? = null,
     initialCaption: String = "",
+    flashViewModel: FlashViewModel? = null,
+    discoverViewModel: DiscoverViewModel? = null,
     onNavigateToDrafts: (() -> Unit)? = null,
     onFinish: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val colors = LocalOscellionColors.current
     val scope = rememberCoroutineScope()
     val discoverRepo = remember { DiscoverRepository() }
@@ -266,8 +269,8 @@ fun PostCreationFlowScreen(
     val draftRepo = remember { DraftPostRepository(context) }
     val allDrafts by draftRepo.draftsFlow.collectAsState()
     val storyVm: StoryViewModel = viewModel()
-    val flashVm: FlashViewModel = viewModel()
-    val discoverVm: DiscoverViewModel = viewModel()
+    val flashVm: FlashViewModel = flashViewModel ?: viewModel()
+    val discoverVm: DiscoverViewModel = discoverViewModel ?: viewModel()
     val onlyFriendsIds by storyVm.onlyFriendsIds.collectAsState()
     val flashIsUploading by flashVm.isUploading.collectAsState()
     val flashUploadProgress by flashVm.uploadProgress.collectAsState()
@@ -956,7 +959,7 @@ fun PostCreationFlowScreen(
                             )
 
                             flashVm.publishFlash(
-                                context = context,
+                                context = appContext,
                                 mediaUri = videoUri,
                                 mediaType = FlashMediaType.VIDEO,
                                 trimStartMs = flashTrimStartMs,
@@ -988,7 +991,7 @@ fun PostCreationFlowScreen(
                                     if (templateDocForUpload != null) {
                                         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                             val tplRes = VideoTemplateRepository.getInstance().publishTemplate(
-                                                context = context.applicationContext,
+                                                context = appContext,
                                                 document = templateDocForUpload,
                                                 category = templateCategoryForUpload,
                                                 previewBitmap = templateThumbForUpload,

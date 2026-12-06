@@ -2243,6 +2243,8 @@ private fun AuthenticatedRoute(
                                 initialTrimEndMs = flashTrimEnd,
                                 initialDraftId = activePostDraftId,
                                 openAtDetails = flashOpenAtDetails,
+                                flashViewModel = flashVm,
+                                discoverViewModel = discoverVm,
                                 onNavigateToDrafts = { navController.navigate("drafts_list") },
                                 onFinish = {
                                     flashImportedMediaUris = emptyList()
@@ -2313,6 +2315,8 @@ private fun AuthenticatedRoute(
                                 remixedFromPostId = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixPostId else null,
                                 remixedFromAuthorUsername = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixAuthorUsername else null,
                                 initialCaption = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashInitialCaption else "",
+                                flashViewModel = flashVm,
+                                discoverViewModel = discoverVm,
                                 onNavigateToDrafts = { navController.navigate("drafts_list") },
                                 onFinish = {
                                     flashImportedMediaUris = emptyList()
@@ -2386,6 +2390,8 @@ private fun AuthenticatedRoute(
                                 initialTrimEndMs = flashTrimEnd,
                                 initialDraftId = routeDraftId,
                                 openAtDetails = flashOpenAtDetails || (routeDraftId != null),
+                                flashViewModel = flashVm,
+                                discoverViewModel = discoverVm,
                                 onNavigateToDrafts = { navController.navigate("drafts_list") },
                                 onFinish = {
                                     flashImportedMediaUris = emptyList()
@@ -2542,6 +2548,8 @@ private fun AuthenticatedRoute(
                             com.chroma.studio.ui.screens.PostCreationFlowScreen(
                                 initialPostType = com.chroma.studio.ui.screens.PostType.WORK,
                                 initialWorkId = workId,
+                                flashViewModel = flashVm,
+                                discoverViewModel = discoverVm,
                                 onNavigateToDrafts = { navController.navigate("drafts_list") },
                                 onFinish = {
                                     navController.navigate("main") {

@@ -41,6 +41,7 @@ data class FlashUploadTask(
  */
 object FlashUploadManager {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    val uploadScope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
     private val _currentTask = MutableStateFlow<FlashUploadTask?>(null)
     val currentTask: StateFlow<FlashUploadTask?> = _currentTask.asStateFlow()
@@ -105,6 +106,12 @@ object FlashUploadManager {
             errorMessage = sanitizedError,
             retryAction = retryAction ?: current.retryAction
         )
+    }
+
+    fun setFailedIfUploading(cleanErrorMessage: String) {
+        if (_currentTask.value?.status == UploadStatus.UPLOADING) {
+            setFailed(cleanErrorMessage)
+        }
     }
 
     fun retry() {

@@ -370,7 +370,9 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
-        viewModelScope.launch {
+        val appContext = context.applicationContext
+        // Run in FlashUploadManager.uploadScope so popping PostCreationFlowScreen never cancels an active upload.
+        com.chroma.studio.data.FlashUploadManager.uploadScope.launch {
             _isUploading.value = true
             _uploadProgress.value = 0f
             _uploadError.value = null
@@ -383,13 +385,13 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     FlashMediaType.VIDEO -> {
                         _uploadProgress.value = 0.15f
                         com.chroma.studio.data.FlashUploadManager.updateProgress(0.15f, "Preparing video…")
-                        val videoDur = VideoProcessor.getVideoDurationMs(context, mediaUri)
+                        val videoDur = VideoProcessor.getVideoDurationMs(appContext, mediaUri)
                         val isAlreadyExported = mediaUri.scheme == "file" && (mediaUri.path?.contains("pro_export_") == true || mediaUri.path?.contains("fcp_export_") == true)
                         val shouldTrim = !isAlreadyExported && (trimStartMs > 100L || (trimEndMs > 0L && videoDur > 0L && trimEndMs < videoDur - 100L))
                         val trimmed = if (shouldTrim) {
                             com.chroma.studio.data.FlashUploadManager.updateProgress(0.25f, "Trimming video clip…")
                             val res = try {
-                                VideoProcessor.trimVideo(context, mediaUri, trimStartMs, trimEndMs)
+                                VideoProcessor.trimVideo(appContext, mediaUri, trimStartMs, trimEndMs)
                             } catch (e: Exception) {
                                 Log.w("FlashViewModel", "Trimming failed, falling back to source video", e)
                                 null
@@ -401,15 +403,15 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                             val f = java.io.File(mediaUri.path!!)
                             if (f.exists() && f.length() > 0L) f
                             else {
-                                val tempFile = java.io.File(context.cacheDir, "ready_flash_${System.currentTimeMillis()}.mp4")
-                                context.contentResolver.openInputStream(mediaUri)?.use { input ->
+                                val tempFile = java.io.File(appContext.cacheDir, "ready_flash_${System.currentTimeMillis()}.mp4")
+                                appContext.contentResolver.openInputStream(mediaUri)?.use { input ->
                                     java.io.FileOutputStream(tempFile).use { output -> input.copyTo(output) }
                                 }
                                 tempFile
                             }
                         } else {
-                            val tempFile = java.io.File(context.cacheDir, "ready_flash_${System.currentTimeMillis()}.mp4")
-                            context.contentResolver.openInputStream(mediaUri)?.use { input ->
+                            val tempFile = java.io.File(appContext.cacheDir, "ready_flash_${System.currentTimeMillis()}.mp4")
+                            appContext.contentResolver.openInputStream(mediaUri)?.use { input ->
                                 java.io.FileOutputStream(tempFile).use { output -> input.copyTo(output) }
                             }
                             tempFile
@@ -426,14 +428,14 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     FlashMediaType.SLIDESHOW -> {
                         _uploadProgress.value = 0.2f
                         com.chroma.studio.data.FlashUploadManager.updateProgress(0.2f, "Creating slideshow…")
-                        VideoProcessor.createSlideshow(context, imageUris, durationPerSlideMs)
+                        VideoProcessor.createSlideshow(appContext, imageUris, durationPerSlideMs)
                             ?: throw Exception("Slideshow creation failed")
                     }
                     FlashMediaType.PHOTO -> {
                         // Single photo: create 3-second slideshow
                         _uploadProgress.value = 0.2f
                         com.chroma.studio.data.FlashUploadManager.updateProgress(0.2f, "Converting photo to video…")
-                        VideoProcessor.createSlideshow(context, listOf(mediaUri), 3000L)
+                        VideoProcessor.createSlideshow(appContext, listOf(mediaUri), 3000L)
                             ?: throw Exception("Photo-to-video conversion failed")
                     }
                 }
@@ -445,9 +447,15 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     file = processedFile,
                     folder = "flash_videos",
                     onProgress = { p ->
-                        val prog = 0.50f + p * 0.35f
+                        val clampedP = p.coerceIn(0f, 1f)
+                        val prog = 0.50f + clampedP * 0.35f
+                        val statusMsg = if (clampedP >= 0.99f) {
+                            "Finalizing video upload…"
+                        } else {
+                            "Uploading video… ${(clampedP * 100).toInt()}%"
+                        }
                         _uploadProgress.value = prog
-                        com.chroma.studio.data.FlashUploadManager.updateProgress(prog, "Uploading video… ${(p * 100).toInt()}%")
+                        com.chroma.studio.data.FlashUploadManager.updateProgress(prog, statusMsg)
                     }
                 ) ?: throw Exception(CloudinaryClient.lastErrorMessage ?: "Video upload to Cloudinary failed. Please check your network or Cloudinary preset.")
                 
@@ -457,27 +465,26 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                 // Step 4: Upload thumbnail
                 _uploadProgress.value = 0.88f
                 com.chroma.studio.data.FlashUploadManager.updateProgress(0.88f, "Uploading cover thumbnail…")
-                val thumbUrl = if (thumbnailBitmap != null) {
-                    val baos = ByteArrayOutputStream()
-                    thumbnailBitmap.compress(Bitmap.CompressFormat.JPEG, 85, baos)
-                    CloudinaryClient.uploadFlashThumbnail(baos.toByteArray()) ?: ""
-                } else {
-                    val extracted = VideoProcessor.extractThumbnail(context, Uri.fromFile(processedFile), 100L)
-                    if (extracted != null) {
+                val thumbBytes = withContext(Dispatchers.IO) {
+                    val bmp = thumbnailBitmap ?: VideoProcessor.extractThumbnail(appContext, Uri.fromFile(processedFile), 100L)
+                    if (bmp != null) {
                         val baos = ByteArrayOutputStream()
-                        extracted.compress(Bitmap.CompressFormat.JPEG, 85, baos)
-                        CloudinaryClient.uploadFlashThumbnail(baos.toByteArray()) ?: ""
-                    } else ""
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 85, baos)
+                        baos.toByteArray()
+                    } else null
                 }
+                val thumbUrl = if (thumbBytes != null) {
+                    CloudinaryClient.uploadFlashThumbnail(thumbBytes) ?: ""
+                } else ""
 
                 // Step 5: Resolve local device audio to cloud URL & write Firestore document
                 _uploadProgress.value = 0.95f
                 com.chroma.studio.data.FlashUploadManager.updateProgress(0.95f, "Publishing to Community…")
                 val resolvedMusic = musicTrack?.let {
                     com.chroma.studio.data.MusicRepository.getInstance()
-                        .resolvePlayableAudioSelection(context, it)
+                        .resolvePlayableAudioSelection(appContext, it)
                 }
-                val duration = if (trimEndMs > trimStartMs) trimEndMs - trimStartMs else VideoProcessor.getVideoDurationMs(context, Uri.fromFile(processedFile))
+                val duration = if (trimEndMs > trimStartMs) trimEndMs - trimStartMs else VideoProcessor.getVideoDurationMs(appContext, Uri.fromFile(processedFile))
                 repository.publishFlash(
                     videoUrl = videoUrl,
                     thumbnailUrl = thumbUrl,
@@ -518,7 +525,10 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     // Still successful upload, just callback failed
                 }
             } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is kotlinx.coroutines.CancellationException) {
+                    com.chroma.studio.data.FlashUploadManager.setFailedIfUploading("Upload interrupted — tap Retry")
+                    throw e
+                }
                 Log.e("FlashViewModel", "publishFlash error", e)
                 val errMsg = e.message ?: "Upload failed: ${e.javaClass.simpleName}"
                 _uploadError.value = errMsg
