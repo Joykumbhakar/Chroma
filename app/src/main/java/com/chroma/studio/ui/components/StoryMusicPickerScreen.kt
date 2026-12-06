@@ -1021,7 +1021,7 @@ fun StoryMusicPickerScreen(
                                 isPlaying = isCurrentlyPlaying,
                                 appliedClip = trackAppliedClip,
                                 showDivider = index < filteredTracks.lastIndex,
-                                onRowClick = { openTrimmer(track) },
+                                onRowClick = { togglePlayback(track) },
                                 onPlayClick = { togglePlayback(track) },
                                 onBookmarkClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1147,13 +1147,6 @@ fun StoryMusicPickerScreen(
                             )
                         },
                         onTogglePlay = { togglePlayback(track) },
-                        onReplayClip = {
-                            if (playingTrackId != track.id || !isPlaying) {
-                                startPlayback(track, clipStartSec)
-                            } else {
-                                seekPlaybackTo(clipStartSec)
-                            }
-                        },
                         onLyricsToggle = { showLyricsSticker = it },
                         onDraggingChange = { dragging ->
                             val wasDragging = isDraggingTrimmer
@@ -1191,18 +1184,6 @@ fun StoryMusicPickerScreen(
                                 playheadProgress = 0f
                                 seekPlaybackTo(newStart)
                             }
-                        },
-                        onJumpToChorus = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val maxStart = max(0, track.durationSec - clipDurationSec)
-                            val chorusTarget = min(maxStart, track.chorusSec)
-                            clipStartSec = chorusTarget
-                            activePreviewTrackId = track.id
-                            activePreviewStartSec = chorusTarget
-                            activePreviewDurationSec = clipDurationSec
-                            playheadProgress = 0f
-                            seekPlaybackTo(chorusTarget)
-                            showToast("Best part (${formatMusicTime(chorusTarget)})")
                         }
                     )
                 }
@@ -2057,12 +2038,14 @@ private fun FloatingMiniPlayer(
     val elapsedSec = (progress.coerceIn(0f, 1f) * safePreviewDur).roundToInt()
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = colors.elevatedSurface.copy(alpha = 0.96f),
-        shadowElevation = if (colors.isDark) 14.dp else 10.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = colors.elevatedSurface.copy(alpha = 0.97f),
+        shadowElevation = if (colors.isDark) 16.dp else 12.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(0.75.dp, colors.coverBorder, RoundedCornerShape(18.dp))
+            .border(0.75.dp, colors.coverBorder, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onOpenTrimmer)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Row(
@@ -2071,14 +2054,11 @@ private fun FloatingMiniPlayer(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenTrimmer)
+                    modifier = Modifier.weight(1f)
                 ) {
                     BeveledSongCover(
-                        size = 40.dp,
-                        cornerRadius = 8.dp,
+                        size = 42.dp,
+                        cornerRadius = 10.dp,
                         coverUrl = track.coverUrl,
                         isActive = true,
                         showEqualizer = isPlaying && !isBuffering,
@@ -2088,7 +2068,7 @@ private fun FloatingMiniPlayer(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = track.title,
-                            fontSize = 14.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = colors.textPrimary,
                             maxLines = 1,
@@ -2096,7 +2076,7 @@ private fun FloatingMiniPlayer(
                         )
                         Text(
                             text = if (isPlaying || progress > 0.01f) {
-                                "${track.artist} • ${formatMusicTime(elapsedSec)} / ${formatMusicTime(safePreviewDur)}"
+                                "${track.artist} • ${formatMusicTime(elapsedSec)} / ${formatMusicTime(safePreviewDur)} • Tap to trim"
                             } else {
                                 "${track.artist} • Tap to trim"
                             },
@@ -2114,23 +2094,29 @@ private fun FloatingMiniPlayer(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(if (colors.isDark) Color(0xFF3A3A3C) else colors.secondarySurface)
                         .clickable(role = Role.Button, onClick = onTogglePlay)
                         .semantics { contentDescription = if (isPlaying) "Pause preview" else "Play preview" }
                 ) {
                     if (isBuffering) {
-                        CircularProgressIndicator(
-                            color = colors.accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.16f))
+                        ) {
+                            CircularProgressIndicator(
+                                color = colors.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     } else {
-                        PlayPauseIcon(
-                            isPlaying = isPlaying,
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(16.dp)
+                        com.chroma.studio.ui.screens.GradientFlashPlayPauseIcon(
+                            isPause = isPlaying,
+                            modifier = Modifier.size(38.dp)
                         )
                     }
                 }
@@ -2214,12 +2200,10 @@ private fun ClipTrimmerBottomSheet(
     onCancel: () -> Unit,
     onDone: () -> Unit,
     onTogglePlay: () -> Unit,
-    onReplayClip: () -> Unit = {},
     onLyricsToggle: (Boolean) -> Unit,
     onDraggingChange: (Boolean) -> Unit = {},
     onDurationPresetSelect: (Int) -> Unit,
-    onClipWindowChange: (startSec: Int, durationSec: Int) -> Unit,
-    onJumpToChorus: () -> Unit
+    onClipWindowChange: (startSec: Int, durationSec: Int) -> Unit
 ) {
     val colors = LocalMusicPickerColors.current
     val haptic = LocalHapticFeedback.current
@@ -2366,18 +2350,19 @@ private fun ClipTrimmerBottomSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Clean Track Card with Play/Pause Progress Ring
+            // Clean Track Card with Flash-style Play/Pause Progress Ring
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
                     .background(colors.secondarySurface)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .border(0.75.dp, colors.coverBorder, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 12.dp, vertical = 11.dp)
             ) {
                 BeveledSongCover(
                     size = 48.dp,
-                    cornerRadius = 11.dp,
+                    cornerRadius = 12.dp,
                     coverUrl = track.coverUrl,
                     isActive = true,
                     showEqualizer = isPlaying && !isBuffering,
@@ -2411,20 +2396,19 @@ private fun ClipTrimmerBottomSheet(
                 }
                 Spacer(modifier = Modifier.width(10.dp))
 
-                // Play/Pause Button with Circular Sweep Progress Ring & Buffering Spinner
+                // Flash Video Feed Play/Pause Button inside Circular Sweep Progress Ring
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(46.dp)
                         .clip(CircleShape)
-                        .background(colors.activeThumb)
                         .clickable(role = Role.Button, onClick = onTogglePlay)
                         .semantics { contentDescription = if (isPlaying) "Pause preview" else "Play preview" }
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
+                    Canvas(modifier = Modifier.fillMaxSize().padding(1.5.dp)) {
                         val ringStroke = 2.dp.toPx()
                         drawArc(
-                            color = colors.separator.copy(alpha = 0.6f),
+                            color = colors.separator.copy(alpha = 0.5f),
                             startAngle = 0f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -2443,16 +2427,23 @@ private fun ClipTrimmerBottomSheet(
                     }
 
                     if (isBuffering) {
-                        CircularProgressIndicator(
-                            color = colors.accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.15f))
+                        ) {
+                            CircularProgressIndicator(
+                                color = colors.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     } else {
-                        PlayPauseIcon(
-                            isPlaying = isPlaying,
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(15.dp)
+                        com.chroma.studio.ui.screens.GradientFlashPlayPauseIcon(
+                            isPause = isPlaying,
+                            modifier = Modifier.size(38.dp)
                         )
                     }
                 }
@@ -2471,129 +2462,9 @@ private fun ClipTrimmerBottomSheet(
                     isDraggingAny = dragging
                     onDraggingChange(dragging)
                 },
-                onClipWindowChange = onClipWindowChange,
-                onJumpToChorus = onJumpToChorus
+                onClipWindowChange = onClipWindowChange
             )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Fine-Tune Step & Quick Jump Controls
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StepCircleButton(
-                        symbol = "−1s",
-                        contentDesc = "Nudge clip 1 second earlier",
-                        enabled = clampedStart > 0,
-                        onClick = {
-                            val nextStart = (clampedStart - 1).coerceAtLeast(0)
-                            if (nextStart != clampedStart) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onClipWindowChange(nextStart, clipDurationSec)
-                            }
-                        }
-                    )
-                    StepCircleButton(
-                        symbol = "+1s",
-                        contentDesc = "Nudge clip 1 second later",
-                        enabled = clampedStart < maxStart,
-                        onClick = {
-                            val nextStart = (clampedStart + 1).coerceAtMost(maxStart)
-                            if (nextStart != clampedStart) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onClipWindowChange(nextStart, clipDurationSec)
-                            }
-                        }
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (track.chorusSec > 0 && track.chorusSec < track.durationSec) {
-                        Row(
-                            modifier = Modifier
-                                .height(30.dp)
-                                .clip(CircleShape)
-                                .background(colors.chorusMarker.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
-                                .clickable(role = Role.Button, onClick = onJumpToChorus)
-                                .padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.chorusMarker)
-                            )
-                            Text(
-                                text = "Best part • ${formatMusicTime(track.chorusSec)}",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.chorusMarker,
-                                style = TextStyle(fontFeatureSettings = "tnum")
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .height(30.dp)
-                            .clip(CircleShape)
-                            .background(colors.secondarySurface)
-                            .clickable(role = Role.Button) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onReplayClip()
-                            }
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Replay",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-            }
         }
-    }
-}
-
-@Composable
-private fun StepCircleButton(
-    symbol: String,
-    contentDesc: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit
-) {
-    val colors = LocalMusicPickerColors.current
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .height(30.dp)
-            .clip(CircleShape)
-            .background(colors.secondarySurface.copy(alpha = if (enabled) 1f else 0.45f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 11.dp)
-            .semantics { contentDescription = contentDesc }
-    ) {
-        Text(
-            text = symbol,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (enabled) colors.textPrimary else colors.textTertiary,
-            style = TextStyle(fontFeatureSettings = "tnum")
-        )
     }
 }
 
@@ -2608,8 +2479,7 @@ private fun WaveformTrimmerControl(
     isPlaying: Boolean,
     showDragTooltip: Boolean,
     onDragStateChange: (Boolean) -> Unit,
-    onClipWindowChange: (Int, Int) -> Unit,
-    onJumpToChorus: () -> Unit
+    onClipWindowChange: (Int, Int) -> Unit
 ) {
     val colors = LocalMusicPickerColors.current
     val haptic = LocalHapticFeedback.current
@@ -2636,7 +2506,9 @@ private fun WaveformTrimmerControl(
 
     val startRatio = (displayStartSecFloat / totalSec.toFloat()).coerceIn(0f, 1f)
     val widthRatio = (displayDurSecFloat / totalSec.toFloat()).coerceIn(0f, 1f - startRatio)
-    val chorusRatio = (track.chorusSec.toFloat() / totalSec.toFloat()).coerceIn(0.03f, 0.97f)
+    val bestStartRatio = (track.chorusSec.toFloat() / totalSec.toFloat()).coerceIn(0f, 1f)
+    val bestEndRatio = ((track.chorusSec + track.bestPartLenSec).toFloat() / totalSec.toFloat()).coerceIn(bestStartRatio, 1f)
+    val hasBestPartHighlight = track.chorusSec > 0 && track.chorusSec < track.durationSec && bestEndRatio > bestStartRatio
     val windowCenterRatio = (startRatio + widthRatio / 2f).coerceIn(0.18f, 0.82f)
 
     val latestTrack by rememberUpdatedState(track)
@@ -2888,14 +2760,26 @@ private fun WaveformTrimmerControl(
                 val innerLeft = railInsetPx
                 val innerWidth = (size.width - railInsetPx * 2f).coerceAtLeast(1f)
 
-                // Selection highlight fill inside timeline bounds with dedicated bottom gutter for chorus marker
+                // Selection highlight fill inside clean symmetric timeline bounds
                 val winTop = 4.dp.toPx()
-                val winBottom = size.height - 11.dp.toPx()
+                val winBottom = size.height - 4.dp.toPx()
                 val winHeight = (winBottom - winTop).coerceAtLeast(4f)
                 val centerY = (winTop + winBottom) / 2f
                 val waveHeight = (winHeight - 12.dp.toPx()).coerceAtLeast(4f)
                 val winLeft = selLeftPx
                 val winWidth = (selRightPx - selLeftPx).coerceAtLeast(4f)
+
+                // Soft glow highlight behind the best-part beat section directly inside the waveform
+                if (hasBestPartHighlight) {
+                    val bestLeft = innerLeft + bestStartRatio * innerWidth
+                    val bestRight = innerLeft + bestEndRatio * innerWidth
+                    drawRoundRect(
+                        color = colors.chorusMarker.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
+                        topLeft = Offset(bestLeft, winTop + 2.dp.toPx()),
+                        size = Size((bestRight - bestLeft).coerceAtLeast(4f), (winHeight - 4.dp.toPx()).coerceAtLeast(4f)),
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                    )
+                }
 
                 drawRect(
                     color = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.13f),
@@ -2913,11 +2797,14 @@ private fun WaveformTrimmerControl(
                         val barPos = (idx + 0.5f) / count.toFloat()
                         val inSelection = barPos >= startRatio && barPos <= (startRatio + widthRatio)
                         val isPlayed = inSelection && barPos <= playheadAbsRatio
+                        val isBestBeat = hasBestPartHighlight && barPos >= bestStartRatio && barPos <= bestEndRatio
                         val barH = (amp * waveHeight).coerceAtLeast(6f)
                         val leftX = innerLeft + idx * (barW + gapPx)
                         val barColor = when {
                             isPlayed -> colors.accent
+                            inSelection && isBestBeat -> colors.chorusMarker
                             inSelection -> colors.accent.copy(alpha = if (colors.isDark) 0.72f else 0.62f)
+                            isBestBeat -> colors.chorusMarker.copy(alpha = if (colors.isDark) 0.78f else 0.72f)
                             else -> colors.waveformInactive
                         }
                         drawRoundRect(
@@ -3003,15 +2890,6 @@ private fun WaveformTrimmerControl(
                     size = Size(gripWidth, gripHeight),
                     cornerRadius = CornerRadius(gripWidth / 2f, gripWidth / 2f)
                 )
-                // Chorus marker indicator placed cleanly at bottom track edge (never collides with top handle rail)
-                if (track.chorusSec > 0 && track.chorusSec < track.durationSec) {
-                    val chorusX = innerLeft + chorusRatio * innerWidth
-                    drawCircle(
-                        color = colors.chorusMarker,
-                        radius = 3.2.dp.toPx(),
-                        center = Offset(chorusX, size.height - 5.dp.toPx())
-                    )
-                }
             }
         }
     }
