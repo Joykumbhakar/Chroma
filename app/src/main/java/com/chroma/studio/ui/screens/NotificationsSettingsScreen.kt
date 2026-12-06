@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -25,8 +26,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.chroma.studio.ChatNotificationBuilder
+import com.chroma.studio.ChromaApp
+import com.chroma.studio.chat.sound.AVAILABLE_NOTIFICATION_TONES
+import com.chroma.studio.data.AppUpdateManager
+import com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge
 import com.chroma.studio.webrtc.CallPermissionHelper
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -93,6 +101,8 @@ fun NotificationsSettingsScreen(
     var notifDrops by remember { mutableStateOf(prefs.getBoolean("notif_drops", true)) }
     var notifSounds by remember { mutableStateOf(prefs.getBoolean("notif_sounds", true)) }
     var notifHaptics by remember { mutableStateOf(prefs.getBoolean("notif_haptics", true)) }
+    var selectedToneId by remember { mutableStateOf(SoundManager.getSelectedToneId(context)) }
+    var showSoundPickerDialog by remember { mutableStateOf(false) }
 
     var hasChanges by remember { mutableStateOf(false) }
 
@@ -477,11 +487,27 @@ fun NotificationsSettingsScreen(
             item {
                 AppleSettingsGroup(
                     header = "Alert Feedback & Signals",
-                    footer = "Adjust audio and tactile haptics for in-app alert notifications."
+                    footer = "Oscellion uses a dedicated custom sound across all app channels, distinct from your phone's default notification ringtone."
                 ) {
+                    val activeTone = remember(selectedToneId) {
+                        SoundManager.resolveNotificationTone(selectedToneId)
+                    }
+                    NotificationActionRow(
+                        title = "App Notification Sound",
+                        subtitle = "Custom sound only for Oscellion notifications",
+                        statusLabel = activeTone.name,
+                        statusHighlighted = true,
+                        icon = LucideFilled.Bell,
+                        iconColor = Color(0xFF0381FE),
+                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
+                        onClick = { showSoundPickerDialog = true }
+                    )
+
+                    AppleSettingDivider()
+
                     NotificationSettingRow(
-                        title = "In-App Sound Effects",
-                        subtitle = "Play subtle audio cues on incoming notifications",
+                        title = "Notification Sounds",
+                        subtitle = "Play custom Oscellion audio on incoming alerts",
                         icon = LucideFilled.Volume2,
                         iconColor = Color(0xFF34C759),
                         iconGradient = listOf(Color(0xFF34D465), Color(0xFF1E8738)),
@@ -511,6 +537,157 @@ fun NotificationsSettingsScreen(
 
             item {
                 Spacer(Modifier.height(30.dp))
+            }
+        }
+    }
+
+    if (showSoundPickerDialog) {
+        Dialog(
+            onDismissRequest = { showSoundPickerDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            ConfigureDialogEdgeToEdge(isDark = colors.isDark, isBottomSheet = true)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showSoundPickerDialog = false },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .background(if (colors.isDark) Color(0xFF17171A) else Color.White)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .heightIn(max = 560.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(colors.textMuted.copy(alpha = 0.35f))
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "Oscellion Notification Sound",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textMain
+                            )
+                            Text(
+                                text = "Tap a sound to preview and set it for all app alerts",
+                                fontSize = 12.sp,
+                                color = colors.textMuted
+                            )
+                        }
+                        TextButton(onClick = { showSoundPickerDialog = false }) {
+                            Text(
+                                text = "Done",
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0381FE)
+                            )
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(AVAILABLE_NOTIFICATION_TONES, key = { it.id }) { tone ->
+                            val isSelected = tone.id == selectedToneId
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (isSelected) Color(0xFF0381FE).copy(alpha = 0.14f)
+                                        else if (colors.isDark) Color(0xFF22232A) else Color(0xFFF3F6FB)
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 0.75.dp,
+                                        color = if (isSelected) Color(0xFF0381FE) else colors.glassBorder,
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .clickable {
+                                        selectedToneId = tone.id
+                                        SoundManager.setSelectedTone(context, tone.id)
+                                        SoundManager.playTonePreview(context, tone.resId)
+                                        ChatNotificationBuilder.ensureChannel(context)
+                                        AppUpdateManager.ensureUpdateNotificationChannel(context)
+                                        ChromaApp.syncFcmDefaultChannel(context)
+                                        ToastManager.showToast("Notification sound: ${tone.name}")
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) Color(0xFF0381FE)
+                                                else Color(0xFF0381FE).copy(alpha = 0.14f)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Lucide.Volume2,
+                                            contentDescription = null,
+                                            tint = if (isSelected) Color.White else Color(0xFF0381FE),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = tone.name,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textMain
+                                        )
+                                        Text(
+                                            text = tone.subtitle,
+                                            fontSize = 11.5.sp,
+                                            color = colors.textMuted
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Lucide.Check,
+                                        contentDescription = "Selected",
+                                        tint = Color(0xFF0381FE),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

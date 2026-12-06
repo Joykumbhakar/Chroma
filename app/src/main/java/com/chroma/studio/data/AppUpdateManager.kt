@@ -12,7 +12,6 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -22,6 +21,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.chroma.studio.BuildConfig
 import com.chroma.studio.HomeActivity
+import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.ui.components.DynamicIslandManager
 import com.chroma.studio.ui.components.ToastManager
 import com.composables.icons.lucide.Lucide
@@ -350,7 +350,7 @@ object AppUpdateManager {
     private const val KEY_SCHEDULED_VERSION_CODE = "scheduled_version_code"
     private const val AUTO_CHECK_INTERVAL_MS = 5 * 60 * 1000L
 
-    const val UPDATE_CHANNEL_ID = "oscellion_updates_v1"
+    const val UPDATE_CHANNEL_ID = "oscellion_updates_v2"
     private const val UPDATE_NOTIFICATION_ID = 0x7501
     private const val SCHEDULED_NOTIFICATION_ID = 0x7502
     const val EXTRA_OPEN_APP_UPDATE = "extra_open_app_update"
@@ -1214,19 +1214,29 @@ object AppUpdateManager {
         }
     }
 
-    private fun ensureUpdateNotificationChannel(context: Context) {
+    private fun activeUpdateChannelId(context: Context): String =
+        SoundManager.resolveUpdateChannelId(SoundManager.getSelectedToneId(context))
+
+    fun ensureUpdateNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(UPDATE_CHANNEL_ID) != null) return
+        val activeChannelId = activeUpdateChannelId(context)
+        try { nm.deleteNotificationChannel("oscellion_updates_v1") } catch (_: Exception) {}
+        try {
+            nm.notificationChannels
+                ?.filter { ch -> ch.id.startsWith(SoundManager.BASE_UPDATE_CHANNEL_ID) && ch.id != activeChannelId }
+                ?.forEach { stale -> nm.deleteNotificationChannel(stale.id) }
+        } catch (_: Exception) {}
+        if (nm.getNotificationChannel(activeChannelId) != null) return
 
-        val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val soundUri = SoundManager.getCustomNotificationSoundUri(context)
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
 
         val channel = NotificationChannel(
-            UPDATE_CHANNEL_ID,
+            activeChannelId,
             "App Updates",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
@@ -1282,12 +1292,16 @@ object AppUpdateManager {
                 context.applicationInfo.icon
             }
 
-            val builder = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
+            val updateChannelId = activeUpdateChannelId(context)
+            val customSoundUri = SoundManager.getCustomNotificationSoundUri(context)
+            val builder = NotificationCompat.Builder(context, updateChannelId)
                 .setSmallIcon(smallIconRes)
                 .setContentTitle(customTitle ?: release.title.ifBlank { "New Version v${release.latestVersion} Available" })
                 .setContentText(contentText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+                .setSound(customSoundUri)
                 .setAutoCancel(true)
                 .setContentIntent(pendingIntent)
                 .addAction(0, "Open Update", pendingIntent)

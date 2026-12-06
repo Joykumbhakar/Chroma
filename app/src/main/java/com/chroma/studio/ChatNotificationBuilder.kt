@@ -17,7 +17,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Shader
 import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
@@ -30,6 +29,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.chroma.studio.chat.sound.SoundManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -51,8 +51,10 @@ object ChatNotificationBuilder {
     private const val TAG = "ChatNotificationBuilder"
 
     // Bump the version if you ever change channel importance/sound: channels are immutable.
-    const val CHANNEL_ID = "chat_messages_v2"
-    const val SOCIAL_CHANNEL_ID = "social_activity_v1"
+    const val CHANNEL_ID = "chat_messages_v3"
+    const val SOCIAL_CHANNEL_ID = "social_activity_v2"
+    private val LEGACY_MESSAGE_CHANNELS = listOf("chat_messages", "chat_messages_v1", "chat_messages_v2")
+    private val LEGACY_SOCIAL_CHANNELS = listOf("social_activity", "social_activity_v1")
     private const val GROUP_KEY = "com.chroma.studio.CHAT_MESSAGES"
     private const val SOCIAL_GROUP_KEY = "com.chroma.studio.SOCIAL_ACTIVITY"
     private const val SUMMARY_ID = 0x7001
@@ -86,35 +88,67 @@ object ChatNotificationBuilder {
     // Public API
     // ------------------------------------------------------------------------------------------
 
+    private fun activeMessageChannelId(context: Context): String =
+        SoundManager.resolveMessageChannelId(SoundManager.getSelectedToneId(context))
+
+    private fun activeSocialChannelId(context: Context): String =
+        SoundManager.resolveSocialChannelId(SoundManager.getSelectedToneId(context))
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(CHANNEL_ID, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "New chat messages"
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0, 250, 150, 250)
-            enableLights(true)
-            lightColor = Color.parseColor("#7C4DFF")
-            setShowBadge(true)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setSound(
-                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-            )
+        val activeChannelId = activeMessageChannelId(context)
+        val customSoundUri = SoundManager.getCustomNotificationSoundUri(context)
+
+        // Clean up legacy channels and stale tone channels so upgraded builds switch to custom sound immediately
+        LEGACY_MESSAGE_CHANNELS.forEach { oldId ->
+            try { nm.deleteNotificationChannel(oldId) } catch (_: Exception) {}
         }
-        nm.createNotificationChannel(channel)
+        try {
+            nm.notificationChannels
+                ?.filter { ch -> ch.id.startsWith(SoundManager.BASE_MESSAGE_CHANNEL_ID) && ch.id != activeChannelId }
+                ?.forEach { stale -> nm.deleteNotificationChannel(stale.id) }
+        } catch (_: Exception) {}
+
+        if (nm.getNotificationChannel(activeChannelId) == null) {
+            val channel = NotificationChannel(activeChannelId, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "New chat messages"
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 250, 150, 250)
+                enableLights(true)
+                lightColor = Color.parseColor("#7C4DFF")
+                setShowBadge(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(
+                    customSoundUri,
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+            }
+            nm.createNotificationChannel(channel)
+        }
         ensureActivityChannel(context)
     }
 
     fun ensureActivityChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(SOCIAL_CHANNEL_ID) != null) return
-        val channel = NotificationChannel(SOCIAL_CHANNEL_ID, "Activity & Likes", NotificationManager.IMPORTANCE_HIGH).apply {
+        val activeSocialId = activeSocialChannelId(context)
+        val customSoundUri = SoundManager.getCustomNotificationSoundUri(context)
+
+        LEGACY_SOCIAL_CHANNELS.forEach { oldId ->
+            try { nm.deleteNotificationChannel(oldId) } catch (_: Exception) {}
+        }
+        try {
+            nm.notificationChannels
+                ?.filter { ch -> ch.id.startsWith(SoundManager.BASE_SOCIAL_CHANNEL_ID) && ch.id != activeSocialId }
+                ?.forEach { stale -> nm.deleteNotificationChannel(stale.id) }
+        } catch (_: Exception) {}
+
+        if (nm.getNotificationChannel(activeSocialId) != null) return
+        val channel = NotificationChannel(activeSocialId, "Activity & Likes", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Likes, follows, comments, remixes, and studio updates"
             enableVibration(true)
             enableLights(true)
@@ -122,7 +156,7 @@ object ChatNotificationBuilder {
             setShowBadge(true)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setSound(
-                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                customSoundUri,
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -180,6 +214,9 @@ object ChatNotificationBuilder {
         val nm = NotificationManagerCompat.from(app)
         if (!nm.areNotificationsEnabled()) return
         ensureActivityChannel(app)
+        val socialChannelId = activeSocialChannelId(app)
+        val customSoundUri = SoundManager.getCustomNotificationSoundUri(app)
+        val soundAllowed = com.chroma.studio.services.ChromaMessagingService.isNotifSoundEnabled(app)
 
         val avatar = loadAvatar(avatarUrl, senderName)
         val title = senderName.ifBlank { "Oscellion" }
@@ -198,7 +235,7 @@ object ChatNotificationBuilder {
             app, notifId, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = NotificationCompat.Builder(app, SOCIAL_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(app, socialChannelId)
             .setSmallIcon(smallIcon(app))
             .setColor(Color.parseColor("#7C4DFF"))
             .setContentTitle(title)
@@ -207,7 +244,9 @@ object ChatNotificationBuilder {
             .setLargeIcon(avatar)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+            .setSound(if (soundAllowed) customSoundUri else null)
+            .setSilent(!soundAllowed)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setGroup(SOCIAL_GROUP_KEY)
@@ -215,7 +254,7 @@ object ChatNotificationBuilder {
 
         nm.notify(notifId, builder.build())
 
-        val summary = NotificationCompat.Builder(app, SOCIAL_CHANNEL_ID)
+        val summary = NotificationCompat.Builder(app, socialChannelId)
             .setSmallIcon(smallIcon(app))
             .setColor(Color.parseColor("#7C4DFF"))
             .setStyle(NotificationCompat.InboxStyle().setSummaryText("New activity"))
@@ -395,14 +434,18 @@ object ChatNotificationBuilder {
         val dismissPi = receiverPi(context, ACTION_DISMISSED, key, roomId, meta.senderId, mutable = false)
         val markReadPi = receiverPi(context, ACTION_MARK_READ, key, roomId, meta.senderId, mutable = false)
 
-        val publicVersion = NotificationCompat.Builder(context, CHANNEL_ID)
+        val msgChannelId = activeMessageChannelId(context)
+        val customSoundUri = SoundManager.getCustomNotificationSoundUri(context)
+        val soundAllowed = !silent && com.chroma.studio.services.ChromaMessagingService.isNotifSoundEnabled(context)
+
+        val publicVersion = NotificationCompat.Builder(context, msgChannelId)
             .setSmallIcon(smallIcon(context))
             .setContentTitle(meta.senderName)
             .setContentText(if (meta.locked) "New message" else entries.lastOrNull()?.text ?: "New message")
             .setColor(Color.parseColor("#7C4DFF"))
             .build()
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, msgChannelId)
             .setSmallIcon(smallIcon(context))
             .setColor(Color.parseColor("#7C4DFF"))
             .setStyle(style)
@@ -410,7 +453,8 @@ object ChatNotificationBuilder {
             .setContentText(entries.lastOrNull()?.text ?: "")
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+            .setSound(if (soundAllowed) customSoundUri else null)
             .setVisibility(if (meta.locked) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
             .setPublicVersion(publicVersion)
             .setShortcutId(shortcutId)
@@ -418,6 +462,7 @@ object ChatNotificationBuilder {
             .setShowWhen(true)
             .setAutoCancel(true)
             .setOnlyAlertOnce(silent)
+            .setSilent(silent || !soundAllowed)
             .setGroup(GROUP_KEY)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
             .setContentIntent(contentPi)
@@ -446,7 +491,7 @@ object ChatNotificationBuilder {
         nm.notify(notifId, builder.build())
 
         // Summary so multiple chats bundle neatly (required for grouping below Android 7 / some OEMs)
-        val summary = NotificationCompat.Builder(context, CHANNEL_ID)
+        val summary = NotificationCompat.Builder(context, msgChannelId)
             .setSmallIcon(smallIcon(context))
             .setColor(Color.parseColor("#7C4DFF"))
             .setStyle(NotificationCompat.InboxStyle().setSummaryText("New messages"))

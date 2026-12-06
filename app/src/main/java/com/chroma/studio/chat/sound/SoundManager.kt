@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.SoundPool
+import android.net.Uri
 import com.chroma.studio.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,84 @@ import kotlin.math.sin
 object SoundManager {
     private val scope = CoroutineScope(Dispatchers.Default)
     var isSoundsEnabled = true
+
+    const val DEFAULT_NOTIFICATION_TONE_ID = "oscellion_signature"
+    private const val PREF_NOTIF_SOUND_KEY = "selected_notification_sound"
+    const val BASE_MESSAGE_CHANNEL_ID = "chat_messages_v3"
+    const val BASE_SOCIAL_CHANNEL_ID = "social_activity_v2"
+    const val BASE_UPDATE_CHANNEL_ID = "oscellion_updates_v2"
+    const val BASE_FCM_CHANNEL_ID = "oscellion_fcm_default_v2"
+
+    fun resolveNotificationTone(toneId: String?): NotificationTone {
+        val normalized = toneId?.trim().orEmpty()
+        return AVAILABLE_NOTIFICATION_TONES.find { it.id == normalized }
+            ?: AVAILABLE_NOTIFICATION_TONES.first()
+    }
+
+    fun buildCustomSoundUriString(packageName: String, resId: Int): String =
+        "android.resource://$packageName/$resId"
+
+    fun resolveMessageChannelId(toneId: String?): String {
+        val resolved = resolveNotificationTone(toneId)
+        return if (resolved.id == DEFAULT_NOTIFICATION_TONE_ID) {
+            BASE_MESSAGE_CHANNEL_ID
+        } else {
+            "${BASE_MESSAGE_CHANNEL_ID}_${resolved.id}"
+        }
+    }
+
+    fun resolveSocialChannelId(toneId: String?): String {
+        val resolved = resolveNotificationTone(toneId)
+        return if (resolved.id == DEFAULT_NOTIFICATION_TONE_ID) {
+            BASE_SOCIAL_CHANNEL_ID
+        } else {
+            "${BASE_SOCIAL_CHANNEL_ID}_${resolved.id}"
+        }
+    }
+
+    fun resolveUpdateChannelId(toneId: String?): String {
+        val resolved = resolveNotificationTone(toneId)
+        return if (resolved.id == DEFAULT_NOTIFICATION_TONE_ID) {
+            BASE_UPDATE_CHANNEL_ID
+        } else {
+            "${BASE_UPDATE_CHANNEL_ID}_${resolved.id}"
+        }
+    }
+
+    fun resolveFcmChannelId(toneId: String?): String {
+        val resolved = resolveNotificationTone(toneId)
+        return if (resolved.id == DEFAULT_NOTIFICATION_TONE_ID) {
+            BASE_FCM_CHANNEL_ID
+        } else {
+            "${BASE_FCM_CHANNEL_ID}_${resolved.id}"
+        }
+    }
+
+    fun getSelectedToneId(context: Context): String {
+        val oscellionPrefs = context.getSharedPreferences("oscellion_notif_prefs", Context.MODE_PRIVATE)
+        val fromPrimary = oscellionPrefs.getString(PREF_NOTIF_SOUND_KEY, null)
+        if (!fromPrimary.isNullOrBlank()) return resolveNotificationTone(fromPrimary).id
+        val legacyPrefs = context.getSharedPreferences("notification_settings", Context.MODE_PRIVATE)
+        val fromLegacy = legacyPrefs.getString(PREF_NOTIF_SOUND_KEY, null)
+        return resolveNotificationTone(fromLegacy).id
+    }
+
+    fun getSelectedTone(context: Context): NotificationTone =
+        resolveNotificationTone(getSelectedToneId(context))
+
+    fun getCustomNotificationSoundUri(context: Context): Uri {
+        val tone = getSelectedTone(context)
+        return Uri.parse(buildCustomSoundUriString(context.packageName, tone.resId))
+    }
+
+    fun setSelectedTone(context: Context, toneId: String): NotificationTone {
+        val tone = resolveNotificationTone(toneId)
+        context.getSharedPreferences("oscellion_notif_prefs", Context.MODE_PRIVATE)
+            .edit().putString(PREF_NOTIF_SOUND_KEY, tone.id).apply()
+        context.getSharedPreferences("notification_settings", Context.MODE_PRIVATE)
+            .edit().putString(PREF_NOTIF_SOUND_KEY, tone.id).apply()
+        return tone
+    }
 
     private var soundPool: SoundPool? = null
     private var scrubSoundId: Int = 0
@@ -70,7 +149,7 @@ object SoundManager {
             messageSentSoundId = safeLoad(R.raw.message_sent_default_audio_sound_effect)
             messageSent2ndSoundId = safeLoad(R.raw.message_sent_default_audio_sound_effect_2nd)
             refreshedSoundId = safeLoad(R.raw.refreshed_audio)
-            notificationSoundId = safeLoad(R.raw.notification_sound_default)
+            notificationSoundId = safeLoad(R.raw.oscellion_notification_signature)
 
             pool.setOnLoadCompleteListener { _, sampleId, status ->
                 if (status == 0) {
@@ -154,12 +233,31 @@ object SoundManager {
     fun playDynamicIsland(context: Context? = null) {
         if (!isSoundsEnabled) return
         if (!acquireNotificationChimeSlot()) return
+        if (context != null && !com.chroma.studio.services.ChromaMessagingService.isNotifSoundEnabled(context)) {
+            return
+        }
         if (soundPool == null && context != null) {
             init(context)
         }
 
+        if (context != null) {
+            val tone = getSelectedTone(context)
+            val pool = soundPool
+            if (tone.id == DEFAULT_NOTIFICATION_TONE_ID &&
+                pool != null && notificationSoundId != 0 &&
+                (isPoolLoaded || loadedSoundIds.contains(notificationSoundId))
+            ) {
+                pool.play(notificationSoundId, 0.85f, 0.85f, 1, 0, 1.0f)
+            } else {
+                playTonePreview(context, tone.resId)
+            }
+            return
+        }
+
         val pool = soundPool
-        if (pool != null && dynamicIslandSoundId != 0 && (isPoolLoaded || loadedSoundIds.contains(dynamicIslandSoundId))) {
+        if (pool != null && notificationSoundId != 0 && (isPoolLoaded || loadedSoundIds.contains(notificationSoundId))) {
+            pool.play(notificationSoundId, 0.82f, 0.82f, 1, 0, 1.0f)
+        } else if (pool != null && dynamicIslandSoundId != 0 && (isPoolLoaded || loadedSoundIds.contains(dynamicIslandSoundId))) {
             pool.play(dynamicIslandSoundId, 0.75f, 0.75f, 1, 0, 1.0f)
         } else {
             playRing()
@@ -233,12 +331,18 @@ object SoundManager {
             return
         }
 
-        val prefs = context.getSharedPreferences("notification_settings", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("notif_sounds", true)) return
+        if (!com.chroma.studio.services.ChromaMessagingService.isNotifSoundEnabled(context)) return
 
-        val toneId = prefs.getString("selected_notification_sound", "default")
-        val tone = AVAILABLE_NOTIFICATION_TONES.find { it.id == toneId } ?: AVAILABLE_NOTIFICATION_TONES.first()
-        playTonePreview(context, tone.resId)
+        val tone = getSelectedTone(context)
+        val pool = soundPool
+        if (tone.id == DEFAULT_NOTIFICATION_TONE_ID &&
+            pool != null && notificationSoundId != 0 &&
+            (isPoolLoaded || loadedSoundIds.contains(notificationSoundId))
+        ) {
+            pool.play(notificationSoundId, 0.85f, 0.85f, 1, 0, 1.0f)
+        } else {
+            playTonePreview(context, tone.resId)
+        }
     }
 
     /**
@@ -340,6 +444,7 @@ data class NotificationTone(
 )
 
 val AVAILABLE_NOTIFICATION_TONES = listOf(
+    NotificationTone("oscellion_signature", "Oscellion Signature", "Exclusive studio crystal alert (App Default)", R.raw.oscellion_notification_signature),
     NotificationTone("default", "Galaxy Crystal", "Default crystal chime", R.raw.notification_sound_default),
     NotificationTone("chime_pop", "Chime Pop", "Subtle acoustic pop", R.raw.notification_sound2),
     NotificationTone("breeze", "Breeze", "Soft airy notification", R.raw.notification_sound1),

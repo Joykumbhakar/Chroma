@@ -55,6 +55,32 @@ class ChromaApp : Application(), ImageLoaderFactory {
     companion object {
         lateinit var instance: ChromaApp
             private set
+
+        fun syncFcmDefaultChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val activeChannelId = com.chroma.studio.chat.sound.SoundManager.resolveFcmChannelId(
+                com.chroma.studio.chat.sound.SoundManager.getSelectedToneId(context)
+            )
+            try { nm.deleteNotificationChannel("fcm_default_channel") } catch (_: Exception) {}
+            try {
+                nm.notificationChannels
+                    ?.filter { ch -> ch.id.startsWith(com.chroma.studio.chat.sound.SoundManager.BASE_FCM_CHANNEL_ID) && ch.id != activeChannelId }
+                    ?.forEach { stale -> nm.deleteNotificationChannel(stale.id) }
+            } catch (_: Exception) {}
+            if (nm.getNotificationChannel(activeChannelId) != null) return
+            val soundUri = com.chroma.studio.chat.sound.SoundManager.getCustomNotificationSoundUri(context)
+            val audioAttrs = android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val channel = NotificationChannel(activeChannelId, "Notifications", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Default channel for Firebase Cloud Messaging"
+                enableVibration(true)
+                setSound(soundUri, audioAttrs)
+            }
+            nm.createNotificationChannel(channel)
+        }
     }
 
     override fun onCreate() {
@@ -190,16 +216,6 @@ class ChromaApp : Application(), ImageLoaderFactory {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channelId = "fcm_default_channel"
-            val channelName = "Notifications"
-            val importance = NotificationManager.IMPORTANCE_DEFAULT
-            val channel = NotificationChannel(channelId, channelName, importance).apply {
-                description = "Default channel for Firebase Cloud Messaging"
-            }
-            val notificationManager: NotificationManager =
-                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
-        }
+        syncFcmDefaultChannel(this)
     }
 }
