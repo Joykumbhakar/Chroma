@@ -2813,15 +2813,17 @@ private fun AuthenticatedRoute(
                                         profile = profile!!,
                                         onSave = { updatedProfile ->
                                             discoverVm.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                try {
-                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                        .collection("users").document(updatedProfile.uid)
-                                                        .set(
-                                                            mapOf("unrecognizedLoginsEnabled" to updatedProfile.unrecognizedLoginsEnabled),
-                                                            com.google.firebase.firestore.SetOptions.merge()
-                                                        ).await()
-                                                } catch (e: Exception) {
-                                                    android.util.Log.e("HomeActivity", "Failed to update profile", e)
+                                                val res = discoverVm.repository.updateUserFieldsSafe(
+                                                    updatedProfile.uid,
+                                                    mapOf("unrecognizedLoginsEnabled" to updatedProfile.unrecognizedLoginsEnabled)
+                                                )
+                                                if (res.isFailure) {
+                                                    android.util.Log.e("HomeActivity", "Failed to update profile", res.exceptionOrNull())
+                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                        com.chroma.studio.ui.components.ToastManager.showToast(
+                                                            res.exceptionOrNull()?.localizedMessage ?: "Failed to update security settings"
+                                                        )
+                                                    }
                                                 }
                                             }
                                             navController.popBackStack()
@@ -2856,20 +2858,22 @@ private fun AuthenticatedRoute(
                                         profile = profile!!,
                                         onSave = { updatedProfile ->
                                             discoverVm.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                try {
-                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                        .collection("users").document(updatedProfile.uid)
-                                                        .set(
-                                                            mapOf(
-                                                                "privateAccount" to updatedProfile.isPrivateAccount,
-                                                                "isPrivateAccount" to updatedProfile.isPrivateAccount,
-                                                                "allowTagging" to updatedProfile.allowTagging,
-                                                                "showOnlineStatus" to updatedProfile.showOnlineStatus
-                                                            ),
-                                                            com.google.firebase.firestore.SetOptions.merge()
-                                                        ).await()
-                                                } catch (e: Exception) {
-                                                    android.util.Log.e("HomeActivity", "Failed to update profile", e)
+                                                val res = discoverVm.repository.updateUserFieldsSafe(
+                                                    updatedProfile.uid,
+                                                    mapOf(
+                                                        "privateAccount" to updatedProfile.isPrivateAccount,
+                                                        "isPrivateAccount" to updatedProfile.isPrivateAccount,
+                                                        "allowTagging" to updatedProfile.allowTagging,
+                                                        "showOnlineStatus" to updatedProfile.showOnlineStatus
+                                                    )
+                                                )
+                                                if (res.isFailure) {
+                                                    android.util.Log.e("HomeActivity", "Failed to update profile", res.exceptionOrNull())
+                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                        com.chroma.studio.ui.components.ToastManager.showToast(
+                                                            res.exceptionOrNull()?.localizedMessage ?: "Failed to update privacy settings"
+                                                        )
+                                                    }
                                                 }
                                             }
                                             navController.popBackStack()
@@ -2916,19 +2920,21 @@ private fun AuthenticatedRoute(
                                         profile = profile!!,
                                         onSave = { updatedProfile ->
                                             discoverVm.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                try {
-                                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                        .collection("users").document(updatedProfile.uid)
-                                                        .set(
-                                                            mapOf(
-                                                                "pushNotificationsEnabled" to updatedProfile.pushNotificationsEnabled,
-                                                                "emailNotificationsEnabled" to updatedProfile.emailNotificationsEnabled,
-                                                                "quietModeEnabled" to updatedProfile.quietModeEnabled
-                                                            ),
-                                                            com.google.firebase.firestore.SetOptions.merge()
-                                                        ).await()
-                                                } catch (e: Exception) {
-                                                    android.util.Log.e("HomeActivity", "Failed to update profile", e)
+                                                val res = discoverVm.repository.updateUserFieldsSafe(
+                                                    updatedProfile.uid,
+                                                    mapOf(
+                                                        "pushNotificationsEnabled" to updatedProfile.pushNotificationsEnabled,
+                                                        "emailNotificationsEnabled" to updatedProfile.emailNotificationsEnabled,
+                                                        "quietModeEnabled" to updatedProfile.quietModeEnabled
+                                                    )
+                                                )
+                                                if (res.isFailure) {
+                                                    android.util.Log.e("HomeActivity", "Failed to update profile", res.exceptionOrNull())
+                                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                        com.chroma.studio.ui.components.ToastManager.showToast(
+                                                            res.exceptionOrNull()?.localizedMessage ?: "Failed to update notification settings"
+                                                        )
+                                                    }
                                                 }
                                             }
                                             navController.popBackStack()

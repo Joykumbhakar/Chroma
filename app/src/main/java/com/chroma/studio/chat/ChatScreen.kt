@@ -2689,25 +2689,18 @@ private fun ChatScreenContent(
                     currentUser = updatedUser
 
                     if (currentFirebaseUser != null) {
-
                         val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance()
-
-                        firestore.collection("users").document(currentFirebaseUser.uid).update(
-
+                        firestore.collection("users").document(currentFirebaseUser.uid).set(
                             mapOf(
-
+                                "uid" to currentFirebaseUser.uid,
                                 "displayName" to updatedUser.name,
-
                                 "bio" to updatedUser.status,
-
                                 "avatarUrl" to updatedUser.avatar,
-
-                                "bannerUrl" to updatedUser.banner
-
-                            )
-
+                                "bannerUrl" to updatedUser.banner,
+                                "updatedAt" to System.currentTimeMillis()
+                            ),
+                            com.google.firebase.firestore.SetOptions.merge()
                         )
-
                     }
 
                 },

@@ -680,7 +680,7 @@ fun ProfileIdentityScreen(
                                         if (!com.chroma.studio.data.isPrivilegedAccountRole(profile.role)) {
                                             activePickerSheet = PickerSheetConfig(
                                                 title = "Select Professional Role",
-                                                options = listOf("Developer", "Designer", "Creator", "Photographer", "Video Editor", "Manager", "Student", "Artist", "Other"),
+                                                options = CREATOR_ROLE_OPTIONS,
                                                 selected = role,
                                                 onSelect = { role = it }
                                             )
@@ -960,7 +960,7 @@ fun ProfileIdentityScreen(
                                 } else {
                                     activePickerSheet = PickerSheetConfig(
                                         title = "Select Professional Role",
-                                        options = listOf("Developer", "Designer", "Creator", "Photographer", "Video Editor", "Manager", "Student", "Artist", "Other"),
+                                        options = CREATOR_ROLE_OPTIONS,
                                         selected = role,
                                         onSelect = { role = it }
                                     )
@@ -1726,6 +1726,13 @@ fun ProfileIdentityScreen(
     }
 }
 
+
+private val CREATOR_ROLE_OPTIONS = listOf(
+    "Creator", "Developer", "Designer", "Content Creator", "Android Developer",
+    "iOS Developer", "Web Designer", "Frontend Developer", "Photographer",
+    "Video Editor", "Artist", "Engineer", "Doctor", "Advocate", "CA",
+    "Manager", "Student", "Other"
+)
 
 data class PickerSheetConfig(
     val title: String,

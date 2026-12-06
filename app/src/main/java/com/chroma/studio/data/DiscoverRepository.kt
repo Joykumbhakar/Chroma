@@ -22,7 +22,13 @@ import com.chroma.studio.data.CloudinaryClient
 
 /** Returns true for admin/staff account roles that client profile edits must never alter. */
 fun isPrivilegedAccountRole(role: String?): Boolean {
-    return role?.trim() in setOf("Admin", "Moderator", "SuperAdmin", "VIP")
+    val clean = role?.trim().orEmpty()
+    return clean.equals("Admin", ignoreCase = true) ||
+        clean.equals("Moderator", ignoreCase = true) ||
+        clean.equals("SuperAdmin", ignoreCase = true) ||
+        clean.equals("VIP", ignoreCase = true) ||
+        clean.equals("Staff", ignoreCase = true) ||
+        clean.equals("Owner", ignoreCase = true)
 }
 
 /** Resolves the safe persisted role during client profile identity updates. */
@@ -30,11 +36,10 @@ fun resolveSafeProfileRole(existingRole: String?, requestedRole: String?): Strin
     val current = existingRole?.trim().orEmpty()
     if (isPrivilegedAccountRole(current)) return current
     val requested = requestedRole?.trim().orEmpty()
-    val allowedCreatorRoles = setOf(
-        "", "Creator", "Developer", "Designer", "Photographer",
-        "Video Editor", "Manager", "Student", "Artist", "Other"
-    )
-    return if (requested in allowedCreatorRoles) requested else current.ifBlank { "Creator" }
+    if (isPrivilegedAccountRole(requested)) {
+        return current.ifBlank { "Creator" }
+    }
+    return requested.take(64).ifBlank { current.ifBlank { "Creator" } }
 }
 
 /** Validates handle format for Profile Identity edits. */
@@ -2212,8 +2217,12 @@ class DiscoverRepository {
 
     suspend fun updateUserProfile(updatedProfile: UserProfile): Result<Unit> {
         return try {
-            val uid = auth.currentUser?.uid ?: updatedProfile.uid.ifBlank { null }
-                ?: return Result.failure(IllegalStateException("User is not authenticated"))
+            val authUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Please sign in again before saving profile changes"))
+            if (updatedProfile.uid.isNotBlank() && updatedProfile.uid != authUid) {
+                return Result.failure(IllegalStateException("Signed-in account does not match this profile"))
+            }
+            val uid = authUid
 
             val cleanUsername = updatedProfile.username.trim().lowercase()
             val cleanDisplayName = updatedProfile.displayName.trim()
@@ -2222,23 +2231,25 @@ class DiscoverRepository {
                 return Result.failure(IllegalArgumentException(errMsg))
             }
 
-            // Fetch current profile (bypassing stale cache if needed) to check username & staff role
+            // Fallback cached profile for post-save notification/mention diffing
             val currentProfile = try {
                 usersCollection.document(uid).get().await().toUserProfileSafe()
             } catch (_: Exception) {
                 null
             } ?: getUserProfile(uid)
 
-            val oldUsername = currentProfile?.username?.trim()?.lowercase()
-            val usernameChanged = !oldUsername.isNullOrBlank() && oldUsername != cleanUsername
-            val safeRole = resolveSafeProfileRole(currentProfile?.role, updatedProfile.role)
             val now = System.currentTimeMillis()
 
             db.runTransaction { transaction ->
                 val userRef = usersCollection.document(uid)
-                val newUsernameRef = usernamesCollection.document(cleanUsername)
+                val existingUserDoc = transaction.get(userRef)
+                val existingRole = existingUserDoc.getString("role") ?: currentProfile?.role
+                val oldUsername = (existingUserDoc.getString("username") ?: currentProfile?.username)
+                    ?.trim()?.lowercase()
+                val usernameChanged = !oldUsername.isNullOrBlank() && oldUsername != cleanUsername
+                val safeRole = resolveSafeProfileRole(existingRole, updatedProfile.role)
 
-                // Perform ALL reads before ANY writes per Firestore transaction requirements
+                val newUsernameRef = usernamesCollection.document(cleanUsername)
                 val newUsernameDoc = transaction.get(newUsernameRef)
                 val oldUsernameRef = if (usernameChanged) usernamesCollection.document(oldUsername!!) else null
                 val oldUsernameDoc = oldUsernameRef?.let { transaction.get(it) }
@@ -2248,13 +2259,20 @@ class DiscoverRepository {
                 }
 
                 if (usernameChanged) {
-                    transaction.set(newUsernameRef, mapOf("uid" to uid, "updatedAt" to now))
-                    // Only delete old username index doc if it actually exists and is owned by this user
+                    transaction.set(
+                        newUsernameRef,
+                        mapOf("uid" to uid, "username" to cleanUsername, "updatedAt" to now),
+                        SetOptions.merge()
+                    )
                     if (oldUsernameDoc != null && oldUsernameDoc.exists() && oldUsernameDoc.getString("uid") == uid) {
                         transaction.delete(oldUsernameRef)
                     }
-                } else if (cleanUsername.isNotBlank()) {
-                    transaction.set(newUsernameRef, mapOf("uid" to uid, "updatedAt" to now), SetOptions.merge())
+                } else if (cleanUsername.isNotBlank() && !newUsernameDoc.exists()) {
+                    transaction.set(
+                        newUsernameRef,
+                        mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to now, "updatedAt" to now),
+                        SetOptions.merge()
+                    )
                 }
 
                 // Prepare safe update map (never clobbering immutable verified/isPro/banned/staff fields)
@@ -2277,11 +2295,14 @@ class DiscoverRepository {
                     "homeLocation" to updatedProfile.homeLocation.trim(),
                     "countryLocation" to updatedProfile.countryLocation.trim(),
                     "privateAccount" to updatedProfile.isPrivateAccount,
+                    "isPrivateAccount" to updatedProfile.isPrivateAccount,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                // Only include role if not a protected staff role and changed or non-empty
-                if (!isPrivilegedAccountRole(currentProfile?.role)) {
-                    updates["role"] = safeRole
+                // Only modify role when non-privileged AND creating or actually changing role
+                if (!isPrivilegedAccountRole(existingRole)) {
+                    if (!existingUserDoc.exists() || safeRole != existingRole?.trim().orEmpty()) {
+                        updates["role"] = safeRole
+                    }
                 }
 
                 transaction.set(userRef, updates, SetOptions.merge())
@@ -2293,8 +2314,9 @@ class DiscoverRepository {
                 if (firebaseUser != null && firebaseUser.uid == uid) {
                     val builder = com.google.firebase.auth.UserProfileChangeRequest.Builder()
                         .setDisplayName(cleanDisplayName)
-                    if (updatedProfile.avatarUrl.isNotBlank() && !updatedProfile.avatarUrl.startsWith("preset:")) {
-                        builder.setPhotoUri(Uri.parse(updatedProfile.avatarUrl.trim()))
+                    val trimmedAvatar = updatedProfile.avatarUrl.trim()
+                    if (trimmedAvatar.startsWith("http://") || trimmedAvatar.startsWith("https://")) {
+                        builder.setPhotoUri(Uri.parse(trimmedAvatar))
                     }
                     firebaseUser.updateProfile(builder.build()).await()
                 }
@@ -2302,7 +2324,7 @@ class DiscoverRepository {
                 Log.w("DiscoverRepository", "Non-fatal error updating FirebaseAuth profile: ${e.message}")
             }
 
-            profileCache[uid] = updatedProfile
+            profileCache[uid] = updatedProfile.copy(uid = uid)
 
             // Notify any newly mentioned users in profile bio immediately
             try {
@@ -2322,6 +2344,42 @@ class DiscoverRepository {
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("DiscoverRepository", "Error updating user profile", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Safely merges partial owner-editable fields (e.g., avatarUrl, bannerUrl, privacy/notification flags)
+     * onto users/{uid}, verifying the active FirebaseAuth session and invalidating profile caches.
+     */
+    suspend fun updateUserFieldsSafe(
+        targetUid: String,
+        fields: Map<String, Any?>
+    ): Result<Unit> {
+        return try {
+            val authUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Please sign in again to update your profile"))
+            if (targetUid.isNotBlank() && targetUid != authUid) {
+                return Result.failure(IllegalStateException("Signed-in account does not match this profile"))
+            }
+            val payload = HashMap(fields).apply {
+                put("uid", authUid)
+                put("updatedAt", System.currentTimeMillis())
+            }
+            usersCollection.document(authUid).set(payload, SetOptions.merge()).await()
+            val avatar = (fields["avatarUrl"] as? String)?.trim().orEmpty()
+            if (avatar.startsWith("http://") || avatar.startsWith("https://")) {
+                try {
+                    val builder = com.google.firebase.auth.UserProfileChangeRequest.Builder()
+                        .setPhotoUri(Uri.parse(avatar))
+                    auth.currentUser?.updateProfile(builder.build())?.await()
+                } catch (_: Exception) {}
+            }
+            invalidateProfile(authUid)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("DiscoverRepository", "Error updating user fields", e)
             Result.failure(e)
         }
     }

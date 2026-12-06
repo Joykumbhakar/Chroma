@@ -110,9 +110,16 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function isPrivilegedRole(role) {
+      return role is string &&
+             (role in ['Admin', 'Moderator', 'SuperAdmin', 'VIP', 'admin', 'moderator', 'superadmin', 'vip', 'Staff', 'staff', 'Owner', 'owner'] ||
+              role.trim().lower() in ['admin', 'moderator', 'superadmin', 'vip', 'staff', 'owner']);
+    }
+
     function isAllowedCreatorRole(role) {
       return role is string &&
-             role in ['', 'Creator', 'Developer', 'Designer', 'Photographer', 'Video Editor', 'Manager', 'Student', 'Artist', 'Other'];
+             role.size() <= 64 &&
+             !isPrivilegedRole(role);
     }
 
     function isValidEmail(email) {
@@ -347,7 +354,7 @@ service cloud.firestore {
     }
 
     function isValidUserProfileWrite(data) {
-      return data.keys().size() <= 90 &&
+      return data.keys().size() <= 110 &&
              isValidOptionalString(data, 'uid', 128) &&
              isValidOptionalString(data, 'username', 64) &&
              isValidOptionalString(data, 'displayName', 120) &&
@@ -375,6 +382,7 @@ service cloud.firestore {
              isValidOptionalBool(data, 'emailNotificationsEnabled') &&
              isValidOptionalBool(data, 'unrecognizedLoginsEnabled') &&
              isValidOptionalBool(data, 'privateAccount') &&
+             isValidOptionalBool(data, 'isPrivateAccount') &&
              isValidOptionalBool(data, 'allowTagging') &&
              isValidOptionalBool(data, 'isOnboarded') &&
              isValidOptionalList(data, 'interests', 50) &&
@@ -389,7 +397,10 @@ service cloud.firestore {
              isValidOptionalTimestampOrNumber(data, 'lastTokenUpdate') &&
              isValidOptionalTimestampOrNumber(data, 'agreedToTermsAt') &&
              isValidOptionalTimestampOrNumber(data, 'statusUpdatedAt') &&
+             isValidOptionalTimestampOrNumber(data, 'createdAt') &&
+             isValidOptionalTimestampOrNumber(data, 'updatedAt') &&
              isValidOptionalEpochOrTimestamp(data, 'dob') &&
+             isValidOptionalEpochOrTimestamp(data, 'dateOfBirth') &&
              isValidOptionalString(data, 'callertuneTrackId', 128) &&
              isValidOptionalString(data, 'callertuneTitle', 200) &&
              isValidOptionalString(data, 'callertuneArtist', 200) &&
@@ -405,7 +416,7 @@ service cloud.firestore {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let data = request.resource.data;
       return request.auth.uid == userId &&
-             !affected.hasAny(['isBanned', 'banReason', 'bannedAt', 'suspendedUntil', 'verified', 'isPro', 'verifiedTone', 'proActivatedAt', 'proPlanTier']) &&
+             !affected.hasAny(['isBanned', 'banReason', 'bannedAt', 'suspendedUntil', 'verified', 'isPro', 'verifiedTone', 'proActivatedAt', 'proPlanTier', 'pro', 'provisionedByAdmin', 'followersCount', 'followingCount']) &&
              (!('role' in affected) ||
               ('role' in data &&
                isAllowedCreatorRole(data.role) &&
@@ -457,6 +468,20 @@ service cloud.firestore {
              isValidOptionalString(data, 'customEmail', 254) &&
              isValidOptionalTimestampOrNumber(data, 'createdAt') &&
              isValidOptionalTimestampOrNumber(data, 'updatedAt');
+    }
+
+    function isValidUsernameUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let data = request.resource.data;
+      return resource.data.uid == request.auth.uid &&
+             'uid' in data && data.uid == request.auth.uid &&
+             data.keys().size() <= 12 &&
+             affected.hasOnly(['uid', 'username', 'email', 'customEmail', 'createdAt', 'updatedAt']) &&
+             (!('username' in affected) || isValidOptionalString(data, 'username', 64)) &&
+             (!('email' in affected) || isValidOptionalString(data, 'email', 254)) &&
+             (!('customEmail' in affected) || isValidOptionalString(data, 'customEmail', 254)) &&
+             (!('createdAt' in affected) || isValidOptionalTimestampOrNumber(data, 'createdAt')) &&
+             (!('updatedAt' in affected) || isValidOptionalTimestampOrNumber(data, 'updatedAt'));
     }
 
     function isValidFollowEdge(data) {
@@ -1204,12 +1229,14 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isOwner(userId) &&
         (!('uid' in request.resource.data) || request.resource.data.uid == userId) &&
-        (!('role' in request.resource.data) || isAllowedCreatorRole(request.resource.data.role)) &&
+        (!('role' in request.resource.data) || request.resource.data.role == null || isAllowedCreatorRole(request.resource.data.role)) &&
         (!('verified' in request.resource.data) || request.resource.data.verified == false) &&
         (!('isPro' in request.resource.data) || request.resource.data.isPro == false) &&
+        (!('pro' in request.resource.data) || request.resource.data.pro == false) &&
         (!('verifiedTone' in request.resource.data) || request.resource.data.verifiedTone == null || request.resource.data.verifiedTone == '') &&
         !('proActivatedAt' in request.resource.data) &&
         !('proPlanTier' in request.resource.data) &&
+        !('provisionedByAdmin' in request.resource.data) &&
         (!('isBanned' in request.resource.data) || request.resource.data.isBanned == false) &&
         !('bannedAt' in request.resource.data) &&
         !('banReason' in request.resource.data) &&
@@ -1342,8 +1369,7 @@ service cloud.firestore {
         isValidUsernameDoc(request.resource.data) &&
         username.size() <= 64;
       allow update: if isAuthenticated() &&
-        resource.data.uid == request.auth.uid &&
-        isValidUsernameDoc(request.resource.data);
+        isValidUsernameUpdate();
       allow delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
     }
 

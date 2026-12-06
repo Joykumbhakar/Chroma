@@ -26,9 +26,12 @@ class ProfileIdentityHelpersTest {
     @Test
     fun `resolveSafeProfileRole permits creator professions and preserves staff roles`() {
         assertEquals("Developer", resolveSafeProfileRole("Creator", "Developer"))
+        assertEquals("Content Creator", resolveSafeProfileRole("Creator", "Content Creator"))
+        assertEquals("Android Developer", resolveSafeProfileRole("Content Creator", "Android Developer"))
         assertEquals("Designer", resolveSafeProfileRole("", "Designer"))
         assertEquals("Admin", resolveSafeProfileRole("Admin", "Developer"))
         assertEquals("Moderator", resolveSafeProfileRole("Moderator", "Creator"))
+        assertEquals("VIP", resolveSafeProfileRole("VIP", "Creator"))
         assertEquals("Creator", resolveSafeProfileRole("Creator", "Admin"))
         assertEquals("Creator", resolveSafeProfileRole("", "SuperAdmin"))
     }

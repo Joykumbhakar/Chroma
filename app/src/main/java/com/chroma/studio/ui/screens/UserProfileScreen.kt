@@ -244,9 +244,10 @@ fun UserProfileScreen(
     val savedWorkIds by discoverVm.savedWorkIds.collectAsState()
 
     val context = LocalContext.current
-    val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+    val authUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+    val currentUserId = authUid
         ?: com.chroma.studio.data.SavedAccountManager.getActiveAccount(context)?.uid
-    val isCurrentUser = currentUserId == userId
+    val isCurrentUser = !authUid.isNullOrBlank() && authUid == userId
     val scope = rememberCoroutineScope()
     val storyMediaPicker = com.chroma.studio.ui.components.rememberOscellionMediaPicker(
         title = "Choose Story Photo",
@@ -1716,13 +1717,18 @@ fun UserProfileScreen(
                             if (uid != null) {
                                 val url = com.chroma.studio.data.SupabaseMediaStorage.uploadAvatarFromUri(context, uid, croppedUri)
                                 if (url != null) {
-                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                        .collection("users")
-                                        .document(uid)
-                                        .update("avatarUrl", url)
-                                        .await()
-                                    profile = profile?.copy(avatarUrl = url)
-                                    ToastManager.showToast("Avatar updated successfully")
+                                    val saveRes = com.chroma.studio.data.DiscoverRepository.getInstance()
+                                        .updateUserFieldsSafe(uid, mapOf("avatarUrl" to url))
+                                    if (saveRes.isSuccess) {
+                                        val updated = profile?.copy(avatarUrl = url)
+                                        if (updated != null) {
+                                            profile = updated
+                                            com.chroma.studio.data.SavedAccountManager.saveFromProfile(context, updated)
+                                        }
+                                        ToastManager.showToast("Avatar updated successfully")
+                                    } else {
+                                        ToastManager.showToast("Error updating avatar: ${saveRes.exceptionOrNull()?.message ?: "Failed"}")
+                                    }
                                 } else {
                                     ToastManager.showToast("Failed to upload avatar")
                                 }
@@ -1741,13 +1747,18 @@ fun UserProfileScreen(
                             if (uid != null) {
                                 val url = com.chroma.studio.data.SupabaseMediaStorage.uploadBannerFromUri(context, uid, croppedUri)
                                 if (url != null) {
-                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                        .collection("users")
-                                        .document(uid)
-                                        .update("bannerUrl", url)
-                                        .await()
-                                    profile = profile?.copy(bannerUrl = url)
-                                    ToastManager.showToast("Banner updated successfully")
+                                    val saveRes = com.chroma.studio.data.DiscoverRepository.getInstance()
+                                        .updateUserFieldsSafe(uid, mapOf("bannerUrl" to url))
+                                    if (saveRes.isSuccess) {
+                                        val updated = profile?.copy(bannerUrl = url)
+                                        if (updated != null) {
+                                            profile = updated
+                                            com.chroma.studio.data.SavedAccountManager.saveFromProfile(context, updated)
+                                        }
+                                        ToastManager.showToast("Banner updated successfully")
+                                    } else {
+                                        ToastManager.showToast("Error updating banner: ${saveRes.exceptionOrNull()?.message ?: "Failed"}")
+                                    }
                                 } else {
                                     ToastManager.showToast("Failed to upload banner image")
                                 }
@@ -2828,13 +2839,14 @@ private fun UserProfileModalsAndSheets(
                             val uid = currentUserId ?: return@IosAlertDialog
                             scope.launch {
                                 try {
-                                    com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                        .collection("users").document(uid)
-                                        .update("bannerUrl", "")
-                                        .await()
-                                    com.chroma.studio.data.DiscoverRepository.getInstance().invalidateProfile(uid)
-                                    onBannerUrlUpdated("")
-                                    ToastManager.showToast("Banner removed")
+                                    val saveRes = com.chroma.studio.data.DiscoverRepository.getInstance()
+                                        .updateUserFieldsSafe(uid, mapOf("bannerUrl" to ""))
+                                    if (saveRes.isSuccess) {
+                                        onBannerUrlUpdated("")
+                                        ToastManager.showToast("Banner removed")
+                                    } else {
+                                        ToastManager.showToast("Failed to remove banner: ${saveRes.exceptionOrNull()?.message ?: "Error"}")
+                                    }
                                 } catch (e: Exception) {
                                     ToastManager.showToast("Failed to remove banner")
                                 }
@@ -2922,13 +2934,14 @@ private fun UserProfileModalsAndSheets(
                                         val uid = currentUserId ?: return@BannerLibraryGridCard
                                         scope.launch {
                                             try {
-                                                com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                                    .collection("users").document(uid)
-                                                    .set(mapOf("bannerUrl" to preset.id), com.google.firebase.firestore.SetOptions.merge())
-                                                    .await()
-                                                com.chroma.studio.data.DiscoverRepository.getInstance().invalidateProfile(uid)
-                                                onBannerUrlUpdated(preset.id)
-                                                ToastManager.showToast("Banner set to ${preset.name}")
+                                                val saveRes = com.chroma.studio.data.DiscoverRepository.getInstance()
+                                                    .updateUserFieldsSafe(uid, mapOf("bannerUrl" to preset.id))
+                                                if (saveRes.isSuccess) {
+                                                    onBannerUrlUpdated(preset.id)
+                                                    ToastManager.showToast("Banner set to ${preset.name}")
+                                                } else {
+                                                    ToastManager.showToast("Failed to update banner: ${saveRes.exceptionOrNull()?.message ?: "Error"}")
+                                                }
                                             } catch (e: Exception) {
                                                 ToastManager.showToast("Failed to update banner")
                                             }
