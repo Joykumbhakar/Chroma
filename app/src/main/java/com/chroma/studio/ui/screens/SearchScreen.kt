@@ -4015,7 +4015,12 @@ fun SearchScreen(
                     decorFitsSystemWindows = false
                 )
             ) {
-                ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = false)
+                ConfigureDialogEdgeToEdge(
+                    isDark = true,
+                    systemBarColor = Color.Black,
+                    isBottomSheet = false,
+                    clearPlatformDim = true
+                )
                 FlashFeedScreen(
                     flashVm = effectiveFlashVm,
                     commentVm = effectiveCommentVm,
@@ -4104,7 +4109,12 @@ fun SearchScreen(
                     decorFitsSystemWindows = false
                 )
             ) {
-                ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = false)
+                ConfigureDialogEdgeToEdge(
+                    isDark = true,
+                    systemBarColor = Color.Black,
+                    isBottomSheet = false,
+                    clearPlatformDim = true
+                )
                 ExploreAudioScrollFeedScreen(
                     audioItems = discoverSections.audioItems,
                     initialIndex = startIndex,
@@ -4158,7 +4168,12 @@ fun SearchScreen(
                         decorFitsSystemWindows = false
                     )
                 ) {
-                    ConfigureDialogEdgeToEdge(isDark = true, isBottomSheet = false)
+                    ConfigureDialogEdgeToEdge(
+                        isDark = true,
+                        systemBarColor = Color.Black,
+                        isBottomSheet = false,
+                        clearPlatformDim = true
+                    )
                     ExploreTemplateScrollFeedScreen(
                         items = scrollItems,
                         initialTemplateId = initialTemplateId,

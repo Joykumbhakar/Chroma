@@ -1100,7 +1100,12 @@ fun ProfileNoteEditorScreen(
             decorFitsSystemWindows = false
         )
     ) {
-        ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
+        ConfigureDialogEdgeToEdge(
+            isDark = isDark,
+            systemBarColor = pageBg,
+            isBottomSheet = false,
+            clearPlatformDim = true
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()

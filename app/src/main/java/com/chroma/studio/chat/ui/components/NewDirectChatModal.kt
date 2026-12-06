@@ -139,7 +139,12 @@ fun NewDirectChatModal(
             decorFitsSystemWindows = false
         )
     ) {
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = !colors.isLight)
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = !colors.isLight,
+            systemBarColor = colors.appBg,
+            isBottomSheet = false,
+            clearPlatformDim = true
+        )
         Surface(
             modifier = Modifier
                 .fillMaxSize()

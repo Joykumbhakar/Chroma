@@ -306,7 +306,8 @@ private fun applyEdgeToEdgeToWindow(
         )
         dialogWindow.addFlags(
             WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         )
         dialogWindow.attributes = dialogWindow.attributes.apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
