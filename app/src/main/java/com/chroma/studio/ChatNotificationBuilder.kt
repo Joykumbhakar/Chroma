@@ -70,7 +70,14 @@ object ChatNotificationBuilder {
     const val ACTION_QUICK_REPLY = "com.chroma.studio.action.ACTION_QUICK_REPLY"
     const val EXTRA_QUICK_REPLY_TEXT = "EXTRA_QUICK_REPLY_TEXT"
 
-    private data class Entry(val sender: String, val senderId: String, val text: String, val ts: Long, val self: Boolean)
+    private data class Entry(
+        val sender: String,
+        val senderId: String,
+        val text: String,
+        val ts: Long,
+        val self: Boolean,
+        val msgId: String = ""
+    )
     private data class Meta(val senderName: String, val senderId: String, val groupName: String, val avatarUrl: String, val locked: Boolean)
 
     private val avatarCache = LruCache<String, Bitmap>(16)
@@ -231,18 +238,29 @@ object ChatNotificationBuilder {
         avatarUrl: String,
         isLocked: Boolean = false,
         groupName: String = "",
-        messageType: String = "text"
+        messageType: String = "text",
+        messageId: String = "",
+        messageTimestampMs: Long = System.currentTimeMillis()
     ) {
         val app = context.applicationContext
-        val key = roomId.ifBlank { senderId }
+        val key = canonicalKey(roomId, senderId)
         if (key.isBlank()) return
+        val effectiveTs = messageTimestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        if (Store.isAlreadyDismissedOrRead(app, key, roomId, senderId, messageId, effectiveTs)) {
+            return
+        }
         ensureChannel(app)
         wakeUpScreen(app)
 
         val meta = Meta(senderName, senderId, groupName, avatarUrl, isLocked)
         val text = if (isLocked) "New message" else messageText
-        val entries = Store.append(app, key, meta, Entry(senderName, senderId, text, System.currentTimeMillis(), false))
-        post(app, key, roomId, meta, entries, silent = false)
+        val appended = Store.appendIfNew(
+            app,
+            key,
+            meta,
+            Entry(senderName, senderId, text, effectiveTs, false, msgId = messageId)
+        ) ?: return
+        post(app, key, roomId.ifBlank { key }, meta, appended, silent = false)
     }
 
     /**
@@ -251,25 +269,69 @@ object ChatNotificationBuilder {
      */
     fun appendOwnReply(context: Context, roomId: String, senderId: String, text: String, failed: Boolean = false) {
         val app = context.applicationContext
-        val key = roomId.ifBlank { senderId }
-        val meta = Store.loadMeta(app, key) ?: return
+        val key = canonicalKey(roomId, senderId)
+        val meta = Store.loadMeta(app, key) ?: Store.loadMeta(app, roomId.ifBlank { senderId }) ?: return
         val shown = if (failed) "⚠ Not sent: $text" else text
         val entries = Store.append(app, key, meta, Entry("You", "self", shown, System.currentTimeMillis(), true))
         post(app, key, roomId, meta, entries, silent = true)
     }
 
-    /** Call when the user opens the chat, taps Mark as read, etc. */
-    fun cancelForRoom(context: Context, roomId: String, senderId: String = "") {
+    /** Call when the user opens the chat, taps Mark as read, or views incoming messages in-app. */
+    fun cancelForRoom(
+        context: Context,
+        roomId: String,
+        senderId: String = "",
+        latestReadMessageId: String? = null,
+        latestReadMessageTs: Long = 0L
+    ) {
         val app = context.applicationContext
-        val key = roomId.ifBlank { senderId }
-        if (key.isBlank()) return
-        Store.clear(app, key)
+        val keys = candidateKeys(roomId, senderId)
+        if (keys.isEmpty()) return
+        Store.clearWithReadMark(app, keys, latestReadMessageId, latestReadMessageTs)
         val nm = NotificationManagerCompat.from(app)
-        nm.cancel(key.hashCode())
+        keys.forEach { k -> nm.cancel(k.hashCode()) }
         removeSummaryIfEmpty(app)
     }
 
-    fun clearHistory(context: Context, key: String) = Store.clear(context.applicationContext, key)
+    fun clearHistory(context: Context, key: String) {
+        val app = context.applicationContext
+        Store.clear(app, key)
+    }
+
+    private fun canonicalKey(roomId: String, senderId: String): String {
+        val raw = roomId.trim()
+        if (raw.isNotBlank()) {
+            if (!raw.startsWith("group_") && raw.contains("_")) {
+                val parts = raw.split("_")
+                if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                    val (a, b) = parts
+                    return if (a < b) "${a}_$b" else "${b}_$a"
+                }
+            }
+            return raw
+        }
+        return senderId.trim()
+    }
+
+    private fun candidateKeys(roomId: String, senderId: String): List<String> {
+        val keys = linkedSetOf<String>()
+        val r = roomId.trim()
+        val s = senderId.trim()
+        val canonical = canonicalKey(r, s)
+        if (canonical.isNotBlank()) keys.add(canonical)
+        if (r.isNotBlank()) {
+            keys.add(r)
+            if (!r.startsWith("group_") && r.contains("_")) {
+                val parts = r.split("_")
+                if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                    keys.add("${parts[0]}_${parts[1]}")
+                    keys.add("${parts[1]}_${parts[0]}")
+                }
+            }
+        }
+        if (s.isNotBlank()) keys.add(s)
+        return keys.toList()
+    }
 
     // ------------------------------------------------------------------------------------------
     // Posting
@@ -509,12 +571,70 @@ object ChatNotificationBuilder {
 
     private object Store {
         private const val PREFS = "chat_notif_store"
+        private const val READ_MARKS_PREFS = "chat_notif_read_marks"
+        private const val MAX_CLEARED_IDS = 64
+
+        @Synchronized
+        fun isAlreadyDismissedOrRead(
+            context: Context,
+            key: String,
+            roomId: String,
+            senderId: String,
+            messageId: String,
+            messageTs: Long
+        ): Boolean {
+            val cleanMsgId = messageId.trim()
+            val marksPrefs = context.getSharedPreferences(READ_MARKS_PREFS, Context.MODE_PRIVATE)
+            val candidateKeys = candidateKeys(roomId, senderId).ifEmpty { listOf(key) }
+            for (k in candidateKeys) {
+                val rawMark = marksPrefs.getString("mark_$k", null) ?: continue
+                try {
+                    val json = JSONObject(rawMark)
+                    if (cleanMsgId.isNotEmpty()) {
+                        val ids = json.optJSONArray("ids")
+                        if (ids != null) {
+                            for (i in 0 until ids.length()) {
+                                if (ids.optString(i) == cleanMsgId) return true
+                            }
+                        }
+                    } else if (messageTs > 0L) {
+                        val lastReadTs = json.optLong("ts", 0L)
+                        if (lastReadTs >= messageTs) return true
+                    }
+                } catch (_: Exception) {}
+            }
+            if (cleanMsgId.isNotEmpty()) {
+                val existing = loadEntries(context, key)
+                if (existing.any { it.msgId == cleanMsgId }) return true
+            }
+            return false
+        }
+
+        @Synchronized
+        fun appendIfNew(context: Context, key: String, meta: Meta, entry: Entry): List<Entry>? {
+            val cleanMsgId = entry.msgId.trim()
+            val list = loadEntries(context, key).toMutableList()
+            if (cleanMsgId.isNotEmpty() && list.any { it.msgId == cleanMsgId }) {
+                return null
+            }
+            list.add(entry)
+            while (list.size > MAX_STACKED) list.removeAt(0)
+            persistState(context, key, meta, list)
+            return list
+        }
 
         @Synchronized
         fun append(context: Context, key: String, meta: Meta, entry: Entry): List<Entry> {
             val list = loadEntries(context, key).toMutableList()
-            list.add(entry)
+            if (entry.msgId.isBlank() || list.none { it.msgId == entry.msgId }) {
+                list.add(entry)
+            }
             while (list.size > MAX_STACKED) list.removeAt(0)
+            persistState(context, key, meta, list)
+            return list
+        }
+
+        private fun persistState(context: Context, key: String, meta: Meta, list: List<Entry>) {
             val obj = JSONObject().apply {
                 put("meta", JSONObject().apply {
                     put("senderName", meta.senderName); put("senderId", meta.senderId)
@@ -523,12 +643,11 @@ object ChatNotificationBuilder {
                 put("entries", JSONArray().apply {
                     list.forEach {
                         put(JSONObject().put("s", it.sender).put("i", it.senderId)
-                            .put("t", it.text).put("ts", it.ts).put("self", it.self))
+                            .put("t", it.text).put("ts", it.ts).put("self", it.self).put("mid", it.msgId))
                     }
                 })
             }
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(key, obj.toString()).apply()
-            return list
         }
 
         @Synchronized
@@ -547,7 +666,14 @@ object ChatNotificationBuilder {
                 val arr = JSONObject(raw).getJSONArray("entries")
                 (0 until arr.length()).map {
                     val o = arr.getJSONObject(it)
-                    Entry(o.getString("s"), o.getString("i"), o.getString("t"), o.getLong("ts"), o.getBoolean("self"))
+                    Entry(
+                        o.getString("s"),
+                        o.getString("i"),
+                        o.getString("t"),
+                        o.getLong("ts"),
+                        o.getBoolean("self"),
+                        o.optString("mid", "")
+                    )
                 }
             }
         } catch (_: Exception) { emptyList() }
@@ -555,6 +681,61 @@ object ChatNotificationBuilder {
         @Synchronized
         fun clear(context: Context, key: String) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key).apply()
+        }
+
+        @Synchronized
+        fun clearWithReadMark(
+            context: Context,
+            keys: List<String>,
+            latestReadMessageId: String?,
+            latestReadMessageTs: Long
+        ) {
+            val storePrefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val marksPrefs = context.getSharedPreferences(READ_MARKS_PREFS, Context.MODE_PRIVATE)
+            val storeEditor = storePrefs.edit()
+            val marksEditor = marksPrefs.edit()
+
+            val stackedMsgIds = mutableListOf<String>()
+            var maxStackedTs = latestReadMessageTs
+            for (k in keys) {
+                val existing = loadEntries(context, k)
+                existing.forEach { e ->
+                    if (e.msgId.isNotBlank()) stackedMsgIds.add(e.msgId)
+                    if (e.ts > maxStackedTs) maxStackedTs = e.ts
+                }
+                storeEditor.remove(k)
+            }
+            storeEditor.apply()
+
+            if (!latestReadMessageId.isNullOrBlank()) {
+                stackedMsgIds.add(latestReadMessageId.trim())
+            }
+            val uniqueNewIds = stackedMsgIds.filter { it.isNotBlank() }.distinct()
+            if (uniqueNewIds.isNotEmpty() || maxStackedTs > 0L) {
+                for (k in keys) {
+                    try {
+                        val existingMarkRaw = marksPrefs.getString("mark_$k", null)
+                        val existingObj = if (!existingMarkRaw.isNullOrBlank()) JSONObject(existingMarkRaw) else JSONObject()
+                        val prevTs = existingObj.optLong("ts", 0L)
+                        val mergedIds = linkedSetOf<String>()
+                        val prevArr = existingObj.optJSONArray("ids")
+                        if (prevArr != null) {
+                            for (i in 0 until prevArr.length()) {
+                                val v = prevArr.optString(i)
+                                if (v.isNotBlank()) mergedIds.add(v)
+                            }
+                        }
+                        mergedIds.addAll(uniqueNewIds)
+                        val trimmed = mergedIds.toList().takeLast(MAX_CLEARED_IDS)
+                        val nextObj = JSONObject().apply {
+                            put("ts", maxOf(prevTs, maxStackedTs))
+                            put("ids", JSONArray(trimmed))
+                        }
+                        marksEditor.putString("mark_$k", nextObj.toString())
+                    } catch (_: Exception) {}
+                }
+                marksEditor.apply()
+            }
         }
     }
 }

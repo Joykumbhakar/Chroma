@@ -849,7 +849,10 @@ data class FcpClip(
     val trimStartSec: Float = 0f,
     val trimEndSec: Float = 15f,
     val speed: Float = 1f,
+    val brightness: Float = 0f,    // -50..50 (default 0)
     val exposure: Float = 0f,      // -50..50 (default 0)
+    val highlights: Float = 0f,    // -50..50 (default 0)
+    val shadows: Float = 0f,       // -50..50 (default 0)
     val contrast: Float = 100f,    // 50..150 (default 100)
     val saturation: Float = 100f,  // 0..200 (default 100)
     val temperature: Float = 0f,   // -50..50 (default 0)
@@ -1341,7 +1344,10 @@ private fun buildFcpColorMatrix(
     saturation: Float,
     temperature: Float,
     tint: Float,
-    lut: FcpLutPreset = FcpLutPreset.NONE
+    lut: FcpLutPreset = FcpLutPreset.NONE,
+    brightness: Float = 0f,
+    highlights: Float = 0f,
+    shadows: Float = 0f
 ): android.graphics.ColorMatrix {
     val result = android.graphics.ColorMatrix()
     // 1. Saturation (0..200%, 100% = 1.0)
@@ -1349,10 +1355,15 @@ private fun buildFcpColorMatrix(
     if (abs(satFactor - 1f) > 0.01f) {
         result.postConcat(android.graphics.ColorMatrix().apply { setSaturation(satFactor) })
     }
-    // 2. Exposure & Contrast (Aligned linearly with FFmpeg eq=brightness=...:contrast=...)
+    // 2. Exposure, Brightness, Highlights, Shadows & Contrast (Aligned with FFmpeg eq + colorbalance)
     val contFactor = (contrast / 100f).coerceIn(0.3f, 2.2f)
-    val totalScale = contFactor
-    val offset = (1f - contFactor) * 128f + com.chroma.studio.utils.FcpStudioAudioSynth.exposureOffset255(exposure)
+    val highNorm = (highlights / 50f).coerceIn(-1f, 1f)
+    val shadNorm = (shadows / 50f).coerceIn(-1f, 1f)
+    val totalScale = (contFactor * (1f + highNorm * 0.14f - shadNorm * 0.10f)).coerceIn(0.3f, 2.5f)
+    val offset = (1f - totalScale) * 128f +
+        com.chroma.studio.utils.FcpStudioAudioSynth.exposureOffset255(exposure + brightness) +
+        highNorm * 14f +
+        shadNorm * 24f
     if (abs(totalScale - 1f) > 0.01f || abs(offset) > 0.5f) {
         result.postConcat(
             android.graphics.ColorMatrix(
@@ -1519,6 +1530,7 @@ fun FinalCutProVideoEditorScreen(
     var isAutoReplay by remember { mutableStateOf(true) }
     // ── UI / Workspace State ──────────────────────────────────────────────
     var activeTab by remember { mutableStateOf(FcpWorkspaceTab.TIMELINE) }
+    var isTemplateRestrictedMode by remember(draftId) { mutableStateOf(false) }
     var aspectRatio by remember { mutableStateOf(FcpAspectRatio.VERTICAL_9_16) }
     var drawerLevel by remember { mutableStateOf(VideoDrawerLevel.MID) }
     var capCutDockMode by remember { mutableStateOf(CapCutDockMode.ROOT) }
@@ -2073,15 +2085,22 @@ fun FinalCutProVideoEditorScreen(
         restorePreviewAfterExport()
         ToastManager.showToast("Export cancelled")
     }
-    fun performExport(res: String, fps: String, saveToGallery: Boolean, shareExternal: Boolean = false) {
+    fun performExport(
+        res: String,
+        fps: String,
+        saveToGallery: Boolean,
+        shareExternal: Boolean = false,
+        alsoPostToStudio: Boolean = false
+    ) {
         if (isExporting) return // ignore double taps while a render is running
         if (clips.isEmpty()) {
             ToastManager.showToast("No video clips to export")
             showExportSheet = false
             return
         }
+        val needsStudioUpload = (!saveToGallery && !shareExternal) || alsoPostToStudio
         // Validate 60-second Studio upload limit BEFORE rendering so users never wait for a discarded render
-        if (!saveToGallery && !shareExternal && totalDurationSec > 60f) {
+        if (needsStudioUpload && totalDurationSec > 60f) {
             showExportSheet = false
             showDurationWarningDialog = true
             ToastManager.showToast("Videos shared to Studio must be 60 seconds or less")
@@ -2159,49 +2178,53 @@ fun FinalCutProVideoEditorScreen(
                         }
                     } else null
 
-                    // Only delete the rendered file once it is safely in the gallery AND NOT actively being shared
-                    if (savedUri != null && !shareExternal) {
+                    // Only delete the rendered file once it is safely in the gallery AND NOT being shared or posted to Studio
+                    if (savedUri != null && !shareExternal && !alsoPostToStudio) {
                         try { exportedFile.delete() } catch (_: Throwable) {}
                     } else if (savedUri == null) {
                         android.util.Log.e("FinalCutProVideoEditor", "Gallery save failed; rendered file kept at ${exportedFile.absolutePath}")
                     }
 
-                    restorePreviewAfterExport()
-                    exportProgress = 1.0f
-                    delay(150L)
-                    SoundManager.playSend(context)
-                    isExporting = false
-                    showExportSheet = false
+                    if (!alsoPostToStudio) {
+                        restorePreviewAfterExport()
+                        exportProgress = 1.0f
+                        delay(150L)
+                        SoundManager.playSend(context)
+                        isExporting = false
+                        showExportSheet = false
 
-                    if (shareExternal) {
-                        val targetUri = shareableUri ?: savedUri
-                        if (targetUri != null) {
-                            ExportHelper.shareVideo(context, targetUri, "Share Video")
-                            ToastManager.showToast("Video ready to share! 🚀")
-                        } else {
-                            ToastManager.showToast("Failed to prepare video for sharing")
-                        }
-                    } else if (savedUri != null) {
-                        ToastManager.showToast(
-                            message = "Video saved to Gallery!",
-                            actionLabel = "View",
-                            durationMs = 5000L,
-                            onAction = {
-                                try {
-                                    val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
-                                        setDataAndType(savedUri, "video/mp4")
-                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    context.startActivity(viewIntent)
-                                } catch (e: Throwable) {
-                                    android.util.Log.w("FinalCutProVideoEditor", "Could not open saved video intent", e)
-                                }
+                        if (shareExternal) {
+                            val targetUri = shareableUri ?: savedUri
+                            if (targetUri != null) {
+                                ExportHelper.shareVideo(context, targetUri, "Share Video")
+                                ToastManager.showToast("Video ready to share! 🚀")
+                            } else {
+                                ToastManager.showToast("Failed to prepare video for sharing")
                             }
-                        )
-                    } else {
-                        ToastManager.showToast("Failed to save video to Gallery")
+                        } else if (savedUri != null) {
+                            ToastManager.showToast(
+                                message = "Video saved to Gallery!",
+                                actionLabel = "View",
+                                durationMs = 5000L,
+                                onAction = {
+                                    try {
+                                        val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                            setDataAndType(savedUri, "video/mp4")
+                                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(viewIntent)
+                                    } catch (e: Throwable) {
+                                        android.util.Log.w("FinalCutProVideoEditor", "Could not open saved video intent", e)
+                                    }
+                                }
+                            )
+                        } else {
+                            ToastManager.showToast("Failed to save video to Gallery")
+                        }
+                        return@launch
                     }
-                } else {
+                }
+                if (needsStudioUpload) {
                     if (totalDurationSec > 60f) {
                         try { exportedFile.delete() } catch (_: Throwable) {}
                         isExporting = false
@@ -2291,7 +2314,10 @@ fun FinalCutProVideoEditorScreen(
                     isExporting = false
                     showExportSheet = false
                     restorePreviewAfterExport()
-                    ToastManager.showToast("Export completed! Sending to Studio...")
+                    ToastManager.showToast(
+                        if (alsoPostToStudio) "Saved to Gallery! Opening Post as Flash..."
+                        else "Export completed! Sending to Studio..."
+                    )
                     onDone(0L, totalTimelineDurationMs, listOf(Uri.fromFile(exportedFile)))
                 }
             } catch (e: CancellationException) {
@@ -3065,6 +3091,10 @@ fun FinalCutProVideoEditorScreen(
             if (pendingTemplate != null) {
                 val hydratedClips = buildFcpClipsFromTemplate(pendingTemplate)
                 if (hydratedClips.isNotEmpty()) {
+                    isTemplateRestrictedMode = pendingTemplate.isTemplateRestricted
+                    if (pendingTemplate.isTemplateRestricted) {
+                        capCutDockMode = CapCutDockMode.CLIP_EDIT
+                    }
                     clips = hydratedClips
                     selectedId = hydratedClips.first().id
                     textLayers = buildFcpTextLayersFromTemplate(pendingTemplate.document)
@@ -3235,6 +3265,7 @@ fun FinalCutProVideoEditorScreen(
                         totalDurationSec = totalDurationSec,
                         isOverOneMinute = isOverOneMinute,
                         remixedFromAuthorUsername = remixedFromAuthorUsername,
+                        isTemplateRestricted = isTemplateRestrictedMode,
                         onSelectAspect = { mode ->
                             aspectRatio = mode
                             ToastManager.showToast(mode.label)
@@ -3349,7 +3380,10 @@ fun FinalCutProVideoEditorScreen(
                 ) {
                     val supportsRenderEffect = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     val activeColorMatrix = remember(
+                        activeClip?.brightness,
                         activeClip?.exposure,
+                        activeClip?.highlights,
+                        activeClip?.shadows,
                         activeClip?.contrast,
                         activeClip?.saturation,
                         activeClip?.temperature,
@@ -3362,13 +3396,19 @@ fun FinalCutProVideoEditorScreen(
                             saturation = activeClip?.saturation ?: 100f,
                             temperature = activeClip?.temperature ?: 0f,
                             tint = activeClip?.tint ?: 0f,
-                            lut = activeClip?.lut ?: FcpLutPreset.NONE
+                            lut = activeClip?.lut ?: FcpLutPreset.NONE,
+                            brightness = activeClip?.brightness ?: 0f,
+                            highlights = activeClip?.highlights ?: 0f,
+                            shadows = activeClip?.shadows ?: 0f
                         )
                     }
                     val activeRenderEffect = remember(activeColorMatrix, activeClip?.lut, supportsRenderEffect) {
                         if (!supportsRenderEffect) null
                         else {
-                            val hasCustomColor = (activeClip?.exposure ?: 0f) != 0f ||
+                            val hasCustomColor = (activeClip?.brightness ?: 0f) != 0f ||
+                                (activeClip?.exposure ?: 0f) != 0f ||
+                                (activeClip?.highlights ?: 0f) != 0f ||
+                                (activeClip?.shadows ?: 0f) != 0f ||
                                 (activeClip?.contrast ?: 100f) != 100f ||
                                 (activeClip?.saturation ?: 100f) != 100f ||
                                 (activeClip?.temperature ?: 0f) != 0f ||
@@ -3566,8 +3606,12 @@ fun FinalCutProVideoEditorScreen(
                                                     val maxPanY = kotlin.math.max(100f, (newScale - 0.7f).coerceAtLeast(0f) * 800f)
                                                     val newPanX = (curT.panX + panChange.x).coerceIn(-maxPanX, maxPanX)
                                                     val newPanY = (curT.panY + panChange.y).coerceIn(-maxPanY, maxPanY)
-                                                    val rawRot = curT.rotationAngle + rotationChange
-                                                    val snappedRot = if (abs(rawRot % 90f) < 1.2f) (rawRot / 90f).roundToInt() * 90f else rawRot
+                                                    val rawRot = curT.rotationAngle + (if (isTemplateRestrictedMode) 0f else rotationChange)
+                                                    val snappedRot = if (isTemplateRestrictedMode) {
+                                                        curT.rotationAngle
+                                                    } else if (abs(rawRot % 90f) < 1.2f) {
+                                                        (rawRot / 90f).roundToInt() * 90f
+                                                    } else rawRot
                                                     clips = currentClips.map {
                                                         if (it.id == active.id) {
                                                             applyTransformToClipAtPlayhead(it, elapsed, newScale, newPanX, newPanY, snappedRot)
@@ -3784,14 +3828,17 @@ fun FinalCutProVideoEditorScreen(
                             ) {
                                 FcpTextLayerOverlay(
                                     layer = layer,
-                                    isSelected = layer.id == selectedTextLayerId && !isPlaying && activeTab == FcpWorkspaceTab.TITLES,
+                                    isSelected = !isTemplateRestrictedMode && layer.id == selectedTextLayerId && !isPlaying && activeTab == FcpWorkspaceTab.TITLES,
                                     currentTimeSecProvider = { currentTimeSec },
                                     isPlaying = isPlaying,
+                                    interactive = !isTemplateRestrictedMode,
                                     onSelect = {
-                                        selectedTextLayerId = layer.id
-                                        activeTab = FcpWorkspaceTab.TITLES
-                                        textLayers = textLayers.map {
-                                            if (it.id == layer.id) it.copy(isExpanded = true) else it
+                                        if (!isTemplateRestrictedMode) {
+                                            selectedTextLayerId = layer.id
+                                            activeTab = FcpWorkspaceTab.TITLES
+                                            textLayers = textLayers.map {
+                                                if (it.id == layer.id) it.copy(isExpanded = true) else it
+                                            }
                                         }
                                     },
                                     onTransform = { dxDp, dyDp, zoomChange, rotationDelta ->
@@ -3966,8 +4013,9 @@ fun FinalCutProVideoEditorScreen(
                                 .clickable {
                                     val active = activeClip ?: return@clickable
                                     saveStateForUndo()
+                                    val preservedRot = if (isTemplateRestrictedMode) activeRotation else 0f
                                     clips = clips.map {
-                                        if (it.id == active.id) applyTransformToClipAtPlayhead(it, activeClipElapsed, 1f, 0f, 0f, 0f) else it
+                                        if (it.id == active.id) applyTransformToClipAtPlayhead(it, activeClipElapsed, 1f, 0f, 0f, preservedRot) else it
                                     }
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     ToastManager.showToast("Transform reset")
@@ -3998,7 +4046,10 @@ fun FinalCutProVideoEditorScreen(
                     val hasAnyGradeOrEffect = activeClip != null && (
                         activeClip.lut != FcpLutPreset.NONE ||
                             activeClip.effect != FcpVisualEffect.NONE ||
+                            abs(activeClip.brightness) > 0.05f ||
                             abs(activeClip.exposure) > 0.05f ||
+                            abs(activeClip.highlights) > 0.05f ||
+                            abs(activeClip.shadows) > 0.05f ||
                             abs(activeClip.contrast - 100f) > 0.05f ||
                             abs(activeClip.saturation - 100f) > 0.05f ||
                             abs(activeClip.temperature) > 0.05f ||
@@ -4142,12 +4193,19 @@ fun FinalCutProVideoEditorScreen(
                     if (span != null) {
                         seekToGlobalTime(span.timelineStartSec)
                     }
-                    activeTab = FcpWorkspaceTab.EFFECTS
-                    animationEditingClipId = clipId
-                    showAnimationQuickSheet = true
-                    SoundManager.playTap(context)
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    ToastManager.showToast("Clip Motion: Choose Shake or Animation")
+                    if (isTemplateRestrictedMode) {
+                        activeTab = FcpWorkspaceTab.TIMELINE
+                        capCutQuickTool = CapCutQuickTool.TRANSFORM
+                        SoundManager.playTap(context)
+                        ToastManager.showToast("Zoom & Crop active clip")
+                    } else {
+                        activeTab = FcpWorkspaceTab.EFFECTS
+                        animationEditingClipId = clipId
+                        showAnimationQuickSheet = true
+                        SoundManager.playTap(context)
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        ToastManager.showToast("Clip Motion: Choose Shake or Animation")
+                    }
                 },
                 onTrimStart = {
                     onScrubStart()
@@ -4414,6 +4472,7 @@ fun FinalCutProVideoEditorScreen(
                                 selectedTextLayerId = selectedTextLayerId,
                                 selectedClip = selectedClip,
                                 isClipEditMode = capCutDockMode == CapCutDockMode.CLIP_EDIT,
+                                isTemplateRestricted = isTemplateRestrictedMode,
                                 isOriginalMuted = isOriginalAudioMuted,
                                 coverBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
                                 currentTimeSecProvider = { currentTimeSec },
@@ -4451,6 +4510,7 @@ fun FinalCutProVideoEditorScreen(
                                 Box(modifier = Modifier.graphicsLayer { alpha = drawerChromeAlpha }) {
                                     CapCutToolPanelHeader(
                                         activeTab = activeTab,
+                                        isTemplateRestricted = isTemplateRestrictedMode,
                                         onSwitchTab = { activeTab = it },
                                         onCloseToTimeline = { activeTab = FcpWorkspaceTab.TIMELINE }
                                     )
@@ -4500,6 +4560,7 @@ fun FinalCutProVideoEditorScreen(
                                     selectedClip = selectedClip,
                                     previewBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
                                     focusSection = colorFocusSection,
+                                    allowFiltersTab = !isTemplateRestrictedMode,
                                     onUpdateClip = { updated ->
                                         clips = clips.map { if (it.id == updated.id) updated else it }
                                     },
@@ -4511,12 +4572,15 @@ fun FinalCutProVideoEditorScreen(
                                             saveStateForUndo()
                                             clips = clips.map {
                                                 it.copy(
+                                                    brightness = current.brightness,
                                                     exposure = current.exposure,
+                                                    highlights = current.highlights,
+                                                    shadows = current.shadows,
                                                     contrast = current.contrast,
                                                     saturation = current.saturation,
                                                     temperature = current.temperature,
                                                     tint = current.tint,
-                                                    lut = current.lut,
+                                                    lut = if (isTemplateRestrictedMode) it.lut else current.lut,
                                                     vignette = current.vignette,
                                                     sharpen = current.sharpen
                                                 )
@@ -4784,6 +4848,7 @@ fun FinalCutProVideoEditorScreen(
                         isOriginalMuted = isOriginalAudioMuted,
                         aiMaskEnabled = aiMaskEnabled,
                         bokehAperture = bokehAperture,
+                        isTemplateRestricted = isTemplateRestrictedMode,
                         onSpeedChange = { newSpeed ->
                             selectedClip?.let { cur ->
                                 clips = clips.map { if (it.id == cur.id) it.copy(speed = newSpeed) else it }
@@ -4867,6 +4932,7 @@ fun FinalCutProVideoEditorScreen(
                             activeQuickTool = capCutQuickTool,
                             hasMultipleClips = clips.size > 1,
                             isMirrored = selectedClip?.isMirrored == true,
+                            isTemplateRestricted = isTemplateRestrictedMode,
                             onBackToRoot = {
                                 capCutQuickTool = CapCutQuickTool.NONE
                                 capCutDockMode = CapCutDockMode.ROOT
@@ -4952,7 +5018,10 @@ fun FinalCutProVideoEditorScreen(
                                                 durationSec = 3.0f,
                                                 trimStartSec = 0f,
                                                 trimEndSec = 3.0f,
+                                                brightness = srcClip.brightness,
                                                 exposure = srcClip.exposure,
+                                                highlights = srcClip.highlights,
+                                                shadows = srcClip.shadows,
                                                 contrast = srcClip.contrast,
                                                 saturation = srcClip.saturation,
                                                 temperature = srcClip.temperature,
@@ -5165,7 +5234,8 @@ fun FinalCutProVideoEditorScreen(
                 showDurationWarningDialog = showDurationWarningDialog,
                 showExitConfirmationDialog = showExitConfirmationDialog,
                 textLayerCount = textLayers.size,
-                previewBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") }
+                previewBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
+                isTemplateRestricted = isTemplateRestrictedMode
             ),
             onDismissAnimation = {
                 showAnimationQuickSheet = false
@@ -5210,6 +5280,7 @@ fun FinalCutProVideoEditorScreen(
             onSaveToGallery = { res, fps -> performExport(res, fps, saveToGallery = true, shareExternal = false) },
             onShareVideo = { res, fps -> performExport(res, fps, saveToGallery = false, shareExternal = true) },
             onExportToStudio = { res, fps -> performExport(res, fps, saveToGallery = false, shareExternal = false) },
+            onSaveAndPostAsFlash = { res, fps -> performExport(res, fps, saveToGallery = true, shareExternal = false, alsoPostToStudio = true) },
             onSaveDraftOnly = {
                 saveProjectDraft()
                 showExportSheet = false
@@ -5825,6 +5896,7 @@ internal fun TimelineClipCard(
     onTrimRight: (String, Float) -> Unit,
     currentTimeSecProvider: () -> Float,
     capCutStyle: Boolean = false,
+    canEditClipStructure: Boolean = true,
     onTrimActiveChange: (Boolean) -> Unit = {},
     onTrimScrollShiftPx: (Float) -> Unit = {}
 ) {
@@ -5899,23 +5971,26 @@ internal fun TimelineClipCard(
                     color = clipBorderColor,
                     shape = RoundedCornerShape(6.dp)
                 )
-                .pointerInput(clip.id) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            latestOnDragStart(clip.id)
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            latestOnDragMove(clip.id, dragAmount.x)
-                        },
-                        onDragEnd = {
-                            latestOnDragEnd()
-                        },
-                        onDragCancel = {
-                            latestOnDragEnd()
-                        }
-                    )
-                }
+                .then(
+                    if (!canEditClipStructure) Modifier
+                    else Modifier.pointerInput(clip.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                latestOnDragStart(clip.id)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                latestOnDragMove(clip.id, dragAmount.x)
+                            },
+                            onDragEnd = {
+                                latestOnDragEnd()
+                            },
+                            onDragCancel = {
+                                latestOnDragEnd()
+                            }
+                        )
+                    }
+                )
                 .pointerInput(clip.id, span.timelineStartSec, span.durationSec, pixelsPerSec, density, totalDurationSec) {
                     detectTapGestures(
                         onTap = { offset ->
@@ -6231,7 +6306,7 @@ internal fun TimelineClipCard(
         }
         }
         // Floating Protruding Left Trim Bracket (outside clipped filmstrip so touch zone stays wide even on tiny clips)
-        if (isSelected && !isClipDragging) {
+        if (canEditClipStructure && isSelected && !isClipDragging) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -7462,18 +7537,24 @@ internal fun ColorTabContent(
     onUpdateClip: (FcpClip) -> Unit,
     onCommitClipChange: () -> Unit = {},
     onApplyToAllClips: () -> Unit = {},
-    focusSection: FcpColorFocusSection = FcpColorFocusSection.ADJUSTMENTS
+    focusSection: FcpColorFocusSection = FcpColorFocusSection.ADJUSTMENTS,
+    allowFiltersTab: Boolean = true
 ) {
     val colors = LocalOscellionColors.current
     val haptic = LocalHapticFeedback.current
-    var activeColorSubTab by remember(focusSection) { mutableStateOf(focusSection) }
+    var activeColorSubTab by remember(focusSection, allowFiltersTab) {
+        mutableStateOf(if (allowFiltersTab) focusSection else FcpColorFocusSection.ADJUSTMENTS)
+    }
     if (selectedClip == null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Select a clip to grade color", color = colors.textMuted, fontSize = 12.sp)
         }
         return
     }
-    val isAnyModified = abs(selectedClip.exposure) > 0.05f ||
+    val isAnyModified = abs(selectedClip.brightness) > 0.05f ||
+            abs(selectedClip.exposure) > 0.05f ||
+            abs(selectedClip.highlights) > 0.05f ||
+            abs(selectedClip.shadows) > 0.05f ||
             abs(selectedClip.contrast - 100f) > 0.05f ||
             abs(selectedClip.saturation - 100f) > 0.05f ||
             abs(selectedClip.temperature) > 0.05f ||
@@ -7493,45 +7574,54 @@ internal fun ColorTabContent(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(colors.inputBg)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    listOf(
-                        FcpColorFocusSection.FILTERS to "Filters",
-                        FcpColorFocusSection.ADJUSTMENTS to "Adjust"
-                    ).forEach { (sec, label) ->
-                        val active = activeColorSubTab == sec
-                        Box(
-                            modifier = Modifier
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (active) colors.cardSurfaceElevated else Color.Transparent)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    activeColorSubTab = sec
-                                }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) colors.textMain else colors.textMuted
-                            )
+                if (allowFiltersTab) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(colors.inputBg)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        listOf(
+                            FcpColorFocusSection.FILTERS to "Filters",
+                            FcpColorFocusSection.ADJUSTMENTS to "Adjust"
+                        ).forEach { (sec, label) ->
+                            val active = activeColorSubTab == sec
+                            Box(
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (active) colors.cardSurfaceElevated else Color.Transparent)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        activeColorSubTab = sec
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) colors.textMain else colors.textMuted
+                                )
+                            }
                         }
                     }
+                } else {
+                    Text(
+                        text = "Basic Adjustments",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textMain
+                    )
                 }
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isAnyModified || selectedClip.lut != FcpLutPreset.NONE) {
+                    if (isAnyModified || (allowFiltersTab && selectedClip.lut != FcpLutPreset.NONE)) {
                         Box(
                             modifier = Modifier
                                 .height(28.dp)
@@ -7541,14 +7631,17 @@ internal fun ColorTabContent(
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onUpdateClip(
                                         selectedClip.copy(
+                                            brightness = 0f,
                                             exposure = 0f,
+                                            highlights = 0f,
+                                            shadows = 0f,
                                             contrast = 100f,
                                             saturation = 100f,
                                             temperature = 0f,
                                             tint = 0f,
                                             vignette = 0f,
                                             sharpen = 0f,
-                                            lut = FcpLutPreset.NONE
+                                            lut = if (allowFiltersTab) FcpLutPreset.NONE else selectedClip.lut
                                         )
                                     )
                                     onCommitClipChange()
@@ -7583,7 +7676,7 @@ internal fun ColorTabContent(
             }
         }
 
-        if (activeColorSubTab == FcpColorFocusSection.FILTERS) {
+        if (allowFiltersTab && activeColorSubTab == FcpColorFocusSection.FILTERS) {
             item {
                 val allLuts = FcpLutPreset.entries.toList()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -7683,6 +7776,54 @@ internal fun ColorTabContent(
         } else {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Brightness (Balanced Luminance Lift)
+                    FcpColorSliderRow(
+                        title = "Brightness",
+                        icon = Lucide.Sun,
+                        value = selectedClip.brightness,
+                        defaultValue = 0f,
+                        valueRange = -50f..50f,
+                        isBipolar = true,
+                        formatValue = { v ->
+                            val iv = v.toInt()
+                            if (iv > 0) "+$iv%" else if (iv < 0) "$iv%" else "0%"
+                        },
+                        onValueChange = { onUpdateClip(selectedClip.copy(brightness = it)) },
+                        onValueChangeFinished = onCommitClipChange,
+                        gradientColors = listOf(Color(0xFF64748B), Color(0xFFE2E8F0), Color(0xFFFFFFFF))
+                    )
+                    // Highlights (Upper Tonal Detail & Recovery)
+                    FcpColorSliderRow(
+                        title = "Highlights",
+                        icon = Lucide.Sparkles,
+                        value = selectedClip.highlights,
+                        defaultValue = 0f,
+                        valueRange = -50f..50f,
+                        isBipolar = true,
+                        formatValue = { v ->
+                            val iv = v.toInt()
+                            if (iv > 0) "+$iv%" else if (iv < 0) "$iv%" else "0%"
+                        },
+                        onValueChange = { onUpdateClip(selectedClip.copy(highlights = it)) },
+                        onValueChangeFinished = onCommitClipChange,
+                        gradientColors = listOf(Color(0xFF475569), Color(0xFFFDE68A), Color(0xFFFFFFFF))
+                    )
+                    // Shadows (Dark Detail Recovery)
+                    FcpColorSliderRow(
+                        title = "Shadows",
+                        icon = Lucide.Contrast,
+                        value = selectedClip.shadows,
+                        defaultValue = 0f,
+                        valueRange = -50f..50f,
+                        isBipolar = true,
+                        formatValue = { v ->
+                            val iv = v.toInt()
+                            if (iv > 0) "+$iv%" else if (iv < 0) "$iv%" else "0%"
+                        },
+                        onValueChange = { onUpdateClip(selectedClip.copy(shadows = it)) },
+                        onValueChangeFinished = onCommitClipChange,
+                        gradientColors = listOf(Color(0xFF090D16), Color(0xFF334155), Color(0xFF94A3B8))
+                    )
                     // Exposure (Sunlight Lux Multi-stop Gradient)
                     FcpColorSliderRow(
                         title = "Exposure",
@@ -9159,6 +9300,7 @@ private fun FcpTextLayerOverlay(
     isSelected: Boolean,
     currentTimeSecProvider: () -> Float = { 0f },
     isPlaying: Boolean = false,
+    interactive: Boolean = true,
     onSelect: () -> Unit,
     onTransform: (dxDp: Float, dyDp: Float, zoomChange: Float, rotationDelta: Float) -> Unit,
     onDuplicate: () -> Unit = {},
@@ -9426,17 +9568,21 @@ private fun FcpTextLayerOverlay(
                 .then(
                     if (isSelected) Modifier.padding(14.dp) else Modifier.padding(4.dp)
                 )
-                .pointerInput(layer.id) {
-                    detectTapGestures(onTap = { onSelect() })
-                }
-                .pointerInput(layer.id) {
-                    detectTransformGestures { _, pan, zoom, rotation ->
-                        onSelect()
-                        val dxDp = with(density) { pan.x.toDp().value }
-                        val dyDp = with(density) { pan.y.toDp().value }
-                        latestOnTransform(dxDp, dyDp, zoom, rotation)
-                    }
-                }
+                .then(
+                    if (!interactive) Modifier
+                    else Modifier
+                        .pointerInput(layer.id) {
+                            detectTapGestures(onTap = { onSelect() })
+                        }
+                        .pointerInput(layer.id) {
+                            detectTransformGestures { _, pan, zoom, rotation ->
+                                onSelect()
+                                val dxDp = with(density) { pan.x.toDp().value }
+                                val dyDp = with(density) { pan.y.toDp().value }
+                                latestOnTransform(dxDp, dyDp, zoom, rotation)
+                            }
+                        }
+                )
                 .then(
                     if (isSelected) {
                         Modifier
@@ -15544,9 +15690,11 @@ fun FcpExportSheet(
     initialRes: String = "1080p",
     initialFps: String = "30 FPS",
     previewBitmap: Bitmap? = null,
+    isTemplateRestricted: Boolean = false,
     onSaveToGallery: (String, String) -> Unit,
     onShareVideo: (String, String) -> Unit = { _, _ -> },
     onExportToStudio: (String, String) -> Unit,
+    onSaveAndPostAsFlash: (String, String) -> Unit = { _, _ -> },
     onSaveDraftOnly: () -> Unit,
     onCreateTemplate: () -> Unit = {},
     onCancelExport: () -> Unit = {},
@@ -16063,33 +16211,28 @@ fun FcpExportSheet(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Primary Cyan CTA
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CapCutColors.CyanAccent)
-                                    .clickable { onExportToStudio(selectedRes, selectedFps) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (totalDurationSec > 60f) "Export & Post (Max 60s)" else "Export & Post",
-                                    color = CapCutColors.OnCyanDark,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.5.sp
-                                )
-                            }
-
-                            // Secondary Side-by-Side Tonal Row (Save to Gallery / Share)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                            if (isTemplateRestricted) {
+                                // Template Export Mode: Save to Gallery & Post as Flash OR Save to Gallery
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp)
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CapCutColors.CyanAccent)
+                                        .clickable { onSaveAndPostAsFlash(selectedRes, selectedFps) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (totalDurationSec > 60f) "Save to Gallery & Post as Flash (Max 60s)" else "Save to Gallery & Post as Flash",
+                                        color = CapCutColors.OnCyanDark,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(CapCutColors.ElevatedBg)
                                         .clickable { onSaveToGallery(selectedRes, selectedFps) },
@@ -16097,48 +16240,95 @@ fun FcpExportSheet(
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         Icon(Lucide.Download, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
-                                        Text("Save to Gallery", color = CapCutColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                                        Text(
+                                            text = "Save to Gallery",
+                                            color = CapCutColors.TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.5.sp
+                                        )
                                     }
                                 }
+                            } else {
+                                // Primary Cyan CTA
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CapCutColors.CyanAccent)
+                                        .clickable { onExportToStudio(selectedRes, selectedFps) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (totalDurationSec > 60f) "Export & Post (Max 60s)" else "Export & Post",
+                                        color = CapCutColors.OnCyanDark,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.5.sp
+                                    )
+                                }
+
+                                // Secondary Side-by-Side Tonal Row (Save to Gallery / Share)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(CapCutColors.ElevatedBg)
+                                            .clickable { onSaveToGallery(selectedRes, selectedFps) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Lucide.Download, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
+                                            Text("Save to Gallery", color = CapCutColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(CapCutColors.ElevatedBg)
+                                            .clickable { onShareVideo(selectedRes, selectedFps) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Lucide.Share2, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
+                                            Text("Share", color = CapCutColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                                        }
+                                    }
+                                }
+
+                                // Create CapCut-Style Video Template CTA
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
                                         .height(44.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(CapCutColors.ElevatedBg)
-                                        .clickable { onShareVideo(selectedRes, selectedFps) },
+                                        .background(CapCutColors.CyanAccent.copy(alpha = 0.14f))
+                                        .border(1.dp, CapCutColors.CyanAccent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                                        .clickable { onCreateTemplate() },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
-                                        Icon(Lucide.Share2, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
-                                        Text("Share", color = CapCutColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                                        Icon(Lucide.Layers, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
+                                        Text("Share as Flash Template (3 Steps)", color = CapCutColors.CyanAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                     }
-                                }
-                            }
-
-                            // Create CapCut-Style Video Template CTA
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(CapCutColors.CyanAccent.copy(alpha = 0.14f))
-                                    .border(1.dp, CapCutColors.CyanAccent.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
-                                    .clickable { onCreateTemplate() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Icon(Lucide.Layers, contentDescription = null, tint = CapCutColors.CyanAccent, modifier = Modifier.size(15.dp))
-                                    Text("Share as Flash Template (3 Steps)", color = CapCutColors.CyanAccent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -17217,7 +17407,8 @@ data class FcpDialogState(
     val showDurationWarningDialog: Boolean = false,
     val showExitConfirmationDialog: Boolean = false,
     val textLayerCount: Int = 0,
-    val previewBitmap: Bitmap? = null
+    val previewBitmap: Bitmap? = null,
+    val isTemplateRestricted: Boolean = false
 )
 @Composable
 private fun FcpTopHeaderBar(
@@ -17474,6 +17665,7 @@ private fun FcpEditorDialogs(
     onSaveToGallery: (String, String) -> Unit,
     onShareVideo: (String, String) -> Unit = { _, _ -> },
     onExportToStudio: (String, String) -> Unit,
+    onSaveAndPostAsFlash: (String, String) -> Unit = { _, _ -> },
     onSaveDraftOnly: () -> Unit,
     onCreateTemplate: () -> Unit = {},
     onCancelExport: () -> Unit,
@@ -17523,9 +17715,11 @@ private fun FcpEditorDialogs(
             initialRes = state.initialExportRes,
             initialFps = state.initialExportFps,
             previewBitmap = state.previewBitmap,
+            isTemplateRestricted = state.isTemplateRestricted,
             onSaveToGallery = onSaveToGallery,
             onShareVideo = onShareVideo,
             onExportToStudio = onExportToStudio,
+            onSaveAndPostAsFlash = onSaveAndPostAsFlash,
             onSaveDraftOnly = onSaveDraftOnly,
             onCreateTemplate = onCreateTemplate,
             onCancelExport = onCancelExport,

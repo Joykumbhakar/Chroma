@@ -36,6 +36,10 @@ class VideoTemplateEngineTest {
                     mediaType = TemplateMediaType.VIDEO,
                     requiredDurationSec = 2.5f,
                     speed = 1f,
+                    brightness = 14f,
+                    exposure = 8f,
+                    highlights = -12f,
+                    shadows = 18f,
                     contrast = 112f,
                     lutName = "TEAL_ORANGE",
                     effectName = "FILM_GRAIN",
@@ -224,5 +228,21 @@ class VideoTemplateEngineTest {
         val consumed = PendingEditedTemplateRecipeStore.consume()
         assertEquals("recipe_1", consumed?.id)
         assertNull(PendingEditedTemplateRecipeStore.peek())
+    }
+
+    @Test
+    fun `PendingVideoTemplateHandoff defaults to restricted template mode`() {
+        val (rec, doc) = BuiltInVideoTemplates.all.first()
+        val handoff = PendingVideoTemplateHandoff(
+            templateRecord = rec,
+            document = doc,
+            selections = emptyList()
+        )
+        assertTrue(handoff.isTemplateRestricted)
+        VideoTemplateHandoffStore.set(handoff)
+        val consumed = VideoTemplateHandoffStore.consume()
+        assertNotNull(consumed)
+        assertTrue(consumed!!.isTemplateRestricted)
+        assertNull(VideoTemplateHandoffStore.peek())
     }
 }

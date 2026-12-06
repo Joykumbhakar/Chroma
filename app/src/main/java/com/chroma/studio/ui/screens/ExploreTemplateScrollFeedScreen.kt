@@ -3,17 +3,31 @@
 package com.chroma.studio.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,13 +44,16 @@ import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,16 +62,26 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.data.SavedAccountManager
@@ -68,15 +96,21 @@ import com.chroma.studio.ui.components.formatRelativeTimeLabel
 import com.chroma.studio.ui.components.rememberDoubleTapLikeState
 import com.chroma.studio.ui.theme.ChromaIcons
 import com.composables.icons.lucide.Bookmark
+import com.composables.icons.lucide.Calendar
+import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.Heart
 import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.X
 import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 sealed interface ExploreTemplateScrollItem {
     val id: String
@@ -135,13 +169,29 @@ sealed interface ExploreTemplateScrollItem {
     }
 }
 
-private val TemplateCtaBlueGradient = Brush.horizontalGradient(
-    colors = listOf(
-        Color(0xFF1A7EFF),
-        Color(0xFF0064FA),
-        Color(0xFF0052D6)
-    )
-)
+private object TemplateAppleTokens {
+    val BackgroundBlack = Color(0xFF000000)
+    val LabelSecondary = Color(0xFFAEAEB2)
+    val LabelTertiary = Color(0xFF98989D)
+
+    val SystemPinkLike = Color(0xFFFF375F)
+    val SystemBlueSaved = Color(0xFF409CFF)
+    val SystemCyanLink = Color(0xFF70D7FF)
+
+    val BlueCtaTop = Color(0xFF1E96FF)
+    val BlueCtaMid = Color(0xFF007AFF)
+    val BlueCtaBottom = Color(0xFF0062E3)
+    val BlueCtaSpecularTop = Color(0x6BFFFFFF)
+    val BlueCtaSpecularBottom = Color(0x47003080)
+
+    val LiquidSheetTop = Color(0xDB2C2C30)
+    val LiquidSheetBottom = Color(0xF01C1C1E)
+    val LiquidToastTop = Color(0xD1303034)
+    val LiquidToastBottom = Color(0xE01C1C1E)
+    val GroupedCardFill = Color(0x12FFFFFF)
+    val HairlineBorder = Color(0x42FFFFFF)
+    val HairlineDivider = Color(0x17FFFFFF)
+}
 
 @Composable
 fun ExploreTemplateScrollFeedScreen(
@@ -156,31 +206,48 @@ fun ExploreTemplateScrollFeedScreen(
     onRequireLogin: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val currentUserId = remember { FirebaseAuth.getInstance().currentUser?.uid }
     val initialIndex = remember(initialTemplateId, storyFirst) {
         items.indexOfFirst { it.id == initialTemplateId }.coerceAtLeast(0)
     }
-    var infoTarget by remember { mutableStateOf<ExploreTemplateScrollItem?>(null) }
+
+    var activeInfoTemplate by remember { mutableStateOf<ExploreTemplateScrollItem?>(null) }
+    var toastMessage by remember { mutableStateOf<String?>(null) }
+    var toastSequence by remember { mutableLongStateOf(0L) }
 
     BackHandler {
-        if (infoTarget != null) {
-            infoTarget = null
+        if (activeInfoTemplate != null) {
+            activeInfoTemplate = null
         } else {
             onClose()
         }
+    }
+
+    LaunchedEffect(toastSequence) {
+        if (toastMessage != null) {
+            delay(2200L)
+            toastMessage = null
+        }
+    }
+
+    fun showPillToast(message: String) {
+        toastMessage = message
+        toastSequence++
     }
 
     if (items.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(TemplateAppleTokens.BackgroundBlack),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "No templates available",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 14.sp
+                color = TemplateAppleTokens.LabelSecondary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium
             )
         }
         return
@@ -194,7 +261,7 @@ fun ExploreTemplateScrollFeedScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(TemplateAppleTokens.BackgroundBlack)
     ) {
         VerticalPager(
             state = pagerState,
@@ -204,8 +271,10 @@ fun ExploreTemplateScrollFeedScreen(
             }
         ) { page ->
             val item = items[page]
-            TemplateFeedPage(
+            val isActivePage = pagerState.settledPage == page
+            TemplateFeedSlide(
                 item = item,
+                isActivePage = isActivePage,
                 currentUserId = currentUserId,
                 onBack = onClose,
                 onLike = { forceLike ->
@@ -213,6 +282,7 @@ fun ExploreTemplateScrollFeedScreen(
                     if (uid.isNullOrBlank() || SavedAccountManager.isGuest(context)) {
                         onRequireLogin()
                     } else {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         SoundManager.playReaction()
                         onToggleLike(item, forceLike)
                     }
@@ -222,11 +292,15 @@ fun ExploreTemplateScrollFeedScreen(
                     if (uid.isNullOrBlank() || SavedAccountManager.isGuest(context)) {
                         onRequireLogin()
                     } else {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val currentlySaved = item.savedBy.contains(uid)
+                        showPillToast(if (!currentlySaved) "Saved to Templates" else "Removed from Saved")
                         onToggleSave(item)
                     }
                 },
                 onShowInfo = {
-                    infoTarget = item
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeInfoTemplate = item
                 },
                 onCreatorClick = {
                     if (item.creatorId.isNotBlank()) {
@@ -234,29 +308,49 @@ fun ExploreTemplateScrollFeedScreen(
                     }
                 },
                 onUseTemplate = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onUseTemplate(item)
                 }
             )
         }
-    }
 
-    infoTarget?.let { target ->
-        TemplateCreatorInfoDialog(
-            item = target,
-            onDismiss = { infoTarget = null },
-            onCreatorClick = {
-                infoTarget = null
-                if (target.creatorId.isNotBlank()) {
-                    onNavigateToProfile(target.creatorId)
-                }
+        // Apple Liquid Glass Info Sheet (Strictly Creator + Creation Timestamp only)
+        TemplateInfoBottomSheet(
+            item = activeInfoTemplate,
+            onDismiss = { activeInfoTemplate = null },
+            onCreatorClick = { userId ->
+                activeInfoTemplate = null
+                onNavigateToProfile(userId)
             }
         )
+
+        // Non-blocking Apple Dynamic Pill Toast inside the dialog window
+        AnimatedVisibility(
+            visible = toastMessage != null,
+            enter = fadeIn(tween(220)) + slideInVertically(
+                initialOffsetY = { -it / 2 },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ),
+            exit = fadeOut(tween(180)) + slideOutVertically(
+                targetOffsetY = { -it / 2 },
+                animationSpec = tween(180)
+            ),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 14.dp)
+        ) {
+            toastMessage?.let { msg ->
+                TemplateApplePillToast(message = msg)
+            }
+        }
     }
 }
 
 @Composable
-private fun TemplateFeedPage(
+private fun TemplateFeedSlide(
     item: ExploreTemplateScrollItem,
+    isActivePage: Boolean,
     currentUserId: String?,
     onBack: () -> Unit,
     onLike: (forceLike: Boolean) -> Unit,
@@ -267,7 +361,13 @@ private fun TemplateFeedPage(
 ) {
     val doubleTapState = rememberDoubleTapLikeState()
     var isTitleExpanded by remember(item.id) { mutableStateOf(false) }
-    var hasTitleOverflow by remember(item.id) { mutableStateOf(false) }
+
+    // Collapse expanded title when scrolling away from this slide
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage && isTitleExpanded) {
+            isTitleExpanded = false
+        }
+    }
 
     val isLiked = remember(item.likedBy, currentUserId) {
         currentUserId != null && item.likedBy.contains(currentUserId)
@@ -275,33 +375,31 @@ private fun TemplateFeedPage(
     val isSaved = remember(item.savedBy, currentUserId) {
         currentUserId != null && item.savedBy.contains(currentUserId)
     }
-    val likeScale by animateFloatAsState(
-        targetValue = if (isLiked) 1.12f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "template_like_scale"
-    )
 
     val creatorName = remember(item.authorDisplayName, item.authorUsername) {
         item.authorDisplayName.ifBlank { item.authorUsername.ifBlank { "Creator" } }
     }
     val creatorHandle = remember(item.authorUsername) {
-        item.authorUsername.ifBlank { "creator" }
+        val clean = item.authorUsername.trim()
+        if (clean.isBlank()) "@creator" else if (clean.startsWith("@")) clean else "@$clean"
     }
-    val titleText = remember(item.title) {
-        item.title.trim().ifBlank { "Untitled Template" }
+    val titleText = remember(item.title, item.description) {
+        val rawTitle = item.title.trim()
+        val rawDesc = item.description.trim()
+        when {
+            rawTitle.isBlank() && rawDesc.isBlank() -> "Untitled Template"
+            rawTitle.isBlank() -> rawDesc
+            rawDesc.isNotBlank() && !rawDesc.equals(rawTitle, ignoreCase = true) -> "$rawTitle — $rawDesc"
+            else -> rawTitle
+        }
     }
-    val extraDescription = remember(item.description, titleText) {
-        val desc = item.description.trim()
-        if (desc.isNotBlank() && !desc.equals(titleText, ignoreCase = true)) desc else ""
-    }
-    val canExpandTitle = hasTitleOverflow || extraDescription.isNotBlank()
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF0A0A0D))
     ) {
-        // Full-bleed template visual (no top/bottom shadow scrims)
+        // 1. Full-bleed Template Media Canvas (Zero top or bottom shadow overlays)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -360,218 +458,391 @@ private fun TemplateFeedPage(
             }
         }
 
+        // 1b. Borderless double-tap heart burst
         FlatDoubleTapHeartOverlay(
             state = doubleTapState,
-            modifier = Modifier.align(Alignment.Center)
+            modifier = Modifier.align(Alignment.Center),
+            heartColor = TemplateAppleTokens.SystemPinkLike
         )
 
-        // Minimal Back navigation button at top-left (no top shadow/scrim)
+        // Minimal Borderless Back Button at Top-Left (No circle backing, zero top shadow)
+        val backInteraction = remember { MutableInteractionSource() }
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
-                .padding(start = 14.dp, top = 10.dp)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.34f))
-                .clickable(onClick = onBack),
-            contentAlignment = Alignment.Center
+                .padding(start = 10.dp, top = 8.dp)
+                .size(44.dp)
+                .semantics { contentDescription = "Back" }
+                .clickable(
+                    interactionSource = backInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onBack
+                )
         ) {
             Icon(
                 imageVector = Lucide.ChevronLeft,
                 contentDescription = "Back",
                 tint = Color.White,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
 
-        // Bottom content: Creator info + 1-line title + 3-button right rail + full-width Blue Gradient CTA
-        // Strictly NO bottom gradient scrim/shadow.
+        // 2. Right Action Stack: ONLY 1. Like, 2. Save, 3. Info (Borderless Floating Icons, No Circles)
         Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 104.dp)
+        ) {
+            // 1. Like Button with rolling count animation
+            FloatingTemplateActionButton(
+                label = formatCompactMetric(item.likesCount.coerceAtLeast(if (isLiked) 1 else 0)),
+                contentDescription = if (isLiked) "Unlike template" else "Like template",
+                triggerPopKey = isLiked,
+                animateLabelTransition = true,
+                animateUp = isLiked,
+                onClick = { onLike(false) }
+            ) {
+                Icon(
+                    imageVector = if (isLiked) ChromaIcons.HeartFilled else Lucide.Heart,
+                    contentDescription = null,
+                    tint = if (isLiked) TemplateAppleTokens.SystemPinkLike else Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            // 2. Save Button
+            FloatingTemplateActionButton(
+                label = if (isSaved) "Saved" else "Save",
+                contentDescription = if (isSaved) "Remove from saved" else "Save template",
+                triggerPopKey = isSaved,
+                onClick = onSave
+            ) {
+                Icon(
+                    imageVector = if (isSaved) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
+                    contentDescription = null,
+                    tint = if (isSaved) TemplateAppleTokens.SystemBlueSaved else Color.White,
+                    modifier = Modifier.size(27.dp)
+                )
+            }
+
+            // 3. Info Button (Strictly Creator & Timestamp)
+            FloatingTemplateActionButton(
+                label = "Info",
+                contentDescription = "Template info",
+                triggerPopKey = null,
+                onClick = onShowInfo
+            ) {
+                Icon(
+                    imageVector = Lucide.Info,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(27.dp)
+                )
+            }
+        }
+
+        // 3. Bottom Profile + Single-Line Expandable Title + Full-Width Apple Blue Gradient CTA (Zero Shadows)
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
         ) {
+            // Creator Profile Row: Avatar, Name, Verified Badge (if verified), @username
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 64.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onCreatorClick
+                    )
             ) {
-                // Bottom-left: Avatar, Name, VerifiedBadge, @username + 1-line Title
+                IosAvatarView(
+                    name = creatorName,
+                    avatarUrl = item.authorAvatarUrl,
+                    size = 44.dp,
+                    modifier = Modifier.border(
+                        width = 0.75.dp,
+                        color = Color.White.copy(alpha = 0.30f),
+                        shape = CircleShape
+                    )
+                )
+
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 14.dp)
-                        .animateContentSize()
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.weight(1f)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onCreatorClick)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IosAvatarView(
-                            name = creatorName,
-                            avatarUrl = item.authorAvatarUrl,
-                            size = 38.dp
+                        Text(
+                            text = creatorName,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.25).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = creatorName,
-                                    color = Color.White,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (item.authorVerified) {
-                                    VerifiedBadge(
-                                        size = 14.dp,
-                                        tone = item.authorVerifiedTone,
-                                        userId = item.creatorId.takeIf { it.isNotBlank() }
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "@$creatorHandle",
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        if (item.authorVerified) {
+                            VerifiedBadge(
+                                size = 16.dp,
+                                tone = item.authorVerifiedTone,
+                                userId = item.creatorId.takeIf { it.isNotBlank() }
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
-
-                    val titleInteractionSource = remember { MutableInteractionSource() }
-                    if (!isTitleExpanded) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(
-                                    interactionSource = titleInteractionSource,
-                                    indication = null
-                                ) {
-                                    if (canExpandTitle) {
-                                        isTitleExpanded = true
-                                    }
-                                }
-                        ) {
-                            Text(
-                                text = titleText,
-                                color = Color.White.copy(alpha = 0.96f),
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { layout ->
-                                    hasTitleOverflow = layout.hasVisualOverflow
-                                },
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (canExpandTitle) {
-                                Text(
-                                    text = if (hasTitleOverflow) "read more" else "...read more",
-                                    color = Color.White.copy(alpha = 0.72f),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(start = if (hasTitleOverflow) 2.dp else 0.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(
-                                    interactionSource = titleInteractionSource,
-                                    indication = null
-                                ) {
-                                    isTitleExpanded = false
-                                },
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = titleText,
-                                color = Color.White.copy(alpha = 0.98f),
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                lineHeight = 19.sp
-                            )
-                            if (extraDescription.isNotBlank()) {
-                                Text(
-                                    text = extraDescription,
-                                    color = Color.White.copy(alpha = 0.84f),
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp
-                                )
-                            }
-                            Text(
-                                text = "Show less",
-                                color = Color.White.copy(alpha = 0.68f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-
-                // Bottom-right vertical rail: ONLY Like, Save, and Info
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.padding(bottom = 2.dp)
-                ) {
-                    TemplateFeedActionButton(
-                        icon = if (isLiked) ChromaIcons.HeartFilled else Lucide.Heart,
-                        tint = if (isLiked) Color(0xFFFF2D55) else Color.White,
-                        label = formatCompactMetric(item.likesCount.coerceAtLeast(if (isLiked) 1 else 0)),
-                        scale = likeScale,
-                        onClick = { onLike(false) }
-                    )
-                    TemplateFeedActionButton(
-                        icon = if (isSaved) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
-                        tint = if (isSaved) Color(0xFFFFD60A) else Color.White,
-                        label = if (isSaved) "Saved" else "Save",
-                        onClick = onSave
-                    )
-                    TemplateFeedActionButton(
-                        icon = Lucide.Info,
-                        tint = Color.White,
-                        label = "Info",
-                        onClick = onShowInfo
+                    Text(
+                        text = creatorHandle,
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Normal,
+                        letterSpacing = (-0.12).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
-            // Main "Use This Template" button: Full width, fully rounded edges, clean Blue Gradient, no shadow
-            Box(
+            // Pixel-accurate 1-line collapsed ("Title…read more"), expandable on tap
+            ExpandableTemplateTitle(
+                title = titleText,
+                isExpanded = isTitleExpanded,
+                onToggle = { isTitleExpanded = !isTitleExpanded },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(CircleShape)
-                    .background(TemplateCtaBlueGradient)
-                    .clickable(onClick = onUseTemplate),
-                contentAlignment = Alignment.Center
-            ) {
+                    .padding(end = 64.dp)
+            )
+
+            // Full-width, fully rounded Apple Blue Gradient Primary CTA
+            Spacer(modifier = Modifier.height(2.dp))
+            TemplateBlueGradientButton(
+                text = "Use This Template",
+                onClick = onUseTemplate,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingTemplateActionButton(
+    label: String,
+    contentDescription: String,
+    triggerPopKey: Any?,
+    animateLabelTransition: Boolean = false,
+    animateUp: Boolean = true,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.88f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "templateActionPressScale"
+    )
+
+    val popScale = remember { Animatable(1f) }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(triggerPopKey) {
+        if (initialized && triggerPopKey != null) {
+            popScale.snapTo(1f)
+            popScale.animateTo(1.22f, animationSpec = tween(120, easing = FastOutSlowInEasing))
+            popScale.animateTo(1f, animationSpec = spring(dampingRatio = 0.45f, stiffness = 450f))
+        } else {
+            initialized = true
+        }
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(44.dp)
+                .scale(pressScale * popScale.value)
+        ) {
+            icon()
+        }
+
+        if (animateLabelTransition) {
+            AnimatedContent(
+                targetState = label,
+                transitionSpec = {
+                    val direction = if (animateUp) 1 else -1
+                    (slideInVertically(tween(180)) { direction * it / 2 } + fadeIn(tween(180))) togetherWith
+                        (slideOutVertically(tween(150)) { -direction * it / 2 } + fadeOut(tween(140)))
+                },
+                label = "templateRollingCount"
+            ) { targetLabel ->
                 Text(
-                    text = "Use This Template",
-                    color = Color.White,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = targetLabel,
+                    color = Color.White.copy(alpha = 0.95f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = (-0.12).sp,
                     maxLines = 1
+                )
+            }
+        } else {
+            Text(
+                text = label,
+                color = Color.White.copy(alpha = 0.95f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.12).sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExpandableTemplateTitle(
+    title: String,
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val textMeasurer = rememberTextMeasurer()
+
+    val bodyStyle = remember {
+        TextStyle(
+            color = Color.White.copy(alpha = 0.92f),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = (-0.15).sp,
+            lineHeight = 19.sp
+        )
+    }
+    val actionStyle = remember {
+        TextStyle(
+            color = TemplateAppleTokens.SystemCyanLink,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.15).sp,
+            lineHeight = 19.sp
+        )
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+    ) {
+        val maxWidthPx = constraints.maxWidth
+
+        val (collapsedPrefix, needsTruncation) = remember(title, maxWidthPx) {
+            if (maxWidthPx <= 0) {
+                title to false
+            } else {
+                val fullLayout = textMeasurer.measure(
+                    text = title,
+                    style = bodyStyle,
+                    maxLines = 1,
+                    constraints = Constraints(maxWidth = maxWidthPx)
+                )
+                if (!fullLayout.hasVisualOverflow) {
+                    title to false
+                } else {
+                    val suffixWidth = textMeasurer.measure(
+                        text = "\u2026read more",
+                        style = actionStyle,
+                        maxLines = 1
+                    ).size.width
+                    val availableForPrefix = (maxWidthPx - suffixWidth - 6).coerceAtLeast(0)
+                    val prefixLayout = textMeasurer.measure(
+                        text = title,
+                        style = bodyStyle,
+                        maxLines = 1,
+                        constraints = Constraints(maxWidth = availableForPrefix)
+                    )
+                    val endOffset = prefixLayout.getLineEnd(0, visibleEnd = true).coerceIn(0, title.length)
+                    title.substring(0, endOffset).trimEnd() to true
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (needsTruncation) {
+                        Modifier.clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = onToggle
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            if (!isExpanded || !needsTruncation) {
+                val collapsedAnnotated = remember(collapsedPrefix, needsTruncation) {
+                    buildAnnotatedString {
+                        append(collapsedPrefix)
+                        if (needsTruncation) {
+                            withStyle(
+                                SpanStyle(
+                                    color = TemplateAppleTokens.SystemCyanLink,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            ) {
+                                append("\u2026read more")
+                            }
+                        }
+                    }
+                }
+                Text(
+                    text = collapsedAnnotated,
+                    style = bodyStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip
+                )
+            } else {
+                val expandedAnnotated = remember(title) {
+                    buildAnnotatedString {
+                        append(title)
+                        append(" ")
+                        withStyle(
+                            SpanStyle(
+                                color = TemplateAppleTokens.SystemCyanLink,
+                                fontWeight = FontWeight.Medium
+                            )
+                        ) {
+                            append("Show less")
+                        }
+                    }
+                }
+                Text(
+                    text = expandedAnnotated,
+                    style = bodyStyle.copy(lineHeight = 19.5.sp)
                 )
             }
         }
@@ -579,182 +850,400 @@ private fun TemplateFeedPage(
 }
 
 @Composable
-private fun TemplateFeedActionButton(
-    icon: ImageVector,
-    tint: Color,
-    label: String,
-    scale: Float = 1f,
-    onClick: () -> Unit
+private fun TemplateBlueGradientButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .scale(scale),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(26.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.975f else 1f,
+        animationSpec = tween(durationMillis = 140),
+        label = "templateCtaScale"
+    )
+    val pressOverlayAlpha by animateFloatAsState(
+        targetValue = if (isPressed) 0.12f else 0f,
+        animationSpec = tween(durationMillis = 120),
+        label = "templateCtaPressOverlay"
+    )
+
+    val gradientBrush = remember {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to TemplateAppleTokens.BlueCtaTop,
+                0.5f to TemplateAppleTokens.BlueCtaMid,
+                1.0f to TemplateAppleTokens.BlueCtaBottom
             )
-        }
-        Spacer(Modifier.height(2.dp))
+        )
+    }
+
+    val borderBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                TemplateAppleTokens.BlueCtaSpecularTop,
+                TemplateAppleTokens.BlueCtaSpecularBottom
+            )
+        )
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .scale(scale)
+            .height(52.dp)
+            .clip(CircleShape)
+            .background(gradientBrush)
+            .background(Color.Black.copy(alpha = pressOverlayAlpha))
+            .border(width = 0.75.dp, brush = borderBrush, shape = CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+    ) {
         Text(
-            text = label,
+            text = text,
             color = Color.White,
-            fontSize = 11.5.sp,
+            fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
+            letterSpacing = (-0.28).sp,
             maxLines = 1
         )
     }
 }
 
 @Composable
-private fun TemplateCreatorInfoDialog(
-    item: ExploreTemplateScrollItem,
+private fun TemplateInfoBottomSheet(
+    item: ExploreTemplateScrollItem?,
     onDismiss: () -> Unit,
-    onCreatorClick: () -> Unit
+    onCreatorClick: (userId: String) -> Unit
 ) {
-    val creatorName = remember(item.authorDisplayName, item.authorUsername) {
-        item.authorDisplayName.ifBlank { item.authorUsername.ifBlank { "Creator" } }
+    var displayedItem by remember { mutableStateOf(item) }
+    if (item != null) {
+        displayedItem = item
     }
-    val creatorHandle = remember(item.authorUsername) {
-        item.authorUsername.ifBlank { "creator" }
-    }
-    val createdExactLabel = remember(item.timestamp) {
-        if (item.timestamp <= 0L) {
-            "Unknown date"
-        } else {
-            SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault()).format(Date(item.timestamp))
+
+    val isVisible = item != null
+    val scope = rememberCoroutineScope()
+    val dragOffsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(LocalDensity.current) { 92.dp.toPx() }
+
+    LaunchedEffect(isVisible) {
+        if (isVisible) {
+            dragOffsetY.snapTo(0f)
         }
     }
-    val createdRelativeLabel = remember(item.timestamp) {
-        if (item.timestamp <= 0L) "" else formatRelativeTimeLabel(item.timestamp)
-    }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = true)
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF16161B),
-            shadowElevation = 0.dp
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(tween(220)),
+            exit = fadeOut(tween(200))
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = "Template Info",
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.48f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(
+                    dampingRatio = 0.86f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+            ),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            displayedItem?.let { current ->
+                val creatorName = remember(current.authorDisplayName, current.authorUsername) {
+                    current.authorDisplayName.ifBlank { current.authorUsername.ifBlank { "Creator" } }
+                }
+                val creatorHandle = remember(current.authorUsername) {
+                    val clean = current.authorUsername.trim()
+                    if (clean.isBlank()) "@creator" else if (clean.startsWith("@")) clean else "@$clean"
+                }
+                val createdLabel = remember(current.timestamp) {
+                    if (current.timestamp <= 0L) {
+                        "Unknown date"
+                    } else {
+                        val exact = SimpleDateFormat("MMMM d, yyyy 'at' h:mm a", Locale.getDefault()).format(Date(current.timestamp))
+                        val rel = formatRelativeTimeLabel(current.timestamp)
+                        if (rel.isNotBlank()) "$exact ($rel)" else exact
+                    }
+                }
+
+                val sheetShape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
+                val sheetBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        TemplateAppleTokens.LiquidSheetTop,
+                        TemplateAppleTokens.LiquidSheetBottom
+                    )
                 )
 
-                // Strictly Creator (Who made this template)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Created by",
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
+                        .clip(sheetShape)
+                        .background(sheetBrush)
+                        .border(width = 0.6.dp, color = TemplateAppleTokens.HairlineBorder, shape = sheetShape)
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onVerticalDrag = { _, dragAmount ->
+                                    scope.launch {
+                                        val nextOffset = if (dragOffsetY.value + dragAmount < 0f) {
+                                            (dragOffsetY.value + dragAmount * 0.14f).coerceAtLeast(-20f)
+                                        } else {
+                                            dragOffsetY.value + dragAmount
+                                        }
+                                        dragOffsetY.snapTo(nextOffset)
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (dragOffsetY.value > dismissThresholdPx) {
+                                        onDismiss()
+                                    } else {
+                                        scope.launch {
+                                            dragOffsetY.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.72f,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch { dragOffsetY.animateTo(0f) }
+                                }
+                            )
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .navigationBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp)
+                ) {
+                    // iOS Grabber Pill
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(36.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.30f))
                     )
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .clickable(enabled = item.creatorId.isNotBlank(), onClick = onCreatorClick)
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(horizontal = 4.dp)
                     ) {
-                        IosAvatarView(
-                            name = creatorName,
-                            avatarUrl = item.authorAvatarUrl,
-                            size = 40.dp
+                        Text(
+                            text = "Template Info",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .semantics { contentDescription = "Close" }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = onDismiss
+                                )
+                        ) {
+                            Icon(
+                                imageVector = Lucide.X,
+                                contentDescription = "Close",
+                                tint = Color.White.copy(alpha = 0.82f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    // iOS Inset Grouped List: STRICTLY ONLY Creator & Creation Date
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(TemplateAppleTokens.GroupedCardFill)
+                            .border(
+                                width = 0.5.dp,
+                                color = Color.White.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(22.dp)
+                            )
+                    ) {
+                        // Row 1: Who made this template
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = current.creatorId.isNotBlank()) {
+                                    onCreatorClick(current.creatorId)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            IosAvatarView(
+                                name = creatorName,
+                                avatarUrl = current.authorAvatarUrl,
+                                size = 44.dp,
+                                modifier = Modifier.border(
+                                    width = 0.5.dp,
+                                    color = Color.White.copy(alpha = 0.25f),
+                                    shape = CircleShape
+                                )
+                            )
+
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = creatorName,
-                                    color = Color.White,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    text = "Created by",
+                                    color = TemplateAppleTokens.LabelTertiary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = creatorName,
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.2).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (current.authorVerified) {
+                                        VerifiedBadge(
+                                            size = 16.dp,
+                                            tone = current.authorVerifiedTone,
+                                            userId = current.creatorId.takeIf { it.isNotBlank() }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = creatorHandle,
+                                    color = TemplateAppleTokens.LabelSecondary,
+                                    fontSize = 13.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (item.authorVerified) {
-                                    VerifiedBadge(
-                                        size = 14.dp,
-                                        tone = item.authorVerifiedTone,
-                                        userId = item.creatorId.takeIf { it.isNotBlank() }
-                                    )
-                                }
                             }
-                            Text(
-                                text = "@$creatorHandle",
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 12.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        }
+
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = TemplateAppleTokens.HairlineDivider
+                        )
+
+                        // Row 2: When it was made
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Text(
+                                    text = "Created on",
+                                    color = TemplateAppleTokens.LabelTertiary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = createdLabel,
+                                    color = Color.White,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = (-0.18).sp
+                                )
+                            }
+
+                            Icon(
+                                imageVector = Lucide.Calendar,
+                                contentDescription = null,
+                                tint = TemplateAppleTokens.SystemBlueSaved,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .size(20.dp)
                             )
                         }
                     }
                 }
-
-                // Strictly Timestamp (When this template was made)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Created on",
-                        color = Color.White.copy(alpha = 0.6f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = if (createdRelativeLabel.isNotBlank()) {
-                            "$createdExactLabel ($createdRelativeLabel)"
-                        } else {
-                            createdExactLabel
-                        },
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.1f))
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Close",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun TemplateApplePillToast(message: String) {
+    val toastBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                TemplateAppleTokens.LiquidToastTop,
+                TemplateAppleTokens.LiquidToastBottom
+            )
+        )
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(toastBrush)
+            .border(width = 0.6.dp, color = TemplateAppleTokens.HairlineBorder, shape = CircleShape)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+    ) {
+        Icon(
+            imageVector = Lucide.Check,
+            contentDescription = null,
+            tint = TemplateAppleTokens.SystemBlueSaved,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = message,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.15).sp
+        )
     }
 }

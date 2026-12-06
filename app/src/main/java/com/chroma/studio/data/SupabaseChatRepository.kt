@@ -675,21 +675,39 @@ class SupabaseChatRepository {
         try {
             val roomRef = chatsCollection.document(roomId)
 
-            // Fetch up to 30 recent messages first so we can commit room + message updates in 1 atomic WriteBatch (zero transaction locks!)
+            // Queue local persistent zero-unread immediately so UI & Firestore offline cache clear with zero lag
+            try {
+                roomRef.update("unreadCount.${currentUser.uid}", 0)
+            } catch (_: Exception) {}
+
+            // Fetch up to 50 recent messages (with CACHE fallback on offline/slow connections)
             val recentDocs = try {
                 roomRef.collection("messages")
                     .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
-                    .limit(30)
+                    .limit(50)
                     .get()
                     .await()
                     .documents
             } catch (_: Exception) {
-                emptyList()
+                try {
+                    roomRef.collection("messages")
+                        .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                        .limit(50)
+                        .get(com.google.firebase.firestore.Source.CACHE)
+                        .await()
+                        .documents
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
 
             val now = System.currentTimeMillis()
             val participants = roomParticipantsCache[roomId] ?: run {
-                val roomSnap = try { roomRef.get().await() } catch (_: Exception) { null }
+                val roomSnap = try {
+                    roomRef.get(com.google.firebase.firestore.Source.CACHE).await()
+                } catch (_: Exception) {
+                    try { roomRef.get().await() } catch (_: Exception) { null }
+                }
                 val room = roomSnap?.toChatRoomSafe()
                 if (room != null) {
                     roomParticipantsCache[roomId] = room.participants
@@ -704,7 +722,8 @@ class SupabaseChatRepository {
                 @Suppress("UNCHECKED_CAST")
                 val readByMap = doc.get("readBy") as? Map<String, Any?>
                 val userAlreadyRead = readByMap?.containsKey(currentUser.uid) == true
-                senderId != null && senderId != currentUser.uid && !userAlreadyRead
+                val docIsRead = doc.getBoolean("isRead") ?: doc.getBoolean("read") ?: false
+                senderId != null && senderId != currentUser.uid && (!userAlreadyRead || (!isGroupRoom && !docIsRead))
             }
 
             val batch = firestore.batch()
@@ -714,6 +733,7 @@ class SupabaseChatRepository {
             // Only mark room-level read/delivered flags if we actually verified the latest doc belongs to the other user
             val latestDoc = recentDocs.firstOrNull()
             val latestSender = latestDoc?.getString("senderId")
+            val latestTs = latestDoc?.getLong("timestamp") ?: 0L
             if (latestDoc != null && latestSender != null && latestSender != currentUser.uid) {
                 roomUpdates["lastMessageIsDelivered"] = true
                 if (!isGroupRoom) {
@@ -754,9 +774,29 @@ class SupabaseChatRepository {
                 }
                 batch.update(doc.reference, updates)
             }
+            try {
+                com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                    context = com.chroma.studio.ChromaApp.instance,
+                    roomId = roomId,
+                    latestMessageTimestampMs = latestTs,
+                    latestMessageId = latestDoc?.id,
+                    userId = currentUser.uid
+                )
+            } catch (_: Exception) {}
             batch.commit().await()
         } catch (e: Exception) {
             Log.e("SupabaseChatRepository", "Error marking as read", e)
+        }
+    }
+
+    suspend fun markAsUnread(roomId: String) = withContext(Dispatchers.IO) {
+        val currentUser = auth.currentUser ?: return@withContext
+        try {
+            chatsCollection.document(roomId)
+                .update("unreadCount.${currentUser.uid}", 1)
+                .await()
+        } catch (e: Exception) {
+            Log.e("SupabaseChatRepository", "Error marking as unread", e)
         }
     }
 
@@ -844,7 +884,7 @@ class SupabaseChatRepository {
 
         val listener = chatsCollection
             .whereArrayContains("participants", uid)
-            .addSnapshotListener { snapshot, e ->
+            .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, e ->
                 if (e != null) {
                     Log.w("SupabaseChatRepository", "Listen failed for chats (offline/error): ${e.message}")
                     val cached = com.chroma.studio.chat.data.ChatLocalCacheManager.getCachedRecentChats(
@@ -857,6 +897,8 @@ class SupabaseChatRepository {
                     return@addSnapshotListener
                 }
 
+                val isFromCache = snapshot?.metadata?.isFromCache == true
+                val hasPendingWrites = snapshot?.metadata?.hasPendingWrites() == true
                 val rawChats = snapshot?.documents?.mapNotNull { it.toChatRoomSafe() }
                     ?.filter { uid in it.participants }
                     ?: emptyList()
@@ -869,7 +911,18 @@ class SupabaseChatRepository {
                     roomDisappearingHoursCache[chat.id] = chat.disappearingHours
                 }
                 val activeChats = rawChats.filter { !it.deletedBy.contains(uid) && !it.archivedBy.contains(uid) }
-                trySend(activeChats.sortedByDescending { it.lastMessageTime })
+                val reconciled = try {
+                    com.chroma.studio.chat.data.ChatLocalCacheManager.reconcileSnapshotRooms(
+                        context = com.chroma.studio.ChromaApp.instance,
+                        snapshotRooms = activeChats,
+                        isFromCacheSnapshot = isFromCache,
+                        hasPendingWrites = hasPendingWrites,
+                        userId = uid
+                    )
+                } catch (_: Exception) {
+                    activeChats.sortedByDescending { it.lastMessageTime }
+                }
+                trySend(reconciled)
             }
 
         awaitClose { listener.remove() }

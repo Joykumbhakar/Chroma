@@ -411,6 +411,13 @@ fun OneUiCollapsingConversationsScreen(
 
     var isUnreadBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val totalUnreadMessages = remember(chats) { chats.sumOf { it.unreadCount } }
+    var previousUnreadForBanner by remember { mutableIntStateOf(totalUnreadMessages) }
+    LaunchedEffect(totalUnreadMessages) {
+        if (totalUnreadMessages > previousUnreadForBanner) {
+            isUnreadBannerDismissed = false
+        }
+        previousUnreadForBanner = totalUnreadMessages
+    }
     val filteredChats = remember(chats, activeTab, searchQuery, pinnedChatIds, lockedChatIds) {
         val base = chats.filter { chat ->
             val isLocked = chat.id in lockedChatIds

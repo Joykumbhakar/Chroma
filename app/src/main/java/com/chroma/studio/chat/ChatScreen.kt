@@ -641,89 +641,52 @@ private fun ChatScreenContent(
 
 
 
-    var chats by remember(recentRooms, userProfiles, isOtherOnline, otherLastSeen, onlineUsersPresence, typingStatuses, mutedChatIds, blockedUserIds, isInsideChat, activeChatBase, outboxStatuses) {
+    val baseConversationList = remember(
+        recentRooms,
+        userProfiles,
+        onlineUsersPresence,
+        typingStatuses,
+        mutedChatIds,
+        blockedUserIds,
+        outboxStatuses,
+        currentUid
+    ) {
+        recentRooms.map { room ->
+            val oUid = if (!room.isGroup) room.participants.firstOrNull { it != currentUid } else null
+            val oProfile = oUid?.let { userProfiles[it] }
+            val allowO = room.isGroup || (oProfile?.showOnlineStatus != false)
+            val presence = if (oUid != null) onlineUsersPresence[oUid] else null
+            val isOnline = allowO && !room.isGroup && (presence?.online == true)
+            val lastSeenTime = if (allowO) (presence?.lastOnline ?: oProfile?.lastSeen) else null
+            val normalizedId = com.chroma.studio.data.OnlineStatusManager.normalizeRoomId(room.id, currentUid, oUid)
+            val roomTyping = typingStatuses[room.id] ?: typingStatuses[normalizedId] ?: emptyMap()
+            ChatAdapters.toChatConversation(
+                room = room,
+                currentUid = currentUid,
+                userProfiles = userProfiles,
+                isOnline = isOnline,
+                lastSeenTime = lastSeenTime,
+                typingMap = roomTyping,
+                localOutboxStatus = outboxStatuses[room.id]
+            ).copy(
+                isMuted = mutedChatIds.contains(room.id),
+                isBlocked = !room.isGroup && oUid != null && blockedUserIds.contains(oUid)
+            )
+        }
+    }
 
+    var chats by remember(baseConversationList, isInsideChat, activeChatBase) {
         mutableStateOf(
-
             if (isInsideChat) {
-
-                val found = recentRooms.find { it.id == activeChatId }
-                if (found != null) {
-                    recentRooms.map { room ->
-                        if (room.id == activeChatId) activeChatBase
-                        else {
-                            val oUid = if (!room.isGroup) room.participants.firstOrNull { it != currentUid } else null
-                            val oProfile = oUid?.let { userProfiles[it] }
-                            val allowO = room.isGroup || (oProfile?.showOnlineStatus != false)
-                            val presence = if (oUid != null) onlineUsersPresence[oUid] else null
-                            val isOnline = allowO && !room.isGroup && (presence?.online == true)
-                            val lastSeenTime = if (allowO) (presence?.lastOnline ?: oProfile?.lastSeen) else null
-                            val normalizedId = com.chroma.studio.data.OnlineStatusManager.normalizeRoomId(room.id, currentUid, oUid)
-                            val roomTyping = typingStatuses[room.id] ?: typingStatuses[normalizedId] ?: emptyMap()
-                            ChatAdapters.toChatConversation(
-                                room = room,
-                                currentUid = currentUid,
-                                userProfiles = userProfiles,
-                                isOnline = isOnline,
-                                lastSeenTime = lastSeenTime,
-                                typingMap = roomTyping,
-                                localOutboxStatus = outboxStatuses[room.id]
-                            ).copy(
-                                isMuted = mutedChatIds.contains(room.id),
-                                isBlocked = !room.isGroup && oUid != null && blockedUserIds.contains(oUid)
-                            )
-                        }
-                    }
+                if (baseConversationList.any { it.id == activeChatBase.id }) {
+                    baseConversationList.map { if (it.id == activeChatBase.id) activeChatBase else it }
                 } else {
                     listOf(activeChatBase)
                 }
-
             } else {
-
-                recentRooms.map { room ->
-
-                    val oUid = if (!room.isGroup) room.participants.firstOrNull { it != currentUid } else null
-
-                    val oProfile = oUid?.let { userProfiles[it] }
-                    val allowO = room.isGroup || (oProfile?.showOnlineStatus != false)
-                    val presence = if (oUid != null) onlineUsersPresence[oUid] else null
-
-                    val isOnline = allowO && !room.isGroup && (presence?.online == true || (room.id == activeChatId && isOtherOnline))
-
-                    val lastSeenTime = if (allowO) {
-                        ((presence?.lastOnline ?: if (room.id == activeChatId) otherLastSeen else null) ?: oProfile?.lastSeen)
-                    } else null
-
-                    val normalizedId = com.chroma.studio.data.OnlineStatusManager.normalizeRoomId(room.id, currentUid, oUid)
-                            val roomTyping = typingStatuses[room.id] ?: typingStatuses[normalizedId] ?: emptyMap()
-
-                    ChatAdapters.toChatConversation(
-
-                        room = room,
-
-                        currentUid = currentUid,
-
-                        userProfiles = userProfiles,
-
-                        isOnline = isOnline,
-
-                        lastSeenTime = lastSeenTime,
-
-                        typingMap = roomTyping,
-
-                        localOutboxStatus = outboxStatuses[room.id]
-
-                    ).copy(
-                        isMuted = mutedChatIds.contains(room.id),
-                        isBlocked = !room.isGroup && oUid != null && blockedUserIds.contains(oUid)
-                    )
-
-                }
-
+                baseConversationList
             }
-
         )
-
     }
 
 
@@ -2327,6 +2290,8 @@ private fun ChatScreenContent(
                         chats = chats.map { if (it.id == chat.id) it.copy(unreadCount = if (wasUnread) 0 else 1) else it }
                         if (wasUnread) {
                             chatViewModel?.markMultipleAsRead(listOf(chat.id))
+                        } else {
+                            chatViewModel?.markMultipleAsUnread(listOf(chat.id))
                         }
                         showToast(if (wasUnread) "Marked as read" else "Marked as unread")
                     },
@@ -2536,6 +2501,10 @@ private fun ChatScreenContent(
                 if (wasUnread) {
 
                     chatViewModel?.markMultipleAsRead(listOf(chat.id))
+
+                } else {
+
+                    chatViewModel?.markMultipleAsUnread(listOf(chat.id))
 
                 }
 

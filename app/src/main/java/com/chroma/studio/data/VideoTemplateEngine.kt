@@ -30,7 +30,8 @@ data class CompressedTemplatePayload(
 data class PendingVideoTemplateHandoff(
     val templateRecord: VideoTemplateRecord,
     val document: VideoTemplateDocument,
-    val selections: List<VideoTemplateSlotSelection>
+    val selections: List<VideoTemplateSlotSelection>,
+    val isTemplateRestricted: Boolean = true
 )
 
 object VideoTemplateHandoffStore {
@@ -109,7 +110,10 @@ object VideoTemplateEngine {
                         addProperty("mediaType", slot.mediaType.wireValue)
                         addProperty("requiredDurationSec", slot.requiredDurationSec)
                         addProperty("speed", slot.speed)
+                        addProperty("brightness", slot.brightness)
                         addProperty("exposure", slot.exposure)
+                        addProperty("highlights", slot.highlights)
+                        addProperty("shadows", slot.shadows)
                         addProperty("contrast", slot.contrast)
                         addProperty("saturation", slot.saturation)
                         addProperty("temperature", slot.temperature)
@@ -260,7 +264,10 @@ object VideoTemplateEngine {
                             mediaType = TemplateMediaType.fromWire(o.str("mediaType", "ANY")),
                             requiredDurationSec = o.flt("requiredDurationSec", 3f).coerceAtLeast(0.25f),
                             speed = o.flt("speed", 1f).coerceIn(0.1f, 8f),
+                            brightness = o.flt("brightness", 0f),
                             exposure = o.flt("exposure", 0f),
+                            highlights = o.flt("highlights", 0f),
+                            shadows = o.flt("shadows", 0f),
                             contrast = o.flt("contrast", 100f),
                             saturation = o.flt("saturation", 100f),
                             temperature = o.flt("temperature", 0f),

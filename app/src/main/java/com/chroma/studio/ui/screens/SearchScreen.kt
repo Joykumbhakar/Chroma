@@ -4019,7 +4019,6 @@ fun SearchScreen(
                                 onRequireLogin()
                             } else {
                                 coroutineScope.launch {
-                                    val nowSaved = !item.savedBy.contains(uid)
                                     when (item) {
                                         is ExploreTemplateScrollItem.VideoTemplate -> {
                                             templateRepo.toggleSave(item.id, uid)
@@ -4028,7 +4027,6 @@ fun SearchScreen(
                                             storyTemplateRepo.toggleSave(item.id, uid)
                                         }
                                     }
-                                    ToastManager.showToast(if (nowSaved) "Saved to Templates" else "Removed from Saved")
                                 }
                             }
                         },

@@ -32,7 +32,10 @@ data class VideoTemplateSlotSpec(
     /** Timeline output length of this slot in seconds (after speed). */
     val requiredDurationSec: Float = 3f,
     val speed: Float = 1f,
+    val brightness: Float = 0f,
     val exposure: Float = 0f,
+    val highlights: Float = 0f,
+    val shadows: Float = 0f,
     val contrast: Float = 100f,
     val saturation: Float = 100f,
     val temperature: Float = 0f,

@@ -187,15 +187,53 @@ open class ChromaMessagingService : FirebaseMessagingService() {
             return
         }
 
+        val pushTs = data["timestamp"]?.toLongOrNull()
+            ?: data["sentAt"]?.toLongOrNull()
+            ?: System.currentTimeMillis()
+
         val isUserViewingThisChat = ChatStateManager.isChatScreenVisible(roomId) ||
             ChatStateManager.isChatActive(recipientId = senderId.ifBlank { recipientId }, roomId = roomId)
 
-        // Rule 2: foreground + actively viewing this exact chat -> no popup, mark read (also sets delivered)
+        // Rule 2: foreground + actively viewing this exact chat -> no popup, cancel notifications, mark read (also sets delivered)
         if (isForeground && isUserViewingThisChat) {
-            if (roomId.isNotBlank()) runBounded {
-                SupabaseChatRepository().markAsRead(roomId)
+            if (roomId.isNotBlank()) {
+                ChatNotificationBuilder.cancelForRoom(
+                    context = applicationContext,
+                    roomId = roomId,
+                    senderId = senderId,
+                    latestReadMessageId = messageId.ifBlank { null },
+                    latestReadMessageTs = pushTs
+                )
+                if (currentUserId != null) {
+                    try {
+                        com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                            context = applicationContext,
+                            roomId = roomId,
+                            latestMessageTimestampMs = pushTs,
+                            latestMessageId = messageId.ifBlank { null },
+                            userId = currentUserId
+                        )
+                    } catch (_: Exception) {}
+                }
+                runBounded {
+                    SupabaseChatRepository().markAsRead(roomId)
+                }
             }
             return
+        }
+
+        // Ignore delayed FCM pushes for messages already seen/read or already processed in local cache
+        if (currentUserId != null && roomId.isNotBlank()) {
+            val alreadyProcessedOrRead = try {
+                com.chroma.studio.chat.data.ChatLocalCacheManager.isPushAlreadyProcessedOrSeen(
+                    context = applicationContext,
+                    roomId = roomId,
+                    messageId = messageId.ifBlank { null },
+                    timestampMs = pushTs,
+                    userId = currentUserId
+                )
+            } catch (_: Exception) { false }
+            if (alreadyProcessedOrRead) return
         }
 
         // Check DM push preference
@@ -212,7 +250,6 @@ open class ChromaMessagingService : FirebaseMessagingService() {
         // so opening the app or tapping the notification shows the message on Frame 0.
         if (!isLocked && currentUserId != null && roomId.isNotBlank()) {
             try {
-                val pushTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
                 if (messageId.isNotBlank()) {
                     val cachedMsg = com.chroma.studio.model.ChatMessage(
                         id = messageId,
@@ -236,7 +273,7 @@ open class ChromaMessagingService : FirebaseMessagingService() {
                     lastMessagePreview = body,
                     timestamp = pushTs,
                     messageId = messageId.ifBlank { null },
-                    incrementUnread = !(isForeground && isUserViewingThisChat),
+                    incrementUnread = true,
                     userId = currentUserId
                 )
             } catch (_: Exception) {}
@@ -247,20 +284,19 @@ open class ChromaMessagingService : FirebaseMessagingService() {
             return
         }
 
+        val inAppEvent = ChatInAppEvent(
+            roomId = roomId,
+            senderId = senderId,
+            senderName = if (isLocked) "Locked Chat" else if (groupName.isNotBlank()) "$senderName in $groupName" else senderName,
+            messageText = if (isLocked) "New message" else body,
+            avatarUrl = if (isLocked) "" else avatarUrl,
+            timestamp = pushTs,
+            messageId = messageId
+        )
+
         // Rule 3: foreground, different screen -> in-app Dynamic Island overlay (sound is played once by IosDynamicIslandHost)
         if (isForeground) {
-            val pushTs = data["timestamp"]?.toLongOrNull() ?: System.currentTimeMillis()
-            ChatStateManager.emitInAppEvent(
-                ChatInAppEvent(
-                    roomId = roomId,
-                    senderId = senderId,
-                    senderName = if (isLocked) "Locked Chat" else if (groupName.isNotBlank()) "$senderName in $groupName" else senderName,
-                    messageText = if (isLocked) "New message" else body,
-                    avatarUrl = if (isLocked) "" else avatarUrl,
-                    timestamp = pushTs,
-                    messageId = messageId
-                )
-            )
+            ChatStateManager.emitInAppEvent(inAppEvent)
             if (com.chroma.studio.ui.components.DynamicIslandManager.isSuppressed) {
                 com.chroma.studio.chat.sound.SoundManager.playNotification(this)
             }
@@ -268,7 +304,11 @@ open class ChromaMessagingService : FirebaseMessagingService() {
             return
         }
 
-        // Rule 4: background / killed / locked -> WhatsApp-style heads-up popup.
+        // Rule 4: background / killed / locked -> deduplicate against HomeActivity Firestore listener before WhatsApp-style heads-up popup.
+        if (!ChatStateManager.markAndCheckEventNotDuplicate(inAppEvent.canonicalKey())) {
+            if (roomId.isNotBlank()) runBounded { SupabaseChatRepository().markAsDelivered(roomId, messageId.ifBlank { null }) }
+            return
+        }
         ChatNotificationBuilder.showHeadsUpNotification(
             context = this,
             roomId = roomId,
@@ -278,7 +318,9 @@ open class ChromaMessagingService : FirebaseMessagingService() {
             avatarUrl = avatarUrl,
             isLocked = isLocked,
             groupName = groupName,
-            messageType = messageType
+            messageType = messageType,
+            messageId = messageId,
+            messageTimestampMs = pushTs
         )
         if (roomId.isNotBlank()) runBounded { SupabaseChatRepository().markAsDelivered(roomId, messageId.ifBlank { null }) }
     }

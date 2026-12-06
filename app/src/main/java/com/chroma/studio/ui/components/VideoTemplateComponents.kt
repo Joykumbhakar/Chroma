@@ -22,12 +22,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -35,7 +33,9 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -289,18 +289,10 @@ fun VideoTemplateExploreCard(
     }
 }
 
-private data class SlotPickerTarget(
-    val slotIndex: Int,
-    val slotSpec: VideoTemplateSlotSpec
-)
-
-private data class SlotUiError(
-    val message: String
-)
-
 /**
- * Interactive Preview & Strict Slot Media Selector modal when a user clicks a template in Explore/Search.
- * Enforces slot media type and rejects under-length videos (`videoDuration < requiredSourceDuration`).
+ * Direct Inbuilt Gallery sequential slot selector triggered by clicking "Use This Template".
+ * Lets users pick required photos/videos one by one according to template slot requirements,
+ * then tap "Next" to open the Flash Editor with full template effects & animations loaded.
  */
 @Composable
 fun VideoTemplateUseDialog(
@@ -316,467 +308,338 @@ fun VideoTemplateUseDialog(
         VideoTemplateEngine.decompressFromStoragePayload(template.compressedTemplateJson)
     }
 
-    var isFillingSlots by remember(template.id) { mutableStateOf(false) }
-    val selectionsMap = remember(template.id) { mutableStateMapOf<Int, VideoTemplateSlotSelection>() }
-    val slotErrorsMap = remember(template.id) { mutableStateMapOf<Int, SlotUiError>() }
-    var activePickerTarget by remember { mutableStateOf<SlotPickerTarget?>(null) }
+    if (document == null || document.slots.isEmpty()) {
+        LaunchedEffect(template.id) {
+            ToastManager.showToast("Unable to decode this template's slot requirements.")
+            onDismiss()
+        }
+        return
+    }
 
+    val slots = document.slots
+    val selectionsMap = remember(template.id) { mutableStateMapOf<Int, VideoTemplateSlotSelection>() }
+    var activeSlotPos by remember(template.id) { mutableIntStateOf(0) }
+    val activeSlot = slots.getOrElse(activeSlotPos) { slots.first() }
+
+    val cobaltBlue = Color(0xFF0381FE)
+    val blueEnd = Color(0xFF0064FA)
+    val emeraldGreen = Color(0xFF22C55E)
     val cardBg = if (isDark) Color(0xFF17171A) else Color.White
     val subtleBg = if (isDark) Color(0xFF22232A) else Color(0xFFF3F6FB)
     val primaryText = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0A0A0D)
-    val secondaryText = if (isDark) Color(0xFFD1D5DB) else Color(0xFF4B5563)
     val mutedText = if (isDark) Color(0xFF94A3B8) else Color(0xFF6B7280)
     val borderColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color(0xFFE5E7EB)
-    val cobaltBlue = Color(0xFF0066C0)
-    val dangerRed = Color(0xFFFF3B30)
-    val emeraldGreen = Color(0xFF22C55E)
 
-    // Nested OscellionGalleryModal scoped specifically to the tapped template slot
-    activePickerTarget?.let { target ->
-        val filter = when (target.slotSpec.mediaType) {
-            TemplateMediaType.VIDEO -> GalleryMediaTypeFilter.VIDEOS
-            TemplateMediaType.PHOTO -> GalleryMediaTypeFilter.PHOTOS
-            TemplateMediaType.ANY -> GalleryMediaTypeFilter.ALL
-        }
-        OscellionGalleryModal(
-            isOpen = true,
-            title = "Select for ${target.slotSpec.label} (≥ ${VideoTemplateEngine.formatSec(target.slotSpec.requiredSourceDurationSec)}s)",
-            allowedMediaFilter = filter,
-            lockMediaFilter = (filter != GalleryMediaTypeFilter.ALL),
-            maxSelection = 1,
-            singleTapImmediate = true,
-            showCameraTile = false,
-            showCaptionInput = false,
-            showAlbumsTab = true,
-            layoutMode = GalleryLayoutMode.BOTTOM_SHEET,
-            onMediaSelected = { uris, _ ->
-                val pickedUri = uris.firstOrNull()
-                activePickerTarget = null
-                if (pickedUri != null) {
-                    scope.launch {
-                        val (isVideo, durSec, displayName) = withContext(Dispatchers.IO) {
-                            inspectPickedTemplateMedia(context, pickedUri)
-                        }
-                        val validation = VideoTemplateEngine.validateSlotMedia(
-                            slot = target.slotSpec,
-                            isVideo = isVideo,
-                            sourceDurationSec = durSec,
-                            desiredTrimStartSec = 0f
-                        )
-                        if (validation.isValid) {
-                            slotErrorsMap.remove(target.slotIndex)
-                            selectionsMap[target.slotIndex] = VideoTemplateSlotSelection(
-                                slotIndex = target.slotIndex,
-                                uriString = pickedUri.toString(),
-                                displayName = displayName,
-                                isVideo = isVideo,
-                                sourceDurationSec = durSec,
-                                trimStartSec = validation.trimStartSec,
-                                trimEndSec = validation.trimEndSec
-                            )
-                        } else {
-                            selectionsMap.remove(target.slotIndex)
-                            val errMsg = validation.errorMessage ?: "Media does not meet template slot requirement."
-                            slotErrorsMap[target.slotIndex] = SlotUiError(errMsg)
-                            ToastManager.showToast(errMsg)
-                        }
-                    }
-                }
-            },
-            onDismiss = { activePickerTarget = null }
+    val orderedSelectedUris = remember(selectionsMap.size, selectionsMap.toMap()) {
+        slots.mapNotNull { slot -> selectionsMap[slot.slotIndex]?.uriString?.let(Uri::parse) }
+    }
+    val allSlotsReady = slots.all { selectionsMap.containsKey(it.slotIndex) }
+
+    fun applyValidatedSelection(
+        targetSlot: VideoTemplateSlotSpec,
+        uri: Uri,
+        isVideo: Boolean,
+        durSec: Float?,
+        displayName: String
+    ) {
+        val validation = VideoTemplateEngine.validateSlotMedia(
+            slot = targetSlot,
+            isVideo = isVideo,
+            sourceDurationSec = durSec,
+            desiredTrimStartSec = 0f
         )
+        if (!validation.isValid) {
+            ToastManager.showToast(validation.errorMessage ?: "Media does not meet slot requirement.")
+            return
+        }
+        selectionsMap[targetSlot.slotIndex] = VideoTemplateSlotSelection(
+            slotIndex = targetSlot.slotIndex,
+            uriString = uri.toString(),
+            displayName = displayName,
+            isVideo = isVideo,
+            sourceDurationSec = durSec,
+            trimStartSec = validation.trimStartSec,
+            trimEndSec = validation.trimEndSec
+        )
+        val nextEmptyPos = slots.indexOfFirst { s ->
+            s.slotIndex != targetSlot.slotIndex && !selectionsMap.containsKey(s.slotIndex)
+        }
+        if (nextEmptyPos >= 0) {
+            activeSlotPos = nextEmptyPos
+        }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.60f))
-                .clickable(onClick = onDismiss),
-            contentAlignment = Alignment.BottomCenter
-        ) {
+    val activeFilter = when (activeSlot.mediaType) {
+        TemplateMediaType.VIDEO -> GalleryMediaTypeFilter.VIDEOS
+        TemplateMediaType.PHOTO -> GalleryMediaTypeFilter.PHOTOS
+        TemplateMediaType.ANY -> GalleryMediaTypeFilter.ALL
+    }
+    val activeSlotTitle = buildString {
+        append("Clip ${activeSlotPos + 1}/${slots.size} · ")
+        append(activeSlot.mediaType.label)
+        if (activeSlot.mediaType != TemplateMediaType.PHOTO) {
+            append(" ≥ ${VideoTemplateEngine.formatSec(activeSlot.requiredSourceDurationSec)}s")
+        }
+    }
+
+    OscellionGalleryModal(
+        isOpen = true,
+        title = activeSlotTitle,
+        allowedMediaFilter = activeFilter,
+        lockMediaFilter = (activeFilter != GalleryMediaTypeFilter.ALL),
+        maxSelection = slots.size,
+        singleTapImmediate = false,
+        showCameraTile = false,
+        showCaptionInput = false,
+        showAlbumsTab = true,
+        layoutMode = GalleryLayoutMode.FULL_SCREEN,
+        externalSelectedUris = orderedSelectedUris,
+        onMediaItemClickOverride = { item ->
+            val currentSel = selectionsMap[activeSlot.slotIndex]
+            if (currentSel != null && currentSel.uriString == item.uri.toString()) {
+                selectionsMap.remove(activeSlot.slotIndex)
+            } else if (item.isVideo && item.durationMs <= 0L) {
+                scope.launch {
+                    val (isVid, durSec, displayName) = withContext(Dispatchers.IO) {
+                        inspectPickedTemplateMedia(context, item.uri)
+                    }
+                    applyValidatedSelection(activeSlot, item.uri, isVid, durSec, displayName)
+                }
+            } else {
+                val durSec = if (item.isVideo) item.durationMs / 1000f else null
+                applyValidatedSelection(
+                    targetSlot = activeSlot,
+                    uri = item.uri,
+                    isVideo = item.isVideo,
+                    durSec = durSec,
+                    displayName = item.name.ifBlank { activeSlot.label }
+                )
+            }
+        },
+        onSystemPickerUriOverride = { pickedUri ->
+            scope.launch {
+                val (isVid, durSec, displayName) = withContext(Dispatchers.IO) {
+                    inspectPickedTemplateMedia(context, pickedUri)
+                }
+                applyValidatedSelection(activeSlot, pickedUri, isVid, durSec, displayName)
+            }
+        },
+        topSlotBar = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .background(cardBg)
-                    .clickable(enabled = false) {}
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
-                    .heightIn(max = 650.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(top = 4.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(mutedText.copy(alpha = 0.35f))
-                )
-
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isFillingSlots) "Select Media for Template" else template.title,
-                            fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            color = primaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isFillingSlots) {
-                                "${selectionsMap.size}/${document?.slots?.size ?: template.slotCount} slots ready · Auto-trims longer clips"
-                            } else {
-                                "by ${template.authorDisplayName} · ${template.aspectRatio} · ${VideoTemplateEngine.formatSec(template.totalDurationSec)}s"
-                            },
-                            fontFamily = InterFontFamily,
-                            fontSize = 12.sp,
-                            color = mutedText
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(subtleBg)
-                            .clickable(onClick = onDismiss),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Lucide.X, contentDescription = "Close", tint = mutedText, modifier = Modifier.size(15.dp))
-                    }
-                }
-
-                if (document == null) {
-                    Text(
-                        text = "Unable to decode this template's JSON data.",
-                        fontFamily = InterFontFamily,
-                        fontSize = 13.sp,
-                        color = dangerRed,
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
-                } else if (!isFillingSlots) {
-                    // ── Phase 1: Ready-Made Template Preview & Slot Breakdown ──
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (template.description.isNotBlank()) {
-                            Text(
-                                text = template.description,
-                                fontFamily = InterFontFamily,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                color = secondaryText
-                            )
+                    itemsIndexed(slots, key = { _, s -> s.slotIndex }) { idx, slot ->
+                        val selection = selectionsMap[slot.slotIndex]
+                        val isFocused = idx == activeSlotPos
+                        val borderCol = when {
+                            isFocused -> cobaltBlue
+                            selection != null -> emeraldGreen
+                            else -> borderColor
                         }
-
-                        // Compressed .json stats pill
                         Row(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(subtleBg)
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (isFocused) cobaltBlue.copy(alpha = 0.10f) else subtleBg)
+                                .border(if (isFocused) 1.5.dp else 1.dp, borderCol, RoundedCornerShape(14.dp))
+                                .clickable { activeSlotPos = idx }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Lucide.Database, contentDescription = null, tint = cobaltBlue, modifier = Modifier.size(15.dp))
-                            Text(
-                                text = "Template .json: ${VideoTemplateEngine.formatCompressionRatioLabel(template.rawSizeBytes, template.compressedSizeBytes)}",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                color = secondaryText
-                            )
-                        }
-
-                        Text(
-                            text = "REQUIRED CLIPS & EFFECTS (${document.slots.size})",
-                            fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.5.sp,
-                            letterSpacing = 0.5.sp,
-                            color = mutedText
-                        )
-
-                        document.slots.forEach { slot ->
-                            Row(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(subtleBg)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(cardBg),
+                                contentAlignment = Alignment.Center
                             ) {
+                                if (selection != null) {
+                                    AsyncImage(
+                                        model = Uri.parse(selection.uriString),
+                                        contentDescription = selection.displayName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = when (slot.mediaType) {
+                                            TemplateMediaType.VIDEO -> Lucide.Film
+                                            TemplateMediaType.PHOTO -> Lucide.Image
+                                            TemplateMediaType.ANY -> Lucide.Layers
+                                        },
+                                        contentDescription = null,
+                                        tint = if (isFocused) cobaltBlue else mutedText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Column {
+                                Text(
+                                    text = "${idx + 1}. ${slot.label}",
+                                    fontFamily = InterFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp,
+                                    color = primaryText,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = if (slot.mediaType == TemplateMediaType.PHOTO) {
+                                        "Photo · ${VideoTemplateEngine.formatSec(slot.requiredDurationSec)}s"
+                                    } else {
+                                        "${slot.mediaType.label} ≥ ${VideoTemplateEngine.formatSec(slot.requiredSourceDurationSec)}s"
+                                    },
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 10.sp,
+                                    color = if (selection != null) emeraldGreen else mutedText,
+                                    maxLines = 1
+                                )
+                            }
+                            if (selection != null) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(20.dp)
                                         .clip(CircleShape)
-                                        .background(cobaltBlue.copy(alpha = 0.14f)),
+                                        .background(if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f))
+                                        .clickable {
+                                            selectionsMap.remove(slot.slotIndex)
+                                            activeSlotPos = idx
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = "${slot.slotIndex + 1}",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = cobaltBlue
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = slot.label,
-                                        fontFamily = InterFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp,
-                                        color = primaryText
-                                    )
-                                    val detailParts = buildList {
-                                        add(slot.mediaType.label)
-                                        add("Min ${VideoTemplateEngine.formatSec(slot.requiredSourceDurationSec)}s")
-                                        if (slot.lutName != "NONE") add(slot.lutName.replace("_", " "))
-                                        if (slot.transitionToNextName != "NONE") add("-> ${slot.transitionToNextName.replace("_", " ")}")
-                                    }
-                                    Text(
-                                        text = detailParts.joinToString(" · "),
-                                        fontFamily = InterFontFamily,
-                                        fontSize = 11.5.sp,
-                                        color = mutedText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    Icon(
+                                        Lucide.X,
+                                        contentDescription = "Clear slot ${idx + 1}",
+                                        tint = mutedText,
+                                        modifier = Modifier.size(11.dp)
                                     )
                                 }
                             }
                         }
                     }
+                }
 
-                    Button(
-                        onClick = { isFillingSlots = true },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = cobaltBlue, contentColor = Color.White),
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                    ) {
-                        Icon(Lucide.Sparkles, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Use This Template",
-                            fontFamily = InterFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.5.sp
-                        )
-                    }
-                } else {
-                    // ── Phase 2: Media Picker Slots with Strict Duration Validation ──
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        document.slots.forEach { slot ->
-                            val selection = selectionsMap[slot.slotIndex]
-                            val uiError = slotErrorsMap[slot.slotIndex]
-                            val slotBorder = when {
-                                uiError != null -> dangerRed
-                                selection != null -> emeraldGreen
-                                else -> borderColor
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(subtleBg)
-                                    .border(1.2.dp, slotBorder, RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        activePickerTarget = SlotPickerTarget(slot.slotIndex, slot)
-                                    }
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    // Thumbnail or Empty Add Box
-                                    Box(
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(cardBg),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (selection != null) {
-                                            AsyncImage(
-                                                model = Uri.parse(selection.uriString),
-                                                contentDescription = selection.displayName,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Lucide.Plus,
-                                                contentDescription = "Select media",
-                                                tint = cobaltBlue,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = "${slot.slotIndex + 1}. ${slot.label}",
-                                                fontFamily = InterFontFamily,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.5.sp,
-                                                color = primaryText
-                                            )
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(CircleShape)
-                                                    .background(cobaltBlue.copy(alpha = 0.12f))
-                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${slot.mediaType.label} ≥ ${VideoTemplateEngine.formatSec(slot.requiredSourceDurationSec)}s",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = cobaltBlue
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            text = when {
-                                                uiError != null -> uiError.message
-                                                selection != null -> if (selection.isVideo) {
-                                                    "Trimmed ${VideoTemplateEngine.formatSec(selection.trimStartSec)}s–${VideoTemplateEngine.formatSec(selection.trimEndSec)}s from ${VideoTemplateEngine.formatSec(selection.sourceDurationSec ?: 0f)}s video"
-                                                } else {
-                                                    "Photo selected (${VideoTemplateEngine.formatSec(slot.requiredDurationSec)}s slot)"
-                                                }
-                                                else -> "Tap to select matching ${slot.mediaType.label.lowercase()}"
-                                            },
-                                            fontFamily = InterFontFamily,
-                                            fontSize = 11.5.sp,
-                                            color = if (uiError != null) dangerRed else mutedText,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                // Compact clip start trim-window selector when focused video exceeds required length
+                val focusedSelection = selectionsMap[activeSlot.slotIndex]
+                if (focusedSelection != null && focusedSelection.isVideo) {
+                    val dur = focusedSelection.sourceDurationSec ?: 0f
+                    val maxOffset = (dur - activeSlot.requiredSourceDurationSec).coerceAtLeast(0f)
+                    if (maxOffset > 0.2f) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Lucide.Clock, contentDescription = null, tint = mutedText, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = "Clip ${activeSlotPos + 1} start: ${VideoTemplateEngine.formatSec(focusedSelection.trimStartSec)}s",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                color = mutedText
+                            )
+                            Slider(
+                                value = focusedSelection.trimStartSec.coerceIn(0f, maxOffset),
+                                onValueChange = { nextStart ->
+                                    val res = VideoTemplateEngine.validateSlotMedia(
+                                        slot = activeSlot,
+                                        isVideo = true,
+                                        sourceDurationSec = dur,
+                                        desiredTrimStartSec = nextStart
+                                    )
+                                    if (res.isValid) {
+                                        selectionsMap[activeSlot.slotIndex] = focusedSelection.copy(
+                                            trimStartSec = res.trimStartSec,
+                                            trimEndSec = res.trimEndSec
                                         )
                                     }
-
-                                    if (selection != null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .background(emeraldGreen.copy(alpha = 0.18f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Lucide.Check, contentDescription = null, tint = emeraldGreen, modifier = Modifier.size(13.dp))
-                                        }
-                                    } else if (uiError != null) {
-                                        Icon(Lucide.ShieldAlert, contentDescription = null, tint = dangerRed, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-
-                                // Optional start-offset scrubber when a longer video was auto-trimmed
-                                if (selection != null && selection.isVideo) {
-                                    val dur = selection.sourceDurationSec ?: 0f
-                                    val reqSrc = slot.requiredSourceDurationSec
-                                    val maxOffset = (dur - reqSrc).coerceAtLeast(0f)
-                                    if (maxOffset > 0.2f) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(Lucide.Clock, contentDescription = null, tint = mutedText, modifier = Modifier.size(12.dp))
-                                            Text(
-                                                text = "Clip start: ${VideoTemplateEngine.formatSec(selection.trimStartSec)}s",
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 10.5.sp,
-                                                color = mutedText
-                                            )
-                                            Slider(
-                                                value = selection.trimStartSec.coerceIn(0f, maxOffset),
-                                                onValueChange = { nextStart ->
-                                                    val res = VideoTemplateEngine.validateSlotMedia(
-                                                        slot = slot,
-                                                        isVideo = true,
-                                                        sourceDurationSec = dur,
-                                                        desiredTrimStartSec = nextStart
-                                                    )
-                                                    if (res.isValid) {
-                                                        selectionsMap[slot.slotIndex] = selection.copy(
-                                                            trimStartSec = res.trimStartSec,
-                                                            trimEndSec = res.trimEndSec
-                                                        )
-                                                    }
-                                                },
-                                                valueRange = 0f..maxOffset,
-                                                colors = SliderDefaults.colors(
-                                                    thumbColor = cobaltBlue,
-                                                    activeTrackColor = cobaltBlue
-                                                ),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .height(28.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                                },
+                                valueRange = 0f..maxOffset,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = cobaltBlue,
+                                    activeTrackColor = cobaltBlue
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                            )
                         }
                     }
+                }
+            }
+        },
+        customBottomBar = {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = if (isDark) Color(0xF517171A) else Color(0xF8FFFFFF),
+                border = BorderStroke(0.5.dp, borderColor),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${selectionsMap.size}/${slots.size} clips selected",
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = primaryText
+                        )
+                        Text(
+                            text = if (allSlotsReady) {
+                                "Ready to open Flash Editor"
+                            } else {
+                                "Select ${activeSlot.label}: ${activeSlot.mediaType.label}" +
+                                    if (activeSlot.mediaType != TemplateMediaType.PHOTO) {
+                                        " ≥ ${VideoTemplateEngine.formatSec(activeSlot.requiredSourceDurationSec)}s"
+                                    } else ""
+                            },
+                            fontFamily = InterFontFamily,
+                            fontSize = 11.sp,
+                            color = if (allSlotsReady) emeraldGreen else mutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
-                    HorizontalDivider(color = borderColor)
+                    Spacer(Modifier.width(12.dp))
 
-                    val allSlotsReady = document.slots.isNotEmpty() &&
-                        document.slots.all { selectionsMap.containsKey(it.slotIndex) && !slotErrorsMap.containsKey(it.slotIndex) }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = { isFillingSlots = false },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = subtleBg, contentColor = primaryText),
-                            modifier = Modifier.height(44.dp)
-                        ) {
-                            Text("Back", fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                        }
-
-                        Button(
-                            onClick = {
-                                val orderedSelections = document.slots.mapNotNull { selectionsMap[it.slotIndex] }
-                                if (orderedSelections.size == document.slots.size) {
+                    Box(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(CircleShape)
+                            .background(
+                                brush = if (allSlotsReady) {
+                                    Brush.horizontalGradient(listOf(cobaltBlue, blueEnd))
+                                } else {
+                                    Brush.horizontalGradient(listOf(cobaltBlue.copy(alpha = 0.32f), blueEnd.copy(alpha = 0.32f)))
+                                }
+                            )
+                            .clickable(enabled = allSlotsReady) {
+                                val orderedSelections = slots.mapNotNull { selectionsMap[it.slotIndex] }
+                                if (orderedSelections.size == slots.size) {
                                     VideoTemplateHandoffStore.set(
                                         PendingVideoTemplateHandoff(
                                             templateRecord = template,
                                             document = document,
-                                            selections = orderedSelections
+                                            selections = orderedSelections,
+                                            isTemplateRestricted = true
                                         )
                                     )
                                     scope.launch {
@@ -784,33 +647,24 @@ fun VideoTemplateUseDialog(
                                     }
                                     onApplyAndOpenEditor()
                                 }
-                            },
-                            enabled = allSlotsReady,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = cobaltBlue,
-                                contentColor = Color.White,
-                                disabledContainerColor = cobaltBlue.copy(alpha = 0.35f),
-                                disabledContentColor = Color.White.copy(alpha = 0.7f)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                        ) {
-                            Text(
-                                text = "Apply & Edit Video",
-                                fontFamily = InterFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Icon(Lucide.ArrowRight, contentDescription = null, modifier = Modifier.size(15.dp))
-                        }
+                            }
+                            .padding(horizontal = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Next",
+                            fontFamily = InterFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = if (allSlotsReady) Color.White else Color.White.copy(alpha = 0.72f)
+                        )
                     }
                 }
             }
-        }
-    }
+        },
+        onMediaSelected = { _, _ -> },
+        onDismiss = onDismiss
+    )
 }
 
 private fun inspectPickedTemplateMedia(context: Context, uri: Uri): Triple<Boolean, Float?, String> {

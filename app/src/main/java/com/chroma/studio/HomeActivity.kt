@@ -712,9 +712,11 @@ private fun AuthenticatedRoute(
                 // ── Old home bottom sheet state ────────────────────────────
                 var showOldHomeSheet by remember { mutableStateOf(false) }
 
-                // Keep ChatStateManager surface visibility strictly synced to actual visible chat screen + resumed lifecycle
+                // Keep ChatStateManager surface visibility strictly synced to actual visible chat thread + resumed lifecycle
                 val activeSurfaceLifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
                 var isHomeResumed by remember { mutableStateOf(true) }
+                val currentActiveChatRoomId by chatVm.activeRoomId.collectAsState()
+                val isChatSurfaceVisibleState by com.chroma.studio.ChatStateManager.isChatSurfaceVisible.collectAsState()
                 androidx.compose.runtime.DisposableEffect(activeSurfaceLifecycle) {
                     val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
                         when (event) {
@@ -727,9 +729,11 @@ private fun AuthenticatedRoute(
                     activeSurfaceLifecycle.lifecycle.addObserver(obs)
                     onDispose { activeSurfaceLifecycle.lifecycle.removeObserver(obs) }
                 }
-                androidx.compose.runtime.LaunchedEffect(currentRoute, pagerState.currentPage, isInsideChatTab, isHomeResumed) {
+                androidx.compose.runtime.LaunchedEffect(currentRoute, pagerState.currentPage, currentActiveChatRoomId, isHomeResumed) {
                     val routeActive = currentRoute == "chat/{roomId}" || currentRoute?.startsWith("chat/") == true
-                    val tabActive = (currentRoute == "main" || currentRoute == null) && pagerState.currentPage == 3 && isInsideChatTab
+                    val tabActive = (currentRoute == "main" || currentRoute == null) &&
+                        pagerState.currentPage == 3 &&
+                        !currentActiveChatRoomId.isNullOrBlank()
                     com.chroma.studio.ChatStateManager.setChatSurfaceVisible(isHomeResumed && (routeActive || tabActive))
                 }
 
@@ -849,7 +853,13 @@ private fun AuthenticatedRoute(
                                         val room = change.document.toChatRoomSafe() ?: return@forEach
                                         val unread = room.unreadCount[uidToListen] ?: 0
                                         val prevWatermark = roomWatermarks[room.id]
+                                        val alreadyReadLocally = !room.lastMessageId.isNullOrBlank() &&
+                                            com.chroma.studio.chat.data.ChatLocalCacheManager.isMessageIdKnownRead(
+                                                this@HomeActivity, room.id, room.lastMessageId, uidToListen
+                                            )
                                         val isNewIncomingMessage = unread > 0 &&
+                                            !room.lastMessageIsRead &&
+                                            !alreadyReadLocally &&
                                             room.lastMessage.isNotBlank() &&
                                             !room.lastSender.isNullOrBlank() &&
                                             room.lastSender != uidToListen &&
@@ -884,37 +894,67 @@ private fun AuthenticatedRoute(
                                             (routeRoomId == room.id || chatVm.activeRoomId.value == room.id || com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId == room.id)
                                         val isViewingInChatTab = (currentRoute == "main" || currentRoute == null) &&
                                             pagerState.currentPage == 3 &&
-                                            isInsideChatTab &&
                                             (chatVm.activeRoomId.value == room.id || com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId == room.id)
                                         val isUserViewingThisRoom = com.chroma.studio.ChatStateManager.isChatScreenVisible(room.id) ||
                                             isViewingInChatRoute ||
                                             isViewingInChatTab
 
-                                        if (!isUserViewingThisRoom) {
-                                            val senderId: String = room.lastSender.orEmpty()
+                                        val senderId: String = room.lastSender.orEmpty()
+                                        if (isUserViewingThisRoom) {
+                                            com.chroma.studio.ChatNotificationBuilder.cancelForRoom(
+                                                context = this@HomeActivity,
+                                                roomId = room.id,
+                                                senderId = senderId,
+                                                latestReadMessageId = room.lastMessageId,
+                                                latestReadMessageTs = room.lastMessageTime
+                                            )
+                                        } else {
+                                            val secPrefs = getSharedPreferences("chroma_chat_security_prefs", android.content.Context.MODE_PRIVATE)
+                                            val lockedIds = secPrefs.getStringSet("locked_chat_ids", emptySet()) ?: emptySet()
+                                            val hiddenIds = secPrefs.getStringSet("hidden_chat_ids", emptySet()) ?: emptySet()
+                                            val isLocked = (room.id in lockedIds || room.id in hiddenIds) ||
+                                                (senderId.isNotBlank() && (senderId in lockedIds || senderId in hiddenIds))
                                             val senderProfile: com.chroma.studio.model.UserProfile? = if (senderId.isNotBlank()) chatVm.getUserProfile(senderId) else null
-                                            val senderName = senderProfile?.displayName?.ifBlank { null } ?: if (room.isGroup) (room.name ?: "Group") else "New Message"
+                                            val rawSenderName = senderProfile?.displayName?.ifBlank { null } ?: if (room.isGroup) (room.name ?: "Group") else "New Message"
+                                            val senderName = if (isLocked) "Locked Chat" else if (room.isGroup && !room.name.isNullOrBlank()) "$rawSenderName in ${room.name}" else rawSenderName
+                                            val messageBody = if (isLocked) "New message" else room.lastMessage
+                                            val avatarUrl = if (isLocked) "" else (senderProfile?.avatarUrl ?: "")
+                                            val messageId = room.lastMessageId.orEmpty()
                                             val isAppForeground = com.chroma.studio.ChatStateManager.isAppInForeground.value
                                             if (isAppForeground) {
                                                 com.chroma.studio.ChatStateManager.emitInAppEvent(
                                                     roomId = room.id,
                                                     senderId = senderId,
                                                     senderName = senderName,
-                                                    messageText = room.lastMessage,
-                                                    avatarUrl = senderProfile?.avatarUrl ?: "",
-                                                    isVerified = senderProfile?.verified == true,
-                                                    messageId = room.lastMessageId.orEmpty(),
+                                                    messageText = messageBody,
+                                                    avatarUrl = avatarUrl,
+                                                    isVerified = !isLocked && senderProfile?.verified == true,
+                                                    messageId = messageId,
                                                     timestamp = room.lastMessageTime
                                                 )
                                             } else {
-                                                com.chroma.studio.ChatNotificationBuilder.showHeadsUpNotification(
-                                                    context = this@HomeActivity,
+                                                val eventKey = com.chroma.studio.ChatInAppEvent(
                                                     roomId = room.id,
                                                     senderId = senderId,
                                                     senderName = senderName,
-                                                    messageText = room.lastMessage,
-                                                    avatarUrl = senderProfile?.avatarUrl ?: ""
-                                                )
+                                                    messageText = messageBody,
+                                                    timestamp = room.lastMessageTime,
+                                                    messageId = messageId
+                                                ).canonicalKey()
+                                                if (com.chroma.studio.ChatStateManager.markAndCheckEventNotDuplicate(eventKey)) {
+                                                    com.chroma.studio.ChatNotificationBuilder.showHeadsUpNotification(
+                                                        context = this@HomeActivity,
+                                                        roomId = room.id,
+                                                        senderId = senderId,
+                                                        senderName = if (isLocked) "Locked Chat" else rawSenderName,
+                                                        messageText = messageBody,
+                                                        avatarUrl = avatarUrl,
+                                                        isLocked = isLocked,
+                                                        groupName = if (!isLocked && room.isGroup) room.name.orEmpty() else "",
+                                                        messageId = messageId,
+                                                        messageTimestampMs = room.lastMessageTime
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1267,6 +1307,29 @@ private fun AuthenticatedRoute(
                                         Triple(Lucide.MessageCircle, com.chroma.studio.ui.components.MainNavFilledIcons.MessageCircle, "Messages"),
                                         Triple(Lucide.User, com.chroma.studio.ui.components.MainNavFilledIcons.User, "Profile")
                                     )
+                                    val navRecentChats by chatVm.recentChats.collectAsState()
+                                    val chatSecurityPrefsNav = remember(this@HomeActivity) {
+                                        getSharedPreferences("chroma_chat_security_prefs", android.content.Context.MODE_PRIVATE)
+                                    }
+                                    var hiddenNavChatIds by remember {
+                                        mutableStateOf(chatSecurityPrefsNav.getStringSet("hidden_chat_ids", emptySet())?.toSet() ?: emptySet())
+                                    }
+                                    androidx.compose.runtime.DisposableEffect(chatSecurityPrefsNav) {
+                                        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefsChanged, key ->
+                                            if (key == "hidden_chat_ids") {
+                                                hiddenNavChatIds = prefsChanged.getStringSet("hidden_chat_ids", emptySet())?.toSet() ?: emptySet()
+                                            }
+                                        }
+                                        chatSecurityPrefsNav.registerOnSharedPreferenceChangeListener(listener)
+                                        onDispose { chatSecurityPrefsNav.unregisterOnSharedPreferenceChangeListener(listener) }
+                                    }
+                                    val navUid = currentAuthUid ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                                    val messagesTabUnreadCount = remember(navRecentChats, hiddenNavChatIds, navUid, currentActiveChatRoomId, isChatSurfaceVisibleState) {
+                                        if (navUid.isNullOrBlank()) 0
+                                        else navRecentChats
+                                            .filter { it.id !in hiddenNavChatIds && !(isChatSurfaceVisibleState && it.id == currentActiveChatRoomId) }
+                                            .sumOf { (it.unreadCount[navUid] ?: 0).coerceAtLeast(0) }
+                                    }
 
                                     val tabPositions = remember { Array(5) { androidx.compose.runtime.mutableStateOf(0f to 0f) } } // Array of (xOffset, width) states
                                     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -1444,19 +1507,42 @@ private fun AuthenticatedRoute(
                                                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                                         horizontalArrangement = Arrangement.Center
                                                     ) {
-                                                        if (isSelected) {
-                                                            androidx.compose.foundation.Image(
-                                                                imageVector = activeIcon,
-                                                                contentDescription = label,
-                                                                modifier = Modifier.size(22.dp)
-                                                            )
-                                                        } else {
-                                                            Icon(
-                                                                inactiveIcon,
-                                                                contentDescription = label,
-                                                                tint = mutedTint,
-                                                                modifier = Modifier.size(22.dp)
-                                                            )
+                                                        Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                                            if (isSelected) {
+                                                                androidx.compose.foundation.Image(
+                                                                    imageVector = activeIcon,
+                                                                    contentDescription = label,
+                                                                    modifier = Modifier.size(22.dp)
+                                                                )
+                                                            } else {
+                                                                Icon(
+                                                                    inactiveIcon,
+                                                                    contentDescription = label,
+                                                                    tint = mutedTint,
+                                                                    modifier = Modifier.size(22.dp)
+                                                                )
+                                                            }
+                                                            if (index == 3 && messagesTabUnreadCount > 0) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .align(androidx.compose.ui.Alignment.TopEnd)
+                                                                        .offset(x = 7.dp, y = (-4).dp)
+                                                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                                                        .background(androidx.compose.ui.graphics.Color(0xFFFF3B30))
+                                                                        .padding(horizontal = 4.dp),
+                                                                    contentAlignment = androidx.compose.ui.Alignment.Center
+                                                                ) {
+                                                                    Text(
+                                                                        text = if (messagesTabUnreadCount > 99) "99+" else messagesTabUnreadCount.toString(),
+                                                                        color = androidx.compose.ui.graphics.Color.White,
+                                                                        fontSize = 9.5.sp,
+                                                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                                                        lineHeight = 10.sp,
+                                                                        maxLines = 1
+                                                                    )
+                                                                }
+                                                            }
                                                         }
 
                                                         androidx.compose.animation.AnimatedVisibility(

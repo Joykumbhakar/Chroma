@@ -1199,21 +1199,29 @@ object FcpTimelineExporter {
                         val postFilter = StringBuilder("setsar=1,format=yuv420p")
 
                         // Color adjustments (identical linear brightness math to Android ColorMatrix preview)
-                        if (clip.exposure != 0f || clip.contrast != 100f || clip.saturation != 100f) {
-                            val b = String.format(Locale.US, "%.3f", FcpStudioAudioSynth.ffmpegExposureBrightness(clip.exposure))
+                        if (clip.exposure != 0f || clip.brightness != 0f || clip.contrast != 100f || clip.saturation != 100f) {
+                            val b = String.format(Locale.US, "%.3f", FcpStudioAudioSynth.ffmpegExposureBrightness(clip.exposure + clip.brightness))
                             val c = String.format(Locale.US, "%.3f", (clip.contrast / 100f).coerceIn(0.3f, 2.2f))
                             val s = String.format(Locale.US, "%.3f", (clip.saturation / 100f).coerceIn(0f, 3.0f))
                             postFilter.append(",eq=brightness=$b:contrast=$c:saturation=$s")
                         }
 
-                        // White balance
-                        if (clip.temperature != 0f || clip.tint != 0f) {
+                        // White balance & Shadows / Highlights tonal lift
+                        if (clip.temperature != 0f || clip.tint != 0f || clip.highlights != 0f || clip.shadows != 0f) {
                             val tempNorm = (clip.temperature / 50f).coerceIn(-1f, 1f)
                             val tintNorm = (clip.tint / 50f).coerceIn(-1f, 1f)
-                            val rBal = String.format(Locale.US, "%.3f", (tempNorm * 0.20f + tintNorm * 0.10f).coerceIn(-0.8f, 0.8f))
-                            val gBal = String.format(Locale.US, "%.3f", (-tintNorm * 0.20f).coerceIn(-0.8f, 0.8f))
-                            val bBal = String.format(Locale.US, "%.3f", (-tempNorm * 0.20f + tintNorm * 0.10f).coerceIn(-0.8f, 0.8f))
-                            postFilter.append(",colorbalance=rs=$rBal:gs=$gBal:bs=$bBal:rm=$rBal:gm=$gBal:bm=$bBal")
+                            val highNorm = (clip.highlights / 50f).coerceIn(-1f, 1f)
+                            val shadNorm = (clip.shadows / 50f).coerceIn(-1f, 1f)
+                            val rs = String.format(Locale.US, "%.3f", (tempNorm * 0.20f + tintNorm * 0.10f + shadNorm * 0.35f).coerceIn(-0.85f, 0.85f))
+                            val gs = String.format(Locale.US, "%.3f", (-tintNorm * 0.20f + shadNorm * 0.35f).coerceIn(-0.85f, 0.85f))
+                            val bs = String.format(Locale.US, "%.3f", (-tempNorm * 0.20f + tintNorm * 0.10f + shadNorm * 0.35f).coerceIn(-0.85f, 0.85f))
+                            val rm = String.format(Locale.US, "%.3f", (tempNorm * 0.20f + tintNorm * 0.10f).coerceIn(-0.8f, 0.8f))
+                            val gm = String.format(Locale.US, "%.3f", (-tintNorm * 0.20f).coerceIn(-0.8f, 0.8f))
+                            val bm = String.format(Locale.US, "%.3f", (-tempNorm * 0.20f + tintNorm * 0.10f).coerceIn(-0.8f, 0.8f))
+                            val rh = String.format(Locale.US, "%.3f", (highNorm * 0.35f).coerceIn(-0.85f, 0.85f))
+                            val gh = String.format(Locale.US, "%.3f", (highNorm * 0.35f).coerceIn(-0.85f, 0.85f))
+                            val bh = String.format(Locale.US, "%.3f", (highNorm * 0.35f).coerceIn(-0.85f, 0.85f))
+                            postFilter.append(",colorbalance=rs=$rs:gs=$gs:bs=$bs:rm=$rm:gm=$gm:bm=$bm:rh=$rh:gh=$gh:bh=$bh")
                         }
 
                         if (!compatibilityMode) {

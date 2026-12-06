@@ -39,13 +39,22 @@ object ChatLocalCacheManager {
     private const val MEDIA_CACHE_DIR_NAME = "chat_media_cache"
     private const val RECENT_CHATS_FILE_NAME = "recent_chats_cache.json"
     private const val DECRYPTED_TEXTS_FILE_NAME = "decrypted_texts_cache.json"
+    private const val ROOM_WATERMARKS_FILE_NAME = "room_watermarks_cache.json"
+    private const val MAX_WATERMARK_IDS = 64
     const val DEFAULT_MEMORY_PAGE_SIZE = 60
     private const val MAX_JSON_FALLBACK_MESSAGES = 2000
+
+    private data class LocalRoomWatermark(
+        val lastReadMessageTs: Long = 0L,
+        val readMessageIds: List<String> = emptyList(),
+        val recentPushIds: List<String> = emptyList()
+    )
 
     private val gson by lazy { Gson() }
     private val memoryCache = ConcurrentHashMap<String, List<ChatMessage>>()
     private val cachedRecentChatsByUser = ConcurrentHashMap<String, List<ChatRoom>>()
     private val decryptedTextMemoryCache = ConcurrentHashMap<String, String>()
+    private val watermarksByUser = ConcurrentHashMap<String, ConcurrentHashMap<String, LocalRoomWatermark>>()
     private val cacheScope = CoroutineScope(Dispatchers.IO)
     private val activeDownloads = ConcurrentHashMap.newKeySet<String>()
 
@@ -129,6 +138,58 @@ object ChatLocalCacheManager {
 
     private fun getDecryptedFile(context: Context, uid: String): File {
         return File(getUserCacheDir(context, uid), DECRYPTED_TEXTS_FILE_NAME)
+    }
+
+    private fun getWatermarksFile(context: Context, uid: String): File {
+        return File(getUserCacheDir(context, uid), ROOM_WATERMARKS_FILE_NAME)
+    }
+
+    private fun getOrLoadUserWatermarks(
+        context: Context,
+        uid: String
+    ): ConcurrentHashMap<String, LocalRoomWatermark> {
+        watermarksByUser[uid]?.let { return it }
+        val loaded = ConcurrentHashMap<String, LocalRoomWatermark>()
+        try {
+            val file = getWatermarksFile(context, uid)
+            if (file.exists()) {
+                val json = file.readText(Charsets.UTF_8)
+                if (json.isNotBlank()) {
+                    val type = object : TypeToken<Map<String, LocalRoomWatermark>>() {}.type
+                    val parsed: Map<String, LocalRoomWatermark>? = gson.fromJson(json, type)
+                    parsed?.forEach { (k, v) -> loaded[k] = v }
+                }
+            }
+        } catch (_: Exception) {}
+        val existing = watermarksByUser.putIfAbsent(uid, loaded)
+        return existing ?: loaded
+    }
+
+    private fun persistUserWatermarks(
+        context: Context,
+        uid: String,
+        map: ConcurrentHashMap<String, LocalRoomWatermark>
+    ) {
+        val snapshot = HashMap(map)
+        val writeBlock = {
+            try {
+                val dir = getUserCacheDir(context, uid)
+                if (!dir.exists()) dir.mkdirs()
+                val file = getWatermarksFile(context, uid)
+                val tempFile = File(dir, "${file.name}.tmp")
+                tempFile.writeText(gson.toJson(snapshot), Charsets.UTF_8)
+                if (file.exists()) file.delete()
+                if (!tempFile.renameTo(file)) {
+                    tempFile.copyTo(file, overwrite = true)
+                    tempFile.delete()
+                }
+            } catch (_: Exception) {}
+        }
+        if (testCacheDir != null) {
+            writeBlock()
+        } else {
+            cacheScope.launch { writeBlock() }
+        }
     }
 
     fun getMediaCacheDir(context: Context): File {
@@ -618,8 +679,276 @@ object ChatLocalCacheManager {
     }
 
     /**
+     * Checks whether an incoming push [messageId] (or timestamp when [messageId] is absent)
+     * was already processed or marked read locally.
+     */
+    fun isPushAlreadyProcessedOrSeen(
+        context: Context,
+        roomId: String,
+        messageId: String?,
+        timestampMs: Long = 0L,
+        userId: String? = null
+    ): Boolean {
+        val uid = resolveUserId(userId) ?: return false
+        if (roomId.isBlank()) return false
+        val wm = getOrLoadUserWatermarks(context, uid)[roomId]
+        val cleanMsgId = messageId?.trim().orEmpty()
+        if (cleanMsgId.isNotEmpty()) {
+            if (wm != null && (cleanMsgId in wm.readMessageIds || cleanMsgId in wm.recentPushIds)) {
+                return true
+            }
+            val cachedMsgs = memoryCache[memKey(uid, roomId)]
+            if (cachedMsgs != null && cachedMsgs.any {
+                    it.id == cleanMsgId && (it.isRead || it.readBy.containsKey(uid))
+                }
+            ) {
+                return true
+            }
+            return false
+        }
+        return timestampMs > 0L && wm != null && wm.lastReadMessageTs >= timestampMs
+    }
+
+    /**
+     * Returns whether [messageId] was explicitly marked read locally for [roomId].
+     */
+    fun isMessageIdKnownRead(
+        context: Context,
+        roomId: String,
+        messageId: String?,
+        userId: String? = null
+    ): Boolean {
+        val uid = resolveUserId(userId) ?: return false
+        val cleanId = messageId?.trim().orEmpty()
+        if (roomId.isBlank() || cleanId.isEmpty()) return false
+        val wm = getOrLoadUserWatermarks(context, uid)[roomId]
+        if (wm != null && cleanId in wm.readMessageIds) return true
+        val cached = memoryCache[memKey(uid, roomId)]
+        return cached?.any { it.id == cleanId && (it.isRead || it.readBy.containsKey(uid)) } == true
+    }
+
+    /**
+     * Marks [roomId] as read synchronously in L1 RAM + local watermark + disk cache so UI unread
+     * badges clear on Frame 0 and delayed FCM/cache snapshots never revert seen messages to unseen.
+     */
+    fun markRoomReadLocally(
+        context: Context,
+        roomId: String,
+        latestMessageTimestampMs: Long = 0L,
+        latestMessageId: String? = null,
+        userId: String? = null
+    ) {
+        val uid = resolveUserId(userId) ?: return
+        if (roomId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val key = memKey(uid, roomId)
+
+        val currentMsgs = memoryCache[key] ?: getCachedMessages(context, roomId, uid, DEFAULT_MEMORY_PAGE_SIZE)
+        val isGroupRoom = roomId.startsWith("group_") ||
+            (cachedRecentChatsByUser[uid]?.find { it.id == roomId }?.let { it.isGroup || it.participants.size > 2 } == true)
+
+        val newlyReadIds = mutableListOf<String>()
+        var maxMsgTs = latestMessageTimestampMs
+        if (currentMsgs.isNotEmpty()) {
+            val updatedMsgs = currentMsgs.map { msg ->
+                if (msg.timestamp > maxMsgTs) maxMsgTs = msg.timestamp
+                if (msg.senderId != uid) {
+                    if (msg.id.isNotBlank()) newlyReadIds.add(msg.id)
+                    val newReadBy = if (msg.readBy.containsKey(uid)) msg.readBy else (msg.readBy + (uid to now))
+                    val newDeliveredTo = if (msg.deliveredTo.containsKey(uid)) msg.deliveredTo else (msg.deliveredTo + (uid to now))
+                    msg.copy(
+                        isDelivered = true,
+                        isRead = if (!isGroupRoom) true else msg.isRead,
+                        deliveredTo = newDeliveredTo,
+                        readBy = newReadBy
+                    )
+                } else {
+                    msg
+                }
+            }
+            memoryCache[key] = updatedMsgs
+            val persistMsgsBlock = {
+                if (ChatSQLiteStore.isAvailable(context)) {
+                    ChatSQLiteStore.upsertMessages(context, uid, roomId, updatedMsgs, gson)
+                } else {
+                    writeLegacyRoomMessages(context, uid, roomId, updatedMsgs)
+                }
+            }
+            if (testCacheDir != null) {
+                persistMsgsBlock()
+            } else {
+                cacheScope.launch { persistMsgsBlock() }
+            }
+        }
+
+        val currentRooms = getCachedRecentChats(context, uid).toMutableList()
+        val idx = currentRooms.indexOfFirst { it.id == roomId }
+        var updatedRoom: ChatRoom? = null
+        if (idx != -1) {
+            val existing = currentRooms[idx]
+            if (existing.lastMessageTime > maxMsgTs) maxMsgTs = existing.lastMessageTime
+            if (!existing.lastMessageId.isNullOrBlank()) {
+                newlyReadIds.add(existing.lastMessageId)
+            }
+            val updatedUnread = existing.unreadCount.toMutableMap()
+            updatedUnread[uid] = 0
+            val markRoomLastRead = if (existing.lastSender != null && existing.lastSender != uid && !existing.isGroup) {
+                true
+            } else {
+                existing.lastMessageIsRead
+            }
+            updatedRoom = existing.copy(
+                unreadCount = updatedUnread,
+                lastMessageIsDelivered = true,
+                lastMessageIsRead = markRoomLastRead
+            )
+            currentRooms[idx] = updatedRoom
+            cachedRecentChatsByUser[uid] = currentRooms
+            val persistRoomBlock = {
+                if (ChatSQLiteStore.isAvailable(context)) {
+                    ChatSQLiteStore.upsertRoom(context, uid, updatedRoom, gson)
+                } else {
+                    saveRecentChats(context, currentRooms, uid)
+                }
+            }
+            if (testCacheDir != null) {
+                persistRoomBlock()
+            } else {
+                cacheScope.launch { persistRoomBlock() }
+            }
+        }
+
+        if (!latestMessageId.isNullOrBlank()) {
+            newlyReadIds.add(latestMessageId)
+        }
+        val wmMap = getOrLoadUserWatermarks(context, uid)
+        val prev = wmMap[roomId] ?: LocalRoomWatermark()
+        val mergedReadIds = (prev.readMessageIds + newlyReadIds.filter { it.isNotBlank() })
+            .distinct()
+            .takeLast(MAX_WATERMARK_IDS)
+        wmMap[roomId] = prev.copy(
+            lastReadMessageTs = maxOf(prev.lastReadMessageTs, maxMsgTs),
+            readMessageIds = mergedReadIds
+        )
+        persistUserWatermarks(context, uid, wmMap)
+    }
+
+    /**
+     * Clears the read watermark for [roomId] when the user explicitly marks a conversation unread.
+     */
+    fun markRoomUnreadLocally(
+        context: Context,
+        roomId: String,
+        userId: String? = null
+    ) {
+        val uid = resolveUserId(userId) ?: return
+        if (roomId.isBlank()) return
+        val wmMap = getOrLoadUserWatermarks(context, uid)
+        val prev = wmMap[roomId]
+        val currentRooms = getCachedRecentChats(context, uid).toMutableList()
+        val idx = currentRooms.indexOfFirst { it.id == roomId }
+        val lastMsgId = currentRooms.getOrNull(idx)?.lastMessageId
+        if (prev != null) {
+            wmMap[roomId] = prev.copy(
+                lastReadMessageTs = 0L,
+                readMessageIds = if (lastMsgId != null) prev.readMessageIds - lastMsgId else emptyList()
+            )
+            persistUserWatermarks(context, uid, wmMap)
+        }
+        if (idx != -1) {
+            val existing = currentRooms[idx]
+            val updatedUnread = existing.unreadCount.toMutableMap().apply {
+                put(uid, maxOf(1, get(uid) ?: 0))
+            }
+            val updated = existing.copy(unreadCount = updatedUnread)
+            currentRooms[idx] = updated
+            cachedRecentChatsByUser[uid] = currentRooms
+            val persistBlock = {
+                if (ChatSQLiteStore.isAvailable(context)) {
+                    ChatSQLiteStore.upsertRoom(context, uid, updated, gson)
+                } else {
+                    saveRecentChats(context, currentRooms, uid)
+                }
+            }
+            if (testCacheDir != null) persistBlock() else cacheScope.launch { persistBlock() }
+        }
+    }
+
+    /**
+     * Reconciles a Firestore `observeRecentChats` emission with newer local FCM push updates
+     * and local read watermarks so stale Firestore local cache snapshots never erase newly pushed
+     * unread messages or re-open already-read rooms.
+     */
+    fun reconcileSnapshotRooms(
+        context: Context,
+        snapshotRooms: List<ChatRoom>,
+        isFromCacheSnapshot: Boolean,
+        hasPendingWrites: Boolean,
+        userId: String? = null
+    ): List<ChatRoom> {
+        val uid = resolveUserId(userId) ?: return snapshotRooms
+        val localCached = getCachedRecentChats(context, uid)
+        val localById = localCached.associateBy { it.id }
+        val wmMap = getOrLoadUserWatermarks(context, uid)
+
+        val result = mutableListOf<ChatRoom>()
+        val seenIds = HashSet<String>(snapshotRooms.size + localCached.size)
+
+        for (remote in snapshotRooms) {
+            seenIds.add(remote.id)
+            val local = localById[remote.id]
+            val wm = wmMap[remote.id]
+            val localUnread = local?.unreadCount?.get(uid) ?: 0
+            val remoteUnread = remote.unreadCount[uid] ?: 0
+            val remoteReadLocally = remote.lastSender != uid &&
+                !remote.lastMessageId.isNullOrBlank() &&
+                wm != null &&
+                remote.lastMessageId in wm.readMessageIds
+
+            var reconciled = if (isFromCacheSnapshot && !hasPendingWrites && local != null && local.lastMessageTime > remote.lastMessageTime) {
+                // Local push arrived while offline/killed before Firestore persistence caught up
+                remote.copy(
+                    lastMessage = local.lastMessage.ifBlank { remote.lastMessage },
+                    lastMessageTime = local.lastMessageTime,
+                    lastSender = local.lastSender ?: remote.lastSender,
+                    lastMessageId = local.lastMessageId ?: remote.lastMessageId,
+                    lastMessageIsDelivered = local.lastMessageIsDelivered || remote.lastMessageIsDelivered,
+                    lastMessageIsRead = local.lastMessageIsRead,
+                    unreadCount = if (localUnread > remoteUnread) {
+                        remote.unreadCount.toMutableMap().apply { put(uid, localUnread) }
+                    } else {
+                        remote.unreadCount
+                    }
+                )
+            } else {
+                remote
+            }
+
+            if (remoteReadLocally && (reconciled.unreadCount[uid] ?: 0) > 0) {
+                reconciled = reconciled.copy(
+                    unreadCount = reconciled.unreadCount.toMutableMap().apply { put(uid, 0) },
+                    lastMessageIsDelivered = true,
+                    lastMessageIsRead = if (!reconciled.isGroup) true else reconciled.lastMessageIsRead
+                )
+            }
+            result.add(reconciled)
+        }
+
+        if (isFromCacheSnapshot) {
+            for (local in localCached) {
+                if (local.id !in seenIds && !local.deletedBy.contains(uid) && !local.archivedBy.contains(uid)) {
+                    result.add(local)
+                }
+            }
+        }
+
+        return result.sortedByDescending { it.lastMessageTime }
+    }
+
+    /**
      * Updates a cached conversation preview & unread badge immediately when an FCM push arrives,
      * so opening the chat list shows the new message before Firestore connects.
+     * Synthesizes a room entry if not yet cached and ignores already-seen/duplicate pushes.
      */
     fun updateRoomOnIncomingPush(
         context: Context,
@@ -633,24 +962,57 @@ object ChatLocalCacheManager {
     ) {
         val uid = resolveUserId(userId) ?: return
         if (roomId.isBlank()) return
+        val cleanMsgId = messageId?.trim().orEmpty()
+        val wmMap = getOrLoadUserWatermarks(context, uid)
+        val prevWm = wmMap[roomId] ?: LocalRoomWatermark()
+
+        if (cleanMsgId.isNotEmpty() && (cleanMsgId in prevWm.readMessageIds || cleanMsgId in prevWm.recentPushIds)) {
+            return
+        }
+        if (cleanMsgId.isEmpty() && timestamp > 0L && prevWm.lastReadMessageTs >= timestamp) {
+            return
+        }
+        if (cleanMsgId.isNotEmpty()) {
+            val nextPushIds = (prevWm.recentPushIds + cleanMsgId).distinct().takeLast(MAX_WATERMARK_IDS)
+            wmMap[roomId] = prevWm.copy(recentPushIds = nextPushIds)
+            persistUserWatermarks(context, uid, wmMap)
+        }
+
         val current = getCachedRecentChats(context, uid).toMutableList()
         val idx = current.indexOfFirst { it.id == roomId }
-        if (idx == -1) return
-
-        val existing = current[idx]
-        val updatedUnread = existing.unreadCount.toMutableMap()
-        if (incrementUnread && senderId != uid) {
-            updatedUnread[uid] = (updatedUnread[uid] ?: 0) + 1
+        val updated: ChatRoom
+        if (idx == -1) {
+            val inferredParticipants = listOfNotNull(uid, senderId.takeIf { it.isNotBlank() && it != uid }).distinct()
+            updated = ChatRoom(
+                id = roomId,
+                isGroup = roomId.startsWith("group_"),
+                participants = inferredParticipants,
+                lastMessage = lastMessagePreview.ifBlank { "New message" },
+                lastSender = senderId.ifBlank { null },
+                lastMessageTime = timestamp,
+                lastMessageId = cleanMsgId.ifBlank { null },
+                lastMessageIsDelivered = true,
+                lastMessageIsRead = false,
+                unreadCount = if (incrementUnread && senderId != uid) mapOf(uid to 1) else mapOf(uid to 0)
+            )
+        } else {
+            val existing = current[idx]
+            val updatedUnread = existing.unreadCount.toMutableMap()
+            if (incrementUnread && senderId != uid) {
+                updatedUnread[uid] = (updatedUnread[uid] ?: 0) + 1
+            }
+            updated = existing.copy(
+                lastMessage = lastMessagePreview.ifBlank { existing.lastMessage },
+                lastMessageTime = maxOf(existing.lastMessageTime, timestamp),
+                lastSender = senderId.ifBlank { existing.lastSender },
+                lastMessageId = cleanMsgId.ifBlank { existing.lastMessageId },
+                lastMessageIsDelivered = true,
+                lastMessageIsRead = false,
+                unreadCount = updatedUnread
+            )
+            current.removeAt(idx)
         }
-        val updated = existing.copy(
-            lastMessage = lastMessagePreview.ifBlank { existing.lastMessage },
-            lastMessageTime = maxOf(existing.lastMessageTime, timestamp),
-            lastSender = senderId.ifBlank { existing.lastSender },
-            lastMessageId = messageId?.takeIf { it.isNotBlank() } ?: existing.lastMessageId,
-            lastMessageIsDelivered = true,
-            unreadCount = updatedUnread
-        )
-        current.removeAt(idx)
+
         val sorted = (listOf(updated) + current).sortedByDescending { it.lastMessageTime }
         cachedRecentChatsByUser[uid] = sorted
 
@@ -694,6 +1056,7 @@ object ChatLocalCacheManager {
         memoryCache.clear()
         cachedRecentChatsByUser.clear()
         decryptedTextMemoryCache.clear()
+        watermarksByUser.clear()
     }
 
     /**

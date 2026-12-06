@@ -226,6 +226,11 @@ fun OscellionGalleryLayout(
     singleTapImmediate: Boolean = (maxSelection == 1 && !showCaptionInput),
     showAlbumsTab: Boolean = true,
     showHeader: Boolean = true,
+    externalSelectedUris: List<Uri>? = null,
+    onMediaItemClickOverride: ((GalleryMediaItem) -> Unit)? = null,
+    onSystemPickerUriOverride: ((Uri) -> Unit)? = null,
+    topSlotBar: (@Composable () -> Unit)? = null,
+    customBottomBar: (@Composable () -> Unit)? = null,
     onSelectionChanged: ((List<Uri>) -> Unit)? = null,
     onVideoSelected: ((Uri) -> Unit)? = null,
     onPhotosSelected: ((List<Uri>) -> Unit)? = null,
@@ -257,6 +262,7 @@ fun OscellionGalleryLayout(
 
     // Multi-selection state
     val selectedUris = remember { mutableStateListOf<Uri>().apply { addAll(initialSelectedUris) } }
+    val activeSelectedUris: List<Uri> = externalSelectedUris ?: selectedUris
     LaunchedEffect(maxSelection) {
         if (selectedUris.size > maxSelection) {
             val trimmed = selectedUris.take(maxSelection.coerceAtLeast(1))
@@ -273,6 +279,10 @@ fun OscellionGalleryLayout(
     ) { uri: Uri? ->
         if (uri != null) {
             SoundManager.playTap(context)
+            onSystemPickerUriOverride?.let { overrideHandler ->
+                overrideHandler(uri)
+                return@rememberLauncherForActivityResult
+            }
             val mime = context.contentResolver.getType(uri) ?: ""
             if (onVideoSelected != null && mime.startsWith("video/")) {
                 onVideoSelected(uri)
@@ -334,6 +344,14 @@ fun OscellionGalleryLayout(
     var mediaTypeFilter by remember { mutableStateOf(allowedMediaFilter) }
     var selectedAlbum by remember { mutableStateOf("All") }
     var selectedCategory by remember { mutableStateOf("All") }
+    LaunchedEffect(allowedMediaFilter) {
+        mediaTypeFilter = allowedMediaFilter
+        selectedCategory = when (allowedMediaFilter) {
+            GalleryMediaTypeFilter.PHOTOS -> "Photos"
+            GalleryMediaTypeFilter.VIDEOS -> "Videos"
+            GalleryMediaTypeFilter.ALL -> "All"
+        }
+    }
     var sortOrder by remember { mutableStateOf(GallerySortOrder.NEWEST) }
     var gridColumns by remember { mutableIntStateOf(3) } // Supports 2, 3, 4, 5 columns
     var isSearchVisible by remember { mutableStateOf(false) }
@@ -477,6 +495,10 @@ fun OscellionGalleryLayout(
 
     fun handleMediaClick(item: GalleryMediaItem) {
         SoundManager.playPop()
+        onMediaItemClickOverride?.let { overrideHandler ->
+            overrideHandler(item)
+            return
+        }
         if (singleTapImmediate) {
             if (item.isVideo && onVideoSelected != null) {
                 onVideoSelected(item.uri)
@@ -554,7 +576,7 @@ fun OscellionGalleryLayout(
                 // Header & Controls
                 GalleryTopBar(
                     title = title,
-                    badgeText = if (selectedUris.isNotEmpty()) "${selectedUris.size}/$maxSelection" else "${filteredMedia.size}",
+                    badgeText = if (activeSelectedUris.isNotEmpty()) "${activeSelectedUris.size}/$maxSelection" else "${filteredMedia.size}",
                     isBottomSheet = true,
                     isSearchVisible = isSearchVisible,
                     onToggleSearch = { isSearchVisible = !isSearchVisible },
@@ -591,6 +613,10 @@ fun OscellionGalleryLayout(
                     )
                 }
 
+                if (topSlotBar != null) {
+                    topSlotBar()
+                }
+
                 if (viewMode == GalleryViewMode.ALBUMS) {
                     GalleryAlbumsGrid(
                         albums = albumsList,
@@ -605,7 +631,7 @@ fun OscellionGalleryLayout(
                         isLoading = isLoading,
                         mediaItems = filteredMedia,
                         dateGroups = dateGroups,
-                        selectedUris = selectedUris,
+                        selectedUris = activeSelectedUris,
                         maxSelection = maxSelection,
                         gridColumns = gridColumns,
                         selectedAlbum = selectedAlbum,
@@ -621,6 +647,8 @@ fun OscellionGalleryLayout(
                         showCameraTile = showCameraTile && selectedAlbum == "All" && searchQuery.isBlank(),
                         showCaptionInput = showCaptionInput,
                         captionText = captionText,
+                        dragSelectEnabled = (onMediaItemClickOverride == null),
+                        customBottomBar = customBottomBar,
                         onCaptionChange = { captionText = it },
                         onAlbumChange = { selectedAlbum = it },
                         onTypeFilterChange = { if (!lockMediaFilter) mediaTypeFilter = it },
@@ -783,6 +811,10 @@ fun OscellionGalleryLayout(
                 )
             }
 
+            if (topSlotBar != null) {
+                topSlotBar()
+            }
+
             if (viewMode == GalleryViewMode.ALBUMS) {
                 GalleryAlbumsGrid(
                     albums = albumsList,
@@ -797,7 +829,7 @@ fun OscellionGalleryLayout(
                     isLoading = isLoading,
                     mediaItems = filteredMedia,
                     dateGroups = dateGroups,
-                    selectedUris = selectedUris,
+                    selectedUris = activeSelectedUris,
                     maxSelection = maxSelection,
                     gridColumns = gridColumns,
                     selectedAlbum = selectedAlbum,
@@ -813,6 +845,8 @@ fun OscellionGalleryLayout(
                     showCameraTile = showCameraTile && selectedAlbum == "All" && searchQuery.isBlank(),
                     showCaptionInput = showCaptionInput,
                     captionText = captionText,
+                    dragSelectEnabled = (onMediaItemClickOverride == null),
+                    customBottomBar = customBottomBar,
                     onCaptionChange = { captionText = it },
                     onAlbumChange = { selectedAlbum = it },
                     onTypeFilterChange = { if (!lockMediaFilter) mediaTypeFilter = it },
@@ -897,19 +931,26 @@ fun OscellionGalleryLayout(
         GalleryLightboxDialog(
             mediaList = lightboxMediaList,
             initialIndex = lightboxInitialIndex,
-            selectedUris = selectedUris,
+            selectedUris = activeSelectedUris,
             maxSelection = maxSelection,
             onToggleSelect = { item ->
                 SoundManager.playPop()
-                if (selectedUris.contains(item.uri)) {
-                    selectedUris.remove(item.uri)
-                } else if (selectedUris.size < maxSelection) {
-                    selectedUris.add(item.uri)
+                if (onMediaItemClickOverride != null) {
+                    onMediaItemClickOverride(item)
+                } else {
+                    if (selectedUris.contains(item.uri)) {
+                        selectedUris.remove(item.uri)
+                    } else if (selectedUris.size < maxSelection) {
+                        selectedUris.add(item.uri)
+                    }
                 }
             },
             onDirectSelect = { item ->
                 SoundManager.playSend(context)
-                if (maxSelection == 1 && item.isVideo && onVideoSelected != null) {
+                if (onMediaItemClickOverride != null) {
+                    onMediaItemClickOverride(item)
+                    showLightbox = false
+                } else if (maxSelection == 1 && item.isVideo && onVideoSelected != null) {
                     onVideoSelected(item.uri)
                 } else {
                     if (!selectedUris.contains(item.uri)) {
@@ -1428,6 +1469,8 @@ private fun GalleryMainBody(
     showCameraTile: Boolean,
     showCaptionInput: Boolean,
     captionText: String,
+    dragSelectEnabled: Boolean = true,
+    customBottomBar: (@Composable () -> Unit)? = null,
     onCaptionChange: (String) -> Unit,
     onAlbumChange: (String) -> Unit,
     onTypeFilterChange: (GalleryMediaTypeFilter) -> Unit,
@@ -1567,7 +1610,7 @@ private fun GalleryMainBody(
                             end = 0.dp,
                             top = 0.dp,
                             bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
-                                if (selectedUris.isNotEmpty()) 148.dp else 92.dp
+                                if (selectedUris.isNotEmpty() || customBottomBar != null) 148.dp else 92.dp
                         ),
                         horizontalArrangement = Arrangement.spacedBy(0.dp),
                         verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -1595,7 +1638,9 @@ private fun GalleryMainBody(
                                     } while (event.changes.any { it.pressed })
                                 }
                             }
-                            .pointerInput(mediaItems, showCameraTile, maxSelection) {
+                            .then(
+                                if (!dragSelectEnabled) Modifier
+                                else Modifier.pointerInput(mediaItems, showCameraTile, maxSelection) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = { offset ->
                                         val hitItem = gridState.layoutInfo.visibleItemsInfo.find { info ->
@@ -1668,16 +1713,17 @@ private fun GalleryMainBody(
                                                     newSet.removeAll(draggedUris.toSet())
                                                 }
 
-                                                val newSelection = newSet.toList()
-                                                if (newSelection != selectedUris) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onUpdateSelectedUris(newSelection)
-                                                }
-                                            }
-                                        }
-                                    }
-                                )
-                            }
+                                                 val newSelection = newSet.toList()
+                                                 if (newSelection != selectedUris) {
+                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                     onUpdateSelectedUris(newSelection)
+                                                 }
+                                             }
+                                         }
+                                     }
+                                 )
+                                }
+                            )
                     ) {
                         // Chronological Date Timeline Grouping
                         if (useDateGrouping) {
@@ -1842,7 +1888,7 @@ private fun GalleryMainBody(
                         useDateGrouping = useDateGrouping,
                         showCameraTile = showCameraTile,
                         gridColumns = gridColumns,
-                        bottomClearanceDp = if (selectedUris.isNotEmpty()) 118 else 14,
+                        bottomClearanceDp = if (selectedUris.isNotEmpty() || customBottomBar != null) 128 else 14,
                         onScrubStateChange = { isSideScrubbing = it },
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
@@ -1850,29 +1896,40 @@ private fun GalleryMainBody(
             }
         }
 
-        // Samsung One UI 7 Floating Now Bar / Selection Dock (at Bottom)
-        AnimatedVisibility(
-            visible = selectedUris.isNotEmpty(),
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-        ) {
-            GalleryFloatingSelectionDock(
-                selectedUris = selectedUris,
-                maxSelection = maxSelection,
-                showCaptionInput = showCaptionInput,
-                captionText = captionText,
-                onCaptionChange = onCaptionChange,
-                onSelectAll = onSelectAll,
-                onClear = onClearSelection,
-                onRemoveUri = onRemoveUri,
-                onThumbnailClick = onEditSelection,
-                submitLabel = submitLabel,
-                onEdit = if (onEditSelection != null) { { onEditSelection(0) } } else null,
-                onSubmit = onSubmitSelection
-            )
+        if (customBottomBar != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
+                customBottomBar()
+            }
+        } else {
+            // Samsung One UI 7 Floating Now Bar / Selection Dock (at Bottom)
+            AnimatedVisibility(
+                visible = selectedUris.isNotEmpty(),
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+            ) {
+                GalleryFloatingSelectionDock(
+                    selectedUris = selectedUris,
+                    maxSelection = maxSelection,
+                    showCaptionInput = showCaptionInput,
+                    captionText = captionText,
+                    onCaptionChange = onCaptionChange,
+                    onSelectAll = onSelectAll,
+                    onClear = onClearSelection,
+                    onRemoveUri = onRemoveUri,
+                    onThumbnailClick = onEditSelection,
+                    submitLabel = submitLabel,
+                    onEdit = if (onEditSelection != null) { { onEditSelection(0) } } else null,
+                    onSubmit = onSubmitSelection
+                )
+            }
         }
     }
 }
@@ -2561,6 +2618,8 @@ private fun GalleryFloatingSelectionDock(
     maxSelection: Int,
     showCaptionInput: Boolean,
     captionText: String,
+    dragSelectEnabled: Boolean = true,
+    customBottomBar: (@Composable () -> Unit)? = null,
     onCaptionChange: (String) -> Unit,
     onSelectAll: (() -> Unit)? = null,
     onClear: () -> Unit,
@@ -3934,6 +3993,11 @@ fun OscellionGalleryModal(
     showAlbumsTab: Boolean = true,
     submitLabel: String? = null,
     layoutMode: GalleryLayoutMode = GalleryLayoutMode.BOTTOM_SHEET,
+    externalSelectedUris: List<Uri>? = null,
+    onMediaItemClickOverride: ((GalleryMediaItem) -> Unit)? = null,
+    onSystemPickerUriOverride: ((Uri) -> Unit)? = null,
+    topSlotBar: (@Composable () -> Unit)? = null,
+    customBottomBar: (@Composable () -> Unit)? = null,
     onLaunchCamera: (() -> Unit)? = null,
     onMediaSelected: (List<Uri>, String?) -> Unit,
     onDismiss: () -> Unit
@@ -3969,6 +4033,11 @@ fun OscellionGalleryModal(
                 showCameraTile = showCameraTile,
                 showCaptionInput = showCaptionInput,
                 showAlbumsTab = showAlbumsTab,
+                externalSelectedUris = externalSelectedUris,
+                onMediaItemClickOverride = onMediaItemClickOverride,
+                onSystemPickerUriOverride = onSystemPickerUriOverride,
+                topSlotBar = topSlotBar,
+                customBottomBar = customBottomBar,
                 onVideoSelected = { uri ->
                     onMediaSelected(listOf(uri), null)
                     onDismiss()

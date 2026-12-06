@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.async
@@ -220,6 +221,42 @@ class ChatViewModel : ViewModel() {
         } catch (e: Exception) {
             android.util.Log.e("ChatViewModel", "Error adding auth state listener", e)
         }
+
+        // Reactive visibility-to-read observer: eliminates composition / ON_RESUME races
+        // between openChat() and HomeActivity's LaunchedEffect setting isChatSurfaceVisible = true.
+        viewModelScope.launch {
+            combine(
+                com.chroma.studio.ChatStateManager.isAppInForeground,
+                com.chroma.studio.ChatStateManager.isChatSurfaceVisible,
+                _activeRoomId
+            ) { inForeground, surfaceVisible, activeRoom ->
+                if (inForeground && surfaceVisible && !activeRoom.isNullOrBlank()) activeRoom else null
+            }
+                .distinctUntilChanged()
+                .collect { visibleRoomId ->
+                    if (!visibleRoomId.isNullOrBlank()) {
+                        cancelNotificationsForRoom(visibleRoomId)
+                        markActiveRoomReadIfVisible(visibleRoomId)
+                    }
+                }
+        }
+    }
+
+    private fun cancelNotificationsForRoom(roomId: String, otherUidHint: String? = null) {
+        try {
+            val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            val resolvedOther = otherUidHint?.takeIf { it.isNotBlank() }
+                ?: _recentChats.value.find { it.id == roomId && !it.isGroup }
+                    ?.participants?.firstOrNull { it != currentUid }
+                ?: if (!roomId.startsWith("group_") && roomId.contains("_") && currentUid != null) {
+                    roomId.split("_").firstOrNull { it != currentUid }
+                } else ""
+            com.chroma.studio.ChatNotificationBuilder.cancelForRoom(
+                context = com.chroma.studio.ChromaApp.instance,
+                roomId = roomId,
+                senderId = resolvedOther.orEmpty()
+            )
+        } catch (_: Exception) {}
     }
 
     private fun loadStories() {
@@ -632,9 +669,20 @@ class ChatViewModel : ViewModel() {
         messageLimit = 30L.coerceAtLeast(cached.size.toLong().coerceAtMost(40L))
         observeMessages(roomId)
 
-        // Optimistically mark as read in local state
+        // Optimistically clear notification stack & mark as read in RAM + disk cache on Frame 0
+        cancelNotificationsForRoom(roomId, otherUid)
         val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
         if (currentUser != null) {
+            val latestMsg = cached.firstOrNull()
+            try {
+                com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                    context = com.chroma.studio.ChromaApp.instance,
+                    roomId = roomId,
+                    latestMessageTimestampMs = maxOf(latestMsg?.timestamp ?: 0L, currentRoom?.lastMessageTime ?: 0L),
+                    latestMessageId = latestMsg?.id ?: currentRoom?.lastMessageId,
+                    userId = currentUser.uid
+                )
+            } catch (_: Exception) {}
             val currentChats = _recentChats.value.toMutableList()
             val index = currentChats.indexOfFirst { it.id == roomId }
             if (index != -1) {
@@ -954,11 +1002,26 @@ class ChatViewModel : ViewModel() {
                             // ONLY mark messages as read when the chat screen is genuinely foregrounded & visible;
                             // otherwise ONLY mark as delivered!
                             if (com.chroma.studio.ChatStateManager.isChatScreenVisible(roomId)) {
+                                val latestIncoming = mergedIncoming.firstOrNull { it.senderId != currentUserId }
+                                if (latestIncoming != null) {
+                                    cancelNotificationsForRoom(roomId, latestIncoming.senderId)
+                                }
                                 val hasUnreadFromOther = mergedIncoming.any {
                                     it.senderId != currentUserId &&
-                                        if (isGroupChat) !it.readBy.containsKey(currentUserId) else !it.isRead
+                                        if (isGroupChat) !it.readBy.containsKey(currentUserId)
+                                        else (!it.isRead || !it.readBy.containsKey(currentUserId))
                                 }
-                                if (hasUnreadFromOther) {
+                                val roomUnread = (_recentChats.value.find { it.id == roomId }?.unreadCount?.get(currentUserId) ?: 0) > 0
+                                if (hasUnreadFromOther || roomUnread) {
+                                    try {
+                                        com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                                            context = com.chroma.studio.ChromaApp.instance,
+                                            roomId = roomId,
+                                            latestMessageTimestampMs = latestIncoming?.timestamp ?: 0L,
+                                            latestMessageId = latestIncoming?.id,
+                                            userId = currentUserId
+                                        )
+                                    } catch (_: Exception) {}
                                     launch(Dispatchers.IO) {
                                         repository.markAsRead(roomId)
                                     }
@@ -1001,9 +1064,35 @@ class ChatViewModel : ViewModel() {
         val targetId = roomId?.takeIf { it.isNotBlank() } ?: return
         if (!com.chroma.studio.ChatStateManager.isChatScreenVisible(targetId)) return
         val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
-        val hasUnread = _serverMessages.value.any { it.senderId != currentUid && !it.readBy.containsKey(currentUid) && !it.isRead } ||
-            ((_recentChats.value.find { it.id == targetId }?.unreadCount?.get(currentUid) ?: 0) > 0)
+        val roomObj = _recentChats.value.find { it.id == targetId }
+        val isGroupChat = targetId.startsWith("group_") || (roomObj?.isGroup == true)
+        val hasUnread = _serverMessages.value.any { msg ->
+            msg.senderId != currentUid &&
+                if (isGroupChat) !msg.readBy.containsKey(currentUid) else (!msg.isRead || !msg.readBy.containsKey(currentUid))
+        } || ((roomObj?.unreadCount?.get(currentUid) ?: 0) > 0)
         if (!hasUnread) return
+
+        val latestIncoming = _serverMessages.value.firstOrNull { it.senderId != currentUid }
+        cancelNotificationsForRoom(targetId, latestIncoming?.senderId)
+        try {
+            com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                context = com.chroma.studio.ChromaApp.instance,
+                roomId = targetId,
+                latestMessageTimestampMs = maxOf(latestIncoming?.timestamp ?: 0L, roomObj?.lastMessageTime ?: 0L),
+                latestMessageId = latestIncoming?.id ?: roomObj?.lastMessageId,
+                userId = currentUid
+            )
+        } catch (_: Exception) {}
+        val idx = _recentChats.value.indexOfFirst { it.id == targetId }
+        if (idx != -1) {
+            val list = _recentChats.value.toMutableList()
+            val c = list[idx]
+            if ((c.unreadCount[currentUid] ?: 0) > 0) {
+                val updatedUnread = c.unreadCount.toMutableMap().apply { put(currentUid, 0) }
+                list[idx] = c.copy(unreadCount = updatedUnread)
+                _recentChats.value = list
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             repository.markAsRead(targetId)
         }
@@ -2511,6 +2600,20 @@ class ChatViewModel : ViewModel() {
     }
 
     fun markAsRead(roomId: String) {
+        cancelNotificationsForRoom(roomId)
+        val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        if (currentUid != null) {
+            val room = _recentChats.value.find { it.id == roomId }
+            try {
+                com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                    context = com.chroma.studio.ChromaApp.instance,
+                    roomId = roomId,
+                    latestMessageTimestampMs = room?.lastMessageTime ?: 0L,
+                    latestMessageId = room?.lastMessageId,
+                    userId = currentUid
+                )
+            } catch (_: Exception) {}
+        }
         viewModelScope.launch(Dispatchers.IO) {
             repository.markAsRead(roomId)
         }
@@ -2526,18 +2629,57 @@ class ChatViewModel : ViewModel() {
         val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: return
         val currentChats = _recentChats.value.toMutableList()
         roomIds.forEach { id ->
+            cancelNotificationsForRoom(id)
             val index = currentChats.indexOfFirst { it.id == id }
             if (index != -1) {
                 val chat = currentChats[index]
                 val updatedUnread = chat.unreadCount.toMutableMap()
                 updatedUnread[currentUser.uid] = 0
                 currentChats[index] = chat.copy(unreadCount = updatedUnread)
+                try {
+                    com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                        context = com.chroma.studio.ChromaApp.instance,
+                        roomId = id,
+                        latestMessageTimestampMs = chat.lastMessageTime,
+                        latestMessageId = chat.lastMessageId,
+                        userId = currentUser.uid
+                    )
+                } catch (_: Exception) {}
             }
         }
         _recentChats.value = currentChats
         viewModelScope.launch {
             roomIds.forEach { id ->
                 repository.markAsRead(id)
+            }
+        }
+    }
+
+    fun markMultipleAsUnread(roomIds: List<String>) {
+        val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: return
+        val currentChats = _recentChats.value.toMutableList()
+        roomIds.forEach { id ->
+            try {
+                com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomUnreadLocally(
+                    context = com.chroma.studio.ChromaApp.instance,
+                    roomId = id,
+                    userId = currentUser.uid
+                )
+            } catch (_: Exception) {}
+            val index = currentChats.indexOfFirst { it.id == id }
+            if (index != -1) {
+                val chat = currentChats[index]
+                val updatedUnread = chat.unreadCount.toMutableMap()
+                if ((updatedUnread[currentUser.uid] ?: 0) == 0) {
+                    updatedUnread[currentUser.uid] = 1
+                }
+                currentChats[index] = chat.copy(unreadCount = updatedUnread)
+            }
+        }
+        _recentChats.value = currentChats
+        viewModelScope.launch(Dispatchers.IO) {
+            roomIds.forEach { id ->
+                repository.markAsUnread(id)
             }
         }
     }
