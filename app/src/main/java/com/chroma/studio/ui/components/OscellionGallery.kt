@@ -605,17 +605,6 @@ fun OscellionGalleryLayout(
                     }
                 }
 
-                // Active Album Filter pill if user drilled down into a specific album
-                if (viewMode == GalleryViewMode.PICTURES && selectedAlbum != "All") {
-                    GalleryActiveAlbumChip(
-                        albumName = selectedAlbum,
-                        onClear = {
-                            SoundManager.playTap(context)
-                            selectedAlbum = "All"
-                        }
-                    )
-                }
-
                 if (topSlotBar != null) {
                     topSlotBar()
                 }
@@ -804,17 +793,6 @@ fun OscellionGalleryLayout(
                         }
                     )
                 }
-            }
-
-            // Active Album Filter chip
-            if (viewMode == GalleryViewMode.PICTURES && selectedAlbum != "All") {
-                GalleryActiveAlbumChip(
-                    albumName = selectedAlbum,
-                    onClear = {
-                        SoundManager.playTap(context)
-                        selectedAlbum = "All"
-                    }
-                )
             }
 
             if (topSlotBar != null) {
@@ -1017,27 +995,37 @@ private fun GalleryTopBar(
             )
             if (badgeText.isNotBlank()) {
                 val isSelectionBadge = badgeText.contains("/")
-                Surface(
-                    shape = CircleShape,
-                    color = if (isSelectionBadge) Color(0xFF0381FE).copy(alpha = 0.16f) else colors.glassBg,
-                    border = BorderStroke(
-                        0.5.dp,
-                        if (isSelectionBadge) Color(0xFF0381FE).copy(alpha = 0.45f) else colors.glassBorder
-                    )
-                ) {
+                if (isSelectionBadge) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF007AFF).copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = TextStyle(
+                                fontSize = 11.5.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum",
+                                color = Color(0xFF007AFF),
+                                platformStyle = PlatformTextStyle(includeFontPadding = false)
+                            ),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                } else {
                     Text(
                         text = badgeText,
                         maxLines = 1,
                         softWrap = false,
                         style = TextStyle(
-                            fontSize = 11.sp,
-                            lineHeight = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
                             fontFeatureSettings = "tnum",
-                            color = if (isSelectionBadge) Color(0xFF0381FE) else colors.textMuted,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)
-                        ),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            color = colors.textMuted
+                        )
                     )
                 }
             }
@@ -1294,7 +1282,7 @@ private fun GalleryAlbumsGrid(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable {
                         SoundManager.playTap(context)
                         onSelectAlbum(album.name)
@@ -1305,9 +1293,8 @@ private fun GalleryAlbumsGrid(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(colors.glassBg)
-                        .border(0.5.dp, colors.glassBorder, RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF1F3F6))
                 ) {
                     if (album.previewUris.size >= 4) {
                         Column(
@@ -1392,11 +1379,11 @@ private fun GalleryAlbumsGrid(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .height(42.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.34f))
                                 )
                             )
                     )
@@ -1406,9 +1393,8 @@ private fun GalleryAlbumsGrid(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(8.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color.Black.copy(alpha = 0.68f),
-                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f))
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -2318,9 +2304,9 @@ private fun GallerySearchInputRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
-            .clip(CircleShape)
-            .background(if (colors.isDark) Color(0xFF222226) else Color(0xFFF8FAFC))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF1F3F6))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -2334,7 +2320,7 @@ private fun GallerySearchInputRow(
             value = query,
             onValueChange = onQueryChange,
             singleLine = true,
-            cursorBrush = SolidColor(Color(0xFF0381FE)),
+            cursorBrush = SolidColor(Color(0xFF007AFF)),
             textStyle = TextStyle(
                 fontSize = 13.sp,
                 color = colors.textMain
@@ -2387,7 +2373,7 @@ private fun GalleryCameraTile(
         modifier = Modifier
             .scale(scale)
             .aspectRatio(1f)
-            .background(if (colors.isDark) Color(0xFF1A1D24) else Color(0xFFF3F5F8))
+            .background(if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF1F3F6))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -2402,13 +2388,13 @@ private fun GalleryCameraTile(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF0064FA).copy(alpha = 0.14f)),
+                    .background(Color(0xFF007AFF).copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     Lucide.Camera,
                     contentDescription = "Camera",
-                    tint = Color(0xFF0064FA),
+                    tint = Color(0xFF007AFF),
                     modifier = Modifier.size(17.dp)
                 )
             }
@@ -2650,9 +2636,10 @@ private fun GalleryFloatingSelectionDock(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 10.dp)
-            .shadow(18.dp, RoundedCornerShape(24.dp), spotColor = Color.Black.copy(alpha = 0.28f)),
-        shape = RoundedCornerShape(24.dp),
-        color = if (colors.isDark) Color(0xF517171A) else Color(0xF8FFFFFF)
+            .shadow(16.dp, RoundedCornerShape(22.dp), spotColor = Color.Black.copy(alpha = 0.24f)),
+        shape = RoundedCornerShape(22.dp),
+        color = if (colors.isDark) Color(0xF51C1C1E) else Color(0xF8FFFFFF),
+        border = BorderStroke(0.5.dp, colors.glassBorder)
     ) {
         Column(
             modifier = Modifier
