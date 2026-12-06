@@ -511,7 +511,11 @@ object IncomingCallNotificationManager {
     }
 
     @Synchronized
-    fun cancelIncomingCallNotification(context: Context, callId: String) {
+    fun cancelIncomingCallNotification(
+        context: Context,
+        callId: String,
+        dismissActivity: Boolean = true
+    ) {
         if (callId.isBlank()) return
         val app = context.applicationContext
         activeCallMeta.remove(callId)
@@ -521,7 +525,9 @@ object IncomingCallNotificationManager {
         try {
             NotificationManagerCompat.from(app).cancel(notificationIdForCall(callId))
         } catch (_: Throwable) {}
-        IncomingCallActivity.dismissIfShowing(callId)
+        if (dismissActivity) {
+            IncomingCallActivity.dismissIfShowing(callId)
+        }
     }
 
     fun buildActivityIntent(

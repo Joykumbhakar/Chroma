@@ -152,7 +152,11 @@ class IncomingCallActivity : ComponentActivity() {
                 if (isAnswered) return
                 isAnswered = true
                 CallRingtoneController.stop(displayedCall.id)
-                IncomingCallNotificationManager.cancelIncomingCallNotification(applicationContext, displayedCall.id)
+                IncomingCallNotificationManager.cancelIncomingCallNotification(
+                    context = applicationContext,
+                    callId = displayedCall.id,
+                    dismissActivity = false
+                )
                 // Intentionally keep the activity over Keyguard so user can pick up & converse without unlocking
                 callManager.answerCall(displayedCall)
             }
@@ -380,22 +384,29 @@ class IncomingCallActivity : ComponentActivity() {
         val callId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALL_ID).orEmpty()
         if (callId.isBlank()) return
 
-        activeCallState = CallModel(
-            id = callId,
-            roomId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_ROOM_ID).orEmpty(),
-            callerId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_ID).orEmpty(),
-            callerName = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_NAME).orEmpty(),
-            callerAvatar = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_AVATAR).orEmpty(),
-            calleeId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLEE_ID).orEmpty(),
-            type = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALL_TYPE) ?: "audio",
-            status = "ringing",
-            timestamp = intent.getLongExtra(
-                IncomingCallNotificationManager.EXTRA_CALL_TIMESTAMP,
-                System.currentTimeMillis()
+        val mgr = CallManager.getInstance(applicationContext)
+        val alreadyActiveForCall = mgr.activeCall.value?.id == callId && mgr.callState.value == CallState.ACTIVE
+        if (!alreadyActiveForCall || activeCallState?.id != callId) {
+            activeCallState = CallModel(
+                id = callId,
+                roomId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_ROOM_ID).orEmpty(),
+                callerId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_ID).orEmpty(),
+                callerName = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_NAME).orEmpty(),
+                callerAvatar = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_AVATAR).orEmpty(),
+                calleeId = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLEE_ID).orEmpty(),
+                type = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALL_TYPE) ?: "audio",
+                status = if (alreadyActiveForCall) "accepted" else "ringing",
+                timestamp = intent.getLongExtra(
+                    IncomingCallNotificationManager.EXTRA_CALL_TIMESTAMP,
+                    System.currentTimeMillis()
+                )
             )
-        )
-        callerHandleState = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_HANDLE).orEmpty()
-        callerVerifiedState = intent.getBooleanExtra(IncomingCallNotificationManager.EXTRA_CALLER_VERIFIED, false)
+        }
+        callerHandleState = intent.getStringExtra(IncomingCallNotificationManager.EXTRA_CALLER_HANDLE)
+            ?.takeIf { it.isNotBlank() } ?: callerHandleState
+        if (intent.hasExtra(IncomingCallNotificationManager.EXTRA_CALLER_VERIFIED)) {
+            callerVerifiedState = intent.getBooleanExtra(IncomingCallNotificationManager.EXTRA_CALLER_VERIFIED, false)
+        }
         autoAnswerState = intent.getBooleanExtra(IncomingCallNotificationManager.EXTRA_AUTO_ANSWER, false)
     }
 }

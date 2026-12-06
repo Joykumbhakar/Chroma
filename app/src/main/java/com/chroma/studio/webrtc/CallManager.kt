@@ -339,17 +339,22 @@ class CallManager(
     }
 
     fun answerCall(call: CallModel) {
-        if (_callState.value == CallState.ACTIVE && _activeCall.value?.id == call.id) return
+        val resolvedCall = _incomingCall.value?.takeIf { it.id == call.id && !it.offer.isNullOrEmpty() } ?: call
+        if (_callState.value == CallState.ACTIVE && _activeCall.value?.id == resolvedCall.id) return
         CallerTunePlayer.stop()
         _activeCallerTune.value = null
-        CallRingtoneController.stop(call.id)
-        IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, call.id)
+        CallRingtoneController.stop(resolvedCall.id)
+        IncomingCallNotificationManager.cancelIncomingCallNotification(
+            context = appContext,
+            callId = resolvedCall.id,
+            dismissActivity = false
+        )
         ringingTimeoutJob?.cancel()
         ringingTimeoutJob = null
         isCleaningUp = false
         isCallerRole = false
         _isCaller.value = false
-        callDocReady = true
+        callDocReady = !resolvedCall.offer.isNullOrEmpty()
         hasRemoteDescription = false
         lastAppliedRemoteOfferSdp = null
         lastAppliedRemoteAnswerSdp = null
@@ -363,19 +368,19 @@ class CallManager(
         }
 
         _incomingCall.value = null
-        _activeCall.value = call
+        _activeCall.value = resolvedCall
         _callState.value = CallState.ACTIVE
         _connectionQuality.value = CallConnectionQuality.CONNECTING
         _hasRemoteVideo.value = false
         _isFrontCamera.value = true
 
-        val isVideo = call.isVideo
+        val isVideo = resolvedCall.isVideo
         _isCameraEnabled.value = isVideo
         _isSpeakerOn.value = isVideo
         _isMicMuted.value = false
 
         try {
-            ActiveCallService.start(appContext, call)
+            ActiveCallService.start(appContext, resolvedCall)
         } catch (_: Throwable) {}
 
         try {
@@ -391,16 +396,20 @@ class CallManager(
                 webRTCClient?.startLocalAudio()
             }
 
-            listenToCallSession(call.id, isCaller = false)
+            listenToCallSession(resolvedCall.id, isCaller = false)
 
             scope.launch {
                 try {
-                    signaling.updateCallStatus(call.id, "accepted")
-                    val rawOfferSdp = call.offer?.get("sdp")
+                    signaling.updateCallStatus(resolvedCall.id, "accepted")
+                    val rawOfferSdp = resolvedCall.offer?.get("sdp")
+                        ?: signaling.getCall(resolvedCall.id)?.also { fetched ->
+                            callDocReady = true
+                            _activeCall.value = fetched
+                        }?.offer?.get("sdp")
                     if (!rawOfferSdp.isNullOrBlank()) {
                         val offerSdp = com.chroma.studio.utils.DataCompressionUtils.decompressText(rawOfferSdp)
                         if (offerSdp.isNotBlank()) {
-                            applyRemoteOfferAndSendAnswer(call.id, offerSdp, isVideo)
+                            applyRemoteOfferAndSendAnswer(resolvedCall.id, offerSdp, isVideo)
                         }
                     }
                 } catch (e: Throwable) {
@@ -493,12 +502,19 @@ class CallManager(
         callSessionJob?.cancel()
         callSessionJob = scope.launch {
             signaling.listenToCall(callId).collect { session ->
-                if (session == null || session.status in listOf("ended", "rejected", "busy", "missed", "error")) {
-                    // Caller might start listening right before createCall commits on slow networks
-                    if (session == null && isCaller && !callDocReady) return@collect
+                if (session != null) {
+                    callDocReady = true
+                }
+                if (shouldEndCallFromSessionSnapshot(
+                        sessionStatus = session?.status,
+                        sessionExists = session != null,
+                        callDocReady = callDocReady
+                    )
+                ) {
                     cleanupAndEnd(session?.status ?: "ended")
                     return@collect
                 }
+                if (session == null) return@collect
 
                 _activeCall.value = session
 

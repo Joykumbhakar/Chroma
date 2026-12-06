@@ -140,6 +140,16 @@ fun resolveRemotePeerInfo(
     return name.ifBlank { fallbackName }.ifBlank { "Oscellion User" } to avatar.ifBlank { fallbackAvatar }
 }
 
+/** Determines whether a Firestore call session snapshot should terminate the local active/ringing session. */
+fun shouldEndCallFromSessionSnapshot(
+    sessionStatus: String?,
+    sessionExists: Boolean,
+    callDocReady: Boolean
+): Boolean {
+    if (!sessionExists) return callDocReady
+    return sessionStatus in setOf("ended", "rejected", "busy", "missed", "error")
+}
+
 @Keep
 data class CallModel(
     val id: String = "",

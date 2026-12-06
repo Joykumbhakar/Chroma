@@ -3697,7 +3697,6 @@ private fun AuthenticatedRoute(
             val activeSession = appleActiveCallSession
             val showFullScreenActive = !showFullScreenIncoming &&
                 rtcActiveCall != null &&
-                (rtcIsCaller || (activeSession != null && rtcActiveCall?.id == activeSession.id)) &&
                 (rtcCallState == com.chroma.studio.webrtc.CallState.ACTIVE ||
                     rtcCallState == com.chroma.studio.webrtc.CallState.CALLING)
 

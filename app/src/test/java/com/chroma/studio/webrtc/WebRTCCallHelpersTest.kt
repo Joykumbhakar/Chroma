@@ -279,4 +279,23 @@ class WebRTCCallHelpersTest {
         // Legacy uncompressed SDP strings pass through unchanged
         assertEquals(sampleSdp, com.chroma.studio.utils.DataCompressionUtils.decompressText(sampleSdp))
     }
+
+    @Test
+    fun `shouldEndCallFromSessionSnapshot ignores missing doc before callDocReady and terminates on end statuses`() {
+        // Callee answering from FCM push before Firestore snapshot resolves must not end prematurely
+        assertFalse(shouldEndCallFromSessionSnapshot(sessionStatus = null, sessionExists = false, callDocReady = false))
+        // Deleted doc after being observed terminates the session
+        assertTrue(shouldEndCallFromSessionSnapshot(sessionStatus = null, sessionExists = false, callDocReady = true))
+        // Active signaling statuses remain alive
+        assertFalse(shouldEndCallFromSessionSnapshot(sessionStatus = "calling", sessionExists = true, callDocReady = true))
+        assertFalse(shouldEndCallFromSessionSnapshot(sessionStatus = "ringing", sessionExists = true, callDocReady = true))
+        assertFalse(shouldEndCallFromSessionSnapshot(sessionStatus = "accepted", sessionExists = true, callDocReady = true))
+        // Terminal statuses end the session
+        listOf("ended", "rejected", "busy", "missed", "error").forEach { terminal ->
+            assertTrue(
+                "Expected $terminal to end call",
+                shouldEndCallFromSessionSnapshot(sessionStatus = terminal, sessionExists = true, callDocReady = true)
+            )
+        }
+    }
 }
