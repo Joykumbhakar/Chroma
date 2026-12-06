@@ -1014,11 +1014,13 @@ fun StoryMusicPickerScreen(
                             key = { _, item -> item.id }
                         ) { index, track ->
                             val isCurrentlyPlaying = playingTrackId == track.id && isPlaying
+                            val isLoadedInPlayer = playingTrackId == track.id
                             val trackAppliedClip = appliedClip?.takeIf { it.track.id == track.id }
                             SongRowItem(
                                 track = track,
                                 searchQuery = searchQuery,
                                 isPlaying = isCurrentlyPlaying,
+                                isSelected = isLoadedInPlayer,
                                 appliedClip = trackAppliedClip,
                                 showDivider = index < filteredTracks.lastIndex,
                                 onRowClick = { togglePlayback(track) },
@@ -1745,6 +1747,7 @@ private fun SongRowItem(
     track: PickerMusicTrack,
     searchQuery: String,
     isPlaying: Boolean,
+    isSelected: Boolean = false,
     appliedClip: SelectedMusicClip?,
     showDivider: Boolean,
     onRowClick: () -> Unit,
@@ -1759,11 +1762,20 @@ private fun SongRowItem(
         animationSpec = spring(stiffness = Spring.StiffnessHigh),
         label = "rowScale"
     )
-    val isHighlighted = isPlaying || appliedClip != null
+    val isHighlighted = isPlaying || isSelected || appliedClip != null
     val titleColor by animateColorAsState(
         targetValue = if (isHighlighted) colors.accent else colors.textPrimary,
         animationSpec = tween(180),
         label = "titleColor"
+    )
+    val rowHighlightBg by animateColorAsState(
+        targetValue = if (isSelected) {
+            colors.accent.copy(alpha = if (colors.isDark) 0.14f else 0.08f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(180),
+        label = "rowHighlightBg"
     )
 
     val highlightedTitle = remember(track.title, searchQuery, colors.accent) {
@@ -1776,19 +1788,20 @@ private fun SongRowItem(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 12.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .scale(rowScale)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(14.dp))
+                .background(rowHighlightBg)
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
                     onClick = onRowClick
                 )
-                .padding(vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -2038,16 +2051,16 @@ private fun FloatingMiniPlayer(
     val elapsedSec = (progress.coerceIn(0f, 1f) * safePreviewDur).roundToInt()
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = colors.elevatedSurface.copy(alpha = 0.97f),
-        shadowElevation = if (colors.isDark) 16.dp else 12.dp,
+        shape = RoundedCornerShape(22.dp),
+        color = colors.elevatedSurface.copy(alpha = 0.98f),
+        shadowElevation = if (colors.isDark) 18.dp else 14.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .border(0.75.dp, colors.coverBorder, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .border(0.85.dp, colors.coverBorder, RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(onClick = onOpenTrimmer)
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -2057,8 +2070,8 @@ private fun FloatingMiniPlayer(
                     modifier = Modifier.weight(1f)
                 ) {
                     BeveledSongCover(
-                        size = 42.dp,
-                        cornerRadius = 10.dp,
+                        size = 44.dp,
+                        cornerRadius = 11.dp,
                         coverUrl = track.coverUrl,
                         isActive = true,
                         showEqualizer = isPlaying && !isBuffering,
@@ -2074,6 +2087,7 @@ private fun FloatingMiniPlayer(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = if (isPlaying || progress > 0.01f) {
                                 "${track.artist} • ${formatMusicTime(elapsedSec)} / ${formatMusicTime(safePreviewDur)} • Tap to trim"
@@ -2094,7 +2108,7 @@ private fun FloatingMiniPlayer(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button, onClick = onTogglePlay)
                         .semantics { contentDescription = if (isPlaying) "Pause preview" else "Play preview" }
@@ -2103,7 +2117,7 @@ private fun FloatingMiniPlayer(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(colors.accent.copy(alpha = 0.16f))
                         ) {
@@ -2116,7 +2130,7 @@ private fun FloatingMiniPlayer(
                     } else {
                         com.chroma.studio.ui.screens.GradientFlashPlayPauseIcon(
                             isPause = isPlaying,
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(40.dp)
                         )
                     }
                 }
@@ -2127,14 +2141,18 @@ private fun FloatingMiniPlayer(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(colors.accent)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(Color(0xFF3897F0), Color(0xFF007AFF), Color(0xFF0066C0))
+                            )
+                        )
                         .clickable(role = Role.Button, onClick = onOpenTrimmer)
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = "Trim",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                 }
@@ -2161,7 +2179,7 @@ private fun FloatingMiniPlayer(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp)
+                    .height(3.dp)
             ) {
                 val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(
@@ -2173,7 +2191,9 @@ private fun FloatingMiniPlayer(
                 val fillW = (size.width * progress.coerceIn(0f, 1f)).coerceAtLeast(0f)
                 if (fillW > 0.5f) {
                     drawRoundRect(
-                        color = colors.accent,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color(0xFF3897F0), colors.accent)
+                        ),
                         topLeft = Offset.Zero,
                         size = Size(fillW, size.height),
                         cornerRadius = trackRadius
@@ -2228,6 +2248,11 @@ private fun ClipTrimmerBottomSheet(
         shadowElevation = 24.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .border(
+                width = 0.75.dp,
+                color = colors.coverBorder,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            )
             .offset { IntOffset(0, animatedSheetOffsetPx.roundToInt().coerceAtLeast(0)) }
     ) {
         Column(
@@ -2350,23 +2375,30 @@ private fun ClipTrimmerBottomSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Clean Track Card with Flash-style Play/Pause Progress Ring
+            // Enhanced Track Hero Card with Flash-style Play/Pause Progress Ring
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(colors.secondarySurface)
-                    .border(0.75.dp, colors.coverBorder, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 12.dp, vertical = 11.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                colors.secondarySurface,
+                                colors.accent.copy(alpha = if (colors.isDark) 0.12f else 0.06f)
+                            )
+                        )
+                    )
+                    .border(0.75.dp, colors.coverBorder, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 13.dp, vertical = 12.dp)
             ) {
                 BeveledSongCover(
-                    size = 48.dp,
-                    cornerRadius = 12.dp,
+                    size = 52.dp,
+                    cornerRadius = 13.dp,
                     coverUrl = track.coverUrl,
                     isActive = true,
                     showEqualizer = isPlaying && !isBuffering,
-                    iconSize = 22.dp
+                    iconSize = 24.dp
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -2376,8 +2408,8 @@ private fun ClipTrimmerBottomSheet(
                     ) {
                         Text(
                             text = track.title,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                             color = colors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2385,7 +2417,7 @@ private fun ClipTrimmerBottomSheet(
                         )
                         if (track.explicit) ExplicitBadge()
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(2.5.dp))
                     Text(
                         text = if (track.album.isNotBlank()) "${track.artist} • ${track.album}" else track.artist,
                         fontSize = 12.5.sp,
@@ -2400,13 +2432,13 @@ private fun ClipTrimmerBottomSheet(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button, onClick = onTogglePlay)
                         .semantics { contentDescription = if (isPlaying) "Pause preview" else "Play preview" }
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize().padding(1.5.dp)) {
-                        val ringStroke = 2.dp.toPx()
+                        val ringStroke = 2.25.dp.toPx()
                         drawArc(
                             color = colors.separator.copy(alpha = 0.5f),
                             startAngle = 0f,
@@ -2430,20 +2462,20 @@ private fun ClipTrimmerBottomSheet(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(colors.accent.copy(alpha = 0.15f))
+                                .background(colors.accent.copy(alpha = 0.16f))
                         ) {
                             CircularProgressIndicator(
                                 color = colors.accent,
                                 strokeWidth = 2.dp,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     } else {
                         com.chroma.studio.ui.screens.GradientFlashPlayPauseIcon(
                             isPause = isPlaying,
-                            modifier = Modifier.size(38.dp)
+                            modifier = Modifier.size(40.dp)
                         )
                     }
                 }
@@ -2539,29 +2571,50 @@ private fun WaveformTrimmerControl(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${formatMusicTime(displayStartInt)} – ${formatMusicTime((displayStartInt + displayDurInt).coerceAtMost(totalSec))}",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary,
-                    style = TextStyle(fontFeatureSettings = "tnum")
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.secondarySurface)
+                        .border(0.65.dp, colors.coverBorder, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "${formatMusicTime(displayStartInt)} – ${formatMusicTime((displayStartInt + displayDurInt).coerceAtMost(totalSec))}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
 
-                Text(
-                    text = if (isPlaying || playheadProgress > 0.01f) {
-                        "${formatMusicTime(liveElapsed)} / ${formatMusicTime(displayDurInt)}"
-                    } else {
-                        "${displayDurInt}s of ${formatMusicTime(totalSec)}"
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isPlaying || playheadProgress > 0.01f) colors.accent else colors.textTertiary,
-                    style = TextStyle(fontFeatureSettings = "tnum")
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent)
+                        )
+                    }
+                    Text(
+                        text = if (isPlaying || playheadProgress > 0.01f) {
+                            "${formatMusicTime(liveElapsed)} / ${formatMusicTime(displayDurInt)}"
+                        } else {
+                            "${displayDurInt}s clip"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isPlaying || playheadProgress > 0.01f) colors.accent else colors.textTertiary,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
             }
 
             // Always composed tooltip modulated with graphicsLayer -> ZERO layout shift or flicker on touch
@@ -2601,7 +2654,7 @@ private fun WaveformTrimmerControl(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
+                .height(76.dp)
                 .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(track.id, totalSec) {
                     awaitEachGesture {
@@ -2747,15 +2800,16 @@ private fun WaveformTrimmerControl(
             val selLeftPx = railInsetPx + startRatio * timelinePx
             val selRightPx = (selLeftPx + widthRatio * timelinePx).coerceAtLeast(selLeftPx + 4f)
 
-            // Rounded background track
+            // Rounded studio waveform track
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(colors.secondarySurface)
+                    .border(0.75.dp, colors.coverBorder, RoundedCornerShape(18.dp))
             )
 
-            // Single high-FPS Canvas draws waveform bars, active tint, played progress bars, selection box, playhead & handles!
+            // Single high-FPS Canvas draws waveform bars, best-part beat highlight, active tint, played progress bars, selection box, playhead & handles!
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val innerLeft = railInsetPx
                 val innerWidth = (size.width - railInsetPx * 2f).coerceAtLeast(1f)
@@ -2769,20 +2823,30 @@ private fun WaveformTrimmerControl(
                 val winLeft = selLeftPx
                 val winWidth = (selRightPx - selLeftPx).coerceAtLeast(4f)
 
-                // Soft glow highlight behind the best-part beat section directly inside the waveform
+                // Warm vertical gradient wash highlighting the best-part beat region directly inside the waveform
                 if (hasBestPartHighlight) {
                     val bestLeft = innerLeft + bestStartRatio * innerWidth
                     val bestRight = innerLeft + bestEndRatio * innerWidth
                     drawRoundRect(
-                        color = colors.chorusMarker.copy(alpha = if (colors.isDark) 0.14f else 0.10f),
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                colors.chorusMarker.copy(alpha = if (colors.isDark) 0.16f else 0.11f),
+                                colors.chorusMarker.copy(alpha = if (colors.isDark) 0.06f else 0.04f)
+                            )
+                        ),
                         topLeft = Offset(bestLeft, winTop + 2.dp.toPx()),
                         size = Size((bestRight - bestLeft).coerceAtLeast(4f), (winHeight - 4.dp.toPx()).coerceAtLeast(4f)),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                        cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
                     )
                 }
 
                 drawRect(
-                    color = colors.accent.copy(alpha = if (colors.isDark) 0.22f else 0.13f),
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF3897F0).copy(alpha = if (colors.isDark) 0.24f else 0.14f),
+                            colors.accent.copy(alpha = if (colors.isDark) 0.12f else 0.07f)
+                        )
+                    ),
                     topLeft = Offset(winLeft, winTop),
                     size = Size(winWidth, winHeight)
                 )
@@ -3357,26 +3421,6 @@ private fun Bookmark3DIcon(saved: Boolean, accentColor: Color, outlineColor: Col
             drawLine(Color.White.copy(alpha = 0.45f), Offset(7.2f * sx, 4.2f * sy), Offset(16.8f * sx, 4.2f * sy), 0.9f * sx, StrokeCap.Round)
         } else {
             drawPath(ribbon, outlineColor, style = Stroke(1.8f * sx, join = StrokeJoin.Round, cap = StrokeCap.Round))
-        }
-    }
-}
-
-@Composable
-private fun PlayPauseIcon(isPlaying: Boolean, tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val sx = size.width / 24f
-        val sy = size.height / 24f
-        if (isPlaying) {
-            drawRoundRect(tint, Offset(6f * sx, 5f * sy), Size(4.2f * sx, 14f * sy), CornerRadius(1.4f * sx, 1.4f * sy))
-            drawRoundRect(tint, Offset(13.8f * sx, 5f * sy), Size(4.2f * sx, 14f * sy), CornerRadius(1.4f * sx, 1.4f * sy))
-        } else {
-            val triangle = Path().apply {
-                moveTo(8.5f * sx, 5.2f * sy)
-                lineTo(19.2f * sx, 12.0f * sy)
-                lineTo(8.5f * sx, 18.8f * sy)
-                close()
-            }
-            drawPath(triangle, tint)
         }
     }
 }
