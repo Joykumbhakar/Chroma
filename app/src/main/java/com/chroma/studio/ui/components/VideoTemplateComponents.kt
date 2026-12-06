@@ -1,9 +1,12 @@
 package com.chroma.studio.ui.components
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -494,7 +498,8 @@ fun VideoTemplateUseDialog(
                                     text = if (slot.mediaType == TemplateMediaType.PHOTO) {
                                         "Photo · ${VideoTemplateEngine.formatSec(slot.requiredDurationSec)}s"
                                     } else {
-                                        "${slot.mediaType.label} ≥ ${VideoTemplateEngine.formatSec(slot.requiredSourceDurationSec)}s"
+                                        val op = if (slot.durationLocked) "≥" else "~"
+                                        "${slot.mediaType.label} $op ${VideoTemplateEngine.formatSec(slot.requiredSourceDurationSec)}s"
                                     },
                                     fontFamily = InterFontFamily,
                                     fontSize = 10.sp,
@@ -526,12 +531,31 @@ fun VideoTemplateUseDialog(
                     }
                 }
 
-                // Compact clip start trim-window selector when focused video exceeds required length
+                // Compact clip start trim-window selector + live frame preview when focused video exceeds required length
                 val focusedSelection = selectionsMap[activeSlot.slotIndex]
                 if (focusedSelection != null && focusedSelection.isVideo) {
                     val dur = focusedSelection.sourceDurationSec ?: 0f
-                    val maxOffset = (dur - activeSlot.requiredSourceDurationSec).coerceAtLeast(0f)
+                    val minNeeded = if (activeSlot.durationLocked) activeSlot.requiredSourceDurationSec else activeSlot.requiredSourceDurationSec.coerceAtMost(dur)
+                    val maxOffset = (dur - minNeeded).coerceAtLeast(0f)
                     if (maxOffset > 0.2f) {
+                        var trimFramePreview by remember(focusedSelection.uriString, focusedSelection.trimStartSec) {
+                            mutableStateOf<Bitmap?>(null)
+                        }
+                        LaunchedEffect(focusedSelection.uriString, focusedSelection.trimStartSec) {
+                            val bmp = withContext(Dispatchers.IO) {
+                                val retriever = MediaMetadataRetriever()
+                                try {
+                                    retriever.setDataSource(context, Uri.parse(focusedSelection.uriString))
+                                    val us = (focusedSelection.trimStartSec * 1_000_000f).toLong().coerceAtLeast(0L)
+                                    retriever.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                } catch (_: Throwable) {
+                                    null
+                                } finally {
+                                    runCatching { retriever.release() }
+                                }
+                            }
+                            trimFramePreview = bmp
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -539,9 +563,27 @@ fun VideoTemplateUseDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Lucide.Clock, contentDescription = null, tint = mutedText, modifier = Modifier.size(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 24.dp, height = 32.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(subtleBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val frameBmp = trimFramePreview
+                                if (frameBmp != null) {
+                                    Image(
+                                        bitmap = frameBmp.asImageBitmap(),
+                                        contentDescription = "Trim start frame",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(Lucide.Clock, contentDescription = null, tint = mutedText, modifier = Modifier.size(12.dp))
+                                }
+                            }
                             Text(
-                                text = "Clip ${activeSlotPos + 1} start: ${VideoTemplateEngine.formatSec(focusedSelection.trimStartSec)}s",
+                                text = "Clip ${activeSlotPos + 1}: ${VideoTemplateEngine.formatSec(focusedSelection.trimStartSec)}s–${VideoTemplateEngine.formatSec(focusedSelection.trimEndSec)}s",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.5.sp,
                                 color = mutedText
@@ -642,9 +684,6 @@ fun VideoTemplateUseDialog(
                                             isTemplateRestricted = true
                                         )
                                     )
-                                    scope.launch {
-                                        VideoTemplateRepository.getInstance().incrementUseCount(template.id)
-                                    }
                                     onApplyAndOpenEditor()
                                 }
                             }

@@ -39,6 +39,12 @@ data class ChatInAppEvent(
     }
 }
 
+data class NotificationCallBackRequest(
+    val roomId: String,
+    val peerId: String,
+    val isVideo: Boolean
+)
+
 /**
  * Global ChatStateManager:
  * Tracks four key states:
@@ -275,6 +281,24 @@ object ChatStateManager {
     fun setBottomOptionsVisible(visible: Boolean) {
         _isBottomOptionsVisible.value = visible
         Log.d(TAG, "Bottom options visibility updated: $visible")
+    }
+
+    private val _pendingCallBack = MutableStateFlow<NotificationCallBackRequest?>(null)
+    val pendingCallBack: StateFlow<NotificationCallBackRequest?> = _pendingCallBack.asStateFlow()
+
+    fun requestNotificationCallBack(roomId: String, peerId: String, isVideo: Boolean) {
+        if (roomId.isBlank() && peerId.isBlank()) return
+        _pendingCallBack.value = NotificationCallBackRequest(
+            roomId = roomId,
+            peerId = peerId,
+            isVideo = isVideo
+        )
+    }
+
+    fun consumeNotificationCallBack(): NotificationCallBackRequest? {
+        val current = _pendingCallBack.value ?: return null
+        _pendingCallBack.value = null
+        return current
     }
 
     init {

@@ -1,5 +1,6 @@
 package com.chroma.studio.data
 
+import com.chroma.studio.model.TemplateAttributionRef
 import com.chroma.studio.model.TemplateMediaType
 import com.chroma.studio.model.VideoTemplateAudioSpec
 import com.chroma.studio.model.VideoTemplateCanvasSpec
@@ -244,5 +245,69 @@ class VideoTemplateEngineTest {
         assertNotNull(consumed)
         assertTrue(consumed!!.isTemplateRestricted)
         assertNull(VideoTemplateHandoffStore.peek())
+    }
+
+    @Test
+    fun `durationLocked false round-trips and allows flexible shorter clips`() {
+        val unlockedSlot = VideoTemplateSlotSpec(
+            slotIndex = 0,
+            label = "Flex Shot",
+            mediaType = TemplateMediaType.VIDEO,
+            requiredDurationSec = 4.0f,
+            speed = 1.0f,
+            durationLocked = false
+        )
+        val doc = VideoTemplateDocument(
+            id = "tpl_flex",
+            title = "Flex Cut",
+            slots = listOf(unlockedSlot),
+            audio = VideoTemplateAudioSpec(
+                name = "Demo",
+                durationSec = 10f,
+                musicAudioUrl = "https://cdn.example.com/demo.mp3",
+                localAudioUriString = "content://media/external/audio/99"
+            )
+        )
+        val compressed = VideoTemplateEngine.compressToStoragePayload(doc)
+        val restored = VideoTemplateEngine.decompressFromStoragePayload(compressed.compressedText)
+        assertNotNull(restored)
+        assertFalse(restored!!.slots.first().durationLocked)
+        assertEquals("https://cdn.example.com/demo.mp3", restored.audio?.musicAudioUrl)
+        // Transient device-local URI is intentionally excluded from portable cloud template JSON.
+        assertNull(restored.audio?.localAudioUriString)
+
+        val flexOk = VideoTemplateEngine.validateSlotMedia(unlockedSlot, isVideo = true, sourceDurationSec = 2.2f)
+        assertTrue(flexOk.isValid)
+        assertEquals(0f, flexOk.trimStartSec, 0.001f)
+        assertEquals(2.2f, flexOk.trimEndSec, 0.001f)
+
+        val tooTiny = VideoTemplateEngine.validateSlotMedia(unlockedSlot, isVideo = true, sourceDurationSec = 0.2f)
+        assertFalse(tooTiny.isValid)
+    }
+
+    @Test
+    fun `PendingUsedTemplateAttributionStore and ActiveRestrictedTemplateSessionStore manage attribution cleanly`() {
+        PendingUsedTemplateAttributionStore.clear()
+        ActiveRestrictedTemplateSessionStore.clear()
+        assertNull(PendingUsedTemplateAttributionStore.peek())
+        assertNull(ActiveRestrictedTemplateSessionStore.peek())
+
+        val attr = TemplateAttributionRef(
+            templateId = "tpl_viral_1",
+            templateTitle = "Neon Velocity",
+            creatorId = "u_creator",
+            creatorUsername = "novacut"
+        )
+        PendingUsedTemplateAttributionStore.set(attr)
+        assertEquals(attr, PendingUsedTemplateAttributionStore.peek())
+        assertEquals(attr, PendingUsedTemplateAttributionStore.consume())
+        assertNull(PendingUsedTemplateAttributionStore.peek())
+
+        val (rec, doc) = BuiltInVideoTemplates.all.first()
+        val handoff = PendingVideoTemplateHandoff(templateRecord = rec, document = doc, selections = emptyList())
+        ActiveRestrictedTemplateSessionStore.set(handoff)
+        assertEquals(rec.id, ActiveRestrictedTemplateSessionStore.peek()?.templateRecord?.id)
+        ActiveRestrictedTemplateSessionStore.clear()
+        assertNull(ActiveRestrictedTemplateSessionStore.peek())
     }
 }

@@ -200,7 +200,10 @@ data class DiscoverPost(
     val musicStartSec: Int = 0,
     val musicDurationSec: Int = 15,
     val musicShowLyrics: Boolean = true,
-    val musicMixedInVideo: Boolean = false
+    val musicMixedInVideo: Boolean = false,
+    val templateId: String? = null,
+    val templateTitle: String? = null,
+    val templateCreatorUsername: String? = null
 ) {
     @get:com.google.firebase.firestore.Exclude
     val effectiveCommentsCount: Int
@@ -622,7 +625,10 @@ data class FlashVideo(
     val musicStartSec: Int = 0,
     val musicDurationSec: Int = 15,
     val musicShowLyrics: Boolean = true,
-    val musicMixedInVideo: Boolean = false
+    val musicMixedInVideo: Boolean = false,
+    val templateId: String? = null,
+    val templateTitle: String? = null,
+    val templateCreatorUsername: String? = null
 )
 
 /** Locally persisted draft before publishing a Flash. */
@@ -707,6 +713,36 @@ enum class AnimStyle(val label: String) {
 }
 
 enum class AnimStatus { STOPPED, PLAYING, PAUSED }
+
+@Immutable
+data class WorkspaceFxConfig(
+    val animStatus: AnimStatus = AnimStatus.STOPPED,
+    val animStyle: AnimStyle = AnimStyle.DRIFT,
+    val animSpeed: Float = 50f,
+    val animAmount: Float = 50f,
+    val postFxMode: PostProcessingFx = PostProcessingFx.NONE,
+    val colorBlindMode: ColorBlindMode = ColorBlindMode.NONE,
+    val mouseReactivity: Boolean = false,
+    val canvasShape: String = "rounded",
+    val textContent: String = "CHROMA"
+) {
+    fun hasCustomSettings(): Boolean =
+        animStatus != AnimStatus.STOPPED ||
+            animStyle != AnimStyle.DRIFT ||
+            animSpeed != 50f ||
+            animAmount != 50f ||
+            postFxMode != PostProcessingFx.NONE ||
+            colorBlindMode != ColorBlindMode.NONE ||
+            mouseReactivity ||
+            canvasShape != "rounded" ||
+            textContent != "CHROMA"
+}
+
+@Immutable
+data class ParsedWorkspaceWork(
+    val layers: List<GradientLayer> = emptyList(),
+    val fx: WorkspaceFxConfig = WorkspaceFxConfig()
+)
 
 
 data class ColorStop(

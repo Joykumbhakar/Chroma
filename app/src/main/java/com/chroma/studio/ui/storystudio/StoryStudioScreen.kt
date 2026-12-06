@@ -1952,7 +1952,13 @@ fun StoryStudioScreen(
     var shareAsStoryTemplate by remember { mutableStateOf(false) }
     var storyTemplateTitle by remember { mutableStateOf("") }
     var storyTemplatePrompt by remember { mutableStateOf("") }
+    var storyTemplateCategory by remember { mutableStateOf("Add Yours") }
     var activeTemplateTitle by remember { mutableStateOf<String?>(null) }
+    var activeSourceTemplateId by remember { mutableStateOf<String?>(null) }
+    var activeSourceTemplateTitle by remember { mutableStateOf<String?>(null) }
+    var publishedTemplateRecordId by remember { mutableStateOf<String?>(null) }
+    var publishedTemplateRecordTitle by remember { mutableStateOf("") }
+    var hasRecordedTemplateUse by remember { mutableStateOf(false) }
 
     // Drawing Tool State
     var brushType by remember { mutableStateOf(BrushType.PEN) }
@@ -2339,7 +2345,16 @@ fun StoryStudioScreen(
             slides[0] = hydrated
             slideHistories[hydrated.id] = SlideHistory(listOf(hydrated), 0)
             currentSlideIndex = 0
-            activeTemplateTitle = handoff.template.title.ifBlank { "Story Template" }
+            val resolvedName = handoff.template.title.ifBlank { "Story Template" }
+            activeTemplateTitle = resolvedName
+            activeSourceTemplateId = handoff.template.id.takeIf { it.isNotBlank() }
+            activeSourceTemplateTitle = resolvedName
+            if (handoff.template.prompt.isNotBlank() && storyTemplatePrompt.isBlank()) {
+                storyTemplatePrompt = handoff.template.prompt
+            }
+            if (handoff.template.category.isNotBlank()) {
+                storyTemplateCategory = handoff.template.category
+            }
 
             val overlayUrl = handoff.payload.overlayPngUrl.ifBlank { handoff.template.overlayPngUrl }
             if (overlayUrl.isNotBlank()) {
@@ -2966,7 +2981,7 @@ fun StoryStudioScreen(
                             ) {
                                 Icon3D(Icon3DName.SPARKLES, size = 13.dp)
                                 Text(
-                                    text = "Template: $activeTemplateTitle · Swap Photo/Video",
+                                    text = "Template: $activeTemplateTitle · Pinch/Drag Photo or Swap",
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -3916,31 +3931,54 @@ fun StoryStudioScreen(
                             canPublishToApp = onPublishStory != null,
                             shareAsTemplate = shareAsStoryTemplate,
                             templateTitle = storyTemplateTitle,
-                            onShareAsTemplateChange = { shareAsStoryTemplate = it },
-                            onTemplateTitleChange = { storyTemplateTitle = it.take(40) },
+                            templatePrompt = storyTemplatePrompt,
+                            templateCategory = storyTemplateCategory,
+                            templateAlreadyPublished = publishedTemplateRecordId != null,
+                            onShareAsTemplateChange = {
+                                shareAsStoryTemplate = it
+                                if (!it) publishedTemplateRecordId = null
+                            },
+                            onTemplateTitleChange = {
+                                storyTemplateTitle = it.take(40)
+                                publishedTemplateRecordId = null
+                            },
+                            onTemplatePromptChange = {
+                                storyTemplatePrompt = it.take(90)
+                                publishedTemplateRecordId = null
+                            },
+                            onTemplateCategoryChange = {
+                                storyTemplateCategory = it
+                                publishedTemplateRecordId = null
+                            },
                             onAudienceChange = { audience = it },
                             onSaveTemplateOnly = {
-                                if (isExporting) return@ShareExportSheet
+                                if (isExporting || publishedTemplateRecordId != null) return@ShareExportSheet
                                 isExporting = true
                                 val stageWdp = with(density) { stageSizePx.width.toDp().value }.coerceAtLeast(180f)
                                 val stageHdp = with(density) { stageSizePx.height.toDp().value }.coerceAtLeast(320f)
                                 val targetSlide = currentSlide
+                                val chosenCategory = storyTemplateCategory.ifBlank { "Add Yours" }
                                 scope.launch {
                                     var overlayBmp: Bitmap? = null
                                     var previewBmp: Bitmap? = null
                                     try {
                                         val payload = targetSlide.toStoryTemplatePayload(stageWdp, stageHdp)
+                                        val needsGraphicOverlay = targetSlide.items.any { it is PhotoStickerItem }
                                         val (ov, pv) = withContext(Dispatchers.IO) {
-                                            renderCompositeBitmap(
-                                                slide = targetSlide,
-                                                bitmaps = bitmapCache,
-                                                outW = 1080,
-                                                outH = 1920,
-                                                stageWdp = stageWdp,
-                                                stageHdp = stageHdp,
-                                                skipWidgets = false,
-                                                transparentBackground = true
-                                            ) to renderCompositeBitmap(
+                                            val overlayRendered = if (needsGraphicOverlay) {
+                                                renderCompositeBitmap(
+                                                    slide = targetSlide,
+                                                    bitmaps = bitmapCache,
+                                                    outW = 1080,
+                                                    outH = 1920,
+                                                    stageWdp = stageWdp,
+                                                    stageHdp = stageHdp,
+                                                    skipWidgets = true,
+                                                    transparentBackground = true,
+                                                    skipSerializedTemplateItems = true
+                                                )
+                                            } else null
+                                            overlayRendered to renderCompositeBitmap(
                                                 slide = targetSlide,
                                                 bitmaps = bitmapCache,
                                                 outW = 720,
@@ -3954,14 +3992,16 @@ fun StoryStudioScreen(
                                         previewBmp = pv
                                         val res = com.chroma.studio.data.StoryTemplateRepository.getInstance().publishStoryTemplate(
                                             context = context,
-                                            title = storyTemplateTitle.ifBlank { "Add Yours Story" },
-                                            prompt = storyTemplatePrompt.ifBlank { "Use with your photo or short video" },
-                                            category = "Add Yours",
+                                            title = storyTemplateTitle.trim().ifBlank { "Add Yours Story" },
+                                            prompt = storyTemplatePrompt.trim().ifBlank { "Use with your photo or short video" },
+                                            category = chosenCategory,
                                             payload = payload,
                                             previewBitmap = previewBmp,
                                             overlayBitmap = overlayBmp
                                         )
-                                        res.onSuccess {
+                                        res.onSuccess { rec ->
+                                            publishedTemplateRecordId = rec.id
+                                            publishedTemplateRecordTitle = rec.title
                                             closeAllSheets()
                                             showToast("Story Template published!", Icon3DName.SPARKLES)
                                         }.onFailure { err ->
@@ -3984,26 +4024,37 @@ fun StoryStudioScreen(
                                 val wantTemplate = shareAsStoryTemplate
                                 val resolvedTplTitle = storyTemplateTitle.trim().ifBlank { "Add Yours Story" }
                                 val resolvedTplPrompt = storyTemplatePrompt.trim().ifBlank { "Use with your photo or short video" }
+                                val resolvedTplCategory = storyTemplateCategory.ifBlank { "Add Yours" }
+                                val alreadyPublishedId = publishedTemplateRecordId
+                                val alreadyPublishedTitle = publishedTemplateRecordTitle
+                                val usedSourceTemplateId = activeSourceTemplateId
+                                val usedSourceTemplateTitle = activeSourceTemplateTitle.orEmpty()
                                 scope.launch {
-                                    var savedTemplateId = ""
-                                    var savedTemplateTitle = ""
-                                    if (wantTemplate && snapshot.isNotEmpty()) {
+                                    var savedTemplateId = alreadyPublishedId.orEmpty()
+                                    var savedTemplateTitle = if (!alreadyPublishedId.isNullOrBlank()) {
+                                        alreadyPublishedTitle.ifBlank { resolvedTplTitle }
+                                    } else ""
+                                    if (wantTemplate && savedTemplateId.isBlank() && snapshot.isNotEmpty()) {
                                         val firstSlide = snapshot.first()
                                         var ovBmp: Bitmap? = null
                                         var pvBmp: Bitmap? = null
                                         try {
-                                            ovBmp = withContext(Dispatchers.IO) {
-                                                renderCompositeBitmap(
-                                                    slide = firstSlide,
-                                                    bitmaps = bitmapCache,
-                                                    outW = 1080,
-                                                    outH = 1920,
-                                                    stageWdp = stageWdp,
-                                                    stageHdp = stageHdp,
-                                                    skipWidgets = false,
-                                                    transparentBackground = true
-                                                )
-                                            }
+                                            val needsGraphicOverlay = firstSlide.items.any { it is PhotoStickerItem }
+                                            ovBmp = if (needsGraphicOverlay) {
+                                                withContext(Dispatchers.IO) {
+                                                    renderCompositeBitmap(
+                                                        slide = firstSlide,
+                                                        bitmaps = bitmapCache,
+                                                        outW = 1080,
+                                                        outH = 1920,
+                                                        stageWdp = stageWdp,
+                                                        stageHdp = stageHdp,
+                                                        skipWidgets = true,
+                                                        transparentBackground = true,
+                                                        skipSerializedTemplateItems = true
+                                                    )
+                                                }
+                                            } else null
                                             pvBmp = withContext(Dispatchers.IO) {
                                                 renderCompositeBitmap(
                                                     slide = firstSlide,
@@ -4020,7 +4071,7 @@ fun StoryStudioScreen(
                                                 context = context,
                                                 title = resolvedTplTitle,
                                                 prompt = resolvedTplPrompt,
-                                                category = "Add Yours",
+                                                category = resolvedTplCategory,
                                                 payload = payload,
                                                 previewBitmap = pvBmp,
                                                 overlayBitmap = ovBmp
@@ -4028,12 +4079,27 @@ fun StoryStudioScreen(
                                             tplRes.onSuccess { rec ->
                                                 savedTemplateId = rec.id
                                                 savedTemplateTitle = rec.title
+                                                publishedTemplateRecordId = rec.id
+                                                publishedTemplateRecordTitle = rec.title
                                             }
                                         } finally {
                                             ovBmp?.let { if (!it.isRecycled) it.recycle() }
                                             pvBmp?.let { if (!it.isRecycled) it.recycle() }
                                         }
                                     }
+                                    if (!usedSourceTemplateId.isNullOrBlank() && !hasRecordedTemplateUse) {
+                                        hasRecordedTemplateUse = true
+                                        launch(Dispatchers.IO) {
+                                            com.chroma.studio.data.StoryTemplateRepository.getInstance().incrementUseCount(usedSourceTemplateId)
+                                        }
+                                    }
+                                    val effectiveTemplateId = savedTemplateId.ifBlank { usedSourceTemplateId.orEmpty() }
+                                    val effectiveTemplateTitle = when {
+                                        savedTemplateTitle.isNotBlank() -> savedTemplateTitle
+                                        wantTemplate -> resolvedTplTitle
+                                        else -> usedSourceTemplateTitle
+                                    }
+                                    val effectiveIsTemplate = wantTemplate || effectiveTemplateId.isNotBlank()
 
                                     val exportedSlides = try {
                                         withContext(Dispatchers.IO) {
@@ -4084,9 +4150,9 @@ fun StoryStudioScreen(
                                                             overlayUri = Uri.fromFile(overlayFile),
                                                             remoteOverlayUrl = slideItem.photo.templateOverlayUrl.orEmpty(),
                                                             videoDurationMs = slideItem.photo.videoDurationMs,
-                                                            isTemplate = wantTemplate,
-                                                            templateId = savedTemplateId,
-                                                            templateTitle = savedTemplateTitle.ifBlank { resolvedTplTitle }
+                                                            isTemplate = effectiveIsTemplate,
+                                                            templateId = effectiveTemplateId,
+                                                            templateTitle = effectiveTemplateTitle
                                                         )
                                                     } else {
                                                         bmp = renderCompositeBitmap(
@@ -4107,9 +4173,9 @@ fun StoryStudioScreen(
                                                             interactiveFormatJson = widgetJson,
                                                             musicTrack = attachedMusic,
                                                             isVideo = false,
-                                                            isTemplate = wantTemplate,
-                                                            templateId = savedTemplateId,
-                                                            templateTitle = savedTemplateTitle.ifBlank { resolvedTplTitle }
+                                                            isTemplate = effectiveIsTemplate,
+                                                            templateId = effectiveTemplateId,
+                                                            templateTitle = effectiveTemplateTitle
                                                         )
                                                     }
                                                 } catch (_: Throwable) {
@@ -5784,8 +5850,13 @@ private fun ShareExportSheet(
     canPublishToApp: Boolean = false,
     shareAsTemplate: Boolean = false,
     templateTitle: String = "",
+    templatePrompt: String = "",
+    templateCategory: String = "Add Yours",
+    templateAlreadyPublished: Boolean = false,
     onShareAsTemplateChange: (Boolean) -> Unit = {},
     onTemplateTitleChange: (String) -> Unit = {},
+    onTemplatePromptChange: (String) -> Unit = {},
+    onTemplateCategoryChange: (String) -> Unit = {},
     onAudienceChange: (StoryAudience) -> Unit,
     onSaveTemplateOnly: () -> Unit = {},
     onPublishToApp: () -> Unit = {},
@@ -5901,21 +5972,65 @@ private fun ShareExportSheet(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp)
             )
+            OutlinedTextField(
+                value = templatePrompt,
+                onValueChange = onTemplatePromptChange,
+                singleLine = true,
+                placeholder = { Text("Prompt (e.g. Show your weekend fit)", fontSize = 12.sp) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            )
+            val storyCategories = remember {
+                listOf("Add Yours", "Photo Dump", "Aesthetic", "POV", "Mood", "Flashback")
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                storyCategories.forEach { cat ->
+                    val selected = templateCategory == cat
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (selected) colors.accent.copy(alpha = 0.2f) else colors.bgSurface)
+                            .border(
+                                width = 0.75.dp,
+                                color = if (selected) colors.accent else colors.separator,
+                                shape = CircleShape
+                            )
+                            .clickable(enabled = !isExporting) { onTemplateCategoryChange(cat) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = cat,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) colors.accent else colors.textSecondary
+                        )
+                    }
+                }
+            }
             HigPressable(
                 onClick = onSaveTemplateOnly,
-                enabled = !isExporting,
+                enabled = !isExporting && !templateAlreadyPublished,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(38.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(colors.accent.copy(alpha = 0.14f))
-                    .border(0.75.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .background(if (templateAlreadyPublished) colors.semanticGreen.copy(alpha = 0.14f) else colors.accent.copy(alpha = 0.14f))
+                    .border(
+                        0.75.dp,
+                        if (templateAlreadyPublished) colors.semanticGreen.copy(alpha = 0.45f) else colors.accent.copy(alpha = 0.45f),
+                        RoundedCornerShape(12.dp)
+                    )
             ) {
                 Text(
-                    text = "Publish Template Only",
+                    text = if (templateAlreadyPublished) "Template Published" else "Publish Template Only",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.accent
+                    color = if (templateAlreadyPublished) colors.semanticGreen else colors.accent
                 )
             }
         }
@@ -6803,7 +6918,8 @@ private fun renderCompositeBitmap(
     stageHdp: Float,
     skipAnimatedText: Boolean = false,
     skipWidgets: Boolean = false,
-    transparentBackground: Boolean = false
+    transparentBackground: Boolean = false,
+    skipSerializedTemplateItems: Boolean = false
 ): Bitmap {
     val bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
     val canvas = AndroidCanvas(bitmap)
@@ -6885,16 +7001,18 @@ private fun renderCompositeBitmap(
     }
 
     // Draw remote template overlay PNG if applying a template with baked photo/graphics overlays
-    val tmplOverlayKey = slide.photo.templateOverlayUrl
-    if (!tmplOverlayKey.isNullOrBlank()) {
-        val ovBmp = bitmaps[tmplOverlayKey]
-        if (ovBmp != null) {
-            canvas.drawBitmap(ovBmp, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), null)
+    if (!skipSerializedTemplateItems) {
+        val tmplOverlayKey = slide.photo.templateOverlayUrl
+        if (!tmplOverlayKey.isNullOrBlank()) {
+            val ovBmp = bitmaps[tmplOverlayKey]
+            if (ovBmp != null) {
+                canvas.drawBitmap(ovBmp, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), null)
+            }
         }
     }
 
     // 3. Optical Vignette
-    if (slide.filters.vignette > 0f) {
+    if (!skipSerializedTemplateItems && slide.filters.vignette > 0f) {
         val alphaInt = ((slide.filters.vignette / 100f) * 255).roundToInt().coerceIn(0, 220)
         val vigPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
             shader = AndroidRadialGradient(
@@ -6908,7 +7026,7 @@ private fun renderCompositeBitmap(
     }
 
     // 4. Isolated Offscreen Markup Layer (Eraser never punches through photo!)
-    if (slide.strokes.isNotEmpty()) {
+    if (!skipSerializedTemplateItems && slide.strokes.isNotEmpty()) {
         val strokeBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val sCanvas = AndroidCanvas(strokeBmp)
         slide.strokes.forEach { stroke ->
@@ -6928,6 +7046,9 @@ private fun renderCompositeBitmap(
     slide.items.forEach { item ->
         if (skipAnimatedText && item is TextStoryItem && item.anim != TextAnimStyle.NONE) return@forEach
         if (skipWidgets && item is WidgetStoryItem) return@forEach
+        if (skipSerializedTemplateItems && (item is TextStoryItem || item is EmojiStoryItem || item is WidgetStoryItem)) {
+            return@forEach
+        }
 
         canvas.save()
         canvas.translate(outW / 2f + item.xDp * ratioX, outH / 2f + item.yDp * ratioY)

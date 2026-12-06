@@ -56,7 +56,8 @@ class ChromaWallpaperService : WallpaperService() {
         private var workRepo: WorkRepository? = null
 
         // Observed by Compose inside Presentation
-        private val layersState: MutableState<List<GradientLayer>> = mutableStateOf(emptyList())
+        private val workspaceState: MutableState<com.chroma.studio.model.ParsedWorkspaceWork> =
+            mutableStateOf(com.chroma.studio.model.ParsedWorkspaceWork())
         private val timeMillisState: MutableLongState = mutableLongStateOf(0L)
 
         private var virtualDisplay: VirtualDisplay? = null
@@ -145,7 +146,7 @@ class ChromaWallpaperService : WallpaperService() {
                 val pres = ChromaPresentation(
                     context,
                     vd.display,
-                    layersState,
+                    workspaceState,
                     timeMillisState
                 )
                 pres.show()
@@ -174,8 +175,9 @@ class ChromaWallpaperService : WallpaperService() {
         private fun refreshLayers() {
             scope.launch {
                 val work = withContext(Dispatchers.IO) { workRepo?.getLiveWallpaperWork() }
-                layersState.value =
-                    work?.let { workRepo?.deserializeLayers(it.layersJson) } ?: emptyList()
+                workspaceState.value =
+                    work?.let { workRepo?.deserializeWorkspace(it.layersJson) }
+                        ?: com.chroma.studio.model.ParsedWorkspaceWork()
             }
         }
     }
@@ -185,7 +187,7 @@ class ChromaWallpaperService : WallpaperService() {
     class ChromaPresentation(
         context: Context,
         display: android.view.Display,
-        private val layersState: MutableState<List<GradientLayer>>,
+        private val workspaceState: MutableState<com.chroma.studio.model.ParsedWorkspaceWork>,
         private val timeMillisState: MutableLongState
     ) : Presentation(context, display), LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
 
@@ -214,24 +216,24 @@ class ChromaWallpaperService : WallpaperService() {
 
             val composeView = ComposeView(context).apply {
                 setContent {
-                    val layers = layersState.value
-                    // Read timeMillis from engine-driven Choreographer state
+                    val workspace = workspaceState.value
+                    val layers = workspace.layers
+                    val fx = workspace.fx
                     val timeMillis = timeMillisState.longValue
-                    // Compute drift exactly as CanvasPreview does internally,
-                    // but we pass it via animStatus=PLAYING and let CanvasPreview
-                    // drive its OWN LaunchedEffect using withFrameNanos on the
-                    // virtual display's choreographer.
                     OscellionTheme(darkTheme = true) {
                         if (layers.isNotEmpty()) {
                             CanvasPreview(
                                 layers = layers,
                                 shape = "full",
                                 borderColor = ComposeColor.Transparent,
-                                animStatus = AnimStatus.PLAYING,
-                                animStyle = AnimStyle.DRIFT,
-                                animSpeed = layers.firstOrNull()?.animSpeed ?: 50f,
-                                animAmount = 50f,
-                                isStatic = false,
+                                colorBlindMode = fx.colorBlindMode,
+                                postFxMode = fx.postFxMode,
+                                animStatus = if (fx.animStatus == AnimStatus.PAUSED) AnimStatus.PAUSED else AnimStatus.PLAYING,
+                                animStyle = fx.animStyle,
+                                animSpeed = if (fx.animSpeed != 50f) fx.animSpeed else (layers.firstOrNull()?.animSpeed ?: 50f),
+                                animAmount = fx.animAmount,
+                                textContent = fx.textContent,
+                                isStatic = fx.animStatus == AnimStatus.PAUSED,
                                 timeMillisOverride = timeMillis
                             )
                         } else {

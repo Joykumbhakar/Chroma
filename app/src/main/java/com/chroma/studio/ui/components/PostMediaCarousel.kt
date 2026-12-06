@@ -4,11 +4,14 @@ package com.chroma.studio.ui.components
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -30,12 +33,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,8 +55,12 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.chroma.studio.data.WorkRepository
+import com.chroma.studio.data.WorkspaceCodec
+import com.chroma.studio.model.AnimStatus
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.GradientLayer
+import com.chroma.studio.model.LayerType
+import com.chroma.studio.model.ParsedWorkspaceWork
 import com.chroma.studio.ui.theme.LocalOscellionColors
 import com.chroma.studio.ui.theme.OscellionPalette
 import com.chroma.studio.ui.screens.GradientFlashPlayPauseIcon
@@ -378,30 +388,105 @@ fun PostScrollDotsIndicator(
 fun PostWorkSlideView(
     jsonUrl: String,
     repository: WorkRepository,
+    isInViewport: Boolean = true,
     colors: OscellionPalette = LocalOscellionColors.current,
     modifier: Modifier = Modifier
 ) {
-    var layers by remember(jsonUrl) { mutableStateOf<List<GradientLayer>?>(LayerCache.get(jsonUrl)) }
+    var workspaceDoc by remember(jsonUrl) {
+        mutableStateOf<ParsedWorkspaceWork?>(LayerCache.getWorkspace(jsonUrl))
+    }
 
     LaunchedEffect(jsonUrl) {
-        if (layers == null && jsonUrl.isNotBlank()) {
-            layers = withContext(Dispatchers.IO) {
-                val parsed = repository.deserializeLayers(jsonUrl)
-                LayerCache.put(jsonUrl, parsed)
+        if (workspaceDoc == null && jsonUrl.isNotBlank()) {
+            workspaceDoc = withContext(Dispatchers.IO) {
+                val parsed = repository.deserializeWorkspace(jsonUrl)
+                LayerCache.putWorkspace(jsonUrl, parsed)
                 parsed
             }
         }
     }
 
-    if (layers != null && layers!!.isNotEmpty()) {
-        CanvasPreview(
-            layers = layers!!,
-            shape = "full",
-            borderColor = Color.Transparent,
-            isStatic = true,
-            timeMillisOverride = 5000L,
-            modifier = modifier
+    val resolved = workspaceDoc
+    if (resolved != null && resolved.layers.isNotEmpty()) {
+        val liveFx = remember(resolved) {
+            WorkspaceCodec.resolveLiveFeedFx(resolved.layers, resolved.fx)
+        }
+        val canTouchReact = remember(resolved, liveFx) {
+            liveFx.mouseReactivity || resolved.layers.any {
+                it.type == LayerType.BLOB ||
+                    it.type == LayerType.LIQUID ||
+                    it.type == LayerType.MESH ||
+                    it.type == LayerType.RADIAL
+            }
+        }
+        var targetReactOffset by remember(jsonUrl) { mutableStateOf(Offset.Zero) }
+        val smoothReactOffset by animateOffsetAsState(
+            targetValue = targetReactOffset,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "workReactOffset"
         )
+        var cardSize by remember { mutableStateOf(IntSize.Zero) }
+
+        val stageShape = when (liveFx.canvasShape) {
+            "circle", "text" -> liveFx.canvasShape
+            else -> "full"
+        }
+        val shouldPlayMotion = isInViewport && liveFx.animStatus == AnimStatus.PLAYING
+
+        Box(
+            modifier = modifier
+                .onSizeChanged { cardSize = it }
+                .then(
+                    if (canTouchReact && isInViewport) {
+                        Modifier.pointerInput(jsonUrl, isInViewport, canTouchReact) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                if (cardSize.width > 0 && cardSize.height > 0) {
+                                    val nx = (down.position.x / cardSize.width).coerceIn(0f, 1f)
+                                    val ny = (down.position.y / cardSize.height).coerceIn(0f, 1f)
+                                    targetReactOffset = Offset((nx - 0.5f) * -72f, (ny - 0.5f) * -72f)
+                                }
+                                do {
+                                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                    val pos = event.changes.firstOrNull()?.position
+                                    if (pos != null && cardSize.width > 0 && cardSize.height > 0) {
+                                        val nx = (pos.x / cardSize.width).coerceIn(0f, 1f)
+                                        val ny = (pos.y / cardSize.height).coerceIn(0f, 1f)
+                                        targetReactOffset = Offset((nx - 0.5f) * -72f, (ny - 0.5f) * -72f)
+                                    }
+                                } while (event.changes.any { it.pressed })
+                                targetReactOffset = Offset.Zero
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            CanvasPreview(
+                layers = resolved.layers,
+                shape = stageShape,
+                borderColor = Color.Transparent,
+                colorBlindMode = liveFx.colorBlindMode,
+                postFxMode = liveFx.postFxMode,
+                animStatus = liveFx.animStatus,
+                animStyle = liveFx.animStyle,
+                animSpeed = liveFx.animSpeed,
+                animAmount = liveFx.animAmount,
+                reactOffset = smoothReactOffset,
+                textContent = liveFx.textContent,
+                isStatic = !shouldPlayMotion,
+                timeMillisOverride = if (liveFx.animStatus == AnimStatus.PAUSED) 5000L else null,
+                modifier = if (stageShape == "full") {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth(0.88f)
+                        .padding(16.dp)
+                }
+            )
+        }
     } else {
         Box(
             modifier = modifier
@@ -911,6 +996,7 @@ fun PostMediaCarousel(
                             PostWorkSlideView(
                                 jsonUrl = slide.jsonUrl,
                                 repository = repository,
+                                isInViewport = isInViewport && isActive,
                                 colors = colors,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -1023,6 +1109,7 @@ fun PostMediaCarousel(
                         PostWorkSlideView(
                             jsonUrl = singleSlide.jsonUrl,
                             repository = repository,
+                            isInViewport = isInViewport,
                             colors = colors,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1039,6 +1126,7 @@ fun PostMediaCarousel(
                         PostWorkSlideView(
                             jsonUrl = work.jsonUrl,
                             repository = repository,
+                            isInViewport = isInViewport,
                             colors = colors,
                             modifier = Modifier.fillMaxSize()
                         )

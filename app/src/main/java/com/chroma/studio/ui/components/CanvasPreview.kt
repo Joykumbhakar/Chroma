@@ -81,13 +81,20 @@ fun CanvasPreview(
 ) {
     var internalTimeMillis by remember { mutableStateOf(0L) }
     val timeMillis = timeMillisOverride ?: internalTimeMillis
+    val visibleLayers = layers.filter { it.visible }
+    val anyLayerAnimated = visibleLayers.any { it.animated }
+    val effectiveAnimStatus = if (animStatus == com.chroma.studio.model.AnimStatus.STOPPED && anyLayerAnimated) {
+        com.chroma.studio.model.AnimStatus.PLAYING
+    } else {
+        animStatus
+    }
     
-    if (animStatus == com.chroma.studio.model.AnimStatus.STOPPED) {
+    if (effectiveAnimStatus == com.chroma.studio.model.AnimStatus.STOPPED) {
         internalTimeMillis = 0L
     }
     
-    LaunchedEffect(animStatus, animSpeed, isStatic, timeMillisOverride) {
-        if (animStatus == com.chroma.studio.model.AnimStatus.PLAYING && !isStatic && timeMillisOverride == null) {
+    LaunchedEffect(effectiveAnimStatus, animSpeed, isStatic, timeMillisOverride) {
+        if (effectiveAnimStatus == com.chroma.studio.model.AnimStatus.PLAYING && !isStatic && timeMillisOverride == null) {
             var lastTime = androidx.compose.runtime.withFrameNanos { it }
             while(true) {
                 androidx.compose.runtime.withFrameNanos { frameTime ->
@@ -141,8 +148,6 @@ fun CanvasPreview(
             Pair(shader, modeInt)
         } else null
     }
-
-    val visibleLayers = layers.filter { it.visible }
 
     // Build a resolved postFx modifier once per postFxMode change
     val resolvedPostFxModifier: Modifier = if (postFxModifier != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -245,7 +250,21 @@ fun CanvasPreview(
             }
 
             Canvas(modifier = Modifier.fillMaxSize().then(liquidModifier)) {
-                drawChromaLayer(layer, size.width, size.height, drift, cbFilter, reactOffset, blobDragOverrides, layerMeshShader, layerAuroraShader)
+                val layerDrift = if (!isStatic && (effectiveAnimStatus == com.chroma.studio.model.AnimStatus.PLAYING || layer.animated)) drift else 0f
+                val layerMotionAmount = if (layer.animated && animStatus == com.chroma.studio.model.AnimStatus.STOPPED) layer.animIntensity else animAmount
+                drawChromaLayer(
+                    layer = layer,
+                    w = size.width,
+                    h = size.height,
+                    drift = layerDrift,
+                    cbFilter = cbFilter,
+                    reactOffset = reactOffset,
+                    blobDragOverrides = blobDragOverrides,
+                    meshShader = layerMeshShader,
+                    auroraShader = layerAuroraShader,
+                    animStyle = animStyle,
+                    animAmount = layerMotionAmount
+                )
             }
         }
 
@@ -295,7 +314,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
     cbFilter: ColorFilter?, reactOffset: Offset = Offset.Zero,
     blobDragOverrides: Map<Int, Offset> = emptyMap(),
     meshShader: android.graphics.RuntimeShader? = null,
-    auroraShader: android.graphics.RuntimeShader? = null
+    auroraShader: android.graphics.RuntimeShader? = null,
+    animStyle: com.chroma.studio.model.AnimStyle = com.chroma.studio.model.AnimStyle.DRIFT,
+    animAmount: Float = 50f
 ) {
     val stops = layer.stops.sortedBy { it.position }.map { (it.position / 100f).coerceIn(0f, 1f) to it.color }
     if (stops.isEmpty()) return
@@ -309,14 +330,24 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
 
     drawContext.canvas.saveLayer(androidx.compose.ui.geometry.Rect(0f, 0f, w, h), paint)
     
-    // Apply reactivity offset if blob
-    if (layer.type == LayerType.BLOB || layer.type == LayerType.LIQUID) {
-        drawContext.transform.translate(reactOffset.x, reactOffset.y)
+    // Apply interactive touch/pointer parallax reactivity
+    val reactScale = when (layer.type) {
+        LayerType.BLOB, LayerType.LIQUID -> 1f
+        LayerType.MESH, LayerType.RADIAL -> 0.45f
+        else -> 0.2f
     }
+    if (reactOffset != Offset.Zero) {
+        drawContext.transform.translate(reactOffset.x * reactScale, reactOffset.y * reactScale)
+    }
+
+    val useDriftMotion = drift != 0f && (animStyle == com.chroma.studio.model.AnimStyle.DRIFT || layer.animated)
+    val driftRad = if (useDriftMotion) Math.toRadians(drift.toDouble()) else 0.0
+    val motionScale = (animAmount / 50f).coerceIn(0.15f, 2f)
 
     when (layer.type) {
         LayerType.LINEAR -> {
-            val rad = Math.toRadians(layer.angle.toDouble())
+            val angleDrift = if (useDriftMotion) kotlin.math.sin(driftRad).toFloat() * 14f * motionScale else 0f
+            val rad = Math.toRadians((layer.angle + angleDrift).toDouble())
             val dx = kotlin.math.cos(rad).toFloat()
             val dy = kotlin.math.sin(rad).toFloat()
             val cx = w / 2f
@@ -328,7 +359,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
         LayerType.RADIAL -> {
             val rw = w * (layer.width / 100f)
             val rh = h * (layer.height / 100f)
-            val center = Offset(w * (layer.centerX / 100f), h * (layer.centerY / 100f))
+            val dxPct = if (useDriftMotion) kotlin.math.sin(driftRad).toFloat() * 6f * motionScale else 0f
+            val dyPct = if (useDriftMotion) (1f - kotlin.math.cos(driftRad).toFloat()) * 5f * motionScale else 0f
+            val center = Offset(w * ((layer.centerX + dxPct) / 100f), h * ((layer.centerY + dyPct) / 100f))
             withTransform({
                 translate(center.x, center.y)
                 scale(scaleX = 1f, scaleY = rh / rw.coerceAtLeast(1f))
@@ -340,8 +373,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
             }
         }
         LayerType.CONIC -> {
+            val sweepOffset = if (useDriftMotion) drift * motionScale else 0f
             withTransform({
-                rotate(degrees = layer.angle - 90f, pivot = Offset(w * (layer.centerX / 100f), h * (layer.centerY / 100f)))
+                rotate(degrees = layer.angle + sweepOffset - 90f, pivot = Offset(w * (layer.centerX / 100f), h * (layer.centerY / 100f)))
             }) {
                 // For seamless sweeping, we append the first color to the end if not specified at 1f
                 val firstStop = stops.firstOrNull()
@@ -373,19 +407,21 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
                     cArray[i * 4 + 3] = stop.color.alpha
                     
                     val mp = layer.meshPoints.getOrNull(i)
-                    val px: Float
-                    val py: Float
+                    val baseX: Float
+                    val baseY: Float
                     if (mp != null) {
-                        px = (mp.x / 100f) * w
-                        py = (mp.y / 100f) * h
+                        baseX = (mp.x / 100f) * w
+                        baseY = (mp.y / 100f) * h
                     } else {
                         val col = i % c
                         val row = i / c
-                        px = if (c > 1) (col.toFloat() / (c - 1)) * w else w / 2f
-                        py = if (r > 1) (row.toFloat() / (r - 1)) * h else h / 2f
+                        baseX = if (c > 1) (col.toFloat() / (c - 1)) * w else w / 2f
+                        baseY = if (r > 1) (row.toFloat() / (r - 1)) * h else h / 2f
                     }
-                    pArray[i * 2 + 0] = px / w
-                    pArray[i * 2 + 1] = py / h
+                    val driftX = if (useDriftMotion) (kotlin.math.sin(driftRad + i * 1.1) * 0.05 * motionScale * w).toFloat() else 0f
+                    val driftY = if (useDriftMotion) ((kotlin.math.cos(driftRad + i * 1.7) - kotlin.math.cos(i * 1.7)) * 0.045 * motionScale * h).toFloat() else 0f
+                    pArray[i * 2 + 0] = (baseX + driftX) / w
+                    pArray[i * 2 + 1] = (baseY + driftY) / h
                 }
                 meshShader.setFloatUniform("colors", cArray)
                 meshShader.setFloatUniform("positions", pArray)
@@ -397,17 +433,19 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
                 for (i in layer.stops.indices) {
                     val stop = layer.stops[i]
                     val mp = layer.meshPoints.getOrNull(i)
-                    val x: Float
-                    val y: Float
+                    val baseX: Float
+                    val baseY: Float
                     if (mp != null) {
-                        x = (mp.x / 100f) * w
-                        y = (mp.y / 100f) * h
+                        baseX = (mp.x / 100f) * w
+                        baseY = (mp.y / 100f) * h
                     } else {
                         val col = i % c
                         val row = i / c
-                        x = if (c > 1) (col.toFloat() / (c - 1)) * w else w / 2f
-                        y = if (r > 1) (row.toFloat() / (r - 1)) * h else h / 2f
+                        baseX = if (c > 1) (col.toFloat() / (c - 1)) * w else w / 2f
+                        baseY = if (r > 1) (row.toFloat() / (r - 1)) * h else h / 2f
                     }
+                    val x = baseX + if (useDriftMotion) (kotlin.math.sin(driftRad + i * 1.1) * 0.05 * motionScale * w).toFloat() else 0f
+                    val y = baseY + if (useDriftMotion) ((kotlin.math.cos(driftRad + i * 1.7) - kotlin.math.cos(i * 1.7)) * 0.045 * motionScale * h).toFloat() else 0f
                     val sz = (150f / maxOf(c, r)) / 100f * maxOf(w, h)
                     val brush = Brush.radialGradient(colors = listOf(stop.color, Color.Transparent), center = Offset(x, y), radius = sz.coerceAtLeast(1f))
                     drawRect(brush, topLeft = Offset(x - sz, y - sz), size = androidx.compose.ui.geometry.Size(sz * 2, sz * 2))
@@ -420,8 +458,16 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
                 val stop = layer.stops.getOrNull(i) ?: layer.stops.firstOrNull() ?: return@forEachIndexed
                 // Use drag override position if actively dragging this blob
                 val overridePos = blobDragOverrides[i]
-                val bx = (overridePos?.x ?: blob.x) / 100f * w
-                val by = (overridePos?.y ?: blob.y) / 100f * h
+                val baseXPct = overridePos?.x ?: blob.x
+                val baseYPct = overridePos?.y ?: blob.y
+                val driftXPct = if (overridePos == null && useDriftMotion) {
+                    (kotlin.math.sin(driftRad + i * 1.3) * 5.0 * motionScale).toFloat()
+                } else 0f
+                val driftYPct = if (overridePos == null && useDriftMotion) {
+                    ((kotlin.math.cos(driftRad + i * 2.1) - kotlin.math.cos(i * 2.1)) * 4.5 * motionScale).toFloat()
+                } else 0f
+                val bx = (baseXPct + driftXPct) / 100f * w
+                val by = (baseYPct + driftYPct) / 100f * h
                 val bw = w * (blob.width / 100f)
                 val bh = h * (blob.height / 100f)
                 val hardStopFrac = ((100f - blob.feather) / 100f).coerceIn(0f, 0.99f)
@@ -533,8 +579,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
         }
     }
     
-    if (layer.type == LayerType.BLOB || layer.type == LayerType.LIQUID) {
-        drawContext.transform.translate(-reactOffset.x, -reactOffset.y)
+    if (reactOffset != Offset.Zero) {
+        drawContext.transform.translate(-reactOffset.x * reactScale, -reactOffset.y * reactScale)
     }
     drawContext.canvas.restore()
 }

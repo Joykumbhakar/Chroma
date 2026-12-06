@@ -239,7 +239,12 @@ class SupabaseChatRepository {
         return try {
             val aesKey = com.chroma.studio.utils.CryptoHelper.generateAESKey()
             val aesBytes = aesKey.encoded
-            val (encryptedMsg, iv) = com.chroma.studio.utils.CryptoHelper.encryptMessageWithAES(text, aesKey)
+            val compressedPlain = if (text.startsWith("[POLL]:") || text.length >= 160) {
+                com.chroma.studio.utils.DataCompressionUtils.compressText(text)
+            } else {
+                text
+            }
+            val (encryptedMsg, iv) = com.chroma.studio.utils.CryptoHelper.encryptMessageWithAES(compressedPlain, aesKey)
 
             val encryptedKeysMap = mutableMapOf<String, String>()
             val myPubKey = com.chroma.studio.utils.CryptoHelper.getPublicKeyBase64()
@@ -1075,6 +1080,7 @@ class SupabaseChatRepository {
                                     }
 
                                     if (isDecrypted) {
+                                        decryptedText = com.chroma.studio.utils.DataCompressionUtils.decompressText(decryptedText)
                                         decryptedMessageCache[cacheKey] = decryptedText
                                         if (activeUid != null) {
                                             com.chroma.studio.chat.data.ChatLocalCacheManager.savePersistedPlaintext(

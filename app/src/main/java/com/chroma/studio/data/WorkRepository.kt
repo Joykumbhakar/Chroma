@@ -3,12 +3,17 @@ package com.chroma.studio.data
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import com.chroma.studio.model.AnimStatus
 import com.chroma.studio.model.AnimStyle
 import com.chroma.studio.model.ChromaBlendMode
 import com.chroma.studio.model.ChromaWork
+import com.chroma.studio.model.ColorBlindMode
 import com.chroma.studio.model.ColorStop
 import com.chroma.studio.model.GradientLayer
 import com.chroma.studio.model.LayerType
+import com.chroma.studio.model.ParsedWorkspaceWork
+import com.chroma.studio.model.PostProcessingFx
+import com.chroma.studio.model.WorkspaceFxConfig
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
@@ -54,13 +59,131 @@ val chromaGson = GsonBuilder()
 
 private val layerListType: Type = object : TypeToken<List<GradientLayer>>() {}.type
 
+private data class WorkspaceFxDto(
+    val animStatus: String? = null,
+    val animStyle: String? = null,
+    val animSpeed: Float? = null,
+    val animAmount: Float? = null,
+    val postFxMode: String? = null,
+    val colorBlindMode: String? = null,
+    val mouseReactivity: Boolean? = null,
+    val canvasShape: String? = null,
+    val textContent: String? = null
+)
+
+private data class WorkspacePayloadDto(
+    val layers: List<GradientLayer>? = null,
+    val fx: WorkspaceFxDto? = null
+)
+
+/**
+ * Pure JVM-safe codec for serializing and deserializing Chroma Studio works,
+ * preserving full Workspace engine configuration with GZIP database compression
+ * and 100% backwards-compatibility with legacy raw/compressed layer arrays.
+ */
+object WorkspaceCodec {
+
+    fun serializeWorkspace(
+        layers: List<GradientLayer>,
+        fx: WorkspaceFxConfig = WorkspaceFxConfig()
+    ): String {
+        val raw = if (!fx.hasCustomSettings()) {
+            chromaGson.toJson(layers, layerListType)
+        } else {
+            val dto = WorkspacePayloadDto(
+                layers = layers,
+                fx = WorkspaceFxDto(
+                    animStatus = fx.animStatus.name.takeIf { fx.animStatus != AnimStatus.STOPPED },
+                    animStyle = fx.animStyle.name.takeIf { fx.animStyle != AnimStyle.DRIFT },
+                    animSpeed = fx.animSpeed.takeIf { it != 50f },
+                    animAmount = fx.animAmount.takeIf { it != 50f },
+                    postFxMode = fx.postFxMode.name.takeIf { fx.postFxMode != PostProcessingFx.NONE },
+                    colorBlindMode = fx.colorBlindMode.name.takeIf { fx.colorBlindMode != ColorBlindMode.NONE },
+                    mouseReactivity = true.takeIf { fx.mouseReactivity },
+                    canvasShape = fx.canvasShape.takeIf { it != "rounded" && it.isNotBlank() },
+                    textContent = fx.textContent.takeIf { it != "CHROMA" && it.isNotBlank() }
+                )
+            )
+            chromaGson.toJson(dto)
+        }
+        return com.chroma.studio.utils.DataCompressionUtils.compressText(raw)
+    }
+
+    fun deserializeWorkspaceRaw(content: String): ParsedWorkspaceWork {
+        if (content.isBlank()) return ParsedWorkspaceWork()
+        val raw = try {
+            com.chroma.studio.utils.DataCompressionUtils.decompressText(content).trim()
+        } catch (_: Throwable) {
+            content.trim()
+        }
+        if (raw.isBlank()) return ParsedWorkspaceWork()
+
+        return try {
+            if (raw.startsWith("[")) {
+                val parsedLayers = chromaGson.fromJson<List<GradientLayer>>(raw, layerListType) ?: emptyList()
+                ParsedWorkspaceWork(layers = parsedLayers, fx = WorkspaceFxConfig())
+            } else if (raw.startsWith("{")) {
+                val dto = chromaGson.fromJson(raw, WorkspacePayloadDto::class.java)
+                val parsedLayers = dto?.layers ?: emptyList()
+                val fxDto = dto?.fx
+                val parsedFx = if (fxDto == null) {
+                    WorkspaceFxConfig()
+                } else {
+                    WorkspaceFxConfig(
+                        animStatus = parseEnumOrDefault(fxDto.animStatus, AnimStatus.STOPPED),
+                        animStyle = parseEnumOrDefault(fxDto.animStyle, AnimStyle.DRIFT),
+                        animSpeed = (fxDto.animSpeed ?: 50f).coerceIn(1f, 200f),
+                        animAmount = (fxDto.animAmount ?: 50f).coerceIn(0f, 100f),
+                        postFxMode = parseEnumOrDefault(fxDto.postFxMode, PostProcessingFx.NONE),
+                        colorBlindMode = parseEnumOrDefault(fxDto.colorBlindMode, ColorBlindMode.NONE),
+                        mouseReactivity = fxDto.mouseReactivity == true,
+                        canvasShape = fxDto.canvasShape?.takeIf { it.isNotBlank() } ?: "rounded",
+                        textContent = fxDto.textContent?.takeIf { it.isNotBlank() } ?: "CHROMA"
+                    )
+                }
+                ParsedWorkspaceWork(layers = parsedLayers, fx = parsedFx)
+            } else {
+                ParsedWorkspaceWork()
+            }
+        } catch (_: Exception) {
+            ParsedWorkspaceWork()
+        }
+    }
+
+    /**
+     * Resolves the effective runtime engine configuration for displaying a Work in
+     * Community Feeds so saved FX/shaders/accessibility/animations run faithfully,
+     * and legacy Aurora/animated works automatically play live in viewport.
+     */
+    fun resolveLiveFeedFx(layers: List<GradientLayer>, fx: WorkspaceFxConfig): WorkspaceFxConfig {
+        val hasAnimatedCapability = layers.any { it.animated || it.type == LayerType.AURORA }
+        val resolvedAnimStatus = when {
+            fx.animStatus == AnimStatus.PLAYING -> AnimStatus.PLAYING
+            fx.animStatus == AnimStatus.PAUSED -> AnimStatus.PAUSED
+            hasAnimatedCapability -> AnimStatus.PLAYING
+            else -> AnimStatus.STOPPED
+        }
+        val fallbackSpeed = layers.firstOrNull { it.animated || it.type == LayerType.AURORA }?.animSpeed ?: 50f
+        val resolvedSpeed = if (fx.animSpeed == 50f && hasAnimatedCapability) fallbackSpeed else fx.animSpeed
+        return fx.copy(
+            animStatus = resolvedAnimStatus,
+            animSpeed = resolvedSpeed
+        )
+    }
+
+    private inline fun <reified T : Enum<T>> parseEnumOrDefault(value: String?, default: T): T {
+        if (value.isNullOrBlank()) return default
+        return runCatching { enumValueOf<T>(value.trim().uppercase()) }.getOrDefault(default)
+    }
+}
+
 // ─── Repository ───
 
 class WorkRepository(context: Context) {
 
     private val prefs = context.getSharedPreferences("chroma_works", Context.MODE_PRIVATE)
     private val KEY_IDS = "work_ids"
-    private val layersCache = android.util.LruCache<String, List<GradientLayer>>(100)
+    private val workspaceCache = android.util.LruCache<String, ParsedWorkspaceWork>(100)
 
     /** Load all non-deleted works, sorted newest first. */
     fun loadActiveWorks(): List<ChromaWork> {
@@ -112,18 +235,18 @@ class WorkRepository(context: Context) {
     }
 
     /** Serialize layers to JSON string (compressed to save storage space). */
-    fun serializeLayers(layers: List<GradientLayer>): String {
-        val raw = chromaGson.toJson(layers, layerListType)
-        return com.chroma.studio.utils.DataCompressionUtils.compressText(raw)
-    }
+    fun serializeLayers(layers: List<GradientLayer>): String =
+        WorkspaceCodec.serializeWorkspace(layers)
 
+    /** Serialize layers + Workspace FX engine state into a compressed payload. */
+    fun serializeWorkspace(layers: List<GradientLayer>, fx: WorkspaceFxConfig): String =
+        WorkspaceCodec.serializeWorkspace(layers, fx)
 
+    /** Deserialize both gradient layers and Workspace FX settings (supports remote URLs, compressed gz:, and legacy JSON). */
+    fun deserializeWorkspace(json: String): ParsedWorkspaceWork {
+        if (json.isBlank()) return ParsedWorkspaceWork()
 
-    /** Deserialize layers from JSON string (supports remote URLs, compressed base64, and legacy raw JSON). */
-    fun deserializeLayers(json: String): List<GradientLayer> {
-        if (json.isBlank()) return emptyList()
-
-        val cached = layersCache.get(json)
+        val cached = workspaceCache.get(json)
         if (cached != null) return cached
 
         return try {
@@ -132,20 +255,19 @@ class WorkRepository(context: Context) {
             } else {
                 json
             }
-            val raw = try {
-                com.chroma.studio.utils.DataCompressionUtils.decompressText(content)
-            } catch (_: Throwable) {
-                content
+            val parsed = WorkspaceCodec.deserializeWorkspaceRaw(content)
+            if (parsed.layers.isNotEmpty()) {
+                workspaceCache.put(json, parsed)
             }
-            val result = chromaGson.fromJson<List<GradientLayer>>(raw, layerListType) ?: emptyList()
-            if (result.isNotEmpty()) {
-                layersCache.put(json, result)
-            }
-            result
-        } catch (e: Exception) {
-            emptyList()
+            parsed
+        } catch (_: Exception) {
+            ParsedWorkspaceWork()
         }
     }
+
+    /** Deserialize layers from JSON string (supports remote URLs, compressed base64, and legacy raw JSON). */
+    fun deserializeLayers(json: String): List<GradientLayer> =
+        deserializeWorkspace(json).layers
 
 
 

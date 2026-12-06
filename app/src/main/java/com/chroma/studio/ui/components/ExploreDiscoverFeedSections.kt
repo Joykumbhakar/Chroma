@@ -69,6 +69,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.chroma.studio.data.CatalogMusicTrack
+import com.chroma.studio.data.StoryTemplateRecord
 import com.chroma.studio.data.normalizeMusicStreamUrl
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.UserProfile
@@ -114,6 +115,7 @@ data class ExploreFeedCardItem(
     val gradientColors: List<Color>,
     val post: DiscoverPost? = null,
     val template: VideoTemplateRecord? = null,
+    val storyTemplate: StoryTemplateRecord? = null,
     val musicTrack: CatalogMusicTrack? = null
 )
 
@@ -206,7 +208,8 @@ fun buildExploreDiscoverSections(
     allTemplates: List<VideoTemplateRecord>,
     visibleSuggestedAccounts: List<UserProfile>,
     followingUserIds: Set<String>,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    allStoryTemplates: List<StoryTemplateRecord> = emptyList()
 ): ExploreDiscoverSectionsData {
     val activeWorks = allWorks.filter { !it.isTakedown && !it.isArchived }
     val prioritizedTrending = (trendingWorks + activeWorks)
@@ -311,15 +314,13 @@ fun buildExploreDiscoverSections(
 
     val audioItems = (catalogAudioItems + postAudioFallbacks).take(12)
 
-    // 4. Trending Templates (community-published video templates only; exclude built-in placeholders)
-    val templateItems = allTemplates
+    // 4. Trending Templates (blended community-published Video + Story templates; exclude built-ins)
+    val videoTemplateCandidates = allTemplates
         .filter { !it.isBuiltIn && !it.id.startsWith("builtin_", ignoreCase = true) && it.creatorId != "system_oscellion" }
-        .sortedWith(compareByDescending<VideoTemplateRecord> { it.useCount }.thenByDescending { it.likesCount })
-        .take(12)
         .map { tpl ->
             val clipCount = maxOf(1, tpl.slotCount)
             val authorHandle = tpl.authorUsername.ifBlank { tpl.authorDisplayName.ifBlank { "studio" } }
-            ExploreFeedCardItem(
+            val card = ExploreFeedCardItem(
                 id = "template_${tpl.id}",
                 category = ExploreFeedCategory.TEMPLATES,
                 title = tpl.title.ifBlank { "Video Template" },
@@ -332,7 +333,37 @@ fun buildExploreDiscoverSections(
                 gradientColors = discoverGradientForKey(tpl.id),
                 template = tpl
             )
+            Triple(tpl.useCount, tpl.likesCount, tpl.timestamp to card)
         }
+
+    val storyTemplateCandidates = allStoryTemplates
+        .filter { !it.isBuiltIn && !it.id.startsWith("builtin_", ignoreCase = true) && it.creatorId != "system_oscellion" }
+        .map { stpl ->
+            val authorHandle = stpl.authorUsername.ifBlank { stpl.authorDisplayName.ifBlank { "studio" } }
+            val card = ExploreFeedCardItem(
+                id = "story_template_${stpl.id}",
+                category = ExploreFeedCategory.TEMPLATES,
+                title = stpl.title.ifBlank { "Story Template" },
+                subtitle = "@$authorHandle",
+                meta = "${formatCompactMetric(stpl.useCount)} uses · Story",
+                badge = "Story",
+                actionLabel = "Use Template",
+                imageUrl = stpl.previewImageUrl,
+                avatarUrl = stpl.authorAvatarUrl.takeIf { it.isNotBlank() },
+                gradientColors = discoverGradientForKey(stpl.id),
+                storyTemplate = stpl
+            )
+            Triple(stpl.useCount, stpl.likesCount, stpl.timestamp to card)
+        }
+
+    val templateItems = (videoTemplateCandidates + storyTemplateCandidates)
+        .sortedWith(
+            compareByDescending<Triple<Int, Int, Pair<Long, ExploreFeedCardItem>>> { it.first }
+                .thenByDescending { it.second }
+                .thenByDescending { it.third.first }
+        )
+        .take(12)
+        .map { it.third.second }
 
     // 5. Latest Updates from people you follow
     val followerItems = activeWorks

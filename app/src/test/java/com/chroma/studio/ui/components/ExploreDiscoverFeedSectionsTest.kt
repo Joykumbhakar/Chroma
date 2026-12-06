@@ -1,6 +1,7 @@
 package com.chroma.studio.ui.components
 
 import com.chroma.studio.data.CatalogMusicTrack
+import com.chroma.studio.data.StoryTemplateRecord
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.UserProfile
 import com.chroma.studio.model.VideoTemplateRecord
@@ -205,5 +206,32 @@ class ExploreDiscoverFeedSectionsTest {
         assertEquals("100K", resolved.usesCount)
         assertEquals("Mahtim Shakib", resolved.artist)
         assertEquals("3:12", resolved.duration)
+    }
+
+    @Test
+    fun buildExploreDiscoverSections_blendsVideoAndStoryTemplatesByPopularityAndExcludesBuiltIns() {
+        val videoTemplates = listOf(
+            VideoTemplateRecord(id = "vt_1", title = "V1", authorUsername = "alex", useCount = 40),
+            VideoTemplateRecord(id = "builtin_v", title = "BuiltIn", isBuiltIn = true, creatorId = "system_oscellion", useCount = 9999)
+        )
+        val storyTemplates = listOf(
+            StoryTemplateRecord(id = "st_1", title = "Sunday Recap", authorUsername = "lina", useCount = 120),
+            StoryTemplateRecord(id = "builtin_story_1", title = "BuiltInStory", isBuiltIn = true, creatorId = "system_oscellion", useCount = 5000)
+        )
+
+        val result = buildExploreDiscoverSections(
+            allWorks = emptyList(),
+            trendingWorks = emptyList(),
+            catalogTracks = emptyList(),
+            allTemplates = videoTemplates,
+            visibleSuggestedAccounts = emptyList(),
+            followingUserIds = emptySet(),
+            allStoryTemplates = storyTemplates
+        )
+
+        assertEquals(listOf("story_template_st_1", "template_vt_1"), result.templateItems.map { it.id })
+        assertEquals("Story", result.templateItems[0].badge)
+        assertEquals("st_1", result.templateItems[0].storyTemplate?.id)
+        assertEquals("vt_1", result.templateItems[1].template?.id)
     }
 }

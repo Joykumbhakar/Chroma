@@ -597,6 +597,7 @@ fun PostCreationFlowScreen(
     var isPublishing by remember { mutableStateOf(false) }
 
     // Share edited Flash video as reusable Video Template (3-step wizard or bundled publish)
+    val usedTemplateAttribution = remember { com.chroma.studio.data.PendingUsedTemplateAttributionStore.peek() }
     var shareAsTemplate by remember { mutableStateOf(false) }
     var configuredTemplateDoc by remember { mutableStateOf<VideoTemplateDocument?>(null) }
     var configuredTemplateCategory by remember { mutableStateOf("Flash") }
@@ -633,7 +634,7 @@ fun PostCreationFlowScreen(
         val recipe = PendingEditedTemplateRecipeStore.peek()
         if (recipe != null) {
             val defaultTitle = recipe.title
-                .takeIf { it.isNotBlank() && it != "Untitled Template" }
+                .takeIf { it.isNotBlank() && it != "Untitled Template" && it != "Flash Video Template" }
                 ?: caption.lineSequence().firstOrNull { it.isNotBlank() }?.take(48)
                 ?: "Flash Video Template"
             return recipe.copy(
@@ -928,14 +929,22 @@ fun PostCreationFlowScreen(
                                 hideLikesCount = hideLikesCount,
                                 turnOffComments = turnOffComments,
                                 turnOffRemix = turnOffRemix,
+                                templateId = usedTemplateAttribution?.templateId,
+                                templateTitle = usedTemplateAttribution?.templateTitle,
+                                templateCreatorUsername = usedTemplateAttribution?.creatorUsername,
                                 timestamp = System.currentTimeMillis()
                             )
                         )
 
-                        val templateDocForUpload = if (shareAsTemplate) buildActiveFlashTemplateDocument() else null
+                        val templateDocForUpload = if (shareAsTemplate && usedTemplateAttribution == null) {
+                            buildActiveFlashTemplateDocument()
+                        } else null
                         val templateCategoryForUpload = configuredTemplateCategory
                         val templatePublicForUpload = configuredTemplatePublishToCommunity
                         val templateThumbForUpload = thumbBitmap
+                        val previewVideoFileForTemplate = videoUri.takeIf { it.scheme == "file" }?.path
+                            ?.let { java.io.File(it) }
+                            ?.takeIf { it.exists() && it.length() > 0L }
 
                         fun startFlashPublish() {
                             FlashUploadManager.startUpload(
@@ -967,20 +976,33 @@ fun PostCreationFlowScreen(
                                 location = cleanLocation,
                                 collaborators = invitedCollaborators,
                                 musicTrack = resolvedMusic,
+                                templateId = usedTemplateAttribution?.templateId,
+                                templateTitle = usedTemplateAttribution?.templateTitle,
+                                templateCreatorUsername = usedTemplateAttribution?.creatorUsername,
                                 onSuccess = {
                                     com.chroma.studio.data.PendingMusicHandoff.consume()
                                     PendingEditedTemplateRecipeStore.consume()
+                                    com.chroma.studio.data.PendingUsedTemplateAttributionStore.consume()
                                     draftRepo.deleteDraft(savedDraftId)
                                     discoverVm.removeOptimisticPost(tempPostId)
                                     if (templateDocForUpload != null) {
                                         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                                            VideoTemplateRepository.getInstance().publishTemplate(
+                                            val tplRes = VideoTemplateRepository.getInstance().publishTemplate(
                                                 context = context.applicationContext,
                                                 document = templateDocForUpload,
                                                 category = templateCategoryForUpload,
                                                 previewBitmap = templateThumbForUpload,
+                                                previewVideoFile = previewVideoFileForTemplate,
+                                                fallbackMediaUri = videoUri,
                                                 publishToCommunity = templatePublicForUpload
                                             )
+                                            tplRes.onFailure { err ->
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    ToastManager.showToast(
+                                                        "Flash posted, but template save failed: ${err.message ?: "error"}"
+                                                    )
+                                                }
+                                            }
                                         }
                                         FlashUploadManager.setSuccess("Flash & Template shared! 🎉")
                                     } else {
@@ -1798,13 +1820,16 @@ fun PostCreationFlowScreen(
                         onTurnOffCommentsChange = { turnOffComments = it },
                         allowRemix = allowRemix,
                         onAllowRemixChange = { allowRemix = it },
-                        shareAsTemplate = shareAsTemplate,
+                        shareAsTemplate = shareAsTemplate && usedTemplateAttribution == null,
                         onShareAsTemplateChange = { enabled ->
-                            shareAsTemplate = enabled
-                            if (enabled && configuredTemplateDoc == null) {
-                                configuredTemplateDoc = buildActiveFlashTemplateDocument()
+                            if (usedTemplateAttribution == null) {
+                                shareAsTemplate = enabled
+                                if (enabled && configuredTemplateDoc == null) {
+                                    configuredTemplateDoc = buildActiveFlashTemplateDocument()
+                                }
                             }
                         },
+                        usedTemplateAttribution = usedTemplateAttribution,
                         templateSummaryText = templateSummary,
                         onOpenTemplateSteps = { showTemplateStepsDialog = true },
                         highQuality = highQualityUpload,
@@ -1831,12 +1856,18 @@ fun PostCreationFlowScreen(
         }
     }
 
-        if (showTemplateStepsDialog && currentPostType == PostType.FLASH) {
+        if (showTemplateStepsDialog && currentPostType == PostType.FLASH && usedTemplateAttribution == null) {
+            val activeVideoUri = editedPhotoUri ?: rawPhotoUri
+            val activeVideoFile = activeVideoUri?.takeIf { it.scheme == "file" }?.path
+                ?.let { java.io.File(it) }
+                ?.takeIf { it.exists() && it.length() > 0L }
             ShareAsTemplateStepsDialog(
                 initialDocument = buildActiveFlashTemplateDocument(),
                 initialCategory = configuredTemplateCategory,
                 initialPublishToCommunity = configuredTemplatePublishToCommunity,
                 previewBitmap = flashThumbnailBitmap,
+                previewVideoFile = activeVideoFile,
+                fallbackMediaUri = activeVideoUri,
                 onDismiss = { showTemplateStepsDialog = false },
                 onAttachToPost = { configuredDoc, category, publishToCommunity ->
                     configuredTemplateDoc = configuredDoc
@@ -2962,6 +2993,7 @@ private fun UniversalPostDetailsInputView(
     onAllowRemixChange: (Boolean) -> Unit,
     shareAsTemplate: Boolean = false,
     onShareAsTemplateChange: (Boolean) -> Unit = {},
+    usedTemplateAttribution: com.chroma.studio.model.TemplateAttributionRef? = null,
     templateSummaryText: String = "3 guided steps",
     onOpenTemplateSteps: () -> Unit = {},
     highQuality: Boolean,
@@ -4196,45 +4228,80 @@ private fun UniversalPostDetailsInputView(
 
                             if (postType == PostType.FLASH) {
                                 HigHairlineDivider()
-                                HigSettingToggleRow(
-                                    title = "Also Share as Template",
-                                    subtitle = "Let creators reuse your cuts, filters, titles & audio",
-                                    checked = shareAsTemplate,
-                                    onCheckedChange = onShareAsTemplateChange
-                                )
-                                HigHairlineDivider()
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(onClick = onOpenTemplateSteps)
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                                ) {
-                                    HigIconBadge(listOf(Color(0xFF0066C0), Color(0xFF00D2FF))) {
-                                        Icon(Lucide.Layers, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                if (usedTemplateAttribution != null) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    ) {
+                                        HigIconBadge(listOf(Color(0xFF0066C0), Color(0xFF00D2FF))) {
+                                            Icon(Lucide.Layers, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Template · ${usedTemplateAttribution.templateTitle}",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colors.labelPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val creatorSuffix = usedTemplateAttribution.creatorUsername
+                                                .takeIf { it.isNotBlank() }
+                                                ?.let { "by @$it · Auto-attributed" }
+                                                ?: "Original template credit attached"
+                                            Text(
+                                                text = creatorSuffix,
+                                                fontSize = 12.5.sp,
+                                                color = colors.sysBlue,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Share as Template Steps (1 → 2 → 3)",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = colors.labelPrimary
-                                        )
-                                        Text(
-                                            text = templateSummaryText,
-                                            fontSize = 12.5.sp,
-                                            color = colors.sysBlue,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Lucide.ChevronRight,
-                                        contentDescription = "Configure template steps",
-                                        tint = colors.labelTertiary,
-                                        modifier = Modifier.size(18.dp)
+                                } else {
+                                    HigSettingToggleRow(
+                                        title = "Also Share as Template",
+                                        subtitle = "Let creators reuse your cuts, filters, titles & audio",
+                                        checked = shareAsTemplate,
+                                        onCheckedChange = onShareAsTemplateChange
                                     )
+                                    HigHairlineDivider()
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(onClick = onOpenTemplateSteps)
+                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    ) {
+                                        HigIconBadge(listOf(Color(0xFF0066C0), Color(0xFF00D2FF))) {
+                                            Icon(Lucide.Layers, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Share as Template Steps (1 → 2 → 3)",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = colors.labelPrimary
+                                            )
+                                            Text(
+                                                text = templateSummaryText,
+                                                fontSize = 12.5.sp,
+                                                color = colors.sysBlue,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Lucide.ChevronRight,
+                                            contentDescription = "Configure template steps",
+                                            tint = colors.labelTertiary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
 

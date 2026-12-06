@@ -113,13 +113,22 @@ fun ArchivesScreen(
 
     val flashRepo = remember { FlashRepository() }
     val storyRepo = remember { StoryRepository() }
+    val videoTemplateRepo = remember { com.chroma.studio.data.VideoTemplateRepository.getInstance() }
+    val storyTemplateRepo = remember { com.chroma.studio.data.StoryTemplateRepository.getInstance() }
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Works, 1 = Flashes, 2 = Stories
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Works, 1 = Flashes, 2 = Stories, 3 = Templates
     var archivedFlashes by remember { mutableStateOf<List<FlashVideo>>(emptyList()) }
     var isFlashesLoading by remember { mutableStateOf(false) }
 
     var archivedStories by remember { mutableStateOf<List<Story>>(emptyList()) }
     var isStoriesLoading by remember { mutableStateOf(false) }
+
+    var userVideoTemplates by remember { mutableStateOf<List<com.chroma.studio.model.VideoTemplateRecord>>(emptyList()) }
+    var savedVideoTemplates by remember { mutableStateOf<List<com.chroma.studio.model.VideoTemplateRecord>>(emptyList()) }
+    var userStoryTemplates by remember { mutableStateOf<List<com.chroma.studio.data.StoryTemplateRecord>>(emptyList()) }
+    var isTemplatesLoading by remember { mutableStateOf(false) }
+    var pendingDeleteVideoTemplate by remember { mutableStateOf<com.chroma.studio.model.VideoTemplateRecord?>(null) }
+    var pendingDeleteStoryTemplate by remember { mutableStateOf<com.chroma.studio.data.StoryTemplateRecord?>(null) }
 
     var previewStory by remember { mutableStateOf<Story?>(null) }
     var pendingDeleteStory by remember { mutableStateOf<Story?>(null) }
@@ -134,20 +143,27 @@ fun ArchivesScreen(
         isStoriesLoading = true
         archivedStories = runCatching { storyRepo.fetchUserStoryArchive(userId) }.getOrDefault(emptyList())
         isStoriesLoading = false
+
+        isTemplatesLoading = true
+        userVideoTemplates = runCatching { videoTemplateRepo.loadUserTemplates(userId) }.getOrDefault(emptyList())
+        savedVideoTemplates = runCatching { videoTemplateRepo.loadSavedTemplates(userId) }.getOrDefault(emptyList())
+        userStoryTemplates = runCatching { storyTemplateRepo.loadUserStoryTemplates(userId) }.getOrDefault(emptyList())
+        isTemplatesLoading = false
     }
 
-    val totalCount = archivedWorks.size + archivedFlashes.size + archivedStories.size
+    val templatesCount = (userVideoTemplates.map { it.id } + savedVideoTemplates.map { it.id }).distinct().size + userStoryTemplates.size
+    val totalCount = archivedWorks.size + archivedFlashes.size + archivedStories.size + templatesCount
 
     OneUiCollapsingHeaderLayout(
         title = "Archives",
-        subtitle = "$totalCount archived items",
+        subtitle = "$totalCount archived & template items",
         onBack = onBack
     ) { _ ->
         Column(modifier = Modifier.fillMaxSize()) {
             // Apple HIG Sliding Segmented Control
             ArchiveSegmentedControl(
                 selectedIndex = selectedTab,
-                counts = listOf(archivedWorks.size, archivedFlashes.size, archivedStories.size),
+                counts = listOf(archivedWorks.size, archivedFlashes.size, archivedStories.size, templatesCount),
                 onSelect = { selectedTab = it },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -274,7 +290,7 @@ fun ArchivesScreen(
                         }
                     }
 
-                    else -> {
+                    2 -> {
                         if (isStoriesLoading && archivedStories.isEmpty()) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 OscellionLoadingSpinner(
@@ -300,6 +316,110 @@ fun ArchivesScreen(
                                         story = story,
                                         onClick = { previewStory = story }
                                     )
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        val mergedVideoTemplates = remember(userVideoTemplates, savedVideoTemplates) {
+                            (userVideoTemplates + savedVideoTemplates).distinctBy { it.id }
+                        }
+                        if (isTemplatesLoading && mergedVideoTemplates.isEmpty() && userStoryTemplates.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                OscellionLoadingSpinner(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    color = colors.primary
+                                )
+                            }
+                        } else if (mergedVideoTemplates.isEmpty() && userStoryTemplates.isEmpty()) {
+                            ArchiveEmptyState(
+                                title = "No Templates Yet",
+                                subtitle = "Templates you publish or save will appear here for quick reuse or management."
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(mergedVideoTemplates, key = { "arch_vtpl_${it.id}" }) { tpl ->
+                                    val isOwned = tpl.creatorId == currentUserId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(colors.cardSurface)
+                                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 48.dp, height = 72.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colors.inputBg)
+                                        ) {
+                                            if (tpl.previewImageUrl.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = tpl.previewImageUrl,
+                                                    contentDescription = tpl.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(tpl.title, color = colors.textMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Video Template · ${tpl.slotCount} clips · ${tpl.useCount} uses", color = colors.textMuted, fontSize = 11.5.sp)
+                                            if (tpl.creatorId == "local_creator") {
+                                                Text("Local draft", color = colors.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                        if (isOwned) {
+                                            IconButton(onClick = { pendingDeleteVideoTemplate = tpl }) {
+                                                Icon(Lucide.Trash2, contentDescription = "Delete template", tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                items(userStoryTemplates, key = { "arch_stpl_${it.id}" }) { stpl ->
+                                    val isOwned = stpl.creatorId == currentUserId
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(colors.cardSurface)
+                                            .border(0.75.dp, colors.cardBorderSubtle, RoundedCornerShape(16.dp))
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(width = 48.dp, height = 72.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colors.inputBg)
+                                        ) {
+                                            if (stpl.previewImageUrl.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = stpl.previewImageUrl,
+                                                    contentDescription = stpl.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(stpl.title, color = colors.textMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Story Template · ${stpl.category} · ${stpl.useCount} uses", color = colors.textMuted, fontSize = 11.5.sp)
+                                        }
+                                        if (isOwned) {
+                                            IconButton(onClick = { pendingDeleteStoryTemplate = stpl }) {
+                                                Icon(Lucide.Trash2, contentDescription = "Delete story template", tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -407,6 +527,53 @@ fun ArchivesScreen(
         }
     }
 
+    pendingDeleteVideoTemplate?.let { tpl ->
+        IosAlertDialog(
+            title = "Delete Video Template?",
+            message = "\"${tpl.title}\" will be removed permanently.",
+            confirmText = "Delete",
+            onConfirm = {
+                val targetId = tpl.id
+                pendingDeleteVideoTemplate = null
+                scope.launch {
+                    videoTemplateRepo.deleteTemplate(context, targetId).onSuccess {
+                        userVideoTemplates = userVideoTemplates.filterNot { it.id == targetId }
+                        savedVideoTemplates = savedVideoTemplates.filterNot { it.id == targetId }
+                        ToastManager.showToast("Template deleted")
+                    }.onFailure { err ->
+                        ToastManager.showToast(err.message ?: "Failed to delete template")
+                    }
+                }
+            },
+            dismissText = "Cancel",
+            onDismiss = { pendingDeleteVideoTemplate = null },
+            isDestructive = true
+        )
+    }
+
+    pendingDeleteStoryTemplate?.let { stpl ->
+        IosAlertDialog(
+            title = "Delete Story Template?",
+            message = "\"${stpl.title}\" will be removed permanently.",
+            confirmText = "Delete",
+            onConfirm = {
+                val targetId = stpl.id
+                pendingDeleteStoryTemplate = null
+                scope.launch {
+                    storyTemplateRepo.deleteStoryTemplate(context, targetId).onSuccess {
+                        userStoryTemplates = userStoryTemplates.filterNot { it.id == targetId }
+                        ToastManager.showToast("Story template deleted")
+                    }.onFailure { err ->
+                        ToastManager.showToast(err.message ?: "Failed to delete story template")
+                    }
+                }
+            },
+            dismissText = "Cancel",
+            onDismiss = { pendingDeleteStoryTemplate = null },
+            isDestructive = true
+        )
+    }
+
     pendingDeleteStory?.let { story ->
         IosAlertDialog(
             title = "Delete Archived Story?",
@@ -458,7 +625,7 @@ private fun ArchiveSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalOscellionColors.current
-    val labels = listOf("Works", "Flashes", "Stories")
+    val labels = listOf("Works", "Flashes", "Stories", "Templates")
 
     BoxWithConstraints(
         modifier = modifier

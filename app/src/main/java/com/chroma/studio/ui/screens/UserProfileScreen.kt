@@ -3526,12 +3526,14 @@ fun ProfileWorkCard(
     showSavedBadge: Boolean = false,
     onClick: () -> Unit
 ) {
-    var layers by remember(work.jsonUrl) { mutableStateOf<List<com.chroma.studio.model.GradientLayer>?>(LayerCache.get(work.jsonUrl)) }
+    var workspaceDoc by remember(work.jsonUrl) {
+        mutableStateOf<com.chroma.studio.model.ParsedWorkspaceWork?>(LayerCache.getWorkspace(work.jsonUrl))
+    }
 
     LaunchedEffect(work.jsonUrl) {
-        if (layers == null) {
-            layers = withContext(Dispatchers.IO) {
-                repository.deserializeLayers(work.jsonUrl).also { LayerCache.put(work.jsonUrl, it) }
+        if (workspaceDoc == null) {
+            workspaceDoc = withContext(Dispatchers.IO) {
+                repository.deserializeWorkspace(work.jsonUrl).also { LayerCache.putWorkspace(work.jsonUrl, it) }
             }
         }
     }
@@ -3548,7 +3550,7 @@ fun ProfileWorkCard(
             .clickable { onClick() }
     ) {
         val previewImage = work.thumbnailUrl?.takeIf { it.isNotBlank() } ?: work.imageUrl?.takeIf { it.isNotBlank() }
-        if (previewImage != null && (work.postType == "image" || isFlashTile || layers.isNullOrEmpty())) {
+        if (previewImage != null && (work.postType == "image" || isFlashTile || workspaceDoc?.layers.isNullOrEmpty())) {
             AsyncImage(
                 model = previewImage,
                 contentDescription = work.title,
@@ -3557,11 +3559,20 @@ fun ProfileWorkCard(
                     .clip(RectangleShape),
                 contentScale = ContentScale.Crop
             )
-        } else if (layers != null) {
+        } else if (workspaceDoc != null && workspaceDoc!!.layers.isNotEmpty()) {
+            val doc = workspaceDoc!!
+            val fx = doc.fx
             CanvasPreview(
-                layers = layers!!,
+                layers = doc.layers,
                 shape = "full",
                 borderColor = Color.Transparent,
+                colorBlindMode = fx.colorBlindMode,
+                postFxMode = fx.postFxMode,
+                animStyle = fx.animStyle,
+                animSpeed = fx.animSpeed,
+                animAmount = fx.animAmount,
+                textContent = fx.textContent,
+                isStatic = true,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RectangleShape)

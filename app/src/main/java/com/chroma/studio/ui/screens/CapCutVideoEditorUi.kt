@@ -1052,6 +1052,8 @@ internal fun CapCutMultiTrackTimeline(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         // Mute Clip Audio pill (two-line CapCut style)
+                    // Left gutter: CapCut Mute clip + Cover (Hidden in restricted template mode)
+                    if (!isTemplateRestricted) {
                         Column(
                             modifier = Modifier
                                 .width(36.dp)
@@ -1085,8 +1087,7 @@ internal fun CapCutMultiTrackTimeline(
                         }
 
                         // Cover thumbnail square (46.dp x 50.dp with CapCut edit pencil + Cover footer)
-                        if (!isTemplateRestricted) {
-                            Box(
+                        Box(
                                 modifier = Modifier
                                     .size(width = 46.dp, height = 50.dp)
                                     .clip(RoundedCornerShape(5.dp))
@@ -2518,7 +2519,8 @@ internal fun CapCutContextualBottomDock(
     onToggleMirror: () -> Unit,
     onRotate90: () -> Unit,
     onDuplicateClip: () -> Unit,
-    onDeleteClip: () -> Unit
+    onDeleteClip: () -> Unit,
+    onReplaceSelectedClip: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     Box(
@@ -2541,6 +2543,10 @@ internal fun CapCutContextualBottomDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
+                CapCutDockToolButton(
+                    label = "Replace Clip",
+                    icon = Lucide.RefreshCw
+                ) { onReplaceSelectedClip() }
                 CapCutDockToolButton(
                     label = "Zoom & Crop",
                     icon = Lucide.Crop,

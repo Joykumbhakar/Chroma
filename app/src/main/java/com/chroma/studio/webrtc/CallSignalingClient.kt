@@ -1,6 +1,7 @@
 package com.chroma.studio.webrtc
 
 import android.util.Log
+import com.chroma.studio.utils.DataCompressionUtils
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
@@ -53,7 +54,8 @@ class CallSignalingClient {
     suspend fun sendOffer(callId: String, offerSdp: String) {
         if (callId.isBlank()) return
         try {
-            val offerMap = mapOf("type" to "OFFER", "sdp" to offerSdp)
+            val compactSdp = DataCompressionUtils.compressText(offerSdp)
+            val offerMap = mapOf("type" to "OFFER", "sdp" to compactSdp)
             callsCollection.document(callId).update("offer", offerMap, "status", "calling").await()
         } catch (e: Exception) {
             Log.e("CallSignalingClient", "Error sending offer", e)
@@ -64,7 +66,8 @@ class CallSignalingClient {
     suspend fun sendRenegotiationOffer(callId: String, offerSdp: String) {
         if (callId.isBlank()) return
         try {
-            val offerMap = mapOf("type" to "OFFER", "sdp" to offerSdp)
+            val compactSdp = DataCompressionUtils.compressText(offerSdp)
+            val offerMap = mapOf("type" to "OFFER", "sdp" to compactSdp)
             callsCollection.document(callId).update("offer", offerMap).await()
         } catch (e: Exception) {
             Log.e("CallSignalingClient", "Error sending renegotiation offer", e)
@@ -74,7 +77,8 @@ class CallSignalingClient {
     suspend fun sendAnswer(callId: String, answerSdp: String) {
         if (callId.isBlank()) return
         try {
-            val answerMap = mapOf("type" to "ANSWER", "sdp" to answerSdp)
+            val compactSdp = DataCompressionUtils.compressText(answerSdp)
+            val answerMap = mapOf("type" to "ANSWER", "sdp" to compactSdp)
             callsCollection.document(callId).update("answer", answerMap, "status", "accepted").await()
         } catch (e: Exception) {
             Log.e("CallSignalingClient", "Error sending answer", e)

@@ -207,11 +207,44 @@ private fun AuthenticatedRoute(
                     val initialNotifType = intent.getStringExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_NOTIFICATION_TYPE)
                     val initialTargetId = intent.getStringExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_TARGET_ID)
                     val initialSenderId = intent.getStringExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_SENDER_ID)
+                        ?: intent.getStringExtra("sender_id")
+                    val isFromNotif = intent.getBooleanExtra("from_notification", false)
+                    val isCallBack = intent.getBooleanExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_CALL_BACK, false)
+                    val isCallBackVideo = intent.getBooleanExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_CALL_IS_VIDEO, false)
+                    if ((isFromNotif || isCallBack) && (!initialRoomId.isNullOrBlank() || !initialSenderId.isNullOrBlank())) {
+                        com.chroma.studio.ChatNotificationBuilder.cancelForRoom(
+                            context = this@HomeActivity,
+                            roomId = initialRoomId.orEmpty(),
+                            senderId = initialSenderId.orEmpty()
+                        )
+                    }
                     if (!initialRoomId.isNullOrBlank()) {
+                        if (isCallBack) {
+                            com.chroma.studio.ChatStateManager.requestNotificationCallBack(
+                                roomId = initialRoomId,
+                                peerId = initialSenderId.orEmpty(),
+                                isVideo = isCallBackVideo
+                            )
+                        }
                         try {
                             navController.navigate("chat/$initialRoomId")
                         } catch (e: Exception) {
                             android.util.Log.e("HomeActivity", "Failed to navigate to initial room", e)
+                        }
+                    } else if (isCallBack && !initialSenderId.isNullOrBlank()) {
+                        val meUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+                        val derivedRoomId = if (meUid.isNotBlank() && meUid < initialSenderId) "${meUid}_${initialSenderId}"
+                        else if (meUid.isNotBlank()) "${initialSenderId}_${meUid}"
+                        else initialSenderId
+                        com.chroma.studio.ChatStateManager.requestNotificationCallBack(
+                            roomId = derivedRoomId,
+                            peerId = initialSenderId,
+                            isVideo = isCallBackVideo
+                        )
+                        try {
+                            navController.navigate("chat/$derivedRoomId")
+                        } catch (e: Exception) {
+                            android.util.Log.e("HomeActivity", "Failed to navigate to call back room", e)
                         }
                     } else if (!initialNotifType.isNullOrBlank() && !initialNotifType.equals("MESSAGE", ignoreCase = true)) {
                         try {
@@ -2446,6 +2479,7 @@ private fun AuthenticatedRoute(
                             chatViewModel = chatVm,
                             initialVideoId = initialVideoId,
                             onNavigateToOldHome = { navController.popBackStack() },
+                            onOpenVideoTemplateEditor = { navController.navigate("flash_video_editor") },
                             onNavigateToProfile = { userId ->
                                 navController.navigate("userProfile/$userId")
                             },
@@ -4138,8 +4172,37 @@ private fun AuthenticatedRoute(
         super.onNewIntent(intent)
         setIntent(intent)
         val roomId = intent.getStringExtra("room_id") ?: intent.getStringExtra("roomId")
-        if (!roomId.isNullOrBlank()) {
-            com.chroma.studio.ChatStateManager.onNavigateToRoom?.invoke(roomId)
+        val senderId = intent.getStringExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_SENDER_ID)
+            ?: intent.getStringExtra("sender_id")
+        val isFromNotif = intent.getBooleanExtra("from_notification", false)
+        val isCallBack = intent.getBooleanExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_CALL_BACK, false)
+        val isCallBackVideo = intent.getBooleanExtra(com.chroma.studio.ChatNotificationBuilder.EXTRA_CALL_IS_VIDEO, false)
+        if ((isFromNotif || isCallBack) && (!roomId.isNullOrBlank() || !senderId.isNullOrBlank())) {
+            com.chroma.studio.ChatNotificationBuilder.cancelForRoom(
+                context = applicationContext,
+                roomId = roomId.orEmpty(),
+                senderId = senderId.orEmpty()
+            )
+        }
+        val targetRoomId = when {
+            !roomId.isNullOrBlank() -> roomId
+            isCallBack && !senderId.isNullOrBlank() -> {
+                val meUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+                if (meUid.isNotBlank() && meUid < senderId) "${meUid}_${senderId}"
+                else if (meUid.isNotBlank()) "${senderId}_${meUid}"
+                else senderId
+            }
+            else -> null
+        }
+        if (!targetRoomId.isNullOrBlank()) {
+            if (isCallBack) {
+                com.chroma.studio.ChatStateManager.requestNotificationCallBack(
+                    roomId = targetRoomId,
+                    peerId = senderId.orEmpty(),
+                    isVideo = isCallBackVideo
+                )
+            }
+            com.chroma.studio.ChatStateManager.onNavigateToRoom?.invoke(targetRoomId)
         }
         handleIncomingIntent(intent)
     }

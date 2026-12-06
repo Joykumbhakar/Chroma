@@ -81,7 +81,8 @@ fun FlashFeedScreen(
     onToggleCommunityLike: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
     onToggleCommunitySave: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
     onRemixCommunityWork: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
-    onCreatePostWithAudio: (() -> Unit)? = null
+    onCreatePostWithAudio: (() -> Unit)? = null,
+    onOpenVideoTemplateEditor: (() -> Unit)? = null
 ) {
     val colors = LocalOscellionColors.current
     val context = LocalContext.current
@@ -97,8 +98,10 @@ fun FlashFeedScreen(
 
     var selectedTab by remember { mutableStateOf("For You") }
     var shareVideoTarget by remember { mutableStateOf<FlashVideo?>(null) }
+    var templateForUseFromFeed by remember { mutableStateOf<com.chroma.studio.model.VideoTemplateRecord?>(null) }
     var pendingScrollVideoId by remember { mutableStateOf<String?>(null) }
     val hiddenVideoIds = remember { mutableStateListOf<String>() }
+    val feedCoroutineScope = rememberCoroutineScope()
 
     fun requireSignedIn(): Boolean {
         val signedIn = FirebaseAuth.getInstance().currentUser != null &&
@@ -307,7 +310,7 @@ fun FlashFeedScreen(
                         player = exoPlayers[page % exoPlayers.size],
                         video = video,
                         sourcePost = sourcePost,
-                        isActive = pagerState.currentPage == page && shareVideoTarget == null,
+                        isActive = pagerState.currentPage == page && shareVideoTarget == null && templateForUseFromFeed == null,
                         isLiked = resolvedIsLiked,
                         isSavedOverride = resolvedIsSaved,
                         isMuted = isMuted,
@@ -366,10 +369,35 @@ fun FlashFeedScreen(
                                 onRemixRequested(Uri.parse(targetVideo.videoUrl), targetVideo.id, targetVideo.authorUsername)
                             }
                         },
+                        onUseFlashTemplate = { targetTemplateId ->
+                            if (!requireSignedIn()) return@FlashVideoItem
+                            feedCoroutineScope.launch {
+                                val loaded = com.chroma.studio.data.VideoTemplateRepository
+                                    .getInstance()
+                                    .getTemplateById(targetTemplateId)
+                                if (loaded != null) {
+                                    templateForUseFromFeed = loaded
+                                } else {
+                                    ToastManager.showToast("Template is unavailable")
+                                }
+                            }
+                        },
                         onCreatePostWithAudio = onCreatePostWithAudio
                     )
                 }
             }
+        }
+
+        templateForUseFromFeed?.let { tpl ->
+            com.chroma.studio.ui.components.VideoTemplateUseDialog(
+                template = tpl,
+                isDark = colors.isDark,
+                onDismiss = { templateForUseFromFeed = null },
+                onApplyAndOpenEditor = {
+                    templateForUseFromFeed = null
+                    onOpenVideoTemplateEditor?.invoke()
+                }
+            )
         }
 
         // ── Top Studio Header (Custom Scoped Section Title or For You / Following Tabs) ──
@@ -634,6 +662,7 @@ private fun FlashVideoItem(
     onJumpToFlashVideo: (FlashVideo) -> Unit = {},
     onNavigateToPost: ((String) -> Unit)? = null,
     onRemixVideo: ((FlashVideo) -> Unit)? = null,
+    onUseFlashTemplate: ((String) -> Unit)? = null,
     onCreatePostWithAudio: (() -> Unit)? = null,
     onRequireLogin: () -> Unit = {}
 ) {
@@ -1057,6 +1086,7 @@ private fun FlashVideoItem(
                     com.chroma.studio.ui.components.PostWorkSlideView(
                         jsonUrl = sourcePost?.jsonUrl.orEmpty(),
                         repository = localWorkRepo,
+                        isInViewport = isActive,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1676,6 +1706,35 @@ private fun FlashVideoItem(
                             indication = null
                         ) { isBottomExpanded = false }
                 ) {
+                    if (!video.templateId.isNullOrBlank()) {
+                        val tplId = video.templateId
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .padding(bottom = 6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xFF007AFF).copy(alpha = 0.28f))
+                                .border(0.75.dp, Color(0xFF60A5FA).copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                .clickable { onUseFlashTemplate?.invoke(tplId) }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Lucide.Layers,
+                                contentDescription = null,
+                                tint = Color(0xFF93C5FD),
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "Template · ${video.templateTitle?.takeIf { it.isNotBlank() } ?: "Use Template"}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     if (!video.remixedFromAuthorUsername.isNullOrBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

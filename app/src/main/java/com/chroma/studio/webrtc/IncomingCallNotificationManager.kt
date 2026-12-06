@@ -434,17 +434,34 @@ object IncomingCallNotificationManager {
             isVideo = isVideo,
             option = option
         )
-        val launch = (app.packageManager.getLaunchIntentForPackage(app.packageName) ?: Intent()).apply {
+        val launch = (app.packageManager.getLaunchIntentForPackage(app.packageName)
+            ?: Intent().setClassName(app, "com.chroma.studio.HomeActivity")).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (roomId.isNotBlank()) putExtra("room_id", roomId)
-            if (callerId.isNotBlank()) putExtra("sender_id", callerId)
+            if (roomId.isNotBlank()) {
+                putExtra("room_id", roomId)
+                putExtra(ChatNotificationBuilder.EXTRA_ROOM_ID, roomId)
+            }
+            if (callerId.isNotBlank()) {
+                putExtra("sender_id", callerId)
+                putExtra(ChatNotificationBuilder.EXTRA_SENDER_ID, callerId)
+            }
             putExtra("from_notification", true)
+        }
+        val callBackIntent = Intent(launch).apply {
+            putExtra(ChatNotificationBuilder.EXTRA_CALL_BACK, true)
+            putExtra(ChatNotificationBuilder.EXTRA_CALL_IS_VIDEO, isVideo)
         }
         val notifId = ("call_reminder_notif:" + callId.ifBlank { callerId }).hashCode()
         val contentPi = PendingIntent.getActivity(
             app,
             notifId,
             launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val callBackPi = PendingIntent.getActivity(
+            app,
+            notifId + 1,
+            callBackIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val smallIconRes = try {
@@ -462,6 +479,17 @@ object IncomingCallNotificationManager {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(contentPi)
+            .addAction(
+                NotificationCompat.Action.Builder(android.R.drawable.ic_menu_call, "Call Back", callBackPi)
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_CALL)
+                    .setShowsUserInterface(true)
+                    .build()
+            )
+            .addAction(
+                NotificationCompat.Action.Builder(android.R.drawable.ic_menu_send, "Open Chat", contentPi)
+                    .setShowsUserInterface(true)
+                    .build()
+            )
             .build()
         NotificationManagerCompat.from(app).notify(notifId, notification)
     }

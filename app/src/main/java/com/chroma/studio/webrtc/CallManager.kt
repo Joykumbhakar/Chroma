@@ -288,10 +288,11 @@ class CallManager(
                     webRTCClient?.createOffer(
                         isVideo = isVideo,
                         onSuccess = { sdp ->
+                            val compressedSdp = com.chroma.studio.utils.DataCompressionUtils.compressText(sdp.description)
                             lastSentOfferSdp = sdp.description
                             scope.launch {
                                 val callWithOffer = call.copy(
-                                    offer = mapOf("type" to "OFFER", "sdp" to sdp.description)
+                                    offer = mapOf("type" to "OFFER", "sdp" to compressedSdp)
                                 )
                                 val created = signaling.createCall(callWithOffer)
                                 if (!created) {
@@ -395,9 +396,12 @@ class CallManager(
             scope.launch {
                 try {
                     signaling.updateCallStatus(call.id, "accepted")
-                    val offerSdp = call.offer?.get("sdp")
-                    if (!offerSdp.isNullOrBlank()) {
-                        applyRemoteOfferAndSendAnswer(call.id, offerSdp, isVideo)
+                    val rawOfferSdp = call.offer?.get("sdp")
+                    if (!rawOfferSdp.isNullOrBlank()) {
+                        val offerSdp = com.chroma.studio.utils.DataCompressionUtils.decompressText(rawOfferSdp)
+                        if (offerSdp.isNotBlank()) {
+                            applyRemoteOfferAndSendAnswer(call.id, offerSdp, isVideo)
+                        }
                     }
                 } catch (e: Throwable) {
                     Log.e("CallManager", "Error in answerCall coroutine", e)
@@ -507,7 +511,10 @@ class CallManager(
                     _activeCallerTune.value = null
                 }
 
-                val offerSdp = session.offer?.get("sdp")
+                val rawOfferSdp = session.offer?.get("sdp")
+                val offerSdp = rawOfferSdp?.takeIf { it.isNotBlank() }?.let {
+                    com.chroma.studio.utils.DataCompressionUtils.decompressText(it)
+                }
                 if (!offerSdp.isNullOrBlank() &&
                     offerSdp != lastAppliedRemoteOfferSdp &&
                     offerSdp != lastSentOfferSdp &&
@@ -519,7 +526,10 @@ class CallManager(
                     }
                 }
 
-                val answerSdp = session.answer?.get("sdp")
+                val rawAnswerSdp = session.answer?.get("sdp")
+                val answerSdp = rawAnswerSdp?.takeIf { it.isNotBlank() }?.let {
+                    com.chroma.studio.utils.DataCompressionUtils.decompressText(it)
+                }
                 if (!answerSdp.isNullOrBlank() &&
                     answerSdp != lastAppliedRemoteAnswerSdp &&
                     answerSdp != lastSentAnswerSdp

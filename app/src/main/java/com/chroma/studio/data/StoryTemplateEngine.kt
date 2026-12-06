@@ -22,6 +22,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
@@ -424,10 +425,14 @@ class StoryTemplateRepository(
                 elementCount = elemCount,
                 compressedTemplateJson = compressed,
                 useCount = 0,
+                likesCount = 0,
+                likedBy = emptyList(),
+                savedBy = emptyList(),
                 timestamp = System.currentTimeMillis(),
                 isBuiltIn = false
             )
 
+            saveLocalStoryTemplateJson(context, docId, StoryTemplateCompressionEngine.serialize(finalPayload))
             collection.document(docId).set(record).await()
             _templates.value = (listOf(record) + _templates.value).distinctBy { it.id }
             Result.success(record)
@@ -440,10 +445,121 @@ class StoryTemplateRepository(
 
     suspend fun incrementUseCount(templateId: String) {
         if (templateId.isBlank() || templateId.startsWith("builtin_")) return
+        _templates.value = _templates.value.map { tpl ->
+            if (tpl.id == templateId) tpl.copy(useCount = tpl.useCount + 1) else tpl
+        }
         withContext(Dispatchers.IO) {
             try {
                 collection.document(templateId).update("useCount", FieldValue.increment(1L)).await()
             } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun deleteStoryTemplate(context: Context, templateId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val uid = auth.currentUser?.uid
+                ?: return@withContext Result.failure(IllegalStateException("Sign in to delete story templates."))
+            if (templateId.isBlank() || templateId.startsWith("builtin_")) {
+                return@withContext Result.failure(IllegalArgumentException("Built-in templates cannot be deleted."))
+            }
+            val existing = _templates.value.firstOrNull { it.id == templateId }
+            if (existing != null && existing.creatorId != uid) {
+                return@withContext Result.failure(SecurityException("Only the template creator can delete this template."))
+            }
+            collection.document(templateId).delete().await()
+            runCatching { File(File(context.filesDir, "story_templates"), "$templateId.json").delete() }
+            _templates.value = _templates.value.filterNot { it.id == templateId }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Failed deleting story template $templateId", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateStoryTemplateMetadata(
+        templateId: String,
+        title: String,
+        prompt: String,
+        category: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val uid = auth.currentUser?.uid
+                ?: return@withContext Result.failure(IllegalStateException("Sign in to edit story templates."))
+            val cleanTitle = title.trim().ifBlank { return@withContext Result.failure(IllegalArgumentException("Title cannot be empty.")) }
+            val cleanPrompt = prompt.trim().ifBlank { "Use with your photo or short video" }
+            val cleanCat = category.trim().ifBlank { "Add Yours" }
+            val existing = _templates.value.firstOrNull { it.id == templateId }
+            if (existing != null && existing.creatorId != uid) {
+                return@withContext Result.failure(SecurityException("Only the template creator can edit this template."))
+            }
+            collection.document(templateId).update(
+                mapOf(
+                    "title" to cleanTitle,
+                    "prompt" to cleanPrompt,
+                    "category" to cleanCat
+                )
+            ).await()
+            _templates.value = _templates.value.map { tpl ->
+                if (tpl.id == templateId) tpl.copy(title = cleanTitle, prompt = cleanPrompt, category = cleanCat) else tpl
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Failed updating story template $templateId", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loadUserStoryTemplates(creatorId: String, limit: Long = 40): List<StoryTemplateRecord> = withContext(Dispatchers.IO) {
+        if (creatorId.isBlank()) return@withContext emptyList()
+        try {
+            val snap = collection
+                .whereEqualTo("creatorId", creatorId)
+                .limit(limit)
+                .get()
+                .await()
+            val list = snap.documents.mapNotNull { doc ->
+                doc.toObject(StoryTemplateRecord::class.java)?.let { rec ->
+                    if (rec.id.isBlank()) rec.copy(id = doc.id) else rec
+                }
+            }.sortedByDescending { it.timestamp }
+            _templates.value = (list + _templates.value).distinctBy { it.id }
+            list
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed loading creator story templates: ${e.message}")
+            _templates.value.filter { it.creatorId == creatorId && !it.isBuiltIn }
+        }
+    }
+
+    suspend fun loadSavedStoryTemplates(userId: String, limit: Long = 40): List<StoryTemplateRecord> = withContext(Dispatchers.IO) {
+        if (userId.isBlank()) return@withContext emptyList()
+        try {
+            val snap = collection
+                .whereArrayContains("savedBy", userId)
+                .limit(limit)
+                .get()
+                .await()
+            val list = snap.documents.mapNotNull { doc ->
+                doc.toObject(StoryTemplateRecord::class.java)?.let { rec ->
+                    if (rec.id.isBlank()) rec.copy(id = doc.id) else rec
+                }
+            }.sortedByDescending { it.timestamp }
+            _templates.value = (list + _templates.value).distinctBy { it.id }
+            list
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed loading saved story templates: ${e.message}")
+            _templates.value.filter { it.savedBy.contains(userId) && !it.isBuiltIn }
+        }
+    }
+
+    private fun saveLocalStoryTemplateJson(context: Context, templateId: String, rawJson: String) {
+        try {
+            val dir = File(context.filesDir, "story_templates")
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, "$templateId.json").writeText(rawJson)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not cache story template JSON locally: ${e.message}")
         }
     }
 

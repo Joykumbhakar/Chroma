@@ -156,7 +156,10 @@ internal fun buildTemplateDocumentFromFcp(
             musicAudioUrl = audio.musicAudioUrl,
             musicStartSec = audio.musicStartSec,
             musicDurationSec = audio.musicDurationSec,
-            musicShowLyrics = audio.musicShowLyrics
+            musicShowLyrics = audio.musicShowLyrics,
+            localAudioUriString = if (audio.musicAudioUrl.isNullOrBlank() && audio.uri != Uri.EMPTY) {
+                audio.uri.toString()
+            } else null
         )
     }
 
@@ -185,63 +188,70 @@ internal fun buildTemplateDocumentFromFcp(
     )
 }
 
+internal fun buildReplacementClipForSlot(
+    slot: VideoTemplateSlotSpec,
+    selection: com.chroma.studio.model.VideoTemplateSlotSelection,
+    existingClipId: String = UUID.randomUUID().toString()
+): FcpClip {
+    val parsedUri = Uri.parse(selection.uriString)
+    val rawDur = if (selection.isVideo) {
+        (selection.sourceDurationSec ?: slot.requiredSourceDurationSec).coerceAtLeast(slot.requiredSourceDurationSec)
+    } else {
+        slot.requiredDurationSec.coerceAtLeast(0.5f)
+    }
+    val tStart = selection.trimStartSec.coerceIn(0f, (rawDur - 0.25f).coerceAtLeast(0f))
+    val tEnd = selection.trimEndSec.coerceIn((tStart + 0.25f).coerceAtMost(rawDur), rawDur)
+    return FcpClip(
+        id = existingClipId,
+        uri = parsedUri,
+        name = selection.displayName.ifBlank { slot.label },
+        durationSec = rawDur,
+        trimStartSec = tStart,
+        trimEndSec = tEnd,
+        speed = slot.speed.coerceIn(0.1f, 8f),
+        brightness = slot.brightness,
+        exposure = slot.exposure,
+        highlights = slot.highlights,
+        shadows = slot.shadows,
+        contrast = slot.contrast,
+        saturation = slot.saturation,
+        temperature = slot.temperature,
+        tint = slot.tint,
+        lut = enumValueOrDefault(slot.lutName, FcpLutPreset.NONE),
+        effect = enumValueOrDefault(slot.effectName, FcpVisualEffect.NONE),
+        effectIntensity = slot.effectIntensity,
+        animationEffect = enumValueOrDefault(slot.animationName, FcpClipAnimation.NONE),
+        animationIntensity = slot.animationIntensity,
+        roleColor = Color(slot.roleColorArgb.toInt()),
+        scale = slot.scale,
+        panX = slot.panX,
+        panY = slot.panY,
+        isMirrored = slot.isMirrored,
+        rotationAngle = slot.rotationAngle,
+        isDurationLoaded = true,
+        transitionToNext = enumValueOrDefault(slot.transitionToNextName, FcpTransitionType.NONE),
+        transitionDurationSec = slot.transitionDurationSec,
+        transitionEasing = enumValueOrDefault(slot.transitionEasingName, TransitionEasing.APPLE_SMOOTH),
+        vignette = slot.vignette,
+        sharpen = slot.sharpen,
+        keyframes = slot.keyframes.map { kf ->
+            FcpKeyframe(
+                timeOffsetSec = kf.timeOffsetSec,
+                scale = kf.scale,
+                panX = kf.panX,
+                panY = kf.panY,
+                rotationAngle = kf.rotationAngle,
+                easing = enumValueOrDefault(kf.easingName, KeyframeEasing.EASE_IN_OUT)
+            )
+        }
+    )
+}
+
 internal fun buildFcpClipsFromTemplate(handoff: PendingVideoTemplateHandoff): List<FcpClip> {
     val selBySlot = handoff.selections.associateBy { it.slotIndex }
     return handoff.document.slots.mapNotNull { slot ->
         val sel = selBySlot[slot.slotIndex] ?: return@mapNotNull null
-        val parsedUri = Uri.parse(sel.uriString)
-        val rawDur = if (sel.isVideo) {
-            (sel.sourceDurationSec ?: slot.requiredSourceDurationSec).coerceAtLeast(slot.requiredSourceDurationSec)
-        } else {
-            slot.requiredDurationSec.coerceAtLeast(0.5f)
-        }
-        val tStart = sel.trimStartSec.coerceIn(0f, (rawDur - 0.25f).coerceAtLeast(0f))
-        val tEnd = sel.trimEndSec.coerceIn((tStart + 0.25f).coerceAtMost(rawDur), rawDur)
-
-        FcpClip(
-            id = UUID.randomUUID().toString(),
-            uri = parsedUri,
-            name = sel.displayName.ifBlank { slot.label },
-            durationSec = rawDur,
-            trimStartSec = tStart,
-            trimEndSec = tEnd,
-            speed = slot.speed.coerceIn(0.1f, 8f),
-            brightness = slot.brightness,
-            exposure = slot.exposure,
-            highlights = slot.highlights,
-            shadows = slot.shadows,
-            contrast = slot.contrast,
-            saturation = slot.saturation,
-            temperature = slot.temperature,
-            tint = slot.tint,
-            lut = enumValueOrDefault(slot.lutName, FcpLutPreset.NONE),
-            effect = enumValueOrDefault(slot.effectName, FcpVisualEffect.NONE),
-            effectIntensity = slot.effectIntensity,
-            animationEffect = enumValueOrDefault(slot.animationName, FcpClipAnimation.NONE),
-            animationIntensity = slot.animationIntensity,
-            roleColor = Color(slot.roleColorArgb.toInt()),
-            scale = slot.scale,
-            panX = slot.panX,
-            panY = slot.panY,
-            isMirrored = slot.isMirrored,
-            rotationAngle = slot.rotationAngle,
-            isDurationLoaded = true,
-            transitionToNext = enumValueOrDefault(slot.transitionToNextName, FcpTransitionType.NONE),
-            transitionDurationSec = slot.transitionDurationSec,
-            transitionEasing = enumValueOrDefault(slot.transitionEasingName, TransitionEasing.APPLE_SMOOTH),
-            vignette = slot.vignette,
-            sharpen = slot.sharpen,
-            keyframes = slot.keyframes.map { kf ->
-                FcpKeyframe(
-                    timeOffsetSec = kf.timeOffsetSec,
-                    scale = kf.scale,
-                    panX = kf.panX,
-                    panY = kf.panY,
-                    rotationAngle = kf.rotationAngle,
-                    easing = enumValueOrDefault(kf.easingName, KeyframeEasing.EASE_IN_OUT)
-                )
-            }
-        )
+        buildReplacementClipForSlot(slot, sel)
     }
 }
 

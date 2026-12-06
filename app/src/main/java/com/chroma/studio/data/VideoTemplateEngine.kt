@@ -1,5 +1,6 @@
 package com.chroma.studio.data
 
+import com.chroma.studio.model.TemplateAttributionRef
 import com.chroma.studio.model.TemplateMediaType
 import com.chroma.studio.model.VideoTemplateAudioSpec
 import com.chroma.studio.model.VideoTemplateCanvasSpec
@@ -71,6 +72,46 @@ object PendingEditedTemplateRecipeStore {
 }
 
 /**
+ * Carries attribution for a Flash video exported from a restricted Community/Built-In template
+ * so `PostCreationFlowScreen` attaches `templateId` / `templateTitle` and prevents re-packaging
+ * another creator's locked recipe.
+ */
+object PendingUsedTemplateAttributionStore {
+    private val pendingRef = AtomicReference<TemplateAttributionRef?>(null)
+
+    fun set(attribution: TemplateAttributionRef) {
+        pendingRef.set(attribution)
+    }
+
+    fun peek(): TemplateAttributionRef? = pendingRef.get()
+
+    fun consume(): TemplateAttributionRef? = pendingRef.getAndSet(null)
+
+    fun clear() {
+        pendingRef.set(null)
+    }
+}
+
+/**
+ * Retains the active restricted template session inside FinalCutProVideoEditor so per-slot
+ * reset ("Reset" restores creator color grade instead of flat zero) and slot media replacement
+ * remain available throughout editing.
+ */
+object ActiveRestrictedTemplateSessionStore {
+    private val activeRef = AtomicReference<PendingVideoTemplateHandoff?>(null)
+
+    fun set(handoff: PendingVideoTemplateHandoff) {
+        activeRef.set(handoff)
+    }
+
+    fun peek(): PendingVideoTemplateHandoff? = activeRef.get()
+
+    fun clear() {
+        activeRef.set(null)
+    }
+}
+
+/**
  * Pure Kotlin template serialization, GZIP+Base64 JSON compression, and strict slot validation engine.
  * Designed for lossless Video Editor hydration and safe execution on both Android and JVM unit tests.
  */
@@ -110,6 +151,7 @@ object VideoTemplateEngine {
                         addProperty("mediaType", slot.mediaType.wireValue)
                         addProperty("requiredDurationSec", slot.requiredDurationSec)
                         addProperty("speed", slot.speed)
+                        addProperty("durationLocked", slot.durationLocked)
                         addProperty("brightness", slot.brightness)
                         addProperty("exposure", slot.exposure)
                         addProperty("highlights", slot.highlights)
@@ -264,6 +306,7 @@ object VideoTemplateEngine {
                             mediaType = TemplateMediaType.fromWire(o.str("mediaType", "ANY")),
                             requiredDurationSec = o.flt("requiredDurationSec", 3f).coerceAtLeast(0.25f),
                             speed = o.flt("speed", 1f).coerceIn(0.1f, 8f),
+                            durationLocked = o.bool("durationLocked", true),
                             brightness = o.flt("brightness", 0f),
                             exposure = o.flt("exposure", 0f),
                             highlights = o.flt("highlights", 0f),
@@ -446,17 +489,24 @@ object VideoTemplateEngine {
             )
         }
 
-        // Allow 50ms container rounding tolerance, strictly reject any under-length video.
-        if (actualDur + 0.05f < requiredSrc) {
+        // Enforce required duration strictly when durationLocked, or allow >= 0.45s flexible clips when unlocked
+        if (slot.durationLocked && actualDur + 0.05f < requiredSrc) {
             return VideoTemplateSlotValidationResult(
                 isValid = false,
                 errorMessage = "Video too short (${formatSec(actualDur)}s). Needs at least ${formatSec(requiredSrc)}s for ${slot.label}."
             )
         }
+        if (!slot.durationLocked && actualDur < 0.45f) {
+            return VideoTemplateSlotValidationResult(
+                isValid = false,
+                errorMessage = "Video too short (${formatSec(actualDur)}s). Pick a clip at least 0.5s."
+            )
+        }
 
-        val maxStart = (actualDur - requiredSrc).coerceAtLeast(0f)
+        val targetSrcDur = if (slot.durationLocked) requiredSrc else requiredSrc.coerceAtMost(actualDur)
+        val maxStart = (actualDur - targetSrcDur).coerceAtLeast(0f)
         val clampedStart = desiredTrimStartSec.coerceIn(0f, maxStart)
-        val clampedEnd = (clampedStart + requiredSrc).coerceAtMost(actualDur)
+        val clampedEnd = (clampedStart + targetSrcDur).coerceAtMost(actualDur)
         return VideoTemplateSlotValidationResult(
             isValid = true,
             errorMessage = null,

@@ -347,10 +347,22 @@ fun getTimeAgo(timestamp: Long): String {
 object LayerCache {
 
     private val cache = android.util.LruCache<String, List<GradientLayer>>(100)
+    private val workspaceCache = android.util.LruCache<String, com.chroma.studio.model.ParsedWorkspaceWork>(100)
 
-    fun get(url: String): List<GradientLayer>? = cache.get(url)
+    fun get(url: String): List<GradientLayer>? =
+        cache.get(url) ?: workspaceCache.get(url)?.layers
 
     fun put(url: String, layers: List<GradientLayer>) { cache.put(url, layers) }
+
+    fun getWorkspace(url: String): com.chroma.studio.model.ParsedWorkspaceWork? =
+        workspaceCache.get(url)
+
+    fun putWorkspace(url: String, work: com.chroma.studio.model.ParsedWorkspaceWork) {
+        workspaceCache.put(url, work)
+        if (work.layers.isNotEmpty()) {
+            cache.put(url, work.layers)
+        }
+    }
 
 }
 
@@ -2296,7 +2308,9 @@ fun TrendingCard(
 
     val colors = LocalOscellionColors.current
 
-    var layers by remember(work.jsonUrl) { mutableStateOf<List<GradientLayer>?>(LayerCache.get(work.jsonUrl)) }
+    var workspaceDoc by remember(work.jsonUrl) {
+        mutableStateOf<com.chroma.studio.model.ParsedWorkspaceWork?>(LayerCache.getWorkspace(work.jsonUrl))
+    }
 
     val cachedAuthor = postAuthorProfileCache[work.creatorId]
     val authorAvatar = cachedAuthor?.avatarUrl?.takeIf { it.isNotBlank() } ?: work.authorAvatarUrl
@@ -2308,13 +2322,13 @@ fun TrendingCard(
 
     LaunchedEffect(work.jsonUrl) {
 
-        if (layers == null && work.jsonUrl.isNotBlank()) {
+        if (workspaceDoc == null && work.jsonUrl.isNotBlank()) {
 
-            layers = withContext(Dispatchers.IO) {
+            workspaceDoc = withContext(Dispatchers.IO) {
 
-                val parsed = repository.deserializeLayers(work.jsonUrl)
+                val parsed = repository.deserializeWorkspace(work.jsonUrl)
 
-                LayerCache.put(work.jsonUrl, parsed)
+                LayerCache.putWorkspace(work.jsonUrl, parsed)
 
                 parsed
 
@@ -2394,15 +2408,29 @@ fun TrendingCard(
 
             )
 
-        } else if (layers != null && layers!!.isNotEmpty()) {
+        } else if (workspaceDoc != null && workspaceDoc!!.layers.isNotEmpty()) {
 
+            val doc = workspaceDoc!!
+            val fx = doc.fx
             CanvasPreview(
 
-                layers = layers!!,
+                layers = doc.layers,
 
                 shape = "full",
 
                 borderColor = Color.Transparent,
+
+                colorBlindMode = fx.colorBlindMode,
+
+                postFxMode = fx.postFxMode,
+
+                animStyle = fx.animStyle,
+
+                animSpeed = fx.animSpeed,
+
+                animAmount = fx.animAmount,
+
+                textContent = fx.textContent,
 
                 isStatic = true,
 

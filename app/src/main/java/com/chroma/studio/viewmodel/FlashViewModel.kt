@@ -364,6 +364,9 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         location: String = "",
         collaborators: List<com.chroma.studio.model.CollabParticipant> = emptyList(),
         musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null,
+        templateId: String? = null,
+        templateTitle: String? = null,
+        templateCreatorUsername: String? = null,
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -491,7 +494,10 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     allowedViewerIds = allowedViewerIds,
                     location = location,
                     collaborators = collaborators,
-                    musicTrack = resolvedMusic
+                    musicTrack = resolvedMusic,
+                    templateId = templateId,
+                    templateTitle = templateTitle,
+                    templateCreatorUsername = templateCreatorUsername
                 )
 
                 // Cleanup temporary working files only; never delete user's rendered editor output

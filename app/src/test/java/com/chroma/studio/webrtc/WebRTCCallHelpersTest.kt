@@ -238,4 +238,45 @@ class WebRTCCallHelpersTest {
             CallAudioPreferences.formatTrimRangeLabel(0f, 0f, 0f)
         )
     }
+
+    @Test
+    fun `ChatNotificationBuilder missed call detection matches audio and video calls cleanly`() {
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("call", "Missed Audio call"))
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("call", "Missed Video call"))
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", "Missed Audio call"))
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", "Missed Video call"))
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", "Audio call • Missed"))
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", "Video call • Missed"))
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", "Missed call"))
+
+        assertFalse(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("call", "Audio call ended • 2m 10s"))
+        assertFalse(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", "Audio call • 2m 10s"))
+        assertFalse(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", "Hey, I had a missed call earlier"))
+        assertFalse(com.chroma.studio.ChatNotificationBuilder.isMissedCallMessage("text", ""))
+
+        assertFalse(com.chroma.studio.ChatNotificationBuilder.isMissedVideoCallMessage("Missed Audio call"))
+        assertTrue(com.chroma.studio.ChatNotificationBuilder.isMissedVideoCallMessage("Missed Video call"))
+    }
+
+    @Test
+    fun `DataCompressionUtils compresses WebRTC SDP payloads and round-trips losslessly`() {
+        val sampleSdp = buildString {
+            appendLine("v=0")
+            appendLine("o=- 4611731400430051336 2 IN IP4 127.0.0.1")
+            appendLine("s=-")
+            appendLine("t=0 0")
+            appendLine("a=group:BUNDLE 0 1")
+            repeat(8) { idx ->
+                appendLine("a=rtpmap:${96 + idx} VP8/90000")
+                appendLine("a=rtcp-fb:${96 + idx} nack pli")
+                appendLine("a=fmtp:${96 + idx} x-google-start-bitrate=800")
+            }
+        }
+        val compressed = com.chroma.studio.utils.DataCompressionUtils.compressText(sampleSdp)
+        assertTrue(compressed.startsWith("gz:"))
+        assertTrue(compressed.length < sampleSdp.length)
+        assertEquals(sampleSdp.trim(), com.chroma.studio.utils.DataCompressionUtils.decompressText(compressed))
+        // Legacy uncompressed SDP strings pass through unchanged
+        assertEquals(sampleSdp, com.chroma.studio.utils.DataCompressionUtils.decompressText(sampleSdp))
+    }
 }

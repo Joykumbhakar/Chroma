@@ -112,7 +112,10 @@ class FlashRepository {
         allowedViewerIds: List<String> = emptyList(),
         location: String = "",
         collaborators: List<com.chroma.studio.model.CollabParticipant> = emptyList(),
-        musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null
+        musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null,
+        templateId: String? = null,
+        templateTitle: String? = null,
+        templateCreatorUsername: String? = null
     ): String {
         val user = auth.currentUser ?: throw Exception("User not authenticated")
         val userDoc = usersCollection.document(user.uid).get().await()
@@ -170,7 +173,10 @@ class FlashRepository {
             musicStartSec = musicTrack?.startSec ?: 0,
             musicDurationSec = musicTrack?.durationSec ?: 0,
             musicShowLyrics = musicTrack?.showLyricsSticker ?: false,
-            musicMixedInVideo = musicTrack?.mixedInVideo ?: false
+            musicMixedInVideo = musicTrack?.mixedInVideo ?: false,
+            templateId = templateId?.takeIf { it.isNotBlank() },
+            templateTitle = templateTitle?.takeIf { it.isNotBlank() },
+            templateCreatorUsername = templateCreatorUsername?.takeIf { it.isNotBlank() }
         )
         docRef.set(flash).await()
 
@@ -214,7 +220,10 @@ class FlashRepository {
                 musicStartSec = musicTrack?.startSec ?: 0,
                 musicDurationSec = musicTrack?.durationSec ?: 0,
                 musicShowLyrics = musicTrack?.showLyricsSticker ?: false,
-                musicMixedInVideo = musicTrack?.mixedInVideo ?: false
+                musicMixedInVideo = musicTrack?.mixedInVideo ?: false,
+                templateId = templateId?.takeIf { it.isNotBlank() },
+                templateTitle = templateTitle?.takeIf { it.isNotBlank() },
+                templateCreatorUsername = templateCreatorUsername?.takeIf { it.isNotBlank() }
             )
             db.collection("community_works").document(docRef.id).set(communityPost).await()
         } catch (ce: Exception) {

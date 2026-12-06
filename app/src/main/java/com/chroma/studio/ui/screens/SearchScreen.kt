@@ -1193,6 +1193,7 @@ fun SearchScreen(
     }
     var selectedTemplateForUse by remember { mutableStateOf<VideoTemplateRecord?>(null) }
     var selectedStoryTemplateTarget by remember { mutableStateOf<com.chroma.studio.data.StoryTemplateRecord?>(null) }
+    var selectedTemplateFilterChip by remember { mutableStateOf("All") }
 
     val storyTemplateMediaPicker = rememberOscellionMediaPicker(
         title = "Pick Photo or Short Video",
@@ -1231,9 +1232,6 @@ fun SearchScreen(
                     chosenVideoDurationMs = com.chroma.studio.data.StoryTemplateCompressionEngine.clampStoryVideoDurationMs(durMs)
                 )
             )
-            launch(Dispatchers.IO) {
-                storyTemplateRepo.incrementUseCount(finalRec.id)
-            }
             onOpenStoryTemplateEditor()
         }
     }
@@ -1366,6 +1364,21 @@ fun SearchScreen(
         }
     }
 
+    val filteredStoryTemplates = remember(communityStoryTemplates, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) {
+            communityStoryTemplates
+        } else {
+            communityStoryTemplates.filter { stpl ->
+                stpl.title.contains(q, ignoreCase = true) ||
+                    stpl.prompt.contains(q, ignoreCase = true) ||
+                    stpl.category.contains(q, ignoreCase = true) ||
+                    stpl.authorDisplayName.contains(q, ignoreCase = true) ||
+                    stpl.authorUsername.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
     val suggestedUidsSet = remember(suggestedAccounts) { suggestedAccounts.map { it.uid }.toSet() }
     LaunchedEffect(allWorks, suggestedUidsSet) {
         val missingUids = allWorks.asSequence()
@@ -1435,6 +1448,7 @@ fun SearchScreen(
         trendingWorks,
         catalogTracks,
         communityVideoTemplates,
+        communityStoryTemplates,
         candidateSuggestedAccounts,
         followingUserIds
     ) {
@@ -1444,7 +1458,8 @@ fun SearchScreen(
             catalogTracks = catalogTracks,
             allTemplates = communityVideoTemplates,
             visibleSuggestedAccounts = candidateSuggestedAccounts,
-            followingUserIds = followingUserIds
+            followingUserIds = followingUserIds,
+            allStoryTemplates = communityStoryTemplates
         )
     }
 
@@ -2641,7 +2656,7 @@ fun SearchScreen(
                             )
                         }
                         if (selectedScope == SearchScope.ALL || selectedScope == SearchScope.TEMPLATES) {
-                            if (selectedScope == SearchScope.TEMPLATES && filteredTemplates.isEmpty()) {
+                            if (selectedScope == SearchScope.TEMPLATES && filteredTemplates.isEmpty() && filteredStoryTemplates.isEmpty()) {
                                 item(key = "search_templates_empty_blank") {
                                     val emptyState = rememberAppleGraphicAnimationState()
                                     AppleEmptyTabState(
@@ -2653,10 +2668,48 @@ fun SearchScreen(
                                             )
                                         },
                                         title = "No Community Templates",
-                                        subtitle = "Published video templates from creators will appear here."
+                                        subtitle = "Published video and story templates from creators will appear here."
                                     )
                                 }
                             } else {
+                                if (filteredStoryTemplates.isNotEmpty()) {
+                                    item(key = "search_blank_story_templates_rail") {
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = 16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            items(filteredStoryTemplates, key = { "sb_stpl_${it.id}" }) { stpl ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(120.dp)
+                                                        .aspectRatio(9f / 16f)
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .background(Brush.linearGradient(discoverGradientForKey(stpl.id)))
+                                                        .clickable { openTemplateScrollFeed(stpl.id, storyFirst = true) }
+                                                ) {
+                                                    if (stpl.previewImageUrl.isNotBlank()) {
+                                                        AsyncImage(
+                                                            model = stpl.previewImageUrl,
+                                                            contentDescription = stpl.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .align(Alignment.BottomStart)
+                                                            .fillMaxWidth()
+                                                            .background(Color.Black.copy(alpha = 0.56f))
+                                                            .padding(8.dp)
+                                                    ) {
+                                                        Text(stpl.title, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text("Story Template", color = Color(0xFF93C5FD), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 videoTemplatesSection(
                                     keyPrefix = "search_empty_templates",
                                     templates = filteredTemplates,
@@ -2674,7 +2727,7 @@ fun SearchScreen(
                     }
 
                     if (searchQuery.isNotBlank() && (selectedScope == SearchScope.ALL || selectedScope == SearchScope.TEMPLATES)) {
-                        if (selectedScope == SearchScope.TEMPLATES && filteredTemplates.isEmpty()) {
+                        if (selectedScope == SearchScope.TEMPLATES && filteredTemplates.isEmpty() && filteredStoryTemplates.isEmpty()) {
                             item(key = "search_templates_empty_query") {
                                 val emptyState = rememberAppleGraphicAnimationState()
                                 AppleEmptyTabState(
@@ -2690,6 +2743,44 @@ fun SearchScreen(
                                 )
                             }
                         } else {
+                            if (filteredStoryTemplates.isNotEmpty()) {
+                                item(key = "search_query_story_templates_rail") {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        items(filteredStoryTemplates, key = { "sq_stpl_${it.id}" }) { stpl ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(120.dp)
+                                                    .aspectRatio(9f / 16f)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .background(Brush.linearGradient(discoverGradientForKey(stpl.id)))
+                                                    .clickable { openTemplateScrollFeed(stpl.id, storyFirst = true) }
+                                            ) {
+                                                if (stpl.previewImageUrl.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = stpl.previewImageUrl,
+                                                        contentDescription = stpl.title,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                                Column(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .fillMaxWidth()
+                                                        .background(Color.Black.copy(alpha = 0.56f))
+                                                        .padding(8.dp)
+                                                ) {
+                                                    Text(stpl.title, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text("Story Template", color = Color(0xFF93C5FD), fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             videoTemplatesSection(
                                 keyPrefix = "search_query_templates",
                                 templates = filteredTemplates,
@@ -3109,6 +3200,7 @@ fun SearchScreen(
                             onSeeAllClick = { selectedCategory = "Templates" },
                             onCardClick = { item ->
                                 item.template?.let { openTemplateScrollFeed(it.id, storyFirst = false) }
+                                    ?: item.storyTemplate?.let { openTemplateScrollFeed(it.id, storyFirst = true) }
                                     ?: run { selectedDiscoverPreviewItem = item }
                             }
                         )
@@ -3192,7 +3284,78 @@ fun SearchScreen(
                             onTemplateClick = { tpl -> openTemplateScrollFeed(tpl.id, storyFirst = false) }
                         )
                     } else if (selectedCategory == "Templates") {
-                        if (communityStoryTemplates.isEmpty() && communityVideoTemplates.isEmpty()) {
+                        val templateFilterOptions = listOf(
+                            "All", "Video", "Story", "Trending", "Flash", "Cinematic", "Velocity", "Retro", "Travel", "Aesthetic"
+                        )
+                        val visibleStoryTemplates = when (selectedTemplateFilterChip) {
+                            "Video" -> emptyList()
+                            "All", "Story" -> communityStoryTemplates
+                            else -> communityStoryTemplates.filter {
+                                it.category.equals(selectedTemplateFilterChip, ignoreCase = true) ||
+                                    it.title.contains(selectedTemplateFilterChip, ignoreCase = true)
+                            }
+                        }
+                        val visibleVideoTemplates = when (selectedTemplateFilterChip) {
+                            "Story" -> emptyList()
+                            "All", "Video" -> communityVideoTemplates
+                            else -> communityVideoTemplates.filter { tpl ->
+                                tpl.category.equals(selectedTemplateFilterChip, ignoreCase = true) ||
+                                    tpl.tags.any { t -> t.equals(selectedTemplateFilterChip, ignoreCase = true) }
+                            }
+                        }
+                        item(key = "templates_filter_bar") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(activeAccent)
+                                        .clickable(onClick = onOpenVideoTemplateEditor)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(Lucide.Sparkles, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Text("Create", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    items(templateFilterOptions) { chip ->
+                                        val selected = selectedTemplateFilterChip == chip
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (selected) activeAccent.copy(alpha = 0.18f)
+                                                    else if (isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFE5E5EA)
+                                                )
+                                                .border(
+                                                    0.75.dp,
+                                                    if (selected) activeAccent else Color.Transparent,
+                                                    CircleShape
+                                                )
+                                                .clickable { selectedTemplateFilterChip = chip }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(
+                                                text = chip,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (selected) activeAccent else if (isDark) Color.White else Color(0xFF1C1C1E)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (visibleStoryTemplates.isEmpty() && visibleVideoTemplates.isEmpty()) {
                             item(key = "explore_templates_empty_state") {
                                 val emptyState = rememberAppleGraphicAnimationState()
                                 AppleEmptyTabState(
@@ -3208,7 +3371,7 @@ fun SearchScreen(
                                 )
                             }
                         } else {
-                            if (communityStoryTemplates.isNotEmpty()) {
+                            if (visibleStoryTemplates.isNotEmpty()) {
                                 item(key = "story_templates_header") {
                                     ExploreDiscoverSectionHeader(
                                         title = "Story Templates (Photo & Short Video)",
@@ -3223,7 +3386,7 @@ fun SearchScreen(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(communityStoryTemplates, key = { "stpl_${it.id}" }) { stpl ->
+                                        items(visibleStoryTemplates, key = { "stpl_${it.id}" }) { stpl ->
                                             Box(
                                                 modifier = Modifier
                                                     .width(126.dp)
@@ -3300,7 +3463,7 @@ fun SearchScreen(
                             }
                             videoTemplatesSection(
                                 keyPrefix = "explore_templates",
-                                templates = communityVideoTemplates,
+                                templates = visibleVideoTemplates,
                                 isDark = isDark,
                                 textMuted = textMuted,
                                 activeAccent = activeAccent,
@@ -3805,6 +3968,7 @@ fun SearchScreen(
                         ExploreFeedCategory.TEMPLATES -> {
                             selectedDiscoverPreviewItem = null
                             previewItem.template?.let { openTemplateScrollFeed(it.id, storyFirst = false) }
+                                ?: previewItem.storyTemplate?.let { openTemplateScrollFeed(it.id, storyFirst = true) }
                         }
                         ExploreFeedCategory.AUDIO -> {
                             selectedDiscoverPreviewItem = null
@@ -4045,6 +4209,21 @@ fun SearchScreen(
                         onNavigateToProfile = { userId ->
                             activeTemplateScrollConfig = null
                             onNavigateToProfile(userId)
+                        },
+                        onDeleteTemplate = { item ->
+                            coroutineScope.launch {
+                                val delRes = when (item) {
+                                    is ExploreTemplateScrollItem.VideoTemplate ->
+                                        templateRepo.deleteTemplate(context, item.id)
+                                    is ExploreTemplateScrollItem.StoryTemplate ->
+                                        storyTemplateRepo.deleteStoryTemplate(context, item.id)
+                                }
+                                delRes.onSuccess {
+                                    ToastManager.showToast("Template deleted")
+                                }.onFailure { err ->
+                                    ToastManager.showToast(err.message ?: "Could not delete template")
+                                }
+                            }
                         },
                         onRequireLogin = {
                             activeTemplateScrollConfig = null
@@ -4371,7 +4550,9 @@ fun ExploreQuickLookSheet(
     val effectiveJson = remember(post.jsonUrl, post.workUrls) {
         post.jsonUrl.ifBlank { post.workUrls.firstOrNull().orEmpty() }
     }
-    var layers by remember(effectiveJson) { mutableStateOf<List<GradientLayer>?>(LayerCache.get(effectiveJson)) }
+    var workspaceDoc by remember(effectiveJson) {
+        mutableStateOf<com.chroma.studio.model.ParsedWorkspaceWork?>(LayerCache.getWorkspace(effectiveJson))
+    }
     val doubleTapLikeState = rememberDoubleTapLikeState()
 
     val mediaSlides = remember(post) { resolvePostMediaSlides(post) }
@@ -4446,10 +4627,10 @@ fun ExploreQuickLookSheet(
     )
 
     LaunchedEffect(effectiveJson) {
-        if (layers == null && effectiveJson.isNotBlank() && repository != null) {
-            layers = withContext(Dispatchers.IO) {
-                val parsed = repository.deserializeLayers(effectiveJson)
-                LayerCache.put(effectiveJson, parsed)
+        if (workspaceDoc == null && effectiveJson.isNotBlank() && repository != null) {
+            workspaceDoc = withContext(Dispatchers.IO) {
+                val parsed = repository.deserializeWorkspace(effectiveJson)
+                LayerCache.putWorkspace(effectiveJson, parsed)
                 parsed
             }
         }
@@ -4620,11 +4801,27 @@ fun ExploreQuickLookSheet(
                                 translationY = panOffset.y
                             }
                     )
-                } else if (layers != null && layers!!.isNotEmpty()) {
+                } else if (repository != null && effectiveJson.isNotBlank()) {
+                    com.chroma.studio.ui.components.PostWorkSlideView(
+                        jsonUrl = effectiveJson,
+                        repository = repository,
+                        isInViewport = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (workspaceDoc != null && workspaceDoc!!.layers.isNotEmpty()) {
+                    val doc = workspaceDoc!!
+                    val liveFx = com.chroma.studio.data.WorkspaceCodec.resolveLiveFeedFx(doc.layers, doc.fx)
                     CanvasPreview(
-                        layers = layers!!,
+                        layers = doc.layers,
                         shape = "full",
                         borderColor = Color.Transparent,
+                        colorBlindMode = liveFx.colorBlindMode,
+                        postFxMode = liveFx.postFxMode,
+                        animStatus = liveFx.animStatus,
+                        animStyle = liveFx.animStyle,
+                        animSpeed = liveFx.animSpeed,
+                        animAmount = liveFx.animAmount,
+                        textContent = liveFx.textContent,
                         isStatic = false,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -5487,7 +5684,9 @@ fun ExploreWorkGridCard(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
         label = "cardPressScale"
     )
-    var layers by remember(work.jsonUrl) { mutableStateOf<List<GradientLayer>?>(LayerCache.get(work.jsonUrl)) }
+    var workspaceDoc by remember(work.jsonUrl) {
+        mutableStateOf<com.chroma.studio.model.ParsedWorkspaceWork?>(LayerCache.getWorkspace(work.jsonUrl))
+    }
     val isVideo = remember(work) { isVideoPost(work) }
     val thumbUrl = remember(work) {
         work.thumbnailUrl?.takeIf { it.isNotBlank() }
@@ -5499,10 +5698,10 @@ fun ExploreWorkGridCard(
     }
 
     LaunchedEffect(work.jsonUrl) {
-        if (layers == null && work.jsonUrl.isNotBlank() && repository != null) {
-            layers = withContext(Dispatchers.IO) {
-                val parsed = repository.deserializeLayers(work.jsonUrl)
-                LayerCache.put(work.jsonUrl, parsed)
+        if (workspaceDoc == null && work.jsonUrl.isNotBlank() && repository != null) {
+            workspaceDoc = withContext(Dispatchers.IO) {
+                val parsed = repository.deserializeWorkspace(work.jsonUrl)
+                LayerCache.putWorkspace(work.jsonUrl, parsed)
                 parsed
             }
         }
@@ -5559,11 +5758,19 @@ fun ExploreWorkGridCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-        } else if (layers != null && layers!!.isNotEmpty()) {
+        } else if (workspaceDoc != null && workspaceDoc!!.layers.isNotEmpty()) {
+            val doc = workspaceDoc!!
+            val fx = doc.fx
             CanvasPreview(
-                layers = layers!!,
+                layers = doc.layers,
                 shape = "full",
                 borderColor = Color.Transparent,
+                colorBlindMode = fx.colorBlindMode,
+                postFxMode = fx.postFxMode,
+                animStyle = fx.animStyle,
+                animSpeed = fx.animSpeed,
+                animAmount = fx.animAmount,
+                textContent = fx.textContent,
                 isStatic = true,
                 timeMillisOverride = 5000L,
                 modifier = Modifier.fillMaxSize()

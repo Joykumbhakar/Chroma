@@ -2,6 +2,7 @@ package com.chroma.studio.ui.screens
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -72,10 +73,13 @@ import com.composables.icons.lucide.Image
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Minus
 import com.composables.icons.lucide.Music
+import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.X
+import java.io.File
 import kotlinx.coroutines.launch
 
 private val TEMPLATE_PUBLISH_CATEGORIES = listOf(
@@ -156,6 +160,8 @@ internal fun ShareAsTemplateStepsDialog(
     initialCategory: String = "Trending",
     initialPublishToCommunity: Boolean = true,
     previewBitmap: Bitmap? = null,
+    previewVideoFile: File? = null,
+    fallbackMediaUri: Uri? = null,
     onDismiss: () -> Unit,
     onAttachToPost: ((document: VideoTemplateDocument, category: String, publishToCommunity: Boolean) -> Unit)? = null,
     onPublished: (VideoTemplateRecord) -> Unit = {}
@@ -172,6 +178,13 @@ internal fun ShareAsTemplateStepsDialog(
         )
     }
     var description by remember(initialDocument.id) { mutableStateOf(initialDocument.description) }
+    var tagsInput by remember(initialDocument.id) {
+        mutableStateOf(
+            initialDocument.tags
+                .filterNot { tag -> TEMPLATE_PUBLISH_CATEGORIES.any { it.equals(tag, ignoreCase = true) } }
+                .joinToString(", ") { "#${it.removePrefix("#")}" }
+        )
+    }
     var selectedCategory by remember(initialCategory) {
         mutableStateOf(TEMPLATE_PUBLISH_CATEGORIES.firstOrNull { it.equals(initialCategory, ignoreCase = true) } ?: "Trending")
     }
@@ -186,8 +199,12 @@ internal fun ShareAsTemplateStepsDialog(
     var isPublishing by remember { mutableStateOf(false) }
     var publishedRecord by remember { mutableStateOf<VideoTemplateRecord?>(null) }
 
-    val workingDoc = remember(title, description, selectedCategory, editableSlots, initialDocument) {
-        val cleanTags = (initialDocument.tags + selectedCategory)
+    val workingDoc = remember(title, description, tagsInput, selectedCategory, editableSlots, initialDocument) {
+        val parsedTags = tagsInput
+            .split(',', ' ', '\n')
+            .map { it.trim().removePrefix("#").lowercase() }
+            .filter { it.isNotBlank() }
+        val cleanTags = (parsedTags + selectedCategory)
             .map { it.trim().removePrefix("#").lowercase() }
             .filter { it.isNotBlank() }
             .distinct()
@@ -234,6 +251,8 @@ internal fun ShareAsTemplateStepsDialog(
                 document = workingDoc.copy(title = title.trim(), description = description.trim()),
                 category = selectedCategory,
                 previewBitmap = previewBitmap,
+                previewVideoFile = previewVideoFile,
+                fallbackMediaUri = fallbackMediaUri,
                 publishToCommunity = publishToCommunity
             )
             isPublishing = false
@@ -520,6 +539,13 @@ internal fun ShareAsTemplateStepsDialog(
                                 onValueChange = { description = it.take(140) }
                             )
 
+                            TemplateDarkInputField(
+                                label = "Hashtags",
+                                value = tagsInput,
+                                placeholder = "#velocity, #cinematic, #travel",
+                                onValueChange = { tagsInput = it.take(90) }
+                            )
+
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     text = "Category",
@@ -601,7 +627,7 @@ internal fun ShareAsTemplateStepsDialog(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            BasicTextField(
+                                                BasicTextField(
                                                 value = slot.label,
                                                 onValueChange = { nextLabel ->
                                                     editableSlots = editableSlots.mapIndexed { i, d ->
@@ -618,13 +644,92 @@ internal fun ShareAsTemplateStepsDialog(
                                                 cursorBrush = SolidColor(CapCutColors.CyanAccent),
                                                 modifier = Modifier.weight(1f)
                                             )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(CapCutColors.ElevatedBg)
+                                                        .clickable {
+                                                            editableSlots = editableSlots.mapIndexed { i, d ->
+                                                                if (i == idx) d.copy(requiredDurationSec = (d.requiredDurationSec - 0.5f).coerceIn(0.5f, 30f)) else d
+                                                            }
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Lucide.Minus, contentDescription = "Decrease duration", tint = CapCutColors.TextSecondary, modifier = Modifier.size(11.dp))
+                                                }
+                                                Text(
+                                                    text = "${VideoTemplateEngine.formatSec(slot.requiredDurationSec)}s",
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CapCutColors.CyanAccent
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(CapCutColors.ElevatedBg)
+                                                        .clickable {
+                                                            editableSlots = editableSlots.mapIndexed { i, d ->
+                                                                if (i == idx) d.copy(requiredDurationSec = (d.requiredDurationSec + 0.5f).coerceIn(0.5f, 30f)) else d
+                                                            }
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Lucide.Plus, contentDescription = "Increase duration", tint = CapCutColors.TextSecondary, modifier = Modifier.size(11.dp))
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Text(
-                                                text = "≥ ${VideoTemplateEngine.formatSec(slot.requiredSourceDurationSec)}s",
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = CapCutColors.CyanAccent
+                                                text = "Requires ≥ ${VideoTemplateEngine.formatSec(slot.requiredSourceDurationSec)}s clip",
+                                                fontSize = 10.5.sp,
+                                                color = CapCutColors.TextMuted
                                             )
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (slot.durationLocked) CapCutColors.CyanAccent.copy(alpha = 0.16f)
+                                                        else CapCutColors.ElevatedBg
+                                                    )
+                                                    .border(
+                                                        0.75.dp,
+                                                        if (slot.durationLocked) CapCutColors.CyanAccent.copy(alpha = 0.5f) else CapCutColors.Hairline,
+                                                        CircleShape
+                                                    )
+                                                    .clickable {
+                                                        editableSlots = editableSlots.mapIndexed { i, d ->
+                                                            if (i == idx) d.copy(durationLocked = !d.durationLocked) else d
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Lucide.Lock,
+                                                    contentDescription = null,
+                                                    tint = if (slot.durationLocked) CapCutColors.CyanAccent else CapCutColors.TextMuted,
+                                                    modifier = Modifier.size(10.dp)
+                                                )
+                                                Text(
+                                                    text = if (slot.durationLocked) "Beat Locked" else "Flexible Length",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (slot.durationLocked) CapCutColors.CyanAccent else CapCutColors.TextSecondary
+                                                )
+                                            }
                                         }
 
                                         val editChips = buildList {

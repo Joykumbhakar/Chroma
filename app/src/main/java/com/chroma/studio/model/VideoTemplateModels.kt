@@ -32,6 +32,7 @@ data class VideoTemplateSlotSpec(
     /** Timeline output length of this slot in seconds (after speed). */
     val requiredDurationSec: Float = 3f,
     val speed: Float = 1f,
+    val durationLocked: Boolean = true,
     val brightness: Float = 0f,
     val exposure: Float = 0f,
     val highlights: Float = 0f,
@@ -122,7 +123,8 @@ data class VideoTemplateAudioSpec(
     val musicAudioUrl: String? = null,
     val musicStartSec: Int = 0,
     val musicDurationSec: Int = 15,
-    val musicShowLyrics: Boolean = false
+    val musicShowLyrics: Boolean = false,
+    val localAudioUriString: String? = null
 )
 
 @Immutable
@@ -173,6 +175,8 @@ data class VideoTemplateRecord(
     val slotCount: Int = 0,
     val totalDurationSec: Float = 0f,
     val previewImageUrl: String = "",
+    val previewVideoUrl: String = "",
+    val previewAudioTitle: String? = null,
     /** GZIP + Base64 compressed JSON template payload (`gz:...`) generated via DataCompressionUtils. */
     val compressedTemplateJson: String = "",
     val rawSizeBytes: Int = 0,
@@ -204,4 +208,12 @@ data class VideoTemplateSlotValidationResult(
     val errorMessage: String? = null,
     val trimStartSec: Float = 0f,
     val trimEndSec: Float = 0f
+)
+
+@Immutable
+data class TemplateAttributionRef(
+    val templateId: String = "",
+    val templateTitle: String = "",
+    val creatorId: String = "",
+    val creatorUsername: String = ""
 )

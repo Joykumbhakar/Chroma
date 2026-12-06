@@ -140,14 +140,28 @@ class ChromaViewModel : ViewModel() {
         currentWorkName = work.name
         currentWorkDescription = work.description
         currentWorkCreatedAt = work.createdAt
-        canvasShape = work.canvasShape
         remixedFromPostId = work.remixedFromPostId
         remixedFromAuthorId = work.remixedFromAuthorId
         remixedFromAuthorUsername = work.remixedFromAuthorUsername
         remixedFromAuthorDisplayName = work.remixedFromAuthorDisplayName
         remixedFromAuthorAvatar = work.remixedFromAuthorAvatar
         remixedFromAuthorVerified = work.remixedFromAuthorVerified
-        val loaded = repository.deserializeLayers(work.layersJson)
+        val parsedDoc = repository.deserializeWorkspace(work.layersJson)
+        val loaded = parsedDoc.layers
+        val fx = parsedDoc.fx
+        canvasShape = when {
+            isHomeBackgroundMode -> "full"
+            work.canvasShape.isNotBlank() && (work.canvasShape != "rounded" || fx.canvasShape == "rounded") -> work.canvasShape
+            else -> fx.canvasShape.ifBlank { "rounded" }
+        }
+        colorBlindMode = fx.colorBlindMode
+        postFxMode = fx.postFxMode
+        globalAnimStatus = fx.animStatus
+        globalAnimStyle = fx.animStyle
+        globalAnimSpeed = fx.animSpeed
+        globalAnimAmount = fx.animAmount
+        mouseReactivity = fx.mouseReactivity
+        textPreviewContent = fx.textContent
         if (loaded.isNotEmpty()) {
             layers.clear()
             layers.addAll(loaded)
@@ -156,6 +170,19 @@ class ChromaViewModel : ViewModel() {
             canUndo = false; canRedo = false
         }
     }
+
+    fun currentFxConfig(): com.chroma.studio.model.WorkspaceFxConfig =
+        com.chroma.studio.model.WorkspaceFxConfig(
+            animStatus = globalAnimStatus,
+            animStyle = globalAnimStyle,
+            animSpeed = globalAnimSpeed,
+            animAmount = globalAnimAmount,
+            postFxMode = postFxMode,
+            colorBlindMode = colorBlindMode,
+            mouseReactivity = mouseReactivity,
+            canvasShape = canvasShape,
+            textContent = textPreviewContent
+        )
 
     fun setWorkMeta(name: String, description: String) {
         currentWorkName = name.ifBlank { "Untitled" }
@@ -167,7 +194,7 @@ class ChromaViewModel : ViewModel() {
     var passUserProfile by mutableStateOf<com.chroma.studio.model.UserProfile?>(null)
 
     fun saveWork(repository: com.chroma.studio.data.WorkRepository, prefs: android.content.SharedPreferences? = null): com.chroma.studio.model.ChromaWork? {
-        val layersJson = repository.serializeLayers(layers.toList())
+        val layersJson = repository.serializeWorkspace(layers.toList(), currentFxConfig())
         
         if (isHomeBackgroundMode && prefs != null) {
             prefs.edit()

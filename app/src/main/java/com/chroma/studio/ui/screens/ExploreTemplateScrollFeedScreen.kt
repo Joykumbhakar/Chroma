@@ -48,6 +48,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -82,6 +83,12 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.data.SavedAccountManager
@@ -103,6 +110,7 @@ import com.composables.icons.lucide.Heart
 import com.composables.icons.lucide.Info
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.Trash2
 import com.composables.icons.lucide.X
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
@@ -124,6 +132,7 @@ sealed interface ExploreTemplateScrollItem {
     val title: String
     val description: String
     val previewImageUrl: String
+    val previewVideoUrl: String
     val overlayImageUrl: String
     val likesCount: Int
     val likedBy: List<String>
@@ -142,6 +151,7 @@ sealed interface ExploreTemplateScrollItem {
         override val title: String get() = record.title
         override val description: String get() = record.description
         override val previewImageUrl: String get() = record.previewImageUrl
+        override val previewVideoUrl: String get() = record.previewVideoUrl
         override val overlayImageUrl: String get() = ""
         override val likesCount: Int get() = record.likesCount
         override val likedBy: List<String> get() = record.likedBy
@@ -161,6 +171,7 @@ sealed interface ExploreTemplateScrollItem {
         override val title: String get() = record.title
         override val description: String get() = record.prompt
         override val previewImageUrl: String get() = record.previewImageUrl
+        override val previewVideoUrl: String get() = ""
         override val overlayImageUrl: String get() = record.overlayPngUrl
         override val likesCount: Int get() = record.likesCount
         override val likedBy: List<String> get() = record.likedBy
@@ -203,6 +214,7 @@ fun ExploreTemplateScrollFeedScreen(
     onToggleSave: (item: ExploreTemplateScrollItem) -> Unit,
     onUseTemplate: (item: ExploreTemplateScrollItem) -> Unit,
     onNavigateToProfile: (userId: String) -> Unit,
+    onDeleteTemplate: ((item: ExploreTemplateScrollItem) -> Unit)? = null,
     onRequireLogin: () -> Unit
 ) {
     val context = LocalContext.current
@@ -314,13 +326,20 @@ fun ExploreTemplateScrollFeedScreen(
             )
         }
 
-        // Apple Liquid Glass Info Sheet (Strictly Creator + Creation Timestamp only)
+        // Apple Liquid Glass Info Sheet (Creator + Timestamp, plus Creator-only Delete)
         TemplateInfoBottomSheet(
             item = activeInfoTemplate,
+            currentUserId = currentUserId,
             onDismiss = { activeInfoTemplate = null },
             onCreatorClick = { userId ->
                 activeInfoTemplate = null
                 onNavigateToProfile(userId)
+            },
+            onDeleteTemplate = onDeleteTemplate?.let { delCb ->
+                { target ->
+                    activeInfoTemplate = null
+                    delCb(target)
+                }
             }
         )
 
@@ -425,7 +444,7 @@ private fun TemplateFeedSlide(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
+            } else if (item.previewVideoUrl.isBlank()) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     drawCircle(
                         color = Color.White.copy(alpha = 0.08f),
@@ -445,6 +464,42 @@ private fun TemplateFeedSlide(
                     modifier = Modifier
                         .size(56.dp)
                         .align(Alignment.Center)
+                )
+            }
+
+            // Full-bleed auto-looping video + audio preview when template has a preview video URL
+            if (isActivePage && item.previewVideoUrl.isNotBlank()) {
+                val slideContext = LocalContext.current
+                val player = remember(item.id, item.previewVideoUrl) {
+                    ExoPlayer.Builder(slideContext).build().apply {
+                        setMediaItem(MediaItem.fromUri(item.previewVideoUrl))
+                        repeatMode = Player.REPEAT_MODE_ONE
+                        volume = 1f
+                        playWhenReady = true
+                        prepare()
+                    }
+                }
+                DisposableEffect(player) {
+                    onDispose {
+                        runCatching {
+                            player.stop()
+                            player.release()
+                        }
+                    }
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            setKeepContentOnPlayerReset(true)
+                            this.player = player
+                        }
+                    },
+                    update = { pv ->
+                        if (pv.player !== player) pv.player = player
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -917,8 +972,10 @@ private fun TemplateBlueGradientButton(
 @Composable
 private fun TemplateInfoBottomSheet(
     item: ExploreTemplateScrollItem?,
+    currentUserId: String? = null,
     onDismiss: () -> Unit,
-    onCreatorClick: (userId: String) -> Unit
+    onCreatorClick: (userId: String) -> Unit,
+    onDeleteTemplate: ((item: ExploreTemplateScrollItem) -> Unit)? = null
 ) {
     var displayedItem by remember { mutableStateOf(item) }
     if (item != null) {
@@ -1203,6 +1260,49 @@ private fun TemplateInfoBottomSheet(
                                 modifier = Modifier
                                     .padding(end = 4.dp)
                                     .size(20.dp)
+                            )
+                        }
+                    }
+
+                    if (onDeleteTemplate != null && !currentUserId.isNullOrBlank() && currentUserId == current.creatorId) {
+                        var confirmDelete by remember(current.id) { mutableStateOf(false) }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (confirmDelete) Color(0xFFFF3B30).copy(alpha = 0.24f)
+                                    else Color(0xFFFF3B30).copy(alpha = 0.14f)
+                                )
+                                .border(
+                                    width = 0.6.dp,
+                                    color = Color(0xFFFF3B30).copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                                .clickable {
+                                    if (!confirmDelete) {
+                                        confirmDelete = true
+                                    } else {
+                                        onDeleteTemplate(current)
+                                    }
+                                }
+                        ) {
+                            Icon(
+                                imageVector = Lucide.Trash2,
+                                contentDescription = null,
+                                tint = Color(0xFFFF453A),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (confirmDelete) "Tap Again to Permanently Delete" else "Delete Template",
+                                color = Color(0xFFFF453A),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }

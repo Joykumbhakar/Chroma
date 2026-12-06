@@ -942,11 +942,6 @@ fun StoryViewerScreen(
                         chosenVideoDurationMs = com.chroma.studio.data.StoryTemplateCompressionEngine.clampStoryVideoDurationMs(probedDurMs)
                     )
                 )
-                if (target.templateId.isNotBlank()) {
-                    launch(kotlinx.coroutines.Dispatchers.IO) {
-                        com.chroma.studio.data.StoryTemplateRepository.getInstance().incrementUseCount(target.templateId)
-                    }
-                }
                 showInlineTemplateStoryEditor = true
             }
         }
@@ -2058,6 +2053,10 @@ fun StoryViewerScreen(
                                             Brush.horizontalGradient(listOf(Color(0xFF0066C0), Color(0xFF007AFF)))
                                         )
                                         .clickable {
+                                            if (currentUserId.isBlank()) {
+                                                ToastManager.showToast("Sign in to use Story Templates")
+                                                return@clickable
+                                            }
                                             templateUseTargetStory = currentStory
                                             isPickingTemplateMedia = true
                                             templateMediaPicker.launch()

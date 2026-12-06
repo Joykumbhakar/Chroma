@@ -66,6 +66,8 @@ object ChatNotificationBuilder {
     const val EXTRA_SENDER_ID = "senderId"
     const val EXTRA_NOTIFICATION_TYPE = "notificationType"
     const val EXTRA_TARGET_ID = "targetId"
+    const val EXTRA_CALL_BACK = "extra_call_back"
+    const val EXTRA_CALL_IS_VIDEO = "extra_call_is_video"
     const val ACTION_REPLY = "com.chroma.studio.action.CHAT_REPLY"
     const val ACTION_MARK_READ = "com.chroma.studio.action.CHAT_MARK_READ"
     const val ACTION_DISMISSED = "com.chroma.studio.action.CHAT_DISMISSED"
@@ -78,8 +80,25 @@ object ChatNotificationBuilder {
         val text: String,
         val ts: Long,
         val self: Boolean,
-        val msgId: String = ""
+        val msgId: String = "",
+        val msgType: String = "text"
     )
+
+    internal fun isMissedCallMessage(messageType: String, messageText: String): Boolean {
+        val cleanText = messageText.trim()
+        if (cleanText.isBlank()) return false
+        if (messageType.equals("call", ignoreCase = true) && cleanText.contains("missed", ignoreCase = true)) {
+            return true
+        }
+        return cleanText.equals("Missed call", ignoreCase = true) ||
+            cleanText.startsWith("Missed Audio call", ignoreCase = true) ||
+            cleanText.startsWith("Missed Video call", ignoreCase = true) ||
+            cleanText.matches(Regex("""^(Audio|Video)?\s*call\s*[•·\-]\s*Missed$""", RegexOption.IGNORE_CASE)) ||
+            Regex("""^Missed\s+(audio|video)?\s*call\b""", RegexOption.IGNORE_CASE).containsMatchIn(cleanText)
+    }
+
+    internal fun isMissedVideoCallMessage(messageText: String): Boolean =
+        messageText.contains("video", ignoreCase = true)
     private data class Meta(val senderName: String, val senderId: String, val groupName: String, val avatarUrl: String, val locked: Boolean)
 
     private val avatarCache = LruCache<String, Bitmap>(16)
@@ -297,7 +316,7 @@ object ChatNotificationBuilder {
             app,
             key,
             meta,
-            Entry(senderName, senderId, text, effectiveTs, false, msgId = messageId)
+            Entry(senderName, senderId, text, effectiveTs, false, msgId = messageId, msgType = messageType)
         ) ?: return
         post(app, key, roomId.ifBlank { key }, meta, appended, silent = false)
     }
@@ -428,6 +447,12 @@ object ChatNotificationBuilder {
             Log.w(TAG, "Shortcut push failed: ${e.message}")
         }
 
+        val latestIncoming = entries.lastOrNull { !it.self } ?: entries.lastOrNull()
+        val isMissedCall = !meta.locked &&
+            latestIncoming != null &&
+            isMissedCallMessage(latestIncoming.msgType, latestIncoming.text)
+        val isMissedVideoCall = isMissedCall && isMissedVideoCallMessage(latestIncoming!!.text)
+
         val contentPi = PendingIntent.getActivity(
             context, notifId, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -451,7 +476,7 @@ object ChatNotificationBuilder {
             .setStyle(style)
             .setContentTitle(if (isGroup) meta.groupName else meta.senderName)
             .setContentText(entries.lastOrNull()?.text ?: "")
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setCategory(if (isMissedCall) NotificationCompat.CATEGORY_MISSED_CALL else NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
             .setSound(if (soundAllowed) customSoundUri else null)
@@ -469,24 +494,54 @@ object ChatNotificationBuilder {
             .setDeleteIntent(dismissPi)
             .apply { avatar?.let { setLargeIcon(it) } }
 
-        if (!meta.locked) {
-            val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY).setLabel("Reply").build()
-            val replyPi = receiverPi(context, ACTION_REPLY, key, roomId, meta.senderId, mutable = true)
+        if (isMissedCall) {
+            val callBackIntent = launchIntent(context, roomId, meta.senderId).apply {
+                putExtra(EXTRA_CALL_BACK, true)
+                putExtra(EXTRA_CALL_IS_VIDEO, isMissedVideoCall)
+            }
+            val callBackPi = PendingIntent.getActivity(
+                context,
+                (key + ":call_back").hashCode(),
+                callBackIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val openChatPi = PendingIntent.getActivity(
+                context,
+                (key + ":open_chat").hashCode(),
+                launchIntent(context, roomId, meta.senderId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             builder.addAction(
-                NotificationCompat.Action.Builder(android.R.drawable.ic_menu_send, "Reply", replyPi)
-                    .addRemoteInput(remoteInput)
-                    .setAllowGeneratedReplies(true)
-                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                NotificationCompat.Action.Builder(android.R.drawable.ic_menu_call, "Call Back", callBackPi)
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_CALL)
+                    .setShowsUserInterface(true)
+                    .build()
+            )
+            builder.addAction(
+                NotificationCompat.Action.Builder(android.R.drawable.ic_menu_send, "Open Chat", openChatPi)
+                    .setShowsUserInterface(true)
+                    .build()
+            )
+        } else {
+            if (!meta.locked) {
+                val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY).setLabel("Reply").build()
+                val replyPi = receiverPi(context, ACTION_REPLY, key, roomId, meta.senderId, mutable = true)
+                builder.addAction(
+                    NotificationCompat.Action.Builder(android.R.drawable.ic_menu_send, "Reply", replyPi)
+                        .addRemoteInput(remoteInput)
+                        .setAllowGeneratedReplies(true)
+                        .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+                        .setShowsUserInterface(false)
+                        .build()
+                )
+            }
+            builder.addAction(
+                NotificationCompat.Action.Builder(android.R.drawable.ic_menu_view, "Mark as read", markReadPi)
+                    .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
                     .setShowsUserInterface(false)
                     .build()
             )
         }
-        builder.addAction(
-            NotificationCompat.Action.Builder(android.R.drawable.ic_menu_view, "Mark as read", markReadPi)
-                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
-                .setShowsUserInterface(false)
-                .build()
-        )
 
         nm.notify(notifId, builder.build())
 
@@ -530,7 +585,8 @@ object ChatNotificationBuilder {
     }
 
     private fun launchIntent(context: Context, roomId: String, senderId: String): Intent {
-        val base = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
+        val base = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent().setClassName(context, "com.chroma.studio.HomeActivity")
         return base.apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_ROOM_ID, roomId)
@@ -688,7 +744,7 @@ object ChatNotificationBuilder {
                 put("entries", JSONArray().apply {
                     list.forEach {
                         put(JSONObject().put("s", it.sender).put("i", it.senderId)
-                            .put("t", it.text).put("ts", it.ts).put("self", it.self).put("mid", it.msgId))
+                            .put("t", it.text).put("ts", it.ts).put("self", it.self).put("mid", it.msgId).put("mt", it.msgType))
                     }
                 })
             }
@@ -717,7 +773,8 @@ object ChatNotificationBuilder {
                         o.getString("t"),
                         o.getLong("ts"),
                         o.getBoolean("self"),
-                        o.optString("mid", "")
+                        o.optString("mid", ""),
+                        o.optString("mt", "text")
                     )
                 }
             }

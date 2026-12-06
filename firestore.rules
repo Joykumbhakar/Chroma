@@ -20,6 +20,9 @@ rules_version = '2';
 //       musicCoverUrl (string|null <= 2048), musicAudioUrl (string|null <= 2048),
 //       musicStartSec (number 0..36000), musicDurationSec (number 0..36000),
 //       musicShowLyrics (bool)
+//   - Template attribution fields (optional):
+//       templateId (string|null <= 128), templateTitle (string|null <= 120),
+//       templateCreatorUsername (string|null <= 64)
 //   - Admin-managed curation/takedown fields (false/null on create, immutable on client update):
 //       isTrending, trendingExcluded, trendingOrder, isFeatured, isTakedown
 //
@@ -42,6 +45,15 @@ rules_version = '2';
 //       repostedFromUsername (<= 64), repostedFromDisplayName (<= 120)
 //   - Music attachment fields: musicTrackId..musicShowLyrics (same as above)
 //
+// Collection: video_templates/{templateId} & story_templates/{templateId}
+//   - creatorId: string (required, immutable, == request.auth.uid on create)
+//   - authorVerified: verified via users/{uid}.verified on create/update
+//   - video_templates optional preview fields: previewVideoUrl (http(s) URL or '' <= 1200), previewAudioTitle (string|null <= 200)
+//   - useCount, likesCount: int >= 0 (0/absent on create)
+//   - likedBy, savedBy: list<string> <= 10000 (empty/absent on create)
+//   - Non-owners may only atomically increment useCount (+1), toggle self in likedBy (+1/-1 likesCount),
+//     or toggle self in savedBy.
+//
 // Collection: music_tracks/{trackId}
 //   - Server-managed catalog (created/edited/banned/deleted via Admin SDK only)
 //   - useCount: int (non-negative; authenticated clients may only atomically increment by +1)
@@ -58,10 +70,11 @@ rules_version = '2';
 //   - Per-room mute prefs ({uid}_{roomId}, keys only ['muted','roomId','userId']):
 //       readable by owner or chat room co-participants (for push suppression)
 //
-// Collection: users/{userId} (+ notifications, highlights, followers, following, follow_requests, liked/saved/shared_posts)
+// Collection: users/{userId} (+ trusted_devices, notifications, highlights, followers, following, follow_requests, liked/saved/shared_posts)
 //   - Pro / Admin-managed immutable fields on client create/update:
 //       verified, isPro (bool), verifiedTone (string|null), proActivatedAt (number),
 //       proPlanTier (string), role (creator roles only), isBanned, banReason, bannedAt, suspendedUntil
+//   - users/{userId}/trusted_devices/{deviceId}: owner-only read/create/update/delete
 //   - users/{userId}/notifications/{notifId}: readable by owner; creatable by actor (actorUid == request.auth.uid)
 //       or by inbox owner (e.g. undo restore) with schema validation
 //
@@ -71,7 +84,7 @@ rules_version = '2';
 //   - Admin-only fields disallowed on create and immutable on client update
 //
 // Collection: app_config/{configId}, reports/{reportId}, comment_reports/{reportId}, calls/{callId}, usernames/{username}
-//   - app_config/trending: readable by authenticated users (server-managed; other app_config docs denied)
+//   - app_config/trending & app_config/webrtc: get-only by authenticated users (server-managed; other app_config docs denied)
 //   - app_config/app_release: get-only for APK release checks; list/write denied
 //   - reports & comment_reports: write-only (create) by authenticated reporters (reporterId == request.auth.uid)
 //   - calls: caller/callee scoped WebRTC signaling + callerCandidates/calleeCandidates
@@ -112,6 +125,14 @@ service cloud.firestore {
     function isValidOptionalString(data, field, maxLen) {
       let v = data.get(field, null);
       return v == null || (v is string && v.size() <= maxLen);
+    }
+
+    function isValidOptionalUrlOrEmpty(data, field, maxLen) {
+      let v = data.get(field, null);
+      return v == null ||
+             (v is string &&
+              v.size() <= maxLen &&
+              (v == '' || v.matches('^https?://.*')));
     }
 
     function isValidOptionalBool(data, field) {
@@ -159,14 +180,27 @@ service cloud.firestore {
       return v == null || v == false;
     }
 
+    function isValidOptionalNonNegativeNumber(data, field) {
+      let v = data.get(field, null);
+      return v == null || (v is number && v >= 0);
+    }
+
+    function isValidOptionalNonNegativeInt(data, field) {
+      let v = data.get(field, null);
+      return v == null || (v is int && v >= 0);
+    }
+
     // Shared Music Attachment validator across users, community_works, flash_videos, stories, and chat messages
     function isValidMusicAttachment(data) {
       return isValidOptionalString(data, 'musicTrackId', 128) &&
              isValidOptionalString(data, 'musicTitle', 200) &&
              isValidOptionalString(data, 'musicArtist', 200) &&
+             isValidOptionalString(data, 'musicAlbum', 200) &&
              isValidOptionalString(data, 'musicCoverUrl', 2048) &&
              isValidOptionalString(data, 'musicAudioUrl', 2048) &&
-             isValidOptionalNumberRange(data, 'musicDurationSec', 0, 36000);
+             isValidOptionalNumberRange(data, 'musicStartSec', 0, 36000) &&
+             isValidOptionalNumberRange(data, 'musicDurationSec', 0, 36000) &&
+             isValidOptionalBool(data, 'musicShowLyrics');
     }
 
     function isValidSessionDescriptionMap(data, field) {
@@ -313,28 +347,57 @@ service cloud.firestore {
     }
 
     function isValidUserProfileWrite(data) {
-      return data.keys().size() <= 80 &&
+      return data.keys().size() <= 90 &&
              isValidOptionalString(data, 'uid', 128) &&
              isValidOptionalString(data, 'username', 64) &&
              isValidOptionalString(data, 'displayName', 120) &&
              isValidOptionalString(data, 'bio', 2000) &&
              isValidOptionalString(data, 'avatarUrl', 2048) &&
              isValidOptionalString(data, 'bannerUrl', 2048) &&
+             isValidOptionalString(data, 'bannerWorkId', 128) &&
              isValidOptionalString(data, 'publicKey', 4096) &&
              isValidOptionalString(data, 'fcmToken', 1024) &&
              isValidOptionalString(data, 'email', 254) &&
+             isValidOptionalString(data, 'customEmail', 254) &&
+             isValidOptionalString(data, 'googleId', 128) &&
+             isValidOptionalString(data, 'gender', 40) &&
              isValidOptionalString(data, 'statusEmoji', 32) &&
              isValidOptionalString(data, 'statusText', 200) &&
              isValidOptionalString(data, 'location', 200) &&
+             isValidOptionalString(data, 'officeLocation', 200) &&
+             isValidOptionalString(data, 'homeLocation', 200) &&
+             isValidOptionalString(data, 'countryLocation', 120) &&
+             isValidOptionalBool(data, 'online') &&
+             isValidOptionalBool(data, 'showLocation') &&
+             isValidOptionalBool(data, 'showOnlineStatus') &&
+             isValidOptionalBool(data, 'quietModeEnabled') &&
+             isValidOptionalBool(data, 'pushNotificationsEnabled') &&
+             isValidOptionalBool(data, 'emailNotificationsEnabled') &&
+             isValidOptionalBool(data, 'unrecognizedLoginsEnabled') &&
+             isValidOptionalBool(data, 'privateAccount') &&
+             isValidOptionalBool(data, 'allowTagging') &&
+             isValidOptionalBool(data, 'isOnboarded') &&
              isValidOptionalList(data, 'interests', 50) &&
+             isValidOptionalList(data, 'contentTags', 50) &&
              isValidOptionalList(data, 'onlyFriends', 500) &&
              isValidOptionalList(data, 'blockedUsers', 500) &&
              isValidOptionalList(data, 'blockedUserIds', 500) &&
              isValidOptionalList(data, 'statusLikedBy', 5000) &&
              isValidOptionalMap(data, 'socialLinks', 20) &&
              isValidOptionalMap(data, 'dataVisibility', 30) &&
+             isValidOptionalTimestampOrNumber(data, 'lastSeen') &&
+             isValidOptionalTimestampOrNumber(data, 'lastTokenUpdate') &&
+             isValidOptionalTimestampOrNumber(data, 'agreedToTermsAt') &&
              isValidOptionalTimestampOrNumber(data, 'statusUpdatedAt') &&
              isValidOptionalEpochOrTimestamp(data, 'dob') &&
+             isValidOptionalString(data, 'callertuneTrackId', 128) &&
+             isValidOptionalString(data, 'callertuneTitle', 200) &&
+             isValidOptionalString(data, 'callertuneArtist', 200) &&
+             isValidOptionalString(data, 'callertuneAlbum', 200) &&
+             isValidOptionalString(data, 'callertuneCoverUrl', 2048) &&
+             isValidOptionalString(data, 'callertuneAudioUrl', 2048) &&
+             isValidOptionalNumberRange(data, 'callertuneStartSec', 0, 36000) &&
+             isValidOptionalNumberRange(data, 'callertuneDurationSec', 0, 36000) &&
              isValidMusicAttachment(data);
     }
 
@@ -467,6 +530,18 @@ service cloud.firestore {
              isValidOptionalString(data, 'imageUrl', 2048) &&
              isValidOptionalString(data, 'videoUrl', 2048) &&
              isValidOptionalString(data, 'thumbnailUrl', 2048) &&
+             isValidOptionalString(data, 'postType', 32) &&
+             isValidOptionalString(data, 'audienceVisibility', 32) &&
+             isValidOptionalBool(data, 'allowDownload') &&
+             isValidOptionalBool(data, 'archived') &&
+             isValidOptionalBool(data, 'musicMixedInVideo') &&
+             isValidOptionalBool(data, 'hideLikesCount') &&
+             isValidOptionalBool(data, 'hideSharesCount') &&
+             isValidOptionalBool(data, 'hideRemixesCount') &&
+             isValidOptionalBool(data, 'hideDownloadsCount') &&
+             isValidOptionalBool(data, 'hideSavesCount') &&
+             isValidOptionalBool(data, 'turnOffComments') &&
+             isValidOptionalBool(data, 'turnOffRemix') &&
              isValidOptionalList(data, 'imageUrls', 20) &&
              isValidOptionalList(data, 'workUrls', 20) &&
              isValidOptionalList(data, 'tags', 30) &&
@@ -474,6 +549,9 @@ service cloud.firestore {
              isValidOptionalList(data, 'collaborators', 10) &&
              isValidOptionalList(data, 'collaboratorIds', 10) &&
              isValidOptionalTimestampOrNumber(data, 'timestamp') &&
+             isValidOptionalString(data, 'templateId', 128) &&
+             isValidOptionalString(data, 'templateTitle', 120) &&
+             isValidOptionalString(data, 'templateCreatorUsername', 64) &&
              isValidMusicAttachment(data);
     }
 
@@ -626,10 +704,16 @@ service cloud.firestore {
     }
 
     function isValidStory(data) {
-      return data.keys().size() <= 60 &&
+      return data.keys().size() <= 70 &&
              'userId' in data && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
              isValidOptionalString(data, 'id', 128) &&
              isValidOptionalString(data, 'mediaUrl', 2048) &&
+             isValidOptionalString(data, 'overlayUrl', 2048) &&
+             isValidOptionalString(data, 'mediaType', 32) &&
+             isValidOptionalNumberRange(data, 'videoDurationMs', 0, 600000) &&
+             isValidOptionalBool(data, 'isTemplate') &&
+             isValidOptionalString(data, 'templateId', 128) &&
+             isValidOptionalString(data, 'templateTitle', 200) &&
              isValidOptionalString(data, 'textContent', 4000) &&
              isValidOptionalString(data, 'textFormat', 65536) &&
              isValidOptionalString(data, 'backgroundColor', 200) &&
@@ -947,6 +1031,170 @@ service cloud.firestore {
              isValidOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
+    function isValidTrustedDevice(data, deviceId) {
+      return data.keys().hasOnly(['deviceId', 'deviceName', 'osVersion', 'lastSeenMs']) &&
+             (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128 && data.deviceId == deviceId)) &&
+             isValidOptionalString(data, 'deviceName', 160) &&
+             isValidOptionalString(data, 'osVersion', 64) &&
+             isValidOptionalTimestampOrNumber(data, 'lastSeenMs');
+    }
+
+    function isValidVideoTemplate(data) {
+      return data.keys().hasOnly([
+               'id', 'creatorId', 'authorUsername', 'authorDisplayName', 'authorAvatarUrl',
+               'authorVerified', 'authorVerifiedTone', 'title', 'description', 'category',
+               'tags', 'aspectRatio', 'slotCount', 'totalDurationSec', 'previewImageUrl',
+               'previewVideoUrl', 'previewAudioTitle', 'compressedTemplateJson',
+               'rawSizeBytes', 'compressedSizeBytes', 'useCount', 'likesCount',
+               'likedBy', 'savedBy', 'timestamp'
+             ]) &&
+             'creatorId' in data && data.creatorId is string && data.creatorId.size() > 0 && data.creatorId.size() <= 128 &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidOptionalString(data, 'authorUsername', 64) &&
+             isValidOptionalString(data, 'authorDisplayName', 120) &&
+             isValidOptionalString(data, 'authorAvatarUrl', 2048) &&
+             isValidOptionalBool(data, 'authorVerified') &&
+             isValidOptionalString(data, 'authorVerifiedTone', 40) &&
+             isValidOptionalString(data, 'title', 200) &&
+             isValidOptionalString(data, 'description', 2000) &&
+             isValidOptionalString(data, 'category', 80) &&
+             isValidOptionalList(data, 'tags', 30) &&
+             isValidOptionalString(data, 'aspectRatio', 32) &&
+             isValidOptionalNumberRange(data, 'slotCount', 0, 50) &&
+             isValidOptionalNumberRange(data, 'totalDurationSec', 0, 3600) &&
+             isValidOptionalString(data, 'previewImageUrl', 2048) &&
+             isValidOptionalUrlOrEmpty(data, 'previewVideoUrl', 1200) &&
+             isValidOptionalString(data, 'previewAudioTitle', 200) &&
+             isValidOptionalString(data, 'compressedTemplateJson', 524288) &&
+             isValidOptionalNonNegativeNumber(data, 'rawSizeBytes') &&
+             isValidOptionalNonNegativeNumber(data, 'compressedSizeBytes') &&
+             isValidOptionalNonNegativeInt(data, 'useCount') &&
+             isValidOptionalNonNegativeInt(data, 'likesCount') &&
+             isValidOptionalList(data, 'likedBy', 10000) &&
+             isValidOptionalList(data, 'savedBy', 10000) &&
+             isValidOptionalTimestampOrNumber(data, 'timestamp');
+    }
+
+    function isValidVideoTemplateOnCreate(data) {
+      return isValidVideoTemplate(data) &&
+             isZeroOrAbsentInt(data, 'useCount') &&
+             isZeroOrAbsentInt(data, 'likesCount') &&
+             isEmptyOrAbsentList(data, 'likedBy') &&
+             isEmptyOrAbsentList(data, 'savedBy');
+    }
+
+    function isValidStoryTemplate(data) {
+      return data.keys().hasOnly([
+               'id', 'creatorId', 'authorUsername', 'authorDisplayName', 'authorAvatarUrl',
+               'authorVerified', 'authorVerifiedTone', 'title', 'prompt', 'category',
+               'previewImageUrl', 'overlayPngUrl', 'backdropIndex', 'elementCount',
+               'compressedTemplateJson', 'useCount', 'likesCount', 'likedBy', 'savedBy', 'timestamp'
+             ]) &&
+             'creatorId' in data && data.creatorId is string && data.creatorId.size() > 0 && data.creatorId.size() <= 128 &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidOptionalString(data, 'authorUsername', 64) &&
+             isValidOptionalString(data, 'authorDisplayName', 120) &&
+             isValidOptionalString(data, 'authorAvatarUrl', 2048) &&
+             isValidOptionalBool(data, 'authorVerified') &&
+             isValidOptionalString(data, 'authorVerifiedTone', 40) &&
+             isValidOptionalString(data, 'title', 200) &&
+             isValidOptionalString(data, 'prompt', 1000) &&
+             isValidOptionalString(data, 'category', 80) &&
+             isValidOptionalString(data, 'previewImageUrl', 2048) &&
+             isValidOptionalString(data, 'overlayPngUrl', 2048) &&
+             isValidOptionalNumberRange(data, 'backdropIndex', 0, 100) &&
+             isValidOptionalNumberRange(data, 'elementCount', 0, 100) &&
+             isValidOptionalString(data, 'compressedTemplateJson', 524288) &&
+             isValidOptionalNonNegativeInt(data, 'useCount') &&
+             isValidOptionalNonNegativeInt(data, 'likesCount') &&
+             isValidOptionalList(data, 'likedBy', 10000) &&
+             isValidOptionalList(data, 'savedBy', 10000) &&
+             isValidOptionalTimestampOrNumber(data, 'timestamp');
+    }
+
+    function isValidStoryTemplateOnCreate(data) {
+      return isValidStoryTemplate(data) &&
+             isZeroOrAbsentInt(data, 'useCount') &&
+             isZeroOrAbsentInt(data, 'likesCount') &&
+             isEmptyOrAbsentList(data, 'likedBy') &&
+             isEmptyOrAbsentList(data, 'savedBy');
+    }
+
+    function isValidTemplateEngagementUpdate() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let oldLikedBy = ('likedBy' in resource.data && resource.data.likedBy is list) ? resource.data.likedBy : [];
+      let oldSavedBy = ('savedBy' in resource.data && resource.data.savedBy is list) ? resource.data.savedBy : [];
+      let oldLikesCount = ('likesCount' in resource.data && resource.data.likesCount is int && resource.data.likesCount >= 0) ? resource.data.likesCount : 0;
+      return (
+        (
+          affected.hasOnly(['useCount']) &&
+          'useCount' in request.resource.data &&
+          request.resource.data.useCount is int &&
+          (
+            ((!('useCount' in resource.data) || !(resource.data.useCount is int)) &&
+             request.resource.data.useCount == 1) ||
+            (('useCount' in resource.data && resource.data.useCount is int && resource.data.useCount >= 0) &&
+             request.resource.data.useCount == resource.data.useCount + 1)
+          )
+        ) ||
+        (
+          affected.hasOnly(['likedBy', 'likesCount']) &&
+          'likedBy' in affected &&
+          'likedBy' in request.resource.data &&
+          request.resource.data.likedBy is list &&
+          request.resource.data.likedBy.size() <= 10000 &&
+          (
+            (
+              !(request.auth.uid in oldLikedBy) &&
+              request.auth.uid in request.resource.data.likedBy &&
+              request.resource.data.likedBy.size() == oldLikedBy.size() + 1 &&
+              request.resource.data.likedBy.removeAll([request.auth.uid]).hasAll(oldLikedBy) &&
+              oldLikedBy.hasAll(request.resource.data.likedBy.removeAll([request.auth.uid])) &&
+              (!('likesCount' in affected) ||
+               ('likesCount' in request.resource.data &&
+                request.resource.data.likesCount is int &&
+                request.resource.data.likesCount == oldLikesCount + 1))
+            ) ||
+            (
+              request.auth.uid in oldLikedBy &&
+              !(request.auth.uid in request.resource.data.likedBy) &&
+              oldLikedBy.size() == request.resource.data.likedBy.size() + 1 &&
+              oldLikedBy.removeAll([request.auth.uid]).hasAll(request.resource.data.likedBy) &&
+              request.resource.data.likedBy.hasAll(oldLikedBy.removeAll([request.auth.uid])) &&
+              (!('likesCount' in affected) ||
+               ('likesCount' in request.resource.data &&
+                request.resource.data.likesCount is int &&
+                request.resource.data.likesCount >= 0 &&
+                (request.resource.data.likesCount == oldLikesCount - 1 ||
+                 (oldLikesCount == 0 && request.resource.data.likesCount == 0))))
+            )
+          )
+        ) ||
+        (
+          affected.hasOnly(['savedBy']) &&
+          'savedBy' in request.resource.data &&
+          request.resource.data.savedBy is list &&
+          request.resource.data.savedBy.size() <= 10000 &&
+          (
+            (
+              !(request.auth.uid in oldSavedBy) &&
+              request.auth.uid in request.resource.data.savedBy &&
+              request.resource.data.savedBy.size() == oldSavedBy.size() + 1 &&
+              request.resource.data.savedBy.removeAll([request.auth.uid]).hasAll(oldSavedBy) &&
+              oldSavedBy.hasAll(request.resource.data.savedBy.removeAll([request.auth.uid]))
+            ) ||
+            (
+              request.auth.uid in oldSavedBy &&
+              !(request.auth.uid in request.resource.data.savedBy) &&
+              oldSavedBy.size() == request.resource.data.savedBy.size() + 1 &&
+              oldSavedBy.removeAll([request.auth.uid]).hasAll(request.resource.data.savedBy) &&
+              request.resource.data.savedBy.hasAll(oldSavedBy.removeAll([request.auth.uid]))
+            )
+          )
+        )
+      );
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -1026,6 +1274,11 @@ service cloud.firestore {
         allow create: if isAuthenticated() &&
           isValidNotification(request.resource.data) &&
           (request.resource.data.actorUid == request.auth.uid || isOwner(userId));
+      }
+
+      match /trusted_devices/{deviceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidTrustedDevice(request.resource.data, deviceId);
       }
     }
 
@@ -1266,9 +1519,9 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // 10. App Config Collection (trending config readable by clients; global admin metadata denied)
+    // 10. App Config Collection (trending/webrtc config readable by authenticated clients; global admin metadata denied)
     match /app_config/{configId} {
-      allow get: if configId == 'app_release' || (isAuthenticated() && configId == 'trending');
+      allow get: if configId == 'app_release' || (isAuthenticated() && (configId == 'trending' || configId == 'webrtc'));
       allow list: if false;
       allow write: if false;
     }
@@ -1360,6 +1613,44 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create, delete: if false;
       allow update: if isAuthenticated() && isValidMusicTrackUseCountUpdate();
+    }
+
+    // 11d. Video Templates Collection
+    match /video_templates/{templateId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.auth.uid == request.resource.data.creatorId &&
+        isAuthenticAuthorVerifiedOnCreate(request.resource.data) &&
+        isValidVideoTemplateOnCreate(request.resource.data);
+      allow update: if isAuthenticated() && resource != null && (
+        (
+          request.auth.uid == resource.data.creatorId &&
+          areImmutableFieldsUnchanged(['creatorId', 'useCount', 'likesCount', 'likedBy', 'savedBy']) &&
+          isAuthenticAuthorVerifiedOnUpdate(request.resource.data) &&
+          isValidVideoTemplate(request.resource.data)
+        ) ||
+        isValidTemplateEngagementUpdate()
+      );
+      allow delete: if isAuthenticated() && (resource == null || request.auth.uid == resource.data.creatorId);
+    }
+
+    // 11e. Story Templates Collection
+    match /story_templates/{templateId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.auth.uid == request.resource.data.creatorId &&
+        isAuthenticAuthorVerifiedOnCreate(request.resource.data) &&
+        isValidStoryTemplateOnCreate(request.resource.data);
+      allow update: if isAuthenticated() && resource != null && (
+        (
+          request.auth.uid == resource.data.creatorId &&
+          areImmutableFieldsUnchanged(['creatorId', 'useCount', 'likesCount', 'likedBy', 'savedBy']) &&
+          isAuthenticAuthorVerifiedOnUpdate(request.resource.data) &&
+          isValidStoryTemplate(request.resource.data)
+        ) ||
+        isValidTemplateEngagementUpdate()
+      );
+      allow delete: if isAuthenticated() && (resource == null || request.auth.uid == resource.data.creatorId);
     }
 
     // 12. Backend / Admin / Security / Telemetry Collections (Server-only via Firebase Admin SDK)

@@ -43,7 +43,9 @@ object DataCompressionUtils {
      */
     fun compressText(text: String): String {
         if (text.isBlank()) return text
-        val minified = if (text.startsWith("{") || text.startsWith("[")) minifyJson(text) else text.trim()
+        val alreadyTrimmed = text.trim()
+        if (alreadyTrimmed.startsWith(GZIP_PREFIX)) return alreadyTrimmed
+        val minified = if (alreadyTrimmed.startsWith("{") || alreadyTrimmed.startsWith("[")) minifyJson(alreadyTrimmed) else alreadyTrimmed
         val bytes = minified.toByteArray(StandardCharsets.UTF_8)
         
         // Only compress if the data is large enough to benefit from compression
@@ -68,14 +70,27 @@ object DataCompressionUtils {
     }
 
     /**
-     * Decompresses text or JSON payload. Transparently handles both compressed (gz:...) and raw text.
+     * Decompresses text or JSON payload. Transparently handles compressed (gz:...),
+     * accidentally double-compressed (gz:gz:...), and legacy raw text.
      */
     fun decompressText(compressedOrRaw: String?): String {
         if (compressedOrRaw.isNullOrBlank()) return ""
-        if (!compressedOrRaw.startsWith(GZIP_PREFIX)) return compressedOrRaw
+        val trimmed = compressedOrRaw.trim()
+        if (!trimmed.startsWith(GZIP_PREFIX)) return compressedOrRaw
+        var current = trimmed
+        var pass = 0
+        while (current.startsWith(GZIP_PREFIX) && pass < 3) {
+            val next = decompressSinglePass(current)
+            if (next == current) break
+            current = next
+            pass++
+        }
+        return current
+    }
 
+    private fun decompressSinglePass(compressed: String): String {
         return try {
-            val base64Data = compressedOrRaw.substring(GZIP_PREFIX.length)
+            val base64Data = compressed.substring(GZIP_PREFIX.length)
             val compressedBytes = decodeBase64(base64Data)
             val byteIn = ByteArrayInputStream(compressedBytes)
             val byteOut = ByteArrayOutputStream()
@@ -88,7 +103,7 @@ object DataCompressionUtils {
             }
             byteOut.toString(StandardCharsets.UTF_8.name())
         } catch (_: Exception) {
-            compressedOrRaw
+            compressed
         }
     }
 

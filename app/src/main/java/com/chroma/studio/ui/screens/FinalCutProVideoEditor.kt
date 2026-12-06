@@ -1531,6 +1531,9 @@ fun FinalCutProVideoEditorScreen(
     // ── UI / Workspace State ──────────────────────────────────────────────
     var activeTab by remember { mutableStateOf(FcpWorkspaceTab.TIMELINE) }
     var isTemplateRestrictedMode by remember(draftId) { mutableStateOf(false) }
+    var activeRestrictedTemplateHandoff by remember(draftId) { mutableStateOf<com.chroma.studio.data.PendingVideoTemplateHandoff?>(null) }
+    var replacingSlotClipId by remember { mutableStateOf<String?>(null) }
+    var hasRecordedTemplateUseOnExport by remember(draftId) { mutableStateOf(false) }
     var aspectRatio by remember { mutableStateOf(FcpAspectRatio.VERTICAL_9_16) }
     var drawerLevel by remember { mutableStateOf(VideoDrawerLevel.MID) }
     var capCutDockMode by remember { mutableStateOf(CapCutDockMode.ROOT) }
@@ -2202,6 +2205,13 @@ fun FinalCutProVideoEditorScreen(
                                 ToastManager.showToast("Failed to prepare video for sharing")
                             }
                         } else if (savedUri != null) {
+                            val restrictedTplId = activeRestrictedTemplateHandoff?.templateRecord?.id
+                            if (isTemplateRestrictedMode && !restrictedTplId.isNullOrBlank() && !hasRecordedTemplateUseOnExport) {
+                                hasRecordedTemplateUseOnExport = true
+                                launch(Dispatchers.IO) {
+                                    com.chroma.studio.data.VideoTemplateRepository.getInstance().incrementUseCount(restrictedTplId)
+                                }
+                            }
                             ToastManager.showToast(
                                 message = "Video saved to Gallery!",
                                 actionLabel = "View",
@@ -2292,24 +2302,34 @@ fun FinalCutProVideoEditorScreen(
                         }
                         onMusicAttached(bakedAudio.toAttachedMusicSelection())
                     }
-                    runCatching {
-                        val recipeTitle = textLayers.firstOrNull()?.primaryText?.takeIf { it.isNotBlank() }.orEmpty()
-                        val recipeDoc = buildTemplateDocumentFromFcp(
-                            title = recipeTitle,
-                            description = "",
-                            tags = listOf("flash"),
-                            clips = clips,
-                            slotDrafts = buildEditableSlotDrafts(context, clips),
-                            textLayers = textLayers,
-                            customAudio = customAudio,
-                            aspectRatio = aspectRatio,
-                            canvasBackground = canvasBackground,
-                            dialogueGainDb = dialogueGainDb,
-                            voiceIsolation = voiceIsolation,
-                            aiMaskEnabled = aiMaskEnabled,
-                            bokehAperture = bokehAperture
-                        )
-                        com.chroma.studio.data.PendingEditedTemplateRecipeStore.set(recipeDoc)
+                    if (isTemplateRestrictedMode) {
+                        val restrictedTplId = activeRestrictedTemplateHandoff?.templateRecord?.id
+                        if (!restrictedTplId.isNullOrBlank() && !hasRecordedTemplateUseOnExport) {
+                            hasRecordedTemplateUseOnExport = true
+                            launch(Dispatchers.IO) {
+                                com.chroma.studio.data.VideoTemplateRepository.getInstance().incrementUseCount(restrictedTplId)
+                            }
+                        }
+                    } else {
+                        runCatching {
+                            val recipeTitle = textLayers.firstOrNull()?.primaryText?.takeIf { it.isNotBlank() }.orEmpty()
+                            val recipeDoc = buildTemplateDocumentFromFcp(
+                                title = recipeTitle,
+                                description = "",
+                                tags = listOf("flash"),
+                                clips = clips,
+                                slotDrafts = buildEditableSlotDrafts(context, clips),
+                                textLayers = textLayers,
+                                customAudio = customAudio,
+                                aspectRatio = aspectRatio,
+                                canvasBackground = canvasBackground,
+                                dialogueGainDb = dialogueGainDb,
+                                voiceIsolation = voiceIsolation,
+                                aiMaskEnabled = aiMaskEnabled,
+                                bokehAperture = bokehAperture
+                            )
+                            com.chroma.studio.data.PendingEditedTemplateRecipeStore.set(recipeDoc)
+                        }
                     }
                     isExporting = false
                     showExportSheet = false
@@ -3083,6 +3103,55 @@ fun FinalCutProVideoEditorScreen(
         multiVisualMediaPicker.launch()
     }
 
+    val replaceSlotMediaPicker = com.chroma.studio.ui.components.rememberOscellionMediaPicker(
+        title = "Replace Clip Slot",
+        mediaFilter = com.chroma.studio.ui.components.GalleryMediaTypeFilter.ALL,
+        showAlbumsTab = true
+    ) { pickedUri ->
+        val targetClipId = replacingSlotClipId ?: selectedId
+        replacingSlotClipId = null
+        val targetIdx = clips.indexOfFirst { it.id == targetClipId }
+        val handoff = activeRestrictedTemplateHandoff
+        val targetSlot = if (targetIdx >= 0) handoff?.document?.slots?.getOrNull(targetIdx) else null
+        if (targetClipId == null || targetIdx < 0 || targetSlot == null) return@rememberOscellionMediaPicker
+        scope.launch {
+            val probed = withContext(Dispatchers.IO) {
+                val mime = runCatching { context.contentResolver.getType(pickedUri) }.getOrNull().orEmpty().lowercase()
+                val rawName = pickedUri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "Clip"
+                val isPhoto = mime.startsWith("image/") ||
+                    rawName.endsWith(".jpg", true) ||
+                    rawName.endsWith(".jpeg", true) ||
+                    rawName.endsWith(".png", true) ||
+                    rawName.endsWith(".webp", true)
+                val dur = if (isPhoto) null else extractVideoDurationSec(context, pickedUri)
+                Triple(!isPhoto, dur, rawName)
+            }
+            val validation = com.chroma.studio.data.VideoTemplateEngine.validateSlotMedia(
+                slot = targetSlot,
+                isVideo = probed.first,
+                sourceDurationSec = probed.second,
+                desiredTrimStartSec = 0f
+            )
+            if (!validation.isValid) {
+                ToastManager.showToast(validation.errorMessage ?: "Selected media does not match slot")
+                return@launch
+            }
+            val selection = com.chroma.studio.model.VideoTemplateSlotSelection(
+                slotIndex = targetSlot.slotIndex,
+                uriString = pickedUri.toString(),
+                displayName = probed.third,
+                isVideo = probed.first,
+                sourceDurationSec = probed.second,
+                trimStartSec = validation.trimStartSec,
+                trimEndSec = validation.trimEndSec
+            )
+            saveStateForUndo()
+            val replacement = buildReplacementClipForSlot(targetSlot, selection, existingClipId = targetClipId)
+            clips = clips.map { cur -> if (cur.id == targetClipId) replacement else cur }
+            ToastManager.showToast("Replaced ${targetSlot.label}")
+        }
+    }
+
     val videoPicker = fallbackContentPicker
     // Initialize with template handoff, initialUri, initialUris, or draftId if provided
     LaunchedEffect(initialUri, initialUris, draftId) {
@@ -3093,7 +3162,21 @@ fun FinalCutProVideoEditorScreen(
                 if (hydratedClips.isNotEmpty()) {
                     isTemplateRestrictedMode = pendingTemplate.isTemplateRestricted
                     if (pendingTemplate.isTemplateRestricted) {
+                        activeRestrictedTemplateHandoff = pendingTemplate
+                        com.chroma.studio.data.ActiveRestrictedTemplateSessionStore.set(pendingTemplate)
+                        com.chroma.studio.data.PendingUsedTemplateAttributionStore.set(
+                            com.chroma.studio.model.TemplateAttributionRef(
+                                templateId = pendingTemplate.templateRecord.id,
+                                templateTitle = pendingTemplate.templateRecord.title,
+                                creatorId = pendingTemplate.templateRecord.creatorId,
+                                creatorUsername = pendingTemplate.templateRecord.authorUsername
+                            )
+                        )
                         capCutDockMode = CapCutDockMode.CLIP_EDIT
+                    } else {
+                        activeRestrictedTemplateHandoff = null
+                        com.chroma.studio.data.ActiveRestrictedTemplateSessionStore.clear()
+                        com.chroma.studio.data.PendingUsedTemplateAttributionStore.consume()
                     }
                     clips = hydratedClips
                     selectedId = hydratedClips.first().id
@@ -3114,6 +3197,10 @@ fun FinalCutProVideoEditorScreen(
                     ToastManager.showToast("Loaded template: ${pendingTemplate.templateRecord.title}")
                     return@LaunchedEffect
                 }
+            } else {
+                activeRestrictedTemplateHandoff = null
+                com.chroma.studio.data.ActiveRestrictedTemplateSessionStore.clear()
+                com.chroma.studio.data.PendingUsedTemplateAttributionStore.consume()
             }
 
             val draft = draftId?.let { DraftPostRepository(context).getDraftById(it) }
@@ -3286,6 +3373,8 @@ fun FinalCutProVideoEditorScreen(
                             if (clips.isNotEmpty()) {
                                 showExitConfirmationDialog = true
                             } else {
+                                com.chroma.studio.data.ActiveRestrictedTemplateSessionStore.clear()
+                                com.chroma.studio.data.PendingUsedTemplateAttributionStore.consume()
                                 onBack()
                             }
                         },
@@ -3629,7 +3718,8 @@ fun FinalCutProVideoEditorScreen(
                                                 val activeSpan = active?.let { a -> currentTimelineSpans.firstOrNull { it.clip.id == a.id } }
                                                 val elapsed = if (activeSpan != null) (currentTimeLatest - activeSpan.timelineStartSec).coerceIn(0f, activeSpan.durationSec) else 0f
                                                 val curT = evaluateClipTransformAt(active, elapsed)
-                                                val isTransformable = curT.scale > 1.04f || abs(curT.panX) > 1f || abs(curT.panY) > 1f || abs(curT.rotationAngle % 360f) > 0.5f
+                                                val isTransformable = (isTemplateRestrictedMode && capCutQuickTool == CapCutQuickTool.TRANSFORM) ||
+                                                    curT.scale > 1.04f || abs(curT.panX) > 1f || abs(curT.panY) > 1f || abs(curT.rotationAngle % 360f) > 0.5f
                                                 pan += panChange
                                                 if (!pastTouchSlop) {
                                                     if (pan.getDistance() > touchSlop) {
@@ -4556,11 +4646,16 @@ fun FinalCutProVideoEditorScreen(
                                 )
                             }
                             FcpWorkspaceTab.COLOR -> {
+                                val selectedSlotIdx = selectedClip?.let { sel -> clips.indexOfFirst { it.id == sel.id } } ?: -1
+                                val defaultSlotSpec = if (isTemplateRestrictedMode && selectedSlotIdx >= 0) {
+                                    activeRestrictedTemplateHandoff?.document?.slots?.getOrNull(selectedSlotIdx)
+                                } else null
                                 ColorTabContent(
                                     selectedClip = selectedClip,
                                     previewBitmap = activeClipPreviewBitmap ?: blurBackgroundBitmap ?: selectedClip?.let { FcpThumbnailMemoryCache.get("${it.uri}_0") },
                                     focusSection = colorFocusSection,
                                     allowFiltersTab = !isTemplateRestrictedMode,
+                                    defaultSlotSpec = defaultSlotSpec,
                                     onUpdateClip = { updated ->
                                         clips = clips.map { if (it.id == updated.id) updated else it }
                                     },
@@ -5106,7 +5201,14 @@ fun FinalCutProVideoEditorScreen(
                                 }
                             },
                             onDuplicateClip = sharedTimelineActions.onDuplicateClip,
-                            onDeleteClip = sharedTimelineActions.onDeleteClip
+                            onDeleteClip = sharedTimelineActions.onDeleteClip,
+                            onReplaceSelectedClip = {
+                                val curClip = selectedClip ?: clips.firstOrNull()
+                                if (curClip != null) {
+                                    replacingSlotClipId = curClip.id
+                                    replaceSlotMediaPicker.launch()
+                                }
+                            }
                         )
                         }
                     }
@@ -5312,6 +5414,10 @@ fun FinalCutProVideoEditorScreen(
             },
             onDiscardAndExit = {
                 showExitConfirmationDialog = false
+                if (isTemplateRestrictedMode) {
+                    com.chroma.studio.data.ActiveRestrictedTemplateSessionStore.clear()
+                    com.chroma.studio.data.PendingUsedTemplateAttributionStore.consume()
+                }
                 onBack()
             },
             onDismissExitConfirmation = { showExitConfirmationDialog = false }
@@ -7538,7 +7644,8 @@ internal fun ColorTabContent(
     onCommitClipChange: () -> Unit = {},
     onApplyToAllClips: () -> Unit = {},
     focusSection: FcpColorFocusSection = FcpColorFocusSection.ADJUSTMENTS,
-    allowFiltersTab: Boolean = true
+    allowFiltersTab: Boolean = true,
+    defaultSlotSpec: com.chroma.studio.model.VideoTemplateSlotSpec? = null
 ) {
     val colors = LocalOscellionColors.current
     val haptic = LocalHapticFeedback.current
@@ -7629,18 +7736,19 @@ internal fun ColorTabContent(
                                 .background(colors.inputBg)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val def = defaultSlotSpec
                                     onUpdateClip(
                                         selectedClip.copy(
-                                            brightness = 0f,
-                                            exposure = 0f,
-                                            highlights = 0f,
-                                            shadows = 0f,
-                                            contrast = 100f,
-                                            saturation = 100f,
-                                            temperature = 0f,
-                                            tint = 0f,
-                                            vignette = 0f,
-                                            sharpen = 0f,
+                                            brightness = def?.brightness ?: 0f,
+                                            exposure = def?.exposure ?: 0f,
+                                            highlights = def?.highlights ?: 0f,
+                                            shadows = def?.shadows ?: 0f,
+                                            contrast = def?.contrast ?: 100f,
+                                            saturation = def?.saturation ?: 100f,
+                                            temperature = def?.temperature ?: selectedClip.temperature.takeIf { !allowFiltersTab } ?: 0f,
+                                            tint = def?.tint ?: selectedClip.tint.takeIf { !allowFiltersTab } ?: 0f,
+                                            vignette = def?.vignette ?: selectedClip.vignette.takeIf { !allowFiltersTab } ?: 0f,
+                                            sharpen = def?.sharpen ?: selectedClip.sharpen.takeIf { !allowFiltersTab } ?: 0f,
                                             lut = if (allowFiltersTab) FcpLutPreset.NONE else selectedClip.lut
                                         )
                                     )
@@ -7866,64 +7974,66 @@ internal fun ColorTabContent(
                         onValueChangeFinished = onCommitClipChange,
                         gradientColors = listOf(Color(0xFF64748B), Color(0xFF06B6D4), Color(0xFF10B981), Color(0xFFF59E0B), Color(0xFFF43F5E))
                     )
-                    // Temperature (Bipolar Arctic Blue to Sunset Amber)
-                    FcpColorSliderRow(
-                        title = "Temperature",
-                        icon = Lucide.SlidersHorizontal,
-                        value = selectedClip.temperature,
-                        defaultValue = 0f,
-                        valueRange = -50f..50f,
-                        isBipolar = true,
-                        formatValue = { v ->
-                            val iv = v.toInt()
-                            if (iv > 0) "+$iv Warm" else if (iv < 0) "$iv Cool" else "0 (Neutral)"
-                        },
-                        onValueChange = { onUpdateClip(selectedClip.copy(temperature = it)) },
-                        onValueChangeFinished = onCommitClipChange,
-                        gradientColors = listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFFF8FAFC), Color(0xFFF59E0B), Color(0xFFEA580C))
-                    )
-                    // Tint (Bipolar Mint Emerald to Vivid Magenta)
-                    FcpColorSliderRow(
-                        title = "Tint",
-                        icon = Lucide.Sparkles,
-                        value = selectedClip.tint,
-                        defaultValue = 0f,
-                        valueRange = -50f..50f,
-                        isBipolar = true,
-                        formatValue = { v ->
-                            val iv = v.toInt()
-                            if (iv > 0) "+$iv Magenta" else if (iv < 0) "$iv Green" else "0 (Neutral)"
-                        },
-                        onValueChange = { onUpdateClip(selectedClip.copy(tint = it)) },
-                        onValueChangeFinished = onCommitClipChange,
-                        gradientColors = listOf(Color(0xFF059669), Color(0xFF34D399), Color(0xFFF8FAFC), Color(0xFFE879F9), Color(0xFFC026D3))
-                    )
-                    // Vignette (Dark Cinema Rim)
-                    FcpColorSliderRow(
-                        title = "Vignette",
-                        icon = Lucide.CircleDot,
-                        value = selectedClip.vignette,
-                        defaultValue = 0f,
-                        valueRange = 0f..100f,
-                        isBipolar = false,
-                        formatValue = { "${it.toInt()}%" },
-                        onValueChange = { onUpdateClip(selectedClip.copy(vignette = it)) },
-                        onValueChangeFinished = onCommitClipChange,
-                        gradientColors = listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))
-                    )
-                    // Sharpen / Detail (Unsharp Edge Clarity)
-                    FcpColorSliderRow(
-                        title = "Sharpen / Clarity",
-                        icon = Lucide.Sparkles,
-                        value = selectedClip.sharpen,
-                        defaultValue = 0f,
-                        valueRange = 0f..100f,
-                        isBipolar = false,
-                        formatValue = { "${it.toInt()}%" },
-                        onValueChange = { onUpdateClip(selectedClip.copy(sharpen = it)) },
-                        onValueChangeFinished = onCommitClipChange,
-                        gradientColors = listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFF93C5FD))
-                    )
+                    if (allowFiltersTab) {
+                        // Temperature (Bipolar Arctic Blue to Sunset Amber)
+                        FcpColorSliderRow(
+                            title = "Temperature",
+                            icon = Lucide.SlidersHorizontal,
+                            value = selectedClip.temperature,
+                            defaultValue = 0f,
+                            valueRange = -50f..50f,
+                            isBipolar = true,
+                            formatValue = { v ->
+                                val iv = v.toInt()
+                                if (iv > 0) "+$iv Warm" else if (iv < 0) "$iv Cool" else "0 (Neutral)"
+                            },
+                            onValueChange = { onUpdateClip(selectedClip.copy(temperature = it)) },
+                            onValueChangeFinished = onCommitClipChange,
+                            gradientColors = listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFFF8FAFC), Color(0xFFF59E0B), Color(0xFFEA580C))
+                        )
+                        // Tint (Bipolar Mint Emerald to Vivid Magenta)
+                        FcpColorSliderRow(
+                            title = "Tint",
+                            icon = Lucide.Sparkles,
+                            value = selectedClip.tint,
+                            defaultValue = 0f,
+                            valueRange = -50f..50f,
+                            isBipolar = true,
+                            formatValue = { v ->
+                                val iv = v.toInt()
+                                if (iv > 0) "+$iv Magenta" else if (iv < 0) "$iv Green" else "0 (Neutral)"
+                            },
+                            onValueChange = { onUpdateClip(selectedClip.copy(tint = it)) },
+                            onValueChangeFinished = onCommitClipChange,
+                            gradientColors = listOf(Color(0xFF059669), Color(0xFF34D399), Color(0xFFF8FAFC), Color(0xFFE879F9), Color(0xFFC026D3))
+                        )
+                        // Vignette (Dark Cinema Rim)
+                        FcpColorSliderRow(
+                            title = "Vignette",
+                            icon = Lucide.CircleDot,
+                            value = selectedClip.vignette,
+                            defaultValue = 0f,
+                            valueRange = 0f..100f,
+                            isBipolar = false,
+                            formatValue = { "${it.toInt()}%" },
+                            onValueChange = { onUpdateClip(selectedClip.copy(vignette = it)) },
+                            onValueChangeFinished = onCommitClipChange,
+                            gradientColors = listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))
+                        )
+                        // Sharpen / Detail (Unsharp Edge Clarity)
+                        FcpColorSliderRow(
+                            title = "Sharpen / Clarity",
+                            icon = Lucide.Sparkles,
+                            value = selectedClip.sharpen,
+                            defaultValue = 0f,
+                            valueRange = 0f..100f,
+                            isBipolar = false,
+                            formatValue = { "${it.toInt()}%" },
+                            onValueChange = { onUpdateClip(selectedClip.copy(sharpen = it)) },
+                            onValueChangeFinished = onCommitClipChange,
+                            gradientColors = listOf(Color(0xFF0284C7), Color(0xFF38BDF8), Color(0xFF93C5FD))
+                        )
+                    }
                 }
             }
         }

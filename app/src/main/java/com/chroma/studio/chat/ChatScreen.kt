@@ -1788,6 +1788,36 @@ private fun ChatScreenContent(
         }
     )
 
+    val pendingNotifCallBack by com.chroma.studio.ChatStateManager.pendingCallBack.collectAsState()
+    LaunchedEffect(pendingNotifCallBack, activeChatId, activeChatBase.id, currentUid) {
+        val req = pendingNotifCallBack ?: return@LaunchedEffect
+        val matchesRoom = req.roomId.isBlank() || activeChatId == req.roomId || activeChatBase.id == req.roomId
+        if (!matchesRoom || currentUid.isBlank()) return@LaunchedEffect
+        com.chroma.studio.ChatStateManager.consumeNotificationCallBack() ?: return@LaunchedEffect
+        val resolvedPeerId = req.peerId.ifBlank {
+            activeChatBase.otherUserId
+                ?: activeChatBase.participantUids.firstOrNull { it != currentUid }
+                ?: req.roomId.split("_").firstOrNull { it.isNotBlank() && it != currentUid }
+                ?: ""
+        }
+        val targetChat = if (activeChatBase.id == req.roomId && (!activeChatBase.otherUserId.isNullOrBlank() || resolvedPeerId.isNotBlank())) {
+            if (activeChatBase.otherUserId.isNullOrBlank()) activeChatBase.copy(otherUserId = resolvedPeerId) else activeChatBase
+        } else {
+            val profile = if (resolvedPeerId.isNotBlank()) chatViewModel?.getUserProfile(resolvedPeerId) else null
+            activeChatBase.copy(
+                id = req.roomId.ifBlank { activeChatId },
+                otherUserId = resolvedPeerId.ifBlank { null },
+                participantUids = listOfNotNull(
+                    currentUid.takeIf { it.isNotBlank() },
+                    resolvedPeerId.takeIf { it.isNotBlank() }
+                ),
+                name = profile?.displayName?.ifBlank { null } ?: activeChatBase.name,
+                avatar = profile?.avatarUrl?.ifBlank { null } ?: activeChatBase.avatar
+            )
+        }
+        callActions.startCall(targetChat, req.isVideo)
+    }
+
 
 
     // Modals
