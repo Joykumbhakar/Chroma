@@ -4060,6 +4060,10 @@ fun SearchScreen(
                         activeSectionFeed = null
                         onCreateFlashWithAudio()
                     },
+                    onOpenVideoTemplateEditor = {
+                        activeSectionFeed = null
+                        onOpenVideoTemplateEditor()
+                    },
                     onRemixRequested = { uri, postId, authorUsername ->
                         activeSectionFeed = null
                         if (onRemixRequested != null) {

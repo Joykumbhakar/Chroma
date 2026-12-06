@@ -310,4 +310,67 @@ class VideoTemplateEngineTest {
         ActiveRestrictedTemplateSessionStore.clear()
         assertNull(ActiveRestrictedTemplateSessionStore.peek())
     }
+
+    @Test
+    fun `all BuiltInVideoTemplates decompress with non-empty valid slots`() {
+        assertTrue(BuiltInVideoTemplates.all.isNotEmpty())
+        BuiltInVideoTemplates.all.forEach { (record, doc) ->
+            assertTrue(record.isBuiltIn)
+            assertTrue("Expected slots for ${record.id}", doc.slots.isNotEmpty())
+            assertEquals(doc.slots.size, record.slotCount)
+
+            val restored = VideoTemplateEngine.decompressFromStoragePayload(record.compressedTemplateJson)
+            assertNotNull("Failed to decompress ${record.id}", restored)
+            assertEquals(doc.slots.size, restored!!.slots.size)
+
+            doc.slots.forEach { slot ->
+                val useVideo = slot.mediaType == TemplateMediaType.VIDEO
+                val validation = VideoTemplateEngine.validateSlotMedia(
+                    slot = slot,
+                    isVideo = useVideo,
+                    sourceDurationSec = if (useVideo) maxOf(slot.requiredSourceDurationSec + 1f, 6f) else null
+                )
+                assertTrue(
+                    "Slot ${slot.slotIndex} (${slot.label}) failed validation for ${record.id}: ${validation.errorMessage}",
+                    validation.isValid
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `latched template handoff retains restricted selections after store consume`() {
+        VideoTemplateHandoffStore.clear()
+        val (record, doc) = BuiltInVideoTemplates.all.first()
+        val selections = doc.slots.map { slot ->
+            com.chroma.studio.model.VideoTemplateSlotSelection(
+                slotIndex = slot.slotIndex,
+                uriString = "content://media/external/video/media/${slot.slotIndex + 100}",
+                displayName = slot.label,
+                isVideo = slot.mediaType != TemplateMediaType.PHOTO,
+                sourceDurationSec = slot.requiredDurationSec + 1f,
+                trimStartSec = 0f,
+                trimEndSec = slot.requiredDurationSec
+            )
+        }
+        val handoff = PendingVideoTemplateHandoff(
+            templateRecord = record,
+            document = doc,
+            selections = selections,
+            isTemplateRestricted = true
+        )
+        VideoTemplateHandoffStore.set(handoff)
+
+        // Simulates HomeActivity latching peek() before FinalCutProVideoEditorScreen consumes it.
+        val latched = VideoTemplateHandoffStore.peek()
+        assertNotNull(latched)
+
+        val consumed = VideoTemplateHandoffStore.consume()
+        assertEquals(latched, consumed)
+        assertNull(VideoTemplateHandoffStore.peek())
+
+        assertTrue(latched!!.isTemplateRestricted)
+        assertEquals(doc.slots.size, latched.selections.size)
+        VideoTemplateHandoffStore.clear()
+    }
 }

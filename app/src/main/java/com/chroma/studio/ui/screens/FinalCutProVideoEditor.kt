@@ -1499,6 +1499,7 @@ fun FinalCutProVideoEditorScreen(
     initialUri: Uri? = null,
     initialUris: List<Uri> = emptyList(),
     draftId: String? = null,
+    initialTemplateHandoff: com.chroma.studio.data.PendingVideoTemplateHandoff? = null,
     remixedFromAuthorUsername: String? = null,
     onDone: (startMs: Long, endMs: Long, clips: List<Uri>) -> Unit,
     onMusicAttached: (com.chroma.studio.data.AttachedMusicSelection?) -> Unit = {},
@@ -1530,13 +1531,22 @@ fun FinalCutProVideoEditorScreen(
     var isAutoReplay by remember { mutableStateOf(true) }
     // ── UI / Workspace State ──────────────────────────────────────────────
     var activeTab by remember { mutableStateOf(FcpWorkspaceTab.TIMELINE) }
-    var isTemplateRestrictedMode by remember(draftId) { mutableStateOf(false) }
-    var activeRestrictedTemplateHandoff by remember(draftId) { mutableStateOf<com.chroma.studio.data.PendingVideoTemplateHandoff?>(null) }
+    var isTemplateRestrictedMode by remember(draftId, initialTemplateHandoff) {
+        mutableStateOf(initialTemplateHandoff?.isTemplateRestricted == true)
+    }
+    var activeRestrictedTemplateHandoff by remember(draftId, initialTemplateHandoff) {
+        mutableStateOf(initialTemplateHandoff?.takeIf { it.isTemplateRestricted })
+    }
     var replacingSlotClipId by remember { mutableStateOf<String?>(null) }
     var hasRecordedTemplateUseOnExport by remember(draftId) { mutableStateOf(false) }
     var aspectRatio by remember { mutableStateOf(FcpAspectRatio.VERTICAL_9_16) }
     var drawerLevel by remember { mutableStateOf(VideoDrawerLevel.MID) }
-    var capCutDockMode by remember { mutableStateOf(CapCutDockMode.ROOT) }
+    var capCutDockMode by remember(draftId, initialTemplateHandoff) {
+        mutableStateOf(
+            if (initialTemplateHandoff?.isTemplateRestricted == true) CapCutDockMode.CLIP_EDIT
+            else CapCutDockMode.ROOT
+        )
+    }
     var capCutQuickTool by remember { mutableStateOf(CapCutQuickTool.NONE) }
     var isFullscreenPreview by remember { mutableStateOf(false) }
     var selectedExportRes by remember { mutableStateOf("1080p") }
@@ -3154,9 +3164,10 @@ fun FinalCutProVideoEditorScreen(
 
     val videoPicker = fallbackContentPicker
     // Initialize with template handoff, initialUri, initialUris, or draftId if provided
-    LaunchedEffect(initialUri, initialUris, draftId) {
+    LaunchedEffect(initialUri, initialUris, draftId, initialTemplateHandoff) {
         if (clips.isEmpty()) {
-            val pendingTemplate = com.chroma.studio.data.VideoTemplateHandoffStore.consume()
+            val storeTemplate = com.chroma.studio.data.VideoTemplateHandoffStore.consume()
+            val pendingTemplate = initialTemplateHandoff ?: storeTemplate
             if (pendingTemplate != null) {
                 val hydratedClips = buildFcpClipsFromTemplate(pendingTemplate)
                 if (hydratedClips.isNotEmpty()) {
