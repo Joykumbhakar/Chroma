@@ -18,6 +18,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,13 +26,21 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,10 +100,12 @@ fun FlashFeedScreen(
     val flashFeed by flashVm.flashFeed.collectAsState()
     val isLoading by flashVm.isLoading.collectAsState()
     val isRefreshing by flashVm.isRefreshing.collectAsState()
+    val refreshEvent by flashVm.refreshEvent.collectAsState()
     val likedVideoIds by flashVm.likedVideoIds.collectAsState()
     val drafts by flashVm.drafts.collectAsState()
     val followingUserIds by com.chroma.studio.data.mutation.OptimisticFollowManager.followingUserIds.collectAsState()
     val currentUid = FirebaseAuth.getInstance().currentUser?.uid
+    val haptic = LocalHapticFeedback.current
 
     var selectedTab by remember { mutableStateOf("For You") }
     var shareVideoTarget by remember { mutableStateOf<FlashVideo?>(null) }
@@ -216,7 +227,7 @@ fun FlashFeedScreen(
         exoPlayers.forEach { it.volume = if (isMuted) 0f else 1f }
     }
 
-    // Load more when near end and Trigger AOT Prefetching
+    // Load more when near end, record seen impressions, and trigger AOT prefetching
     LaunchedEffect(pagerState.currentPage, displayedFeed.size, customFeed) {
         if (customFeed == null && selectedTab == "For You" && pagerState.currentPage >= displayedFeed.size - 3) {
             flashVm.loadMoreFeed()
@@ -234,7 +245,117 @@ fun FlashFeedScreen(
                 }
             }
         }
+
+        // Mark active Flash as seen after viewer pauses on it (>= 1.2s) so future refreshes bring new clips first
+        if (customFeed == null) {
+            val currentVideo = displayedFeed.getOrNull(pagerState.currentPage)
+            if (currentVideo != null && !currentVideo.id.startsWith("temp_")) {
+                delay(1200L)
+                flashVm.markFlashSeen(currentVideo.id)
+            }
+        }
     }
+
+    // Pull-to-refresh state & Page-0 gated NestedScrollConnection so normal video swipes stay crisp
+    val pullToRefreshState = rememberPullToRefreshState(positionalThreshold = 76.dp)
+    var hasPullHapticFired by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pullToRefreshState.progress, isRefreshing) {
+        if (pullToRefreshState.progress >= 1f && !hasPullHapticFired && !isRefreshing) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            hasPullHapticFired = true
+        } else if (pullToRefreshState.progress < 0.80f) {
+            hasPullHapticFired = false
+        }
+    }
+
+    if (pullToRefreshState.isRefreshing) {
+        LaunchedEffect(Unit) {
+            flashVm.loadFeed(isRefresh = true, userInitiated = true)
+        }
+    }
+
+    LaunchedEffect(isRefreshing) {
+        if (!isRefreshing && pullToRefreshState.isRefreshing) {
+            pullToRefreshState.endRefresh()
+            hasPullHapticFired = false
+        }
+    }
+
+    LaunchedEffect(refreshEvent?.sequence) {
+        val ev = refreshEvent ?: return@LaunchedEffect
+        if (customFeed != null) return@LaunchedEffect
+        pullToRefreshState.endRefresh()
+        hasPullHapticFired = false
+        if (displayedFeed.isNotEmpty() && pagerState.currentPage != 0) {
+            pagerState.scrollToPage(0)
+        }
+        for (i in 0 until minOf(2, displayedFeed.size)) {
+            val url = displayedFeed[i].videoUrl
+            if (url.isNotBlank()) {
+                launch(Dispatchers.IO) {
+                    com.chroma.studio.utils.VideoPrefetcher.prefetchVideo(context, url)
+                }
+            }
+        }
+        com.chroma.studio.chat.sound.SoundManager.playRefresh(context)
+        ToastManager.showToast(
+            if (ev.hasUnseenFlashes) "Fresh Flashes loaded" else "Fresh mix loaded"
+        )
+    }
+
+    val isDialogOrSheetOpen = shareVideoTarget != null || templateForUseFromFeed != null || showDraftSheet
+    val canPullRefresh = customFeed == null &&
+        !isDialogOrSheetOpen &&
+        pagerState.currentPage == 0 &&
+        pagerState.currentPageOffsetFraction <= 0.01f
+
+    val latestCanPullRefresh by rememberUpdatedState(canPullRefresh)
+    val gatedPullToRefreshConnection = remember(pullToRefreshState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                if (pullToRefreshState.progress > 0f && available.y < 0f) {
+                    pullToRefreshState.nestedScrollConnection.onPreScroll(available, source)
+                } else {
+                    Offset.Zero
+                }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (latestCanPullRefresh && (available.y > 0f || pullToRefreshState.progress > 0f)) {
+                    pullToRefreshState.nestedScrollConnection.onPostScroll(consumed, available, source)
+                } else {
+                    Offset.Zero
+                }
+
+            override suspend fun onPreFling(available: Velocity): Velocity =
+                if (pullToRefreshState.progress > 0f) {
+                    pullToRefreshState.nestedScrollConnection.onPreFling(available)
+                } else {
+                    Velocity.Zero
+                }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                if (latestCanPullRefresh || pullToRefreshState.progress > 0f) {
+                    pullToRefreshState.nestedScrollConnection.onPostFling(consumed, available)
+                } else {
+                    Velocity.Zero
+                }
+        }
+    }
+
+    val rawPullFraction = if (isRefreshing || pullToRefreshState.isRefreshing) {
+        maxOf(pullToRefreshState.progress, 0.92f)
+    } else {
+        pullToRefreshState.progress.coerceIn(0f, 1.35f)
+    }
+    val animatedPullFraction by animateFloatAsState(
+        targetValue = rawPullFraction,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "flashPullFraction"
+    )
 
     // Flash feed is always pure black edge-to-edge
     com.chroma.studio.ui.components.OverrideSystemBars(
@@ -243,14 +364,19 @@ fun FlashFeedScreen(
         layer = com.chroma.studio.ui.components.SystemBarLayer.SCREEN
     )
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .nestedScroll(gatedPullToRefreshConnection)
+    ) {
         if (customFeed == null && isLoading && flashFeed.isEmpty()) {
             FlashFeedSkeleton()
         } else if (displayedFeed.isEmpty()) {
             if (customFeed == null && selectedTab == "Following" && flashFeed.isNotEmpty()) {
                 FollowingFlashEmptyState(
                     onExploreForYou = { selectedTab = "For You" },
-                    onRefresh = { flashVm.loadFeed(isRefresh = true) }
+                    onRefresh = { flashVm.loadFeed(isRefresh = true, userInitiated = true) }
                 )
             } else if (emptyContent != null) {
                 Box(
@@ -289,11 +415,20 @@ fun FlashFeedScreen(
                 )
             }
         } else {
-            VerticalPager(
-                state = pagerState,
-                key = { page -> displayedFeed.getOrNull(page)?.id ?: page },
-                modifier = Modifier.fillMaxSize()
-            ) { page ->
+            CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                VerticalPager(
+                    state = pagerState,
+                    key = { page -> displayedFeed.getOrNull(page)?.id ?: page },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pullShift = animatedPullFraction * 54.dp.toPx()
+                            translationY = pullShift
+                            val s = (1f - animatedPullFraction * 0.025f).coerceIn(0.95f, 1f)
+                            scaleX = s
+                            scaleY = s
+                        }
+                ) { page ->
                 val video = displayedFeed.getOrNull(page)
                 if (video != null) {
                     val sourcePost = sourcePostsById[video.id]
@@ -386,6 +521,7 @@ fun FlashFeedScreen(
                     )
                 }
             }
+            }
         }
 
         templateForUseFromFeed?.let { tpl ->
@@ -467,7 +603,20 @@ fun FlashFeedScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { selectedTab = tab }
+                                .clickable {
+                                    if (selected) {
+                                        if (customFeed == null) {
+                                            feedCoroutineScope.launch {
+                                                if (pagerState.currentPage > 0) {
+                                                    pagerState.animateScrollToPage(0)
+                                                }
+                                                flashVm.loadFeed(isRefresh = true, userInitiated = true)
+                                            }
+                                        }
+                                    } else {
+                                        selectedTab = tab
+                                    }
+                                }
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                         ) {
                             Text(
@@ -550,17 +699,62 @@ fun FlashFeedScreen(
             }
         }
 
-        // Refresh indicator
-        if (isRefreshing) {
+        // Dark frosted glass pull-to-refresh pill beneath the top tabs
+        val showPullIndicator = isRefreshing || pullToRefreshState.isRefreshing || animatedPullFraction > 0.08f
+        if (showPullIndicator) {
+            val pillAlpha = if (isRefreshing || pullToRefreshState.isRefreshing) 1f else (animatedPullFraction / 0.35f).coerceIn(0f, 1f)
+            val statusLabel = when {
+                isRefreshing || pullToRefreshState.isRefreshing -> "Finding fresh Flashes…"
+                pullToRefreshState.progress >= 1f -> "Release for fresh Flashes"
+                else -> "Pull to refresh"
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(top = 64.dp)
-                    .align(Alignment.TopCenter),
+                    .padding(top = 56.dp)
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        alpha = pillAlpha
+                        translationY = (animatedPullFraction.coerceIn(0f, 1.2f) * 10.dp.toPx())
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                OscellionLoadingSpinner(color = Color.White, modifier = Modifier.size(24.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xD6121217))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    if (isRefreshing || pullToRefreshState.isRefreshing) {
+                        OscellionLoadingSpinner(color = Color.White, modifier = Modifier.size(16.dp))
+                    } else {
+                        val arcSweep = (animatedPullFraction.coerceIn(0f, 1f) * 300f)
+                        Canvas(modifier = Modifier.size(16.dp)) {
+                            val strokeW = 2.dp.toPx()
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.22f),
+                                style = Stroke(width = strokeW)
+                            )
+                            drawArc(
+                                color = if (pullToRefreshState.progress >= 1f) Color(0xFF38BDF8) else Color.White,
+                                startAngle = -90f,
+                                sweepAngle = arcSweep,
+                                useCenter = false,
+                                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                    Text(
+                        text = statusLabel,
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

@@ -162,35 +162,57 @@ object CommunityFeedRanker {
      * Prevents adjacent duplicate-creator runs while keeping pinned items in place and preserving seen-tier order.
      */
     private fun applyCreatorDiversity(sorted: List<ScoredPost>): List<DiscoverPost> {
-        val remaining = sorted.toMutableList()
-        val result = ArrayList<DiscoverPost>(sorted.size)
+        return diversifyByCreator(
+            sortedItems = sorted,
+            itemId = { it.post },
+            creatorId = { it.post.creatorId },
+            isPinned = { it.isPinned },
+            isSeen = { it.isSeen },
+            lookahead = DIVERSITY_LOOKAHEAD
+        )
+    }
+
+    /**
+     * Shared creator-diversity spacing helper used by both Community and Flash feed rankers.
+     */
+    internal inline fun <T, R> diversifyByCreator(
+        sortedItems: List<T>,
+        itemId: (T) -> R,
+        creatorId: (T) -> String,
+        isPinned: (T) -> Boolean,
+        isSeen: (T) -> Boolean,
+        lookahead: Int = DIVERSITY_LOOKAHEAD
+    ): List<R> {
+        val remaining = sortedItems.toMutableList()
+        val result = ArrayList<R>(sortedItems.size)
         val recentCreators = ArrayDeque<String>(3)
 
         while (remaining.isNotEmpty()) {
             val head = remaining.first()
-            if (head.isPinned || head.post.creatorId.isBlank()) {
+            val headCreator = creatorId(head)
+            if (isPinned(head) || headCreator.isBlank()) {
                 remaining.removeAt(0)
-                result.add(head.post)
-                if (head.post.creatorId.isNotBlank()) {
-                    recordRecentCreator(recentCreators, head.post.creatorId)
+                result.add(itemId(head))
+                if (headCreator.isNotBlank()) {
+                    recordRecentCreator(recentCreators, headCreator)
                 }
                 continue
             }
 
-            // Pick highest-scoring item within lookahead window that avoids back-to-back same creator
             var chosenIndex = 0
             if (recentCreators.isNotEmpty()) {
                 val lastCreator = recentCreators.last()
-                if (head.post.creatorId == lastCreator) {
-                    val altIdx = (1 until minOf(DIVERSITY_LOOKAHEAD, remaining.size)).firstOrNull { idx ->
+                if (headCreator == lastCreator) {
+                    val altIdx = (1 until minOf(lookahead, remaining.size)).firstOrNull { idx ->
                         val cand = remaining[idx]
-                        cand.isSeen == head.isSeen &&
-                            cand.post.creatorId.isNotBlank() &&
-                            cand.post.creatorId != lastCreator &&
-                            !recentCreators.contains(cand.post.creatorId)
-                    } ?: (1 until minOf(DIVERSITY_LOOKAHEAD, remaining.size)).firstOrNull { idx ->
+                        val candCreator = creatorId(cand)
+                        isSeen(cand) == isSeen(head) &&
+                            candCreator.isNotBlank() &&
+                            candCreator != lastCreator &&
+                            !recentCreators.contains(candCreator)
+                    } ?: (1 until minOf(lookahead, remaining.size)).firstOrNull { idx ->
                         val cand = remaining[idx]
-                        cand.isSeen == head.isSeen && cand.post.creatorId != lastCreator
+                        isSeen(cand) == isSeen(head) && creatorId(cand) != lastCreator
                     }
                     if (altIdx != null) {
                         chosenIndex = altIdx
@@ -199,9 +221,10 @@ object CommunityFeedRanker {
             }
 
             val picked = remaining.removeAt(chosenIndex)
-            result.add(picked.post)
-            if (picked.post.creatorId.isNotBlank()) {
-                recordRecentCreator(recentCreators, picked.post.creatorId)
+            val pickedCreator = creatorId(picked)
+            result.add(itemId(picked))
+            if (pickedCreator.isNotBlank()) {
+                recordRecentCreator(recentCreators, pickedCreator)
             }
         }
         return result

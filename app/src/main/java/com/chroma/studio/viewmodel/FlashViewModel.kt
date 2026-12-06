@@ -8,7 +8,10 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.chroma.studio.data.CloudinaryClient
+import com.chroma.studio.data.FlashFeedRanker
+import com.chroma.studio.data.FlashFeedRankingSignals
 import com.chroma.studio.data.FlashRepository
+import com.chroma.studio.data.mutation.OptimisticFollowManager
 import com.chroma.studio.model.FlashDraft
 import com.chroma.studio.model.FlashMediaType
 import com.chroma.studio.model.FlashVideo
@@ -43,6 +46,15 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    data class FlashRefreshEvent(
+        val sequence: Long,
+        val hasUnseenFlashes: Boolean,
+        val totalCount: Int
+    )
+
+    private val _refreshEvent = MutableStateFlow<FlashRefreshEvent?>(null)
+    val refreshEvent: StateFlow<FlashRefreshEvent?> = _refreshEvent.asStateFlow()
+
     // ── Liked set ────────────────────────────────────────────────────────────
 
     private val _likedVideoIds = MutableStateFlow<Set<String>>(emptySet())
@@ -64,9 +76,16 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
     private val _drafts = MutableStateFlow<List<FlashDraft>>(emptyList())
     val drafts: StateFlow<List<FlashDraft>> = _drafts.asStateFlow()
 
-    // ── Pagination cursor ────────────────────────────────────────────────────
+    // ── Pagination & Discovery Ranking State ─────────────────────────────────
 
+    private val seenPrefs = application.getSharedPreferences("flash_seen_prefs", Context.MODE_PRIVATE)
+    private val sessionSeenIds = LinkedHashSet<String>()
+    private val persistedSeenIds: LinkedHashSet<String> = loadPersistedSeenIds()
+    private val candidatePool = LinkedHashMap<String, FlashVideo>()
     private var lastTimestamp: Long? = null
+    private var discoverySliceCursor: Long? = null
+    private var refreshSeed: Long = System.nanoTime()
+    private var refreshGeneration: Long = 0L
 
     init {
         loadFeed()
@@ -74,14 +93,84 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         syncLikedIds()
     }
 
+    private fun loadPersistedSeenIds(): LinkedHashSet<String> {
+        val result = LinkedHashSet<String>()
+        val raw = seenPrefs.getString("seen_ids_json", null) ?: return result
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i, "")
+                if (id.isNotBlank()) result.add(id)
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    private fun persistSeenIdsSnapshot() {
+        val snapshot = synchronized(persistedSeenIds) { persistedSeenIds.toList() }
+        val arr = JSONArray()
+        snapshot.forEach { arr.put(it) }
+        seenPrefs.edit().putString("seen_ids_json", arr.toString()).apply()
+    }
+
+    fun markFlashSeen(videoId: String) {
+        if (videoId.isBlank() || videoId.startsWith("temp_")) return
+        var changed = false
+        synchronized(persistedSeenIds) {
+            sessionSeenIds.add(videoId)
+            val removed = persistedSeenIds.remove(videoId)
+            persistedSeenIds.add(videoId)
+            while (persistedSeenIds.size > 150) {
+                val oldest = persistedSeenIds.firstOrNull() ?: break
+                persistedSeenIds.remove(oldest)
+            }
+            if (!removed || persistedSeenIds.lastOrNull() == videoId) {
+                changed = true
+            }
+        }
+        if (changed) {
+            viewModelScope.launch(Dispatchers.IO) {
+                persistSeenIdsSnapshot()
+            }
+        }
+    }
+
+    private fun currentSeenIdSet(): Set<String> = synchronized(persistedSeenIds) {
+        val merged = HashSet<String>(sessionSeenIds.size + persistedSeenIds.size)
+        merged.addAll(sessionSeenIds)
+        merged.addAll(persistedSeenIds)
+        merged
+    }
+
+    private fun nextRefreshSeed(): Long {
+        refreshGeneration += 1L
+        val raw = System.nanoTime() xor (refreshGeneration * 0x9E3779B97F4A7C15uL.toLong())
+        refreshSeed = if (raw == refreshSeed) raw + 1L else raw
+        return refreshSeed
+    }
+
+    private fun reconcileLikes(items: List<FlashVideo>, uid: String?): List<FlashVideo> {
+        if (uid.isNullOrBlank()) return items
+        return items.map { v ->
+            val key = "flash_like:${v.id}"
+            if (mutationCoordinator.isInFlight(key)) {
+                val desired = mutationCoordinator.getDesiredState<Boolean>(key)
+                if (desired != null) applyFlashLikeToVideo(v, uid, desired) else v
+            } else v
+        }
+    }
+
     // ── Feed ─────────────────────────────────────────────────────────────────
 
     fun addOptimisticFlash(flash: FlashVideo) {
+        candidatePool[flash.id] = flash
         val current = _flashFeed.value
         _flashFeed.value = listOf(flash) + current.filter { it.id != flash.id }
     }
 
     fun removeOptimisticFlash(flashId: String) {
+        candidatePool.remove(flashId)
         _flashFeed.value = _flashFeed.value.filter { it.id != flashId }
     }
 
@@ -136,43 +225,110 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             viewModelScope.launch {
                 val fetched = repository.getFlashById(videoId)
-                if (fetched != null && !_flashFeed.value.any { it.id == videoId }) {
-                    _flashFeed.value = listOf(fetched) + _flashFeed.value
-                    syncLikedIds()
+                if (fetched != null) {
+                    candidatePool[fetched.id] = fetched
+                    if (!_flashFeed.value.any { it.id == videoId }) {
+                        _flashFeed.value = listOf(fetched) + _flashFeed.value
+                        syncLikedIds()
+                    }
                 }
             }
         }
     }
 
-    fun loadFeed(isRefresh: Boolean = false) {
+    fun loadFeed(isRefresh: Boolean = false, userInitiated: Boolean = false) {
         if (_isLoading.value || _isRefreshing.value) return
         viewModelScope.launch {
+            val previousFirstId = if (isRefresh) {
+                _flashFeed.value.firstOrNull { !it.id.startsWith("temp_") }?.id
+            } else {
+                null
+            }
             if (isRefresh) {
                 _isRefreshing.value = true
                 lastTimestamp = null
+                nextRefreshSeed()
             } else {
                 _isLoading.value = true
             }
             try {
-                val items = repository.getFlashFeed(limit = 12, lastTimestamp = if (isRefresh) null else lastTimestamp)
                 val uid = FirebaseAuth.getInstance().currentUser?.uid
-                val reconciledItems = if (!uid.isNullOrBlank()) {
-                    items.map { v ->
-                        val key = "flash_like:${v.id}"
-                        if (mutationCoordinator.isInFlight(key)) {
-                            val desired = mutationCoordinator.getDesiredState<Boolean>(key)
-                            if (desired != null) applyFlashLikeToVideo(v, uid, desired) else v
-                        } else v
-                    }
-                } else items
-                val pendingOptimistic = _flashFeed.value.filter { it.id.startsWith("temp_") }
-                if (isRefresh || lastTimestamp == null) {
-                    _flashFeed.value = (pendingOptimistic + reconciledItems).distinctBy { it.id }
+                val fetchedFollowing = repository.getViewerFollowingIds(forceRefresh = isRefresh)
+                val allFollowing = fetchedFollowing + OptimisticFollowManager.followingUserIds.value
+
+                val freshBatch = repository.getFlashFeed(
+                    limit = 32,
+                    lastTimestamp = null,
+                    followingIdsOverride = allFollowing
+                )
+                val discoveryBatch = if (isRefresh && discoverySliceCursor != null) {
+                    repository.getFlashFeed(
+                        limit = 14,
+                        lastTimestamp = discoverySliceCursor,
+                        followingIdsOverride = allFollowing
+                    )
                 } else {
-                    _flashFeed.value = (_flashFeed.value + reconciledItems).distinctBy { it.id }
+                    emptyList()
                 }
-                lastTimestamp = items.lastOrNull()?.timestamp
+
+                discoverySliceCursor = if (discoveryBatch.isNotEmpty()) {
+                    discoveryBatch.lastOrNull()?.timestamp
+                } else if (isRefresh) {
+                    freshBatch.lastOrNull()?.timestamp
+                } else {
+                    discoverySliceCursor ?: freshBatch.lastOrNull()?.timestamp
+                }
+
+                val pendingOptimistic = _flashFeed.value.filter { it.id.startsWith("temp_") }
+                // Replace stale remote entries on refresh cleanly while retaining discovery mix + pending uploads
+                if (isRefresh) {
+                    val staleKeys = candidatePool.keys.filterNot { it.startsWith("temp_") }
+                    if (freshBatch.isNotEmpty()) {
+                        // Retain deeper discovery slice + fresh top pool so repeated refreshes stay rich
+                        val existingDeeper = staleKeys.mapNotNull { candidatePool[it] }
+                            .filter { cached -> freshBatch.none { it.id == cached.id } && discoveryBatch.none { it.id == cached.id } }
+                            .take(24)
+                        candidatePool.clear()
+                        pendingOptimistic.forEach { candidatePool[it.id] = it }
+                        freshBatch.forEach { candidatePool[it.id] = it }
+                        discoveryBatch.forEach { candidatePool[it.id] = it }
+                        existingDeeper.forEach { candidatePool[it.id] = it }
+                    }
+                } else {
+                    pendingOptimistic.forEach { candidatePool[it.id] = it }
+                    freshBatch.forEach { candidatePool[it.id] = it }
+                }
+
+                val merged = reconcileLikes(candidatePool.values.toList(), uid)
+                val seenIds = currentSeenIdSet()
+                val preferredTags = FlashFeedRanker.extractPreferredHashtags(merged, _likedVideoIds.value, uid)
+                val preferredTemplates = FlashFeedRanker.extractPreferredTemplateIds(merged, _likedVideoIds.value, uid)
+
+                val ranked = FlashFeedRanker.rank(
+                    candidates = merged,
+                    signals = FlashFeedRankingSignals(
+                        followingUserIds = allFollowing,
+                        preferredHashtags = preferredTags,
+                        preferredTemplateIds = preferredTemplates,
+                        seenFlashIds = seenIds,
+                        currentUserId = uid,
+                        refreshSeed = refreshSeed,
+                        previousFirstId = previousFirstId
+                    )
+                )
+
+                _flashFeed.value = ranked
+                lastTimestamp = freshBatch.lastOrNull()?.timestamp ?: discoverySliceCursor
                 syncLikedIds()
+
+                if (userInitiated) {
+                    val hasUnseen = ranked.any { !seenIds.contains(it.id) }
+                    _refreshEvent.value = FlashRefreshEvent(
+                        sequence = refreshGeneration,
+                        hasUnseenFlashes = hasUnseen,
+                        totalCount = ranked.size
+                    )
+                }
             } catch (e: Exception) {
                 Log.e("FlashViewModel", "loadFeed error", e)
             } finally {
@@ -187,19 +343,35 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isLoadingMore.value = true
             try {
-                val items = repository.getFlashFeed(limit = 12, lastTimestamp = lastTimestamp)
                 val uid = FirebaseAuth.getInstance().currentUser?.uid
-                val reconciledItems = if (!uid.isNullOrBlank()) {
-                    items.map { v ->
-                        val key = "flash_like:${v.id}"
-                        if (mutationCoordinator.isInFlight(key)) {
-                            val desired = mutationCoordinator.getDesiredState<Boolean>(key)
-                            if (desired != null) applyFlashLikeToVideo(v, uid, desired) else v
-                        } else v
-                    }
-                } else items
-                _flashFeed.value = (_flashFeed.value + reconciledItems).distinctBy { it.id }
-                lastTimestamp = items.lastOrNull()?.timestamp ?: lastTimestamp
+                val allFollowing = repository.getViewerFollowingIds(forceRefresh = false) +
+                    OptimisticFollowManager.followingUserIds.value
+                val items = repository.getFlashFeed(
+                    limit = 16,
+                    lastTimestamp = lastTimestamp,
+                    followingIdsOverride = allFollowing
+                )
+                val reconciledItems = reconcileLikes(items, uid)
+                val existingIds = _flashFeed.value.mapTo(HashSet()) { it.id }
+                val newOnly = reconciledItems.filter { it.id !in existingIds }
+                reconciledItems.forEach { candidatePool[it.id] = it }
+
+                if (newOnly.isNotEmpty()) {
+                    val seenIds = currentSeenIdSet()
+                    val rankedTail = FlashFeedRanker.rank(
+                        candidates = newOnly,
+                        signals = FlashFeedRankingSignals(
+                            followingUserIds = allFollowing,
+                            preferredHashtags = FlashFeedRanker.extractPreferredHashtags(_flashFeed.value, _likedVideoIds.value, uid),
+                            preferredTemplateIds = FlashFeedRanker.extractPreferredTemplateIds(_flashFeed.value, _likedVideoIds.value, uid),
+                            seenFlashIds = seenIds,
+                            currentUserId = uid,
+                            refreshSeed = refreshSeed
+                        )
+                    )
+                    _flashFeed.value = (_flashFeed.value + rankedTail).distinctBy { it.id }
+                }
+                lastTimestamp = items.lastOrNull()?.timestamp
                 syncLikedIds()
             } catch (e: Exception) {
                 Log.e("FlashViewModel", "loadMoreFeed error", e)
@@ -242,7 +414,7 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                 _likedVideoIds.value = if (nextLiked) _likedVideoIds.value + videoId else _likedVideoIds.value - videoId
 
                 _flashFeed.value = _flashFeed.value.map { v ->
-                    if (v.id == videoId) applyFlashLikeToVideo(v, uid, nextLiked) else v
+                    if (v.id == videoId) applyFlashLikeToVideo(v, uid, nextLiked).also { candidatePool[v.id] = it } else v
                 }
             },
             performServerSync = { nextLiked ->
@@ -665,6 +837,7 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val success = repository.deleteFlash(videoId)
                 if (success) {
+                    candidatePool.remove(videoId)
                     _flashFeed.value = _flashFeed.value.filter { it.id != videoId }
                 }
                 withContext(Dispatchers.Main) {

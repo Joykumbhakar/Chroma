@@ -20,8 +20,37 @@ class FlashRepository {
 
     // ── Feed ────────────────────────────────────────────────────────────────
 
+    private var cachedFollowingUid: String? = null
+    private var cachedFollowingIds: Set<String> = emptySet()
+    private var cachedFollowingAtMs: Long = 0L
+
+    /** Returns following user IDs for the active viewer with a short 60s in-memory cache. */
+    suspend fun getViewerFollowingIds(forceRefresh: Boolean = false): Set<String> {
+        val viewerUid = auth.currentUser?.uid
+        if (viewerUid.isNullOrBlank()) return emptySet()
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && cachedFollowingUid == viewerUid && (now - cachedFollowingAtMs) < 60_000L) {
+            return cachedFollowingIds
+        }
+        val fetched = try {
+            usersCollection.document(viewerUid).collection("following").get().await()
+                .documents.map { it.id }.toSet()
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            cachedFollowingIds
+        }
+        cachedFollowingUid = viewerUid
+        cachedFollowingIds = fetched
+        cachedFollowingAtMs = now
+        return fetched
+    }
+
     /** Paginated feed ordered by timestamp DESC. Filters archived & restricted audience posts. */
-    suspend fun getFlashFeed(limit: Long = 12, lastTimestamp: Long? = null): List<FlashVideo> {
+    suspend fun getFlashFeed(
+        limit: Long = 32,
+        lastTimestamp: Long? = null,
+        followingIdsOverride: Set<String>? = null
+    ): List<FlashVideo> {
         return try {
             var query = collection
                 .orderBy("timestamp", Query.Direction.DESCENDING)
@@ -32,14 +61,7 @@ class FlashRepository {
             val snapshot = query.get().await()
             val items = snapshot.toObjects(FlashVideo::class.java)
             val viewerUid = auth.currentUser?.uid
-            val followingIds = if (!viewerUid.isNullOrBlank()) {
-                try {
-                    usersCollection.document(viewerUid).collection("following").get().await()
-                        .documents.map { it.id }.toSet()
-                } catch (_: Exception) {
-                    emptySet()
-                }
-            } else emptySet()
+            val followingIds = followingIdsOverride ?: getViewerFollowingIds(forceRefresh = false)
             items.filter { fv ->
                 !fv.isArchived && !fv.isTakedown && isFlashVisibleToViewer(fv, viewerUid, followingIds)
             }
