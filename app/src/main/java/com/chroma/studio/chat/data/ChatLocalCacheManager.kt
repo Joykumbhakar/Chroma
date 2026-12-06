@@ -294,6 +294,8 @@ object ChatLocalCacheManager {
         if (testCacheDir != null) return
         val urlsToCache = mutableListOf<String>()
         for (msg in messages) {
+            // Never pre-download or persist ephemeral View Once media to offline disk cache
+            if (msg.viewOnce) continue
             if (!msg.imageUrl.isNullOrBlank()) urlsToCache.add(msg.imageUrl)
             if (!msg.mediaUrl.isNullOrBlank()) urlsToCache.add(msg.mediaUrl)
             if (!msg.storyThumbnailUrl.isNullOrBlank()) urlsToCache.add(msg.storyThumbnailUrl)
@@ -302,6 +304,70 @@ object ChatLocalCacheManager {
             if (url.startsWith("http://") || url.startsWith("https://")) {
                 cacheMediaFile(context, url)
             }
+        }
+    }
+
+    /**
+     * Purges any cached local copy + Coil memory/disk cache entry for a View Once media URL
+     * once the recipient opens it so the media cannot be recovered from offline storage.
+     */
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun evictCachedMediaUrl(context: Context, url: String?) {
+        if (url.isNullOrBlank()) return
+        try {
+            val file = File(getMediaCacheDir(context), urlToCacheFileName(url))
+            if (file.exists()) file.delete()
+            File(file.parentFile, "${file.name}.tmp").delete()
+        } catch (_: Exception) {}
+        if (testCacheDir == null && (url.startsWith("http://") || url.startsWith("https://"))) {
+            try {
+                context.imageLoader.memoryCache?.remove(coil.memory.MemoryCache.Key(url))
+                context.imageLoader.diskCache?.remove(url)
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Records a View Once open receipt locally in L1 memory + WAL SQLite/JSON cache immediately
+     * so closing/reopening the app preserves Opened state even offline.
+     */
+    fun markViewOnceOpenedLocally(
+        context: Context,
+        roomId: String,
+        messageId: String,
+        viewerUid: String,
+        openedAtMs: Long = System.currentTimeMillis(),
+        userId: String? = null
+    ) {
+        val uid = resolveUserId(userId) ?: viewerUid.takeIf { it.isNotBlank() } ?: return
+        if (roomId.isBlank() || messageId.isBlank() || viewerUid.isBlank()) return
+        val key = memKey(uid, roomId)
+        val currentMsgs = memoryCache[key] ?: getCachedMessages(context, roomId, uid, DEFAULT_MEMORY_PAGE_SIZE)
+        if (currentMsgs.isEmpty()) return
+        val updatedMsgs = currentMsgs.map { msg ->
+            if (msg.id == messageId && msg.viewOnce) {
+                val updatedViewed = msg.viewedOnceBy + (viewerUid to (msg.viewedOnceBy[viewerUid] ?: openedAtMs))
+                val updatedReadBy = msg.readBy + (viewerUid to (msg.readBy[viewerUid] ?: openedAtMs))
+                msg.copy(
+                    viewedOnceBy = updatedViewed,
+                    readBy = updatedReadBy,
+                    isRead = true,
+                    text = ""
+                )
+            } else msg
+        }
+        memoryCache[key] = updatedMsgs
+        val persistBlock = {
+            if (ChatSQLiteStore.isAvailable(context)) {
+                ChatSQLiteStore.upsertMessages(context, uid, roomId, updatedMsgs, gson)
+            } else {
+                writeLegacyRoomMessages(context, uid, roomId, updatedMsgs)
+            }
+        }
+        if (testCacheDir != null) {
+            persistBlock()
+        } else {
+            cacheScope.launch { persistBlock() }
         }
     }
 

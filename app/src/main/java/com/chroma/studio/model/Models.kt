@@ -380,6 +380,8 @@ data class ChatMessage(
     val musicAudioUrl: String? = null,
     val musicStartSec: Int = 0,
     val musicDurationSec: Int = 15,
+    val viewOnce: Boolean = false,
+    val viewedOnceBy: Map<String, Long> = emptyMap(),
     @get:com.google.firebase.firestore.Exclude
     val errorReason: String? = null
 )

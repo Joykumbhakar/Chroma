@@ -586,7 +586,8 @@ data class MessageRowCallbacks(
     val onQuoteClick: ((String) -> Unit)? = null,
     val onRetry: (() -> Unit)? = null,
     val onStoryClick: ((storyId: String?, storyThumbnailUrl: String?) -> Unit)? = null,
-    val onFlashVideoClick: ((String) -> Unit)? = null
+    val onFlashVideoClick: ((String) -> Unit)? = null,
+    val onViewOnceClick: (() -> Unit)? = null
 )
 
 @Immutable
@@ -992,6 +993,7 @@ private fun MessageBubbleCard(
     isHighlighted: Boolean,
     config: MessageBubbleConfig,
     colors: ChatColors,
+    currentUserId: String = "",
     isFreshMessage: Boolean,
     showReactionDock: Boolean,
     onOpenReactionDock: () -> Unit,
@@ -1009,7 +1011,8 @@ private fun MessageBubbleCard(
 
     val isVoiceOnly = message.mediaType == "voice" && message.text.isNullOrEmpty()
     val isFlashVideo = message.mediaType == "flash_video" || message.flashVideoId != null
-    val isMediaOnly = !isFlashVideo && (message.mediaType in listOf("image", "image_stack", "sticker")) && message.text.isNullOrEmpty() && message.replyTo == null && message.storyThumbnailUrl == null && message.storyId == null
+    val isViewOnceMedia = message.isViewOnceMedia()
+    val isMediaOnly = !isViewOnceMedia && !isFlashVideo && (message.mediaType in listOf("image", "image_stack", "sticker")) && message.text.isNullOrEmpty() && message.replyTo == null && message.storyThumbnailUrl == null && message.storyId == null
     val isPoll = message.mediaType == "poll"
 
     val highlightAnim = remember { Animatable(0f) }
@@ -1167,7 +1170,9 @@ private fun MessageBubbleCard(
                     onQuoteClick = callbacks.onQuoteClick,
                     onRetry = callbacks.onRetry,
                     onStoryClick = callbacks.onStoryClick,
-                    onFlashVideoClick = callbacks.onFlashVideoClick
+                    onFlashVideoClick = callbacks.onFlashVideoClick,
+                    onViewOnceClick = callbacks.onViewOnceClick,
+                    currentUserId = currentUserId
                 )
             }
 
@@ -1236,6 +1241,7 @@ fun MessageRow(
     isSelected: Boolean = false,
     isHighlighted: Boolean = false,
     config: MessageBubbleConfig = MessageBubbleConfig(),
+    currentUserId: String = "",
     modifier: Modifier = Modifier
 ) {
     val colors = LocalChatColors.current
@@ -1377,6 +1383,7 @@ fun MessageRow(
                         isHighlighted = isHighlighted,
                         config = config,
                         colors = colors,
+                        currentUserId = currentUserId,
                         isFreshMessage = isFreshMessage,
                         showReactionDock = showReactionDock,
                         onOpenReactionDock = { showReactionDock = true },
@@ -1418,7 +1425,9 @@ private fun MessageBubbleInnerContent(
     onQuoteClick: ((String) -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
     onStoryClick: ((storyId: String?, storyThumbnailUrl: String?) -> Unit)? = null,
-    onFlashVideoClick: ((String) -> Unit)? = null
+    onFlashVideoClick: ((String) -> Unit)? = null,
+    onViewOnceClick: (() -> Unit)? = null,
+    currentUserId: String = ""
 ) {
     val haptic = LocalHapticFeedback.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -1627,7 +1636,25 @@ private fun MessageBubbleInnerContent(
         }
 
         // 2. Media Content
-        when (message.mediaType) {
+        val isViewOnceMedia = message.isViewOnceMedia()
+        val effectiveUserId = currentUserId.ifBlank {
+            remember { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "" }
+        }
+        val isViewOnceOpened = message.isViewOnceOpenedFor(effectiveUserId, isOutgoing)
+
+        if (isViewOnceMedia) {
+            ViewOnceMediaBubbleRow(
+                isVideo = message.mediaType == "video",
+                isOpened = isViewOnceOpened,
+                isOutgoing = isOutgoing,
+                uploadProgress = message.uploadProgress,
+                colors = colors,
+                onClick = { onViewOnceClick?.invoke() }
+            )
+            if (!message.text.isNullOrEmpty() && !isViewOnceOpened) {
+                Spacer(Modifier.height(6.dp))
+            }
+        } else when (message.mediaType) {
             "sticker" -> {
                 val rawStickerUrl = message.localUri ?: message.mediaUrl
                 if (!rawStickerUrl.isNullOrEmpty()) {
@@ -2062,7 +2089,7 @@ private fun MessageBubbleInnerContent(
         }
 
         // 3. Message Text with Markdown, Links, Formatted Text, Spoilers & Mentions
-        if (!message.text.isNullOrEmpty() && message.mediaType != "flash_video" && message.mediaType != "music") {
+        if (!message.text.isNullOrEmpty() && message.mediaType != "flash_video" && message.mediaType != "music" && !(isViewOnceMedia && isViewOnceOpened)) {
             val uriHandler = LocalUriHandler.current
             var isExpanded by remember(message.id) { mutableStateOf(false) }
             var isLongMessage by remember(message.id) { mutableStateOf(false) }
@@ -5047,6 +5074,122 @@ suspend fun downloadAndOpenChatFile(
 /**
  * Downloads (if remote) or copies (if local) an attached chat document into the public Downloads directory.
  */
+/**
+ * WhatsApp-style ephemeral View Once photo/video pill shown instead of an inline media thumbnail.
+ */
+@Composable
+private fun ViewOnceMediaBubbleRow(
+    isVideo: Boolean,
+    isOpened: Boolean,
+    isOutgoing: Boolean,
+    uploadProgress: Int?,
+    colors: ChatColors,
+    onClick: () -> Unit
+) {
+    val label = when {
+        isOpened -> "Opened"
+        isVideo -> "Video"
+        else -> "Photo"
+    }
+    val fgColor = when {
+        isOutgoing && isOpened -> Color.White.copy(alpha = 0.65f)
+        isOutgoing -> Color.White
+        isOpened -> colors.textMuted
+        else -> colors.textDark
+    }
+    val ringColor = when {
+        isOutgoing && isOpened -> Color.White.copy(alpha = 0.52f)
+        isOutgoing -> Color.White
+        isOpened -> colors.textMuted.copy(alpha = 0.55f)
+        else -> colors.iosBlue
+    }
+    val pillBg = when {
+        isOutgoing -> Color.White.copy(alpha = if (isOpened) 0.08f else 0.16f)
+        colors.isLight -> Color(0x0A000000)
+        else -> Color(0x14FFFFFF)
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(pillBg)
+            .clickable(enabled = uploadProgress == null) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .widthIn(min = 132.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(22.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (uploadProgress != null) {
+                CircularProgressIndicator(
+                    progress = { (uploadProgress.coerceIn(0, 100)) / 100f },
+                    color = fgColor,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 1.7.dp.toPx()
+                    val dashEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                        floatArrayOf(5f, 4f),
+                        0f
+                    )
+                    if (isOpened) {
+                        drawCircle(
+                            color = ringColor,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = strokePx,
+                                pathEffect = dashEffect
+                            )
+                        )
+                    } else {
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -75f,
+                            sweepAngle = 210f,
+                            useCenter = false,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = strokePx,
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round
+                            )
+                        )
+                        drawArc(
+                            color = ringColor,
+                            startAngle = 145f,
+                            sweepAngle = 130f,
+                            useCenter = false,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = strokePx,
+                                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                pathEffect = dashEffect
+                            )
+                        )
+                    }
+                }
+                if (!isOpened) {
+                    Text(
+                        text = "1",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ringColor
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            fontWeight = if (isOpened) FontWeight.Medium else FontWeight.SemiBold,
+            fontStyle = if (isOpened) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+            color = fgColor
+        )
+    }
+}
+
 suspend fun saveChatFileToDownloads(
     context: android.content.Context,
     uriString: String?,

@@ -1510,7 +1510,8 @@ class ChatViewModel : ViewModel() {
                             imageUrl = mediaUrl,
                             preGeneratedId = msgId,
                             messageType = targetMsg.messageType,
-                            replyToMessageId = targetMsg.replyToMessageId
+                            replyToMessageId = targetMsg.replyToMessageId,
+                            viewOnce = targetMsg.viewOnce
                         )
                     } else if (!mediaUrl.isNullOrBlank()) {
                         val parsedUri = android.net.Uri.parse(mediaUrl)
@@ -1541,7 +1542,8 @@ class ChatViewModel : ViewModel() {
                                     imageUrl = uploadedUrl,
                                     preGeneratedId = msgId,
                                     messageType = targetMsg.messageType,
-                                    replyToMessageId = targetMsg.replyToMessageId
+                                    replyToMessageId = targetMsg.replyToMessageId,
+                                    viewOnce = targetMsg.viewOnce
                                 )
                             } else uploadFailure
                         } else uploadFailure
@@ -1934,7 +1936,8 @@ class ChatViewModel : ViewModel() {
         replyToMessageId: String?,
         scaleMinPct: Int = 0,
         fileName: String? = null,
-        fileSizeBytes: Long? = null
+        fileSizeBytes: Long? = null,
+        viewOnce: Boolean = false
     ) {
         val scalePct: (Int) -> Int = { raw ->
             if (scaleMinPct <= 0) raw
@@ -1980,7 +1983,8 @@ class ChatViewModel : ViewModel() {
                 replyToMessageId = replyToMessageId,
                 fileName = fileName,
                 fileSizeBytes = fileSizeBytes,
-                fileExtension = if (messageType == "file") extLower.uppercase() else null
+                fileExtension = if (messageType == "file") extLower.uppercase() else null,
+                viewOnce = viewOnce
             )
             handleSendResult(roomId, msgId, result)
         } else {
@@ -2002,7 +2006,8 @@ class ChatViewModel : ViewModel() {
         uri: android.net.Uri,
         caption: String = "",
         replyToMessageId: String? = null,
-        explicitMessageType: String? = null
+        explicitMessageType: String? = null,
+        viewOnce: Boolean = false
     ) {
         val roomId = _activeRoomId.value ?: return
         val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
@@ -2036,7 +2041,8 @@ class ChatViewModel : ViewModel() {
             messageType = messageType,
             imageUrl = previewStr,
             mediaUrl = previewStr,
-            replyToMessageId = replyToMessageId
+            replyToMessageId = replyToMessageId,
+            viewOnce = viewOnce
         )
         _localMessages.value = listOf(pendingMsg) + _localMessages.value
 
@@ -2049,7 +2055,12 @@ class ChatViewModel : ViewModel() {
         } catch (_: Exception) {
         }
 
-        val previewText = if (caption.isNotBlank()) caption else if (messageType == "video") "Video" else "Image"
+        val previewText = when {
+            viewOnce -> if (messageType == "video") "1 Video" else "1 Photo"
+            caption.isNotBlank() -> caption
+            messageType == "video" -> "Video"
+            else -> "Image"
+        }
         applyOptimisticRoomSend(
             roomId = roomId,
             msgId = msgId,
@@ -2082,7 +2093,8 @@ class ChatViewModel : ViewModel() {
                     messageType = messageType,
                     text = caption,
                     replyToMessageId = replyToMessageId,
-                    scaleMinPct = 12
+                    scaleMinPct = 12,
+                    viewOnce = viewOnce
                 )
             } else {
                 handleSendResult(
@@ -2104,7 +2116,8 @@ class ChatViewModel : ViewModel() {
         text: String = "",
         replyToMessageId: String? = null,
         localPreviewUri: String? = null,
-        explicitMessageType: String? = null
+        explicitMessageType: String? = null,
+        viewOnce: Boolean = false
     ) {
         val extLower = extension.lowercase()
         val videoExts = setOf("mp4", "mov", "avi", "mkv", "3gp", "webm")
@@ -2146,7 +2159,8 @@ class ChatViewModel : ViewModel() {
             replyToMessageId = replyToMessageId,
             fileName = if (messageType == "file") text.takeIf { it.isNotBlank() } else null,
             fileSizeBytes = if (messageType == "file") imageBytes.size.toLong() else null,
-            fileExtension = if (messageType == "file") extLower.uppercase() else null
+            fileExtension = if (messageType == "file") extLower.uppercase() else null,
+            viewOnce = viewOnce
         )
         // Add to local immediately
         _localMessages.value = listOf(pendingMsg) + _localMessages.value
@@ -2163,7 +2177,9 @@ class ChatViewModel : ViewModel() {
         }
 
         // Optimistically update recent chats list (resetting previous read/delivered flags)
-        val previewText = if (messageType == "file") {
+        val previewText = if (viewOnce) {
+            if (messageType == "video") "1 Video" else "1 Photo"
+        } else if (messageType == "file") {
             com.chroma.studio.chat.data.formatFileRoomPreview(text, null)
         } else if (text.isNotBlank()) text else when (messageType) {
             "video" -> "Video"
@@ -2189,7 +2205,8 @@ class ChatViewModel : ViewModel() {
                 text = text,
                 replyToMessageId = replyToMessageId,
                 fileName = if (messageType == "file") text.takeIf { it.isNotBlank() } else null,
-                fileSizeBytes = if (messageType == "file") imageBytes.size.toLong() else null
+                fileSizeBytes = if (messageType == "file") imageBytes.size.toLong() else null,
+                viewOnce = viewOnce
             )
         }
     }
@@ -2596,6 +2613,40 @@ class ChatViewModel : ViewModel() {
             roomIds.forEach { id ->
                 repository.toggleFavorite(id, currentUserId, favorite)
             }
+        }
+    }
+
+    fun markViewOnceOpened(messageId: String) {
+        val roomId = _activeRoomId.value ?: return
+        val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val now = System.currentTimeMillis()
+        val targetMsg = (_serverMessages.value + _localMessages.value).firstOrNull { it.id == messageId }
+
+        val markOpenedTransform: (ChatMessage) -> ChatMessage = { msg ->
+            if (msg.id == messageId && msg.viewOnce) {
+                val updatedViewed = msg.viewedOnceBy + (currentUid to (msg.viewedOnceBy[currentUid] ?: now))
+                val updatedReadBy = msg.readBy + (currentUid to (msg.readBy[currentUid] ?: now))
+                msg.copy(viewedOnceBy = updatedViewed, readBy = updatedReadBy, isRead = true)
+            } else msg
+        }
+        _localMessages.value = _localMessages.value.map(markOpenedTransform)
+        _serverMessages.value = _serverMessages.value.map(markOpenedTransform)
+
+        try {
+            val appCtx = com.chroma.studio.ChromaApp.instance
+            com.chroma.studio.chat.data.ChatLocalCacheManager.markViewOnceOpenedLocally(
+                context = appCtx,
+                roomId = roomId,
+                messageId = messageId,
+                viewerUid = currentUid,
+                openedAtMs = now
+            )
+            com.chroma.studio.chat.data.ChatLocalCacheManager.evictCachedMediaUrl(appCtx, targetMsg?.imageUrl)
+            com.chroma.studio.chat.data.ChatLocalCacheManager.evictCachedMediaUrl(appCtx, targetMsg?.mediaUrl)
+        } catch (_: Exception) {}
+
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.markViewOnceOpened(roomId, messageId)
         }
     }
 

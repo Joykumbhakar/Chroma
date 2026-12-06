@@ -123,6 +123,7 @@ fun CustomSharedGalleryModal(
     val initialSharedItems = remember(chat.messages) {
         val list = mutableListOf<SharedMediaItem>()
         chat.messages.forEach { msg ->
+            if (msg.viewOnce) return@forEach
             val sender = msg.senderName.ifBlank { "User" }
             val time = msg.time.ifBlank { "Recent" }
             if (msg.mediaType.equals("image", ignoreCase = true) || !msg.mediaUrl.isNullOrBlank() || !msg.localUri.isNullOrBlank()) {

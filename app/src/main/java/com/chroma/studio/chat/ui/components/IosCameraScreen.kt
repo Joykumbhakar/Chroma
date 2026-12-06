@@ -359,7 +359,10 @@ fun IosCameraScreen(
     presetAudioDurationMs: Long = 0L,
     muxPresetAudioIntoOutput: Boolean = false,
     initialCaption: String = "",
-    autoDismissOnCapture: Boolean = true
+    autoDismissOnCapture: Boolean = true,
+    showViewOnceToggle: Boolean = false,
+    isViewOnce: Boolean = false,
+    onToggleViewOnce: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -759,6 +762,9 @@ fun IosCameraScreen(
             photoUri = capturedPhotoUri,
             videoUri = capturedVideoUri,
             captionText = captionText,
+            showViewOnceToggle = showViewOnceToggle,
+            isViewOnce = isViewOnce,
+            onToggleViewOnce = onToggleViewOnce,
             activeFilter = selectedFilter,
             filterIntensity = filterIntensity,
             aspectRatio = aspectRatio,
@@ -2349,6 +2355,9 @@ fun IosCameraReviewScreen(
     photoUri: Uri?,
     videoUri: Uri?,
     captionText: String,
+    showViewOnceToggle: Boolean = false,
+    isViewOnce: Boolean = false,
+    onToggleViewOnce: (() -> Unit)? = null,
     activeFilter: ProCameraFilter,
     filterIntensity: Float = 0.85f,
     aspectRatio: ProAspectRatio = ProAspectRatio.RATIO_4_3,
@@ -2693,6 +2702,47 @@ fun IosCameraReviewScreen(
                         innerTextField()
                     }
                 )
+
+                if (showViewOnceToggle && onToggleViewOnce != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isViewOnce) Color(0xFF0381FE) else Color.White.copy(alpha = 0.12f))
+                            .border(
+                                width = 1.25.dp,
+                                color = if (isViewOnce) Color(0xFF0381FE) else Color.White.copy(alpha = 0.5f),
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleViewOnce()
+                            }
+                            .padding(horizontal = if (isViewOnce) 10.dp else 0.dp)
+                            .height(28.dp)
+                            .widthIn(min = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "1",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            if (isViewOnce) {
+                                Text(
+                                    text = "View once",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Send Button (bakes final filter + aspect crop once without double-filtering)
                 if (isProcessingOutput) {

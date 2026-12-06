@@ -224,6 +224,7 @@ object ChatAdapters {
                 val parentProfile = userProfiles[parent.senderId]
                 val parentAuthor = if (parentIsMe) "You" else (parentProfile?.displayName?.takeIf { it.isNotBlank() } ?: parentProfile?.username?.takeIf { it.isNotBlank() } ?: "User")
                 val parentText = when {
+                    parent.viewOnce -> if (parent.messageType.equals("video", ignoreCase = true)) "1 Video" else "1 Photo"
                     parent.messageType.equals("music", ignoreCase = true) || parent.musicTrackId != null ->
                         "🎵 ${parent.musicTitle?.takeIf { it.isNotBlank() } ?: "Music track"}"
                     parent.messageType.equals("flash_video", ignoreCase = true) || parent.flashVideoId != null -> "⚡ Flash video"
@@ -259,6 +260,7 @@ object ChatAdapters {
             text = when {
                 isPoll -> null
                 mappedMediaType == "voice" -> null
+                msg.viewOnce && msg.senderId != currentUid && currentUid.isNotBlank() && msg.viewedOnceBy.containsKey(currentUid) -> null
                 mappedMediaType == "file" -> fileResolved?.second
                 mappedMediaType in listOf("image", "video") && (msg.text == "🔒 Message encrypted" || msg.text.isBlank()) -> null
                 else -> msg.text.takeIf { it.isNotBlank() } ?: msg.flashVideoCaption
@@ -306,6 +308,8 @@ object ChatAdapters {
             musicDurationSec = msg.musicDurationSec,
             deliveredTo = msg.deliveredTo,
             readBy = msg.readBy,
+            viewOnce = msg.viewOnce,
+            viewedOnceBy = msg.viewedOnceBy,
             fontStyle = msg.fontStyle,
             errorReason = msg.errorReason
         )

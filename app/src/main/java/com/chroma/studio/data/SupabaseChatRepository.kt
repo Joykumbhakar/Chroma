@@ -348,7 +348,8 @@ class SupabaseChatRepository {
         musicCoverUrl: String? = null,
         musicAudioUrl: String? = null,
         musicStartSec: Int = 0,
-        musicDurationSec: Int = 15
+        musicDurationSec: Int = 15,
+        viewOnce: Boolean = false
     ): com.chroma.studio.chat.data.SendMessageResult = withContext(Dispatchers.IO) {
         val currentUser = auth.currentUser ?: return@withContext com.chroma.studio.chat.data.SendMessageResult.Failure(
             reason = com.chroma.studio.chat.data.SendFailureReason.UNAUTHENTICATED,
@@ -407,7 +408,8 @@ class SupabaseChatRepository {
                 musicCoverUrl = musicCoverUrl,
                 musicAudioUrl = musicAudioUrl,
                 musicStartSec = musicStartSec,
-                musicDurationSec = musicDurationSec
+                musicDurationSec = musicDurationSec,
+                viewOnce = viewOnce
             )
 
             val roomRef = chatsCollection.document(roomId)
@@ -438,6 +440,8 @@ class SupabaseChatRepository {
                 "Replied to story: $text"
             } else if (messageType == "file") {
                 com.chroma.studio.chat.data.formatFileRoomPreview(fileName, text)
+            } else if (viewOnce) {
+                if (messageType == "video") "1 Video" else "1 Photo"
             } else if (imageUrl != null) {
                 if (messageType == "video") "Sent a video" else if (messageType == "audio") "Voice message" else "Sent an image"
             } else if (workId != null) {
@@ -490,6 +494,8 @@ class SupabaseChatRepository {
             }
             if (recipients.isNotEmpty()) {
                 val displaySnippet = when {
+                    viewOnce && messageType == "video" -> "🎥 View once video"
+                    viewOnce -> "📷 View once photo"
                     messageType == "flash_video" || flashVideoId != null -> "⚡ Shared a Flash video"
                     messageType == "audio" || messageType == "voice" -> "🎤 Voice message"
                     messageType == "video" -> "🎥 Sent a video"
@@ -618,7 +624,8 @@ class SupabaseChatRepository {
         musicCoverUrl: String? = null,
         musicAudioUrl: String? = null,
         musicStartSec: Int = 0,
-        musicDurationSec: Int = 15
+        musicDurationSec: Int = 15,
+        viewOnce: Boolean = false
     ): Boolean = sendMessageDetailed(
         roomId = roomId,
         text = text,
@@ -652,8 +659,39 @@ class SupabaseChatRepository {
         musicCoverUrl = musicCoverUrl,
         musicAudioUrl = musicAudioUrl,
         musicStartSec = musicStartSec,
-        musicDurationSec = musicDurationSec
+        musicDurationSec = musicDurationSec,
+        viewOnce = viewOnce
     ) is com.chroma.studio.chat.data.SendMessageResult.Success
+
+    /**
+     * Marks a View Once media message as opened by the current user (`viewedOnceBy.<uid>` + `readBy.<uid>`).
+     * Allowed under `isValidMessageParticipantUpdate()` so recipients cannot re-open it.
+     */
+    suspend fun markViewOnceOpened(roomId: String, messageId: String): Boolean = withContext(Dispatchers.IO) {
+        val currentUser = auth.currentUser ?: return@withContext false
+        if (roomId.isBlank() || messageId.isBlank()) return@withContext false
+        val now = System.currentTimeMillis()
+        try {
+            val msgRef = chatsCollection.document(roomId).collection("messages").document(messageId)
+            val updates = mutableMapOf<String, Any>(
+                "viewedOnceBy.${currentUser.uid}" to now,
+                "readBy.${currentUser.uid}" to now,
+                "isDelivered" to true,
+                "delivered" to true
+            )
+            val isGroupRoom = roomIsGroupCache[roomId] ?: roomId.startsWith("group_")
+            if (!isGroupRoom) {
+                updates["isRead"] = true
+                updates["read"] = true
+                updates["readAt"] = now
+            }
+            msgRef.update(updates).await()
+            true
+        } catch (e: Exception) {
+            Log.e("SupabaseChatRepository", "Error marking View Once message opened", e)
+            false
+        }
+    }
 
     suspend fun sendFlashVideoMessage(
         roomId: String,

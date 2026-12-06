@@ -157,9 +157,28 @@ data class ChatMessage(
     val musicDurationSec: Int = 15,
     val deliveredTo: Map<String, Long> = emptyMap(),
     val readBy: Map<String, Long> = emptyMap(),
+    val viewOnce: Boolean = false,
+    val viewedOnceBy: Map<String, Long> = emptyMap(),
     val fontStyle: String? = null,
     val errorReason: String? = null
-)
+) {
+    /** True when this message is an ephemeral one-time view photo or video. */
+    fun isViewOnceMedia(): Boolean = viewOnce && mediaType in listOf("image", "video", "image_stack")
+
+    /**
+     * Resolves whether a View Once message should render in its Opened/expired state for the current user:
+     * - Incoming: opened once `currentUserId` has recorded an open timestamp in [viewedOnceBy].
+     * - Outgoing: opened once any recipient (UID != senderId) has opened it.
+     */
+    fun isViewOnceOpenedFor(currentUserId: String, isOutgoing: Boolean = senderId == currentUserId): Boolean {
+        if (!isViewOnceMedia()) return false
+        return if (isOutgoing) {
+            viewedOnceBy.any { (uid, _) -> uid.isNotBlank() && uid != senderId }
+        } else {
+            currentUserId.isNotBlank() && viewedOnceBy.containsKey(currentUserId)
+        }
+    }
+}
 
 @Immutable
 data class ChatConversation(

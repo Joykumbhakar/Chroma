@@ -223,6 +223,9 @@ fun OscellionGalleryLayout(
     submitLabel: String? = null,
     showCameraTile: Boolean = true,
     showCaptionInput: Boolean = false,
+    showViewOnceToggle: Boolean = false,
+    isViewOnce: Boolean = false,
+    onToggleViewOnce: (() -> Unit)? = null,
     singleTapImmediate: Boolean = (maxSelection == 1 && !showCaptionInput),
     showAlbumsTab: Boolean = true,
     showHeader: Boolean = true,
@@ -646,6 +649,9 @@ fun OscellionGalleryLayout(
                         searchQuery = searchQuery,
                         showCameraTile = showCameraTile && selectedAlbum == "All" && searchQuery.isBlank(),
                         showCaptionInput = showCaptionInput,
+                        showViewOnceToggle = showViewOnceToggle,
+                        isViewOnce = isViewOnce,
+                        onToggleViewOnce = onToggleViewOnce,
                         captionText = captionText,
                         dragSelectEnabled = (onMediaItemClickOverride == null),
                         customBottomBar = customBottomBar,
@@ -844,6 +850,9 @@ fun OscellionGalleryLayout(
                     searchQuery = searchQuery,
                     showCameraTile = showCameraTile && selectedAlbum == "All" && searchQuery.isBlank(),
                     showCaptionInput = showCaptionInput,
+                    showViewOnceToggle = showViewOnceToggle,
+                    isViewOnce = isViewOnce,
+                    onToggleViewOnce = onToggleViewOnce,
                     captionText = captionText,
                     dragSelectEnabled = (onMediaItemClickOverride == null),
                     customBottomBar = customBottomBar,
@@ -1468,6 +1477,9 @@ private fun GalleryMainBody(
     onToggleSearch: (() -> Unit)? = null,
     showCameraTile: Boolean,
     showCaptionInput: Boolean,
+    showViewOnceToggle: Boolean = false,
+    isViewOnce: Boolean = false,
+    onToggleViewOnce: (() -> Unit)? = null,
     captionText: String,
     dragSelectEnabled: Boolean = true,
     customBottomBar: (@Composable () -> Unit)? = null,
@@ -1919,6 +1931,9 @@ private fun GalleryMainBody(
                     selectedUris = selectedUris,
                     maxSelection = maxSelection,
                     showCaptionInput = showCaptionInput,
+                    showViewOnceToggle = showViewOnceToggle,
+                    isViewOnce = isViewOnce,
+                    onToggleViewOnce = onToggleViewOnce,
                     captionText = captionText,
                     onCaptionChange = onCaptionChange,
                     onSelectAll = onSelectAll,
@@ -2617,6 +2632,9 @@ private fun GalleryFloatingSelectionDock(
     selectedUris: List<Uri>,
     maxSelection: Int,
     showCaptionInput: Boolean,
+    showViewOnceToggle: Boolean = false,
+    isViewOnce: Boolean = false,
+    onToggleViewOnce: (() -> Unit)? = null,
     captionText: String,
     dragSelectEnabled: Boolean = true,
     customBottomBar: (@Composable () -> Unit)? = null,
@@ -2803,6 +2821,43 @@ private fun GalleryFloatingSelectionDock(
                             modifier = Modifier.size(16.dp)
                         ) {
                             Icon(Lucide.X, null, tint = colors.textMuted, modifier = Modifier.size(10.dp))
+                        }
+                    }
+                    if (showViewOnceToggle && onToggleViewOnce != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isViewOnce) Color(0xFF0381FE) else Color.Transparent)
+                                .border(
+                                    width = if (isViewOnce) 1.5.dp else 1.25.dp,
+                                    color = if (isViewOnce) Color(0xFF0381FE) else colors.textMuted.copy(alpha = 0.6f),
+                                    shape = CircleShape
+                                )
+                                .clickable { onToggleViewOnce() }
+                                .padding(horizontal = if (isViewOnce) 9.dp else 0.dp)
+                                .height(26.dp)
+                                .widthIn(min = 26.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "1",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isViewOnce) Color.White else colors.textMuted
+                                )
+                                if (isViewOnce) {
+                                    Text(
+                                        text = "View once",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                     }
                 }

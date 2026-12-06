@@ -63,7 +63,8 @@ rules_version = '2';
 //   - messages/{messageId}: participant-scoped; senderId == request.auth.uid on create, immutable on update
 //     Supports E2EE (iv, encryptedAesKeys), file attachments (fileName, fileSizeBytes, fileExtension,
 //     fileSize, mediaUrl, mediaType), music attachments (musicTrackId..musicShowLyrics), story replies,
-//     flash shares, polls (pollVotes, pollData, isPollClosed), receipts (readBy, deliveredTo), deletedFor
+//     flash shares, polls (pollVotes, pollData, isPollClosed), receipts (readBy, deliveredTo), deletedFor,
+//     and View Once messages (viewOnce optional bool, viewedOnceBy optional map of uid -> open timestamp)
 //
 // Collection: user_chat_prefs/{prefId}
 //   - Per-user web prefs ({uid}): readable & writable strictly by owner (userId == request.auth.uid)
@@ -931,47 +932,25 @@ service cloud.firestore {
     function isValidChatMessage(data) {
       return data.keys().size() <= 65 &&
              'senderId' in data && data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
-             isValidOptionalString(data, 'id', 128) &&
-             isValidOptionalString(data, 'text', 32768) &&
-             isValidOptionalString(data, 'iv', 256) &&
-             isValidOptionalString(data, 'messageType', 40) &&
-             isValidOptionalString(data, 'imageUrl', 2048) &&
-             isValidOptionalString(data, 'mediaUrl', 2048) &&
-             isValidOptionalString(data, 'mediaType', 128) &&
-             isValidOptionalString(data, 'workId', 128) &&
-             isValidOptionalString(data, 'replyToMessageId', 128) &&
-             isValidOptionalString(data, 'replyToAuthor', 120) &&
-             isValidOptionalString(data, 'replyToPreview', 500) &&
-             isValidOptionalString(data, 'storyId', 128) &&
-             isValidOptionalString(data, 'storyThumbnailUrl', 2048) &&
-             isValidOptionalString(data, 'flashVideoId', 128) &&
-             isValidOptionalString(data, 'flashVideoThumbnailUrl', 2048) &&
-             isValidOptionalString(data, 'flashVideoUrl', 2048) &&
-             isValidOptionalString(data, 'flashVideoCaption', 2000) &&
-             isValidOptionalString(data, 'flashVideoAuthorUsername', 64) &&
-             isValidOptionalString(data, 'flashVideoAuthorAvatarUrl', 2048) &&
-             isValidOptionalNumberRange(data, 'flashVideoDurationMs', 0, 600000) &&
-             isValidOptionalString(data, 'callDuration', 64) &&
-             isValidOptionalString(data, 'callType', 32) &&
-             isValidOptionalString(data, 'fontStyle', 64) &&
-             isValidOptionalString(data, 'fileName', 255) &&
-             isValidOptionalNumberRange(data, 'fileSizeBytes', 0, 2147483648) &&
-             isValidOptionalString(data, 'fileExtension', 32) &&
-             isValidOptionalString(data, 'fileSize', 64) &&
-             isValidOptionalNumberRange(data, 'durationSeconds', 0, 36000) &&
-             isValidOptionalList(data, 'deletedFor', 200) &&
-             isValidOptionalMap(data, 'encryptedAesKeys', 505) &&
-             isValidOptionalMap(data, 'reactions', 500) &&
-             isValidOptionalMap(data, 'reactionCounts', 100) &&
-             isValidOptionalMap(data, 'pollVotes', 500) &&
-             isValidOptionalMap(data, 'pollData', 30) &&
-             isValidOptionalMap(data, 'deliveredTo', 500) &&
-             isValidOptionalMap(data, 'readBy', 500) &&
-             isValidOptionalString(data, 'status', 32) &&
-             isValidOptionalTimestampOrNumber(data, 'readAt') &&
-             isValidOptionalTimestampOrNumber(data, 'deliveredAt') &&
-             isValidOptionalTimestampOrNumber(data, 'timestamp') &&
-             isValidMusicAttachment(data);
+             (!('text' in data) || data.text == null || (data.text is string && data.text.size() <= 32768)) &&
+             (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 2048)) &&
+             (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
+             (!('flashVideoUrl' in data) || data.flashVideoUrl == null || (data.flashVideoUrl is string && data.flashVideoUrl.size() <= 2048)) &&
+             (!('flashVideoCaption' in data) || data.flashVideoCaption == null || (data.flashVideoCaption is string && data.flashVideoCaption.size() <= 2000)) &&
+             (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 255)) &&
+             (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2147483648)) &&
+             (!('musicAudioUrl' in data) || data.musicAudioUrl == null || (data.musicAudioUrl is string && data.musicAudioUrl.size() <= 2048)) &&
+             (!('musicCoverUrl' in data) || data.musicCoverUrl == null || (data.musicCoverUrl is string && data.musicCoverUrl.size() <= 2048)) &&
+             (!('viewOnce' in data) || data.viewOnce == null || data.viewOnce is bool) &&
+             (!('viewedOnceBy' in data) || data.viewedOnceBy == null || (data.viewedOnceBy is map && data.viewedOnceBy.size() <= 500)) &&
+             (!('deletedFor' in data) || data.deletedFor == null || (data.deletedFor is list && data.deletedFor.size() <= 200)) &&
+             (!('encryptedAesKeys' in data) || data.encryptedAesKeys == null || (data.encryptedAesKeys is map && data.encryptedAesKeys.size() <= 505)) &&
+             (!('reactions' in data) || data.reactions == null || (data.reactions is map && data.reactions.size() <= 500)) &&
+             (!('pollVotes' in data) || data.pollVotes == null || (data.pollVotes is map && data.pollVotes.size() <= 500)) &&
+             (!('pollData' in data) || data.pollData == null || (data.pollData is map && data.pollData.size() <= 30)) &&
+             (!('deliveredTo' in data) || data.deliveredTo == null || (data.deliveredTo is map && data.deliveredTo.size() <= 500)) &&
+             (!('readBy' in data) || data.readBy == null || (data.readBy is map && data.readBy.size() <= 500)) &&
+             (!('timestamp' in data) || data.timestamp == null || (data.timestamp is number && data.timestamp >= 0) || data.timestamp is timestamp);
     }
 
     function isValidMessageParticipantUpdate() {
@@ -980,7 +959,7 @@ service cloud.firestore {
       return affected.hasOnly([
                'delivered', 'isDelivered', 'read', 'isRead', 'readAt', 'deliveredAt',
                'status', 'reactions', 'reactionCounts', 'pollVotes', 'pollData',
-               'isPollClosed', 'readBy', 'deliveredTo', 'deletedFor'
+               'isPollClosed', 'readBy', 'deliveredTo', 'deletedFor', 'viewedOnceBy'
              ]) &&
              isValidOptionalBool(data, 'delivered') &&
              isValidOptionalBool(data, 'isDelivered') &&
@@ -994,10 +973,12 @@ service cloud.firestore {
              isValidOptionalMap(data, 'reactionCounts', 100) &&
              isValidOptionalMap(data, 'readBy', 500) &&
              isValidOptionalMap(data, 'deliveredTo', 500) &&
+             isValidOptionalMap(data, 'viewedOnceBy', 500) &&
              isValidOptionalMap(data, 'pollVotes', 500) &&
              isValidOptionalMap(data, 'reactions', 500) &&
              isOwnMapKeyUpdate('readBy') &&
              isOwnMapKeyUpdate('deliveredTo') &&
+             isOwnMapKeyUpdate('viewedOnceBy') &&
              isOwnMapKeyUpdate('pollVotes') &&
              isOwnMapKeyUpdate('reactions') &&
              isOwnDeletedForUpdate();

@@ -1330,7 +1330,7 @@ private fun ChatScreenContent(
 
 
 
-    fun sendCapturedPhoto(uri: Uri, caption: String?) {
+    fun sendCapturedPhoto(uri: Uri, caption: String?, viewOnce: Boolean = false) {
         val replyQuoteSnapshot = activeReplyQuote
         val photoMsg = ChatMessage(
             id = "m_${System.currentTimeMillis()}",
@@ -1342,7 +1342,8 @@ private fun ChatScreenContent(
             text = caption?.takeIf { it.isNotBlank() },
             time = getCurrentTimeFormatted(),
             status = "pending",
-            replyTo = replyQuoteSnapshot
+            replyTo = replyQuoteSnapshot,
+            viewOnce = viewOnce
         )
         activeReplyQuote = null
         if (chatViewModel == null || activeChatId.startsWith("mock_")) {
@@ -1353,11 +1354,12 @@ private fun ChatScreenContent(
                 uri = uri,
                 caption = caption ?: "",
                 replyToMessageId = replyQuoteSnapshot?.messageId,
-                explicitMessageType = "image"
+                explicitMessageType = "image",
+                viewOnce = viewOnce
             )
         }
         SoundManager.playSend()
-        showToast("Sending photo…")
+        showToast(if (viewOnce) "Sending view once photo…" else "Sending photo…")
     }
 
     fun sendStickerMessage(sticker: StickerItem) {
@@ -1393,7 +1395,7 @@ private fun ChatScreenContent(
         showToast("Sticker sent ✨")
     }
 
-    fun sendCapturedVideo(uri: Uri, caption: String?) {
+    fun sendCapturedVideo(uri: Uri, caption: String?, viewOnce: Boolean = false) {
         val replyQuoteSnapshot = activeReplyQuote
         val videoMsg = ChatMessage(
             id = "m_${System.currentTimeMillis()}",
@@ -1405,7 +1407,8 @@ private fun ChatScreenContent(
             text = caption?.takeIf { it.isNotBlank() },
             time = getCurrentTimeFormatted(),
             status = "pending",
-            replyTo = replyQuoteSnapshot
+            replyTo = replyQuoteSnapshot,
+            viewOnce = viewOnce
         )
         activeReplyQuote = null
         if (chatViewModel == null || activeChatId.startsWith("mock_")) {
@@ -1416,11 +1419,12 @@ private fun ChatScreenContent(
                 uri = uri,
                 caption = caption ?: "",
                 replyToMessageId = replyQuoteSnapshot?.messageId,
-                explicitMessageType = "video"
+                explicitMessageType = "video",
+                viewOnce = viewOnce
             )
         }
         SoundManager.playSend()
-        showToast("Sending video…")
+        showToast(if (viewOnce) "Sending view once video…" else "Sending video…")
     }
 
 
@@ -1844,6 +1848,10 @@ private fun ChatScreenContent(
 
     var previewLightboxIndex by remember { mutableIntStateOf(0) }
 
+    var activeViewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
+
+    var sendAsViewOnce by remember { mutableStateOf(false) }
+
     var messagePendingDelete by remember { mutableStateOf<ChatMessage?>(null) }
 
     var showDeleteSelectedMessagesConfirm by remember { mutableStateOf(false) }
@@ -2139,6 +2147,8 @@ private fun ChatScreenContent(
             }
             isGalleryPickerOpen -> isGalleryPickerOpen = false
             isNewMessageModalOpen -> isNewMessageModalOpen = false
+
+            activeViewOnceMessage != null -> activeViewOnceMessage = null
 
             previewLightboxImage != null -> previewLightboxImage = null
 
@@ -3276,6 +3286,7 @@ private fun ChatScreenContent(
                         onSelectContextMenuMessage = { msg -> selectedMessageForContextMenu = msg },
                         onStartReply = { msg ->
                             val replySnippet = when {
+                                msg.isViewOnceMedia() -> if (msg.mediaType == "video") "1 Video" else "1 Photo"
                                 msg.mediaType == "voice" -> "🎤 Voice message"
                                 msg.mediaType == "image" || msg.mediaType == "image_stack" -> "📷 Photo"
                                 msg.mediaType == "video" -> "🎥 Video"
@@ -3319,6 +3330,23 @@ private fun ChatScreenContent(
                             previewLightboxList = urls
                             previewLightboxImage = urls.getOrElse(idx) { urls.firstOrNull() }
                             previewLightboxIndex = idx
+                        },
+                        onViewOnceClick = { msg ->
+                            val isOutgoingMsg = msg.senderId == currentUser.id
+                            when {
+                                isOutgoingMsg -> {
+                                    showToast("For privacy, view once media can't be viewed after sending")
+                                }
+                                msg.isViewOnceOpenedFor(currentUser.id, isOutgoing = false) -> {
+                                    showToast("This view once media has already been opened")
+                                }
+                                (msg.mediaUrl ?: msg.localUri).isNullOrBlank() -> {
+                                    showToast("This view once media is unavailable")
+                                }
+                                else -> {
+                                    activeViewOnceMessage = msg
+                                }
+                            }
                         },
                         onViewPollVotes = { poll ->
                             activePollForDetails = poll
@@ -4461,6 +4489,34 @@ private fun ChatScreenContent(
 
         }
 
+        activeViewOnceMessage?.let { voMsg ->
+            ViewOnceMediaViewerModal(
+                message = voMsg,
+                onMarkViewed = {
+                    val now = System.currentTimeMillis()
+                    if (chatViewModel == null || activeChatId.startsWith("mock_")) {
+                        chats = chats.map { c ->
+                            if (c.id == activeChatId) {
+                                c.copy(messages = c.messages.map { m ->
+                                    if (m.id == voMsg.id) {
+                                        m.copy(
+                                            viewedOnceBy = m.viewedOnceBy + (currentUser.id to now),
+                                            status = "read"
+                                        )
+                                    } else m
+                                })
+                            } else c
+                        }
+                    } else {
+                        chatViewModel.markViewOnceOpened(voMsg.id)
+                    }
+                },
+                onClose = {
+                    activeViewOnceMessage = null
+                }
+            )
+        }
+
 
 
         // Delete Message Confirmation Modal
@@ -4793,7 +4849,7 @@ private fun ChatScreenContent(
 
 
         // Centralized Chat Media Dispatcher (handles single or batch image_stack with validation and compression)
-        val dispatchChatMedia: (List<Uri>, String?) -> Unit = sendMediaLabel@{ uris, caption ->
+        val dispatchChatMedia: (List<Uri>, String?, Boolean) -> Unit = sendMediaLabel@{ uris, caption, isViewOnce ->
             val replyQuoteSnapshot = activeReplyQuote
 
             // 1. Enforce 100 MB video size limit
@@ -4811,7 +4867,38 @@ private fun ChatScreenContent(
                 return@sendMediaLabel
             }
 
-            if (uris.size > 1) {
+            if (uris.size > 1 && isViewOnce) {
+                for (uri in uris) {
+                    val isVideo = ChatMediaLimiter.isVideoUri(context, uri)
+                    if (chatViewModel == null || activeChatId.startsWith("mock_")) {
+                        val voMsg = ChatMessage(
+                            id = "m_${System.currentTimeMillis()}_${uris.indexOf(uri)}",
+                            senderId = currentUser.id,
+                            senderName = currentUser.name,
+                            mediaType = if (isVideo) "video" else "image",
+                            localUri = uri.toString(),
+                            mediaUrl = uri.toString(),
+                            text = caption?.takeIf { it.isNotBlank() },
+                            time = getCurrentTimeFormatted(),
+                            status = "sent",
+                            replyTo = replyQuoteSnapshot,
+                            viewOnce = true
+                        )
+                        chats = chats.map { if (it.id == activeChatId) it.copy(messages = it.messages + voMsg) else it }
+                    } else {
+                        chatViewModel.sendMediaUri(
+                            context = context,
+                            uri = uri,
+                            caption = caption ?: "",
+                            replyToMessageId = replyQuoteSnapshot?.messageId,
+                            explicitMessageType = if (isVideo) "video" else "image",
+                            viewOnce = true
+                        )
+                    }
+                }
+                SoundManager.playSend()
+                showToast("Sending ${uris.size} view once items…")
+            } else if (uris.size > 1) {
                 val newMediaMsg = ChatMessage(
                     id = "m_${System.currentTimeMillis()}",
                     senderId = currentUser.id,
@@ -4856,7 +4943,8 @@ private fun ChatScreenContent(
                     text = caption?.takeIf { it.isNotBlank() },
                     time = getCurrentTimeFormatted(),
                     status = "sent",
-                    replyTo = replyQuoteSnapshot
+                    replyTo = replyQuoteSnapshot,
+                    viewOnce = isViewOnce
                 )
 
                 if (chatViewModel == null || activeChatId.startsWith("mock_")) {
@@ -4867,22 +4955,34 @@ private fun ChatScreenContent(
                         uri = uri,
                         caption = caption ?: "",
                         replyToMessageId = replyQuoteSnapshot?.messageId,
-                        explicitMessageType = if (isVideo) "video" else "image"
+                        explicitMessageType = if (isVideo) "video" else "image",
+                        viewOnce = isViewOnce
                     )
                 }
 
                 SoundManager.playSend()
-                showToast(if (isVideo) "Sending video…" else "Sending photo…")
+                showToast(
+                    when {
+                        isViewOnce && isVideo -> "Sending view once video…"
+                        isViewOnce -> "Sending view once photo…"
+                        isVideo -> "Sending video…"
+                        else -> "Sending photo…"
+                    }
+                )
             }
 
             activeReplyQuote = null
+            sendAsViewOnce = false
             isGalleryPickerOpen = false
         }
 
         // Custom In-App Gallery Picker Modal
         if (isGalleryPickerOpen) {
             CustomGalleryPickerModal(
-                onDismiss = { isGalleryPickerOpen = false },
+                onDismiss = {
+                    sendAsViewOnce = false
+                    isGalleryPickerOpen = false
+                },
                 onLaunchCamera = {
                     isGalleryPickerOpen = false
                     launchCamera()
@@ -4890,8 +4990,11 @@ private fun ChatScreenContent(
                 onRequestMediaPermission = {
                     mediaPermissionLauncher.launch(PermissionHelper.getMediaPermissions())
                 },
+                showViewOnceToggle = true,
+                isViewOnce = sendAsViewOnce,
+                onToggleViewOnce = { sendAsViewOnce = !sendAsViewOnce },
                 onSendMedia = { uris, caption ->
-                    dispatchChatMedia(uris, caption)
+                    dispatchChatMedia(uris, caption, sendAsViewOnce)
                 },
                 onEditMedia = { uris, startIndex, caption ->
                     isGalleryPickerOpen = false
@@ -4914,16 +5017,18 @@ private fun ChatScreenContent(
                 onExportSuccess = { singleEditedUri ->
                     val urisToSend = listOf(singleEditedUri)
                     val caption = editingChatCaption
+                    val viewOnce = sendAsViewOnce
                     editingChatPhotoUris = null
                     editingChatCaption = null
-                    dispatchChatMedia(urisToSend, caption)
+                    dispatchChatMedia(urisToSend, caption, viewOnce)
                 },
                 onExportAllSuccess = { allEditedUris ->
                     val urisToSend = allEditedUris
                     val caption = editingChatCaption
+                    val viewOnce = sendAsViewOnce
                     editingChatPhotoUris = null
                     editingChatCaption = null
-                    dispatchChatMedia(urisToSend, caption)
+                    dispatchChatMedia(urisToSend, caption, viewOnce)
                 },
                 onBack = {
                     editingChatPhotoUris = null
@@ -4938,21 +5043,34 @@ private fun ChatScreenContent(
 
             IosCameraScreen(
 
-                onDismiss = { isIosCameraOpen = false },
+                onDismiss = {
+                    sendAsViewOnce = false
+                    isIosCameraOpen = false
+                },
+
+                showViewOnceToggle = true,
+
+                isViewOnce = sendAsViewOnce,
+
+                onToggleViewOnce = { sendAsViewOnce = !sendAsViewOnce },
 
                 onPhotoCaptured = { uri, caption ->
 
+                    val viewOnce = sendAsViewOnce
+                    sendAsViewOnce = false
                     isIosCameraOpen = false
 
-                    sendCapturedPhoto(uri, caption)
+                    sendCapturedPhoto(uri, caption, viewOnce = viewOnce)
 
                 },
 
                 onVideoCaptured = { uri, caption ->
 
+                    val viewOnce = sendAsViewOnce
+                    sendAsViewOnce = false
                     isIosCameraOpen = false
 
-                    sendCapturedVideo(uri, caption)
+                    sendCapturedVideo(uri, caption, viewOnce = viewOnce)
 
                 }
 
@@ -5632,6 +5750,8 @@ private fun ChatScreenContent(
                 onReply = {
 
                     val replySnippet = when {
+
+                        msg.isViewOnceMedia() -> if (msg.mediaType == "video") "1 Video" else "1 Photo"
 
                         msg.mediaType == "voice" -> "🎤 Voice message"
 

@@ -151,7 +151,8 @@ fun ActiveChatMessageStream(
     onExpandVisibleCount: (Int) -> Unit,
     onReachedBottom: () -> Unit = {},
     onStoryClick: ((storyId: String?, storyThumbnailUrl: String?) -> Unit)? = null,
-    onFlashVideoClick: ((String) -> Unit)? = null
+    onFlashVideoClick: ((String) -> Unit)? = null,
+    onViewOnceClick: (ChatMessage) -> Unit = {}
 ) {
     val colors = LocalChatColors.current
     var quoteHighlightedMessageId by remember(activeChat.id) { mutableStateOf<String?>(null) }
@@ -474,7 +475,8 @@ fun ActiveChatMessageStream(
                             }
                         },
                         onStoryClick = onStoryClick,
-                        onFlashVideoClick = onFlashVideoClick
+                        onFlashVideoClick = onFlashVideoClick,
+                        onViewOnceClick = { onViewOnceClick(msg) }
                     )
                 }
 
@@ -598,6 +600,7 @@ fun ActiveChatMessageStream(
                     isSelected = selectedMessageIds.contains(msg.id),
                     isHighlighted = (effectiveHighlightedId == msg.id),
                     config = bubbleConfig,
+                    currentUserId = currentUser.id,
                     callbacks = rowCallbacks,
                     modifier = Modifier.padding(vertical = if (isConsecutive) 1.5.dp else 4.dp)
                 )

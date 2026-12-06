@@ -80,6 +80,7 @@ import com.chroma.studio.chat.data.AccentColorType
 import com.chroma.studio.chat.data.BubbleAnimationStyle
 import com.chroma.studio.chat.data.BubbleStyleType
 import com.chroma.studio.chat.data.ChatConversation
+import com.chroma.studio.chat.data.ChatMessage
 import com.chroma.studio.chat.data.CoverBannerPreset
 import com.chroma.studio.chat.data.CustomCornerConfig
 import com.chroma.studio.chat.data.GroupMember
@@ -1416,10 +1417,12 @@ private fun ContactInfoSharedContentSection(
         when (mediaTab) {
             0 -> {
                 val sharedMedia = remember(chat.messages) {
-                    chat.messages.flatMap { msg ->
-                        if (msg.mediaUrls.isNotEmpty()) msg.mediaUrls
-                        else listOfNotNull(msg.mediaUrl.takeIf { !it.isNullOrBlank() } ?: msg.localUri.takeIf { !it.isNullOrBlank() })
-                    }.filter { it.isNotBlank() }.take(3)
+                    chat.messages
+                        .filter { !it.viewOnce }
+                        .flatMap { msg ->
+                            if (msg.mediaUrls.isNotEmpty()) msg.mediaUrls
+                            else listOfNotNull(msg.mediaUrl.takeIf { !it.isNullOrBlank() } ?: msg.localUri.takeIf { !it.isNullOrBlank() })
+                        }.filter { it.isNotBlank() }.take(3)
                 }
                 if (sharedMedia.isNotEmpty()) {
                     Row(
@@ -5248,6 +5251,238 @@ fun EmojiReactionPickerModal(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Dedicated full-screen ephemeral viewer for WhatsApp-style View Once photos and videos.
+ * Enforces FLAG_SECURE on both dialog and host windows while visible to block screenshots
+ * and screen recordings, hides save/forward controls, and calls [onMarkViewed] on open.
+ */
+@Composable
+fun ViewOnceMediaViewerModal(
+    message: ChatMessage,
+    onMarkViewed: () -> Unit,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val mediaUrl = message.mediaUrl ?: message.localUri
+    val isVideo = message.mediaType == "video"
+
+    LaunchedEffect(message.id) {
+        onMarkViewed()
+    }
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(view) {
+            val dialogWindow = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            val activityWindow = (context as? android.app.Activity)?.window
+            val prevActivitySecure = ((activityWindow?.attributes?.flags ?: 0) and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0
+            dialogWindow?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            activityWindow?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            onDispose {
+                dialogWindow?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                if (!prevActivitySecure) {
+                    activityWindow?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
+
+        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(
+            isDark = true,
+            clearPlatformDim = false
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            if (!mediaUrl.isNullOrBlank()) {
+                if (isVideo) {
+                    var isPaused by remember(mediaUrl) { mutableStateOf(false) }
+                    val player = remember(mediaUrl, context) {
+                        androidx.media3.exoplayer.ExoPlayer.Builder(context).build().apply {
+                            setMediaItem(androidx.media3.common.MediaItem.fromUri(mediaUrl))
+                            repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                            playWhenReady = true
+                            prepare()
+                            play()
+                        }
+                    }
+                    DisposableEffect(player) {
+                        onDispose {
+                            runCatching {
+                                player.stop()
+                                player.release()
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable {
+                                if (player.isPlaying) {
+                                    player.pause()
+                                    isPaused = true
+                                } else {
+                                    player.play()
+                                    isPaused = false
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        androidx.compose.ui.viewinterop.AndroidView(
+                            factory = { ctx ->
+                                androidx.media3.ui.AspectRatioFrameLayout(ctx).apply {
+                                    resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    val tv = android.view.TextureView(ctx)
+                                    addView(
+                                        tv,
+                                        android.view.ViewGroup.LayoutParams(
+                                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                            android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                    )
+                                    tag = tv
+                                }
+                            },
+                            update = { frame ->
+                                val tv = frame.tag as? android.view.TextureView
+                                player.setVideoTextureView(tv)
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        if (isPaused) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Lucide.Play, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    }
+                } else {
+                    AsyncImage(
+                        model = coil.request.ImageRequest.Builder(context)
+                            .data(mediaUrl)
+                            .diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                            .memoryCachePolicy(coil.request.CachePolicy.READ_ONLY)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "View once photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                Text(
+                    text = "Media unavailable",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 14.sp,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+
+            // Top bar: (1) View once header + Close button (no Save/Forward)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0381FE)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "1",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = message.senderName.ifBlank { "View once" },
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${if (isVideo) "Video" else "Photo"} · Set to view once",
+                        color = Color.White.copy(alpha = 0.75f),
+                        fontSize = 11.5.sp
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                ) {
+                    Icon(Lucide.X, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            // Optional caption + privacy footer
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!message.text.isNullOrBlank()) {
+                    Text(
+                        text = com.chroma.studio.data.ChatFontStyle.stripInlineFontMarkup(message.text),
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Text(
+                    text = "Screenshots are blocked · Will disappear after closing",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 11.5.sp,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }

@@ -1501,7 +1501,14 @@ fun IosMessageContextMenuModal(
                         }
 
                         val previewText = when {
-
+                            message.isViewOnceMedia() -> when {
+                                message.isViewOnceOpenedFor(
+                                    com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "",
+                                    isOutgoing = isOutgoing
+                                ) -> "Opened"
+                                message.mediaType == "video" -> "View once video"
+                                else -> "View once photo"
+                            }
                             !message.text.isNullOrBlank() -> message.text
 
                             message.mediaType == "voice" -> "Voice Message (${message.voiceDuration}s)"
@@ -1566,100 +1573,69 @@ fun IosMessageContextMenuModal(
 
                         )
 
+                        val allowPersistentActions = !message.isViewOnceMedia()
+
                         // Copy
-
-                        ContextMenuItemRow(
-
-                            title = if (message.mediaType == "voice") "Copy Voice Link" else "Copy",
-
-                            icon = { LucideCopy(tint = colors.textDark, size = 18.dp) },
-
-                            onClick = { onCopy(); onDismiss() }
-
-                        )
+                        if (allowPersistentActions) {
+                            ContextMenuItemRow(
+                                title = if (message.mediaType == "voice") "Copy Voice Link" else "Copy",
+                                icon = { LucideCopy(tint = colors.textDark, size = 18.dp) },
+                                onClick = { onCopy(); onDismiss() }
+                            )
+                        }
 
                         // Edit (Only for outgoing text messages)
-
-                        if (isOutgoing && !message.text.isNullOrBlank()) {
-
+                        if (allowPersistentActions && isOutgoing && !message.text.isNullOrBlank()) {
                             ContextMenuItemRow(
-
                                 title = "Edit Message",
-
                                 icon = { LucideEdit(tint = colors.textDark, size = 18.dp) },
-
                                 onClick = { onEdit(); onDismiss() }
-
                             )
-
                         }
 
                         // Pin / Unpin
-
-                        ContextMenuItemRow(
-
-                            title = if (isPinned) "Unpin Message" else "Pin Message",
-
-                            icon = { LucidePin(tint = colors.textDark, size = 18.dp) },
-
-                            onClick = { onPin(); onDismiss() }
-
-                        )
+                        if (allowPersistentActions) {
+                            ContextMenuItemRow(
+                                title = if (isPinned) "Unpin Message" else "Pin Message",
+                                icon = { LucidePin(tint = colors.textDark, size = 18.dp) },
+                                onClick = { onPin(); onDismiss() }
+                            )
+                        }
 
                         // Forward
-
-                        ContextMenuItemRow(
-
-                            title = "Forward",
-
-                            icon = { LucideForward(tint = colors.textDark, size = 18.dp) },
-
-                            onClick = { onForward(); onDismiss() }
-
-                        )
+                        if (allowPersistentActions) {
+                            ContextMenuItemRow(
+                                title = "Forward",
+                                icon = { LucideForward(tint = colors.textDark, size = 18.dp) },
+                                onClick = { onForward(); onDismiss() }
+                            )
+                        }
 
                         // Star / Bookmark
-
-                        ContextMenuItemRow(
-
-                            title = if (isStarred) "Unstar" else "Star",
-
-                            icon = { LucideStar(tint = if (isStarred) Color(0xFFFF9500) else colors.textDark, size = 18.dp) },
-
-                            onClick = { onStar(); onDismiss() }
-
-                        )
+                        if (allowPersistentActions) {
+                            ContextMenuItemRow(
+                                title = if (isStarred) "Unstar" else "Star",
+                                icon = { LucideStar(tint = if (isStarred) Color(0xFFFF9500) else colors.textDark, size = 18.dp) },
+                                onClick = { onStar(); onDismiss() }
+                            )
+                        }
 
                         // Voice Transcribe option
-
                         if (message.mediaType == "voice") {
-
                             ContextMenuItemRow(
-
                                 title = "Transcribe Audio",
-
                                 icon = { LucideSparkles(tint = colors.iosBlue, size = 18.dp) },
-
                                 onClick = { onTranscribe(); onDismiss() }
-
                             )
-
                         }
 
                         // Save media
-
-                        if (message.mediaType in listOf("image", "voice", "file")) {
-
+                        if (allowPersistentActions && message.mediaType in listOf("image", "voice", "file")) {
                             ContextMenuItemRow(
-
                                 title = "Save to Device",
-
                                 icon = { LucideDownload(tint = colors.textDark, size = 18.dp) },
-
                                 onClick = { onSaveMedia(); onDismiss() }
-
                             )
-
                         }
 
                         // Message Info

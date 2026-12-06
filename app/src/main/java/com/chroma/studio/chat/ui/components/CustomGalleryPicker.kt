@@ -24,6 +24,9 @@ fun CustomGalleryPickerModal(
     lockMediaFilter: Boolean = false,
     singleTapImmediate: Boolean = (maxSelection == 1 && !showCaptionInput),
     submitLabel: String? = null,
+    showViewOnceToggle: Boolean = false,
+    isViewOnce: Boolean = false,
+    onToggleViewOnce: (() -> Unit)? = null,
     onEditMedia: ((List<Uri>, Int, String?) -> Unit)? = null,
     onSendMedia: (List<Uri>, String?) -> Unit
 ) {
@@ -35,6 +38,9 @@ fun CustomGalleryPickerModal(
         allowedMediaFilter = allowedMediaFilter,
         showCameraTile = showCameraTile,
         showCaptionInput = showCaptionInput,
+        showViewOnceToggle = showViewOnceToggle,
+        isViewOnce = isViewOnce,
+        onToggleViewOnce = onToggleViewOnce,
         showAlbumsTab = showAlbumsTab,
         lockMediaFilter = lockMediaFilter,
         singleTapImmediate = singleTapImmediate,
