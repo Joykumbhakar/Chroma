@@ -112,8 +112,7 @@ service cloud.firestore {
 
     function isPrivilegedRole(role) {
       return role is string &&
-             (role in ['Admin', 'Moderator', 'SuperAdmin', 'VIP', 'admin', 'moderator', 'superadmin', 'vip', 'Staff', 'staff', 'Owner', 'owner'] ||
-              role.trim().lower() in ['admin', 'moderator', 'superadmin', 'vip', 'staff', 'owner']);
+             role.trim().lower() in ['admin', 'moderator', 'superadmin', 'vip', 'staff', 'owner'];
     }
 
     function isAllowedCreatorRole(role) {
@@ -130,71 +129,85 @@ service cloud.firestore {
     }
 
     function isValidOptionalString(data, field, maxLen) {
-      let v = data.get(field, null);
-      return v == null || (v is string && v.size() <= maxLen);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
     }
 
     function isValidOptionalUrlOrEmpty(data, field, maxLen) {
-      let v = data.get(field, null);
-      return v == null ||
-             (v is string &&
-              v.size() <= maxLen &&
-              (v == '' || v.matches('^https?://.*')));
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string &&
+              data[field].size() <= maxLen &&
+              (data[field] == '' || data[field].matches('^https?://.*')));
     }
 
     function isValidOptionalBool(data, field) {
-      let v = data.get(field, null);
-      return v == null || v is bool;
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is bool;
     }
 
     function isValidOptionalNumberRange(data, field, minVal, maxVal) {
-      let v = data.get(field, null);
-      return v == null || (v is number && v >= minVal && v <= maxVal);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
     }
 
     function isValidOptionalList(data, field, maxLen) {
-      let v = data.get(field, null);
-      return v == null || (v is list && v.size() <= maxLen);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is list && data[field].size() <= maxLen);
     }
 
     function isValidOptionalMap(data, field, maxLen) {
-      let v = data.get(field, null);
-      return v == null || (v is map && v.size() <= maxLen);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is map && data[field].size() <= maxLen);
     }
 
     function isValidOptionalTimestampOrNumber(data, field) {
-      let v = data.get(field, null);
-      return v == null || (v is number && v >= 0) || v is timestamp;
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is number && data[field] >= 0) ||
+             data[field] is timestamp;
     }
 
     function isValidOptionalEpochOrTimestamp(data, field) {
-      let v = data.get(field, null);
-      return v == null || v is number || v is timestamp;
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is number ||
+             data[field] is timestamp;
     }
 
     function isZeroOrAbsentInt(data, field) {
-      let v = data.get(field, null);
-      return v == null || (v is int && v == 0);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is int && data[field] == 0);
     }
 
     function isEmptyOrAbsentList(data, field) {
-      let v = data.get(field, null);
-      return v == null || (v is list && v.size() == 0);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is list && data[field].size() == 0);
     }
 
     function isFalseOrAbsentBool(data, field) {
-      let v = data.get(field, null);
-      return v == null || v == false;
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] == false;
     }
 
     function isValidOptionalNonNegativeNumber(data, field) {
-      let v = data.get(field, null);
-      return v == null || (v is number && v >= 0);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is number && data[field] >= 0);
     }
 
     function isValidOptionalNonNegativeInt(data, field) {
-      let v = data.get(field, null);
-      return v == null || (v is int && v >= 0);
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is int && data[field] >= 0);
     }
 
     // Shared Music Attachment validator across users, community_works, flash_videos, stories, and chat messages
@@ -353,28 +366,19 @@ service cloud.firestore {
              );
     }
 
-    function isValidUserProfileWrite(data) {
-      return data.keys().size() <= 110 &&
-             isValidOptionalString(data, 'uid', 128) &&
-             isValidOptionalString(data, 'username', 64) &&
-             isValidOptionalString(data, 'displayName', 120) &&
-             isValidOptionalString(data, 'bio', 2000) &&
-             isValidOptionalString(data, 'avatarUrl', 2048) &&
-             isValidOptionalString(data, 'bannerUrl', 2048) &&
-             isValidOptionalString(data, 'bannerWorkId', 128) &&
-             isValidOptionalString(data, 'publicKey', 4096) &&
-             isValidOptionalString(data, 'fcmToken', 1024) &&
-             isValidOptionalString(data, 'email', 254) &&
-             isValidOptionalString(data, 'customEmail', 254) &&
-             isValidOptionalString(data, 'googleId', 128) &&
-             isValidOptionalString(data, 'gender', 40) &&
-             isValidOptionalString(data, 'statusEmoji', 32) &&
-             isValidOptionalString(data, 'statusText', 200) &&
-             isValidOptionalString(data, 'location', 200) &&
-             isValidOptionalString(data, 'officeLocation', 200) &&
-             isValidOptionalString(data, 'homeLocation', 200) &&
-             isValidOptionalString(data, 'countryLocation', 120) &&
-             isValidOptionalBool(data, 'online') &&
+    function isValidCallertuneAttachment(data) {
+      return isValidOptionalString(data, 'callertuneTrackId', 128) &&
+             isValidOptionalString(data, 'callertuneTitle', 200) &&
+             isValidOptionalString(data, 'callertuneArtist', 200) &&
+             isValidOptionalString(data, 'callertuneAlbum', 200) &&
+             isValidOptionalString(data, 'callertuneCoverUrl', 2048) &&
+             isValidOptionalString(data, 'callertuneAudioUrl', 2048) &&
+             isValidOptionalNumberRange(data, 'callertuneStartSec', 0, 36000) &&
+             isValidOptionalNumberRange(data, 'callertuneDurationSec', 0, 36000);
+    }
+
+    function isValidUserBoolPrefs(data) {
+      return isValidOptionalBool(data, 'online') &&
              isValidOptionalBool(data, 'showLocation') &&
              isValidOptionalBool(data, 'showOnlineStatus') &&
              isValidOptionalBool(data, 'quietModeEnabled') &&
@@ -384,6 +388,25 @@ service cloud.firestore {
              isValidOptionalBool(data, 'privateAccount') &&
              isValidOptionalBool(data, 'isPrivateAccount') &&
              isValidOptionalBool(data, 'allowTagging') &&
+             isValidOptionalBool(data, 'isOnboarded');
+    }
+
+    function isValidUserProfileWrite(data) {
+      return data.keys().size() <= 110 &&
+             isValidOptionalString(data, 'uid', 128) &&
+             isValidOptionalString(data, 'username', 64) &&
+             isValidOptionalString(data, 'displayName', 120) &&
+             isValidOptionalString(data, 'bio', 2000) &&
+             isValidOptionalString(data, 'avatarUrl', 2048) &&
+             isValidOptionalString(data, 'bannerUrl', 2048) &&
+             isValidOptionalString(data, 'publicKey', 4096) &&
+             isValidOptionalString(data, 'fcmToken', 1024) &&
+             isValidOptionalString(data, 'email', 254) &&
+             isValidOptionalString(data, 'customEmail', 254) &&
+             isValidOptionalString(data, 'location', 200) &&
+             isValidOptionalString(data, 'statusText', 200) &&
+             isValidOptionalBool(data, 'privateAccount') &&
+             isValidOptionalBool(data, 'isPrivateAccount') &&
              isValidOptionalBool(data, 'isOnboarded') &&
              isValidOptionalList(data, 'interests', 50) &&
              isValidOptionalList(data, 'contentTags', 50) &&
@@ -393,36 +416,62 @@ service cloud.firestore {
              isValidOptionalList(data, 'statusLikedBy', 5000) &&
              isValidOptionalMap(data, 'socialLinks', 20) &&
              isValidOptionalMap(data, 'dataVisibility', 30) &&
-             isValidOptionalTimestampOrNumber(data, 'lastSeen') &&
-             isValidOptionalTimestampOrNumber(data, 'lastTokenUpdate') &&
-             isValidOptionalTimestampOrNumber(data, 'agreedToTermsAt') &&
-             isValidOptionalTimestampOrNumber(data, 'statusUpdatedAt') &&
              isValidOptionalTimestampOrNumber(data, 'createdAt') &&
              isValidOptionalTimestampOrNumber(data, 'updatedAt') &&
              isValidOptionalEpochOrTimestamp(data, 'dob') &&
              isValidOptionalEpochOrTimestamp(data, 'dateOfBirth') &&
-             isValidOptionalString(data, 'callertuneTrackId', 128) &&
-             isValidOptionalString(data, 'callertuneTitle', 200) &&
-             isValidOptionalString(data, 'callertuneArtist', 200) &&
-             isValidOptionalString(data, 'callertuneAlbum', 200) &&
-             isValidOptionalString(data, 'callertuneCoverUrl', 2048) &&
-             isValidOptionalString(data, 'callertuneAudioUrl', 2048) &&
-             isValidOptionalNumberRange(data, 'callertuneStartSec', 0, 36000) &&
-             isValidOptionalNumberRange(data, 'callertuneDurationSec', 0, 36000) &&
-             isValidMusicAttachment(data);
+             isValidOptionalString(data, 'musicAudioUrl', 2048) &&
+             isValidOptionalString(data, 'callertuneAudioUrl', 2048);
     }
 
     function isValidUserOwnerUpdate(userId) {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let data = request.resource.data;
       return request.auth.uid == userId &&
+             data.keys().size() <= 110 &&
              !affected.hasAny(['isBanned', 'banReason', 'bannedAt', 'suspendedUntil', 'verified', 'isPro', 'verifiedTone', 'proActivatedAt', 'proPlanTier', 'pro', 'provisionedByAdmin', 'followersCount', 'followingCount']) &&
              (!('role' in affected) ||
               ('role' in data &&
                isAllowedCreatorRole(data.role) &&
                (!('role' in resource.data) || resource.data.role == null || isAllowedCreatorRole(resource.data.role)))) &&
-             (!('uid' in data) || data.uid == userId) &&
-             isValidUserProfileWrite(data);
+             (!('uid' in data) || data.uid == null || data.uid == userId) &&
+             (!('username' in affected) || isValidOptionalString(data, 'username', 64)) &&
+             (!('displayName' in affected) || isValidOptionalString(data, 'displayName', 120)) &&
+             (!('bio' in affected) || isValidOptionalString(data, 'bio', 2000)) &&
+             (!('avatarUrl' in affected) || isValidOptionalString(data, 'avatarUrl', 2048)) &&
+             (!('bannerUrl' in affected) || isValidOptionalString(data, 'bannerUrl', 2048)) &&
+             (!('bannerWorkId' in affected) || isValidOptionalString(data, 'bannerWorkId', 128)) &&
+             (!('publicKey' in affected) || isValidOptionalString(data, 'publicKey', 4096)) &&
+             (!('fcmToken' in affected) || isValidOptionalString(data, 'fcmToken', 1024)) &&
+             (!('email' in affected) || isValidOptionalString(data, 'email', 254)) &&
+             (!('customEmail' in affected) || isValidOptionalString(data, 'customEmail', 254)) &&
+             (!('googleId' in affected) || isValidOptionalString(data, 'googleId', 128)) &&
+             (!('gender' in affected) || isValidOptionalString(data, 'gender', 40)) &&
+             (!('statusEmoji' in affected) || isValidOptionalString(data, 'statusEmoji', 32)) &&
+             (!('statusText' in affected) || isValidOptionalString(data, 'statusText', 200)) &&
+             (!('location' in affected) || isValidOptionalString(data, 'location', 200)) &&
+             (!('officeLocation' in affected) || isValidOptionalString(data, 'officeLocation', 200)) &&
+             (!('homeLocation' in affected) || isValidOptionalString(data, 'homeLocation', 200)) &&
+             (!('countryLocation' in affected) || isValidOptionalString(data, 'countryLocation', 120)) &&
+             (!('interests' in affected) || isValidOptionalList(data, 'interests', 50)) &&
+             (!('contentTags' in affected) || isValidOptionalList(data, 'contentTags', 50)) &&
+             (!('onlyFriends' in affected) || isValidOptionalList(data, 'onlyFriends', 500)) &&
+             (!('blockedUsers' in affected) || isValidOptionalList(data, 'blockedUsers', 500)) &&
+             (!('blockedUserIds' in affected) || isValidOptionalList(data, 'blockedUserIds', 500)) &&
+             (!('statusLikedBy' in affected) || isValidOptionalList(data, 'statusLikedBy', 5000)) &&
+             (!('socialLinks' in affected) || isValidOptionalMap(data, 'socialLinks', 20)) &&
+             (!('dataVisibility' in affected) || isValidOptionalMap(data, 'dataVisibility', 30)) &&
+             (!('lastSeen' in affected) || isValidOptionalTimestampOrNumber(data, 'lastSeen')) &&
+             (!('lastTokenUpdate' in affected) || isValidOptionalTimestampOrNumber(data, 'lastTokenUpdate')) &&
+             (!('agreedToTermsAt' in affected) || isValidOptionalTimestampOrNumber(data, 'agreedToTermsAt')) &&
+             (!('statusUpdatedAt' in affected) || isValidOptionalTimestampOrNumber(data, 'statusUpdatedAt')) &&
+             (!('createdAt' in affected) || isValidOptionalTimestampOrNumber(data, 'createdAt')) &&
+             (!('updatedAt' in affected) || isValidOptionalTimestampOrNumber(data, 'updatedAt')) &&
+             (!('dob' in affected) || isValidOptionalEpochOrTimestamp(data, 'dob')) &&
+             (!('dateOfBirth' in affected) || isValidOptionalEpochOrTimestamp(data, 'dateOfBirth')) &&
+             (!affected.hasAny(['online', 'showLocation', 'showOnlineStatus', 'quietModeEnabled', 'pushNotificationsEnabled', 'emailNotificationsEnabled', 'unrecognizedLoginsEnabled', 'privateAccount', 'isPrivateAccount', 'allowTagging', 'isOnboarded']) || isValidUserBoolPrefs(data)) &&
+             (!affected.hasAny(['musicTrackId', 'musicTitle', 'musicArtist', 'musicAlbum', 'musicCoverUrl', 'musicAudioUrl', 'musicStartSec', 'musicDurationSec', 'musicShowLyrics']) || isValidMusicAttachment(data)) &&
+             (!affected.hasAny(['callertuneTrackId', 'callertuneTitle', 'callertuneArtist', 'callertuneAlbum', 'callertuneCoverUrl', 'callertuneAudioUrl', 'callertuneStartSec', 'callertuneDurationSec']) || isValidCallertuneAttachment(data));
     }
 
     function isValidFollowCounterUpdate() {
@@ -1234,13 +1283,8 @@ service cloud.firestore {
         (!('isPro' in request.resource.data) || request.resource.data.isPro == false) &&
         (!('pro' in request.resource.data) || request.resource.data.pro == false) &&
         (!('verifiedTone' in request.resource.data) || request.resource.data.verifiedTone == null || request.resource.data.verifiedTone == '') &&
-        !('proActivatedAt' in request.resource.data) &&
-        !('proPlanTier' in request.resource.data) &&
-        !('provisionedByAdmin' in request.resource.data) &&
         (!('isBanned' in request.resource.data) || request.resource.data.isBanned == false) &&
-        !('bannedAt' in request.resource.data) &&
-        !('banReason' in request.resource.data) &&
-        !('suspendedUntil' in request.resource.data) &&
+        !request.resource.data.keys().hasAny(['proActivatedAt', 'proPlanTier', 'provisionedByAdmin', 'bannedAt', 'banReason', 'suspendedUntil']) &&
         isZeroOrAbsentInt(request.resource.data, 'followersCount') &&
         isZeroOrAbsentInt(request.resource.data, 'followingCount') &&
         isEmptyOrAbsentList(request.resource.data, 'statusLikedBy') &&
