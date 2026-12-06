@@ -79,6 +79,8 @@ class CallManager(
     private var timerJob: Job? = null
     private var callSessionJob: Job? = null
     private var incomingCallJob: Job? = null
+    private var incomingPushSessionJob: Job? = null
+    private var ringVerificationJob: Job? = null
     private var candidateJob: Job? = null
     private var ringingTimeoutJob: Job? = null
     private var iceDisconnectJob: Job? = null
@@ -86,6 +88,8 @@ class CallManager(
 
     // Synchronization flags preventing ICE/SDP/role race conditions
     @Volatile private var listeningUserId: String? = null
+    @Volatile private var ringingStartedAtMs: Long = 0L
+    @Volatile private var ringDeliveredViaPush: Boolean = false
     @Volatile private var isCallerRole: Boolean = false
     @Volatile private var callDocReady: Boolean = false
     @Volatile private var hasRemoteDescription: Boolean = false
@@ -96,6 +100,7 @@ class CallManager(
     @Volatile private var timerStarted: Boolean = false
     @Volatile private var isCleaningUp: Boolean = false
     private val iceLock = Any()
+    private val sdpLock = Any()
     private val pendingLocalCandidates = mutableListOf<IceCandidate>()
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     private val addedRemoteCandidateKeys = HashSet<String>()
@@ -110,9 +115,19 @@ class CallManager(
         incomingCallJob = scope.launch {
             signaling.listenForIncomingCalls(currentUserId).collect { call ->
                 if (call != null) {
-                    if (_callState.value == CallState.IDLE) {
+                    ringVerificationJob?.cancel()
+                    ringVerificationJob = null
+                    val state = _callState.value
+                    if (state == CallState.IDLE || state == CallState.ENDED) {
+                        ringDeliveredViaPush = false
+                        ringingStartedAtMs = System.currentTimeMillis()
                         _incomingCall.value = call
                         _callState.value = CallState.RINGING
+                        maybeDispatchFallbackSystemAlert(call)
+                    } else if (state == CallState.RINGING && _incomingCall.value?.id == call.id) {
+                        // Enrich metadata-only FCM push CallModel with full Firestore offer SDP
+                        _incomingCall.value = call
+                        maybeDispatchFallbackSystemAlert(call)
                     } else if (_activeCall.value?.id != call.id && _incomingCall.value?.id != call.id) {
                         // Busy line if already in another call
                         scope.launch {
@@ -122,15 +137,66 @@ class CallManager(
                         }
                     }
                 } else if (_callState.value == CallState.RINGING) {
-                    val prevCallId = _incomingCall.value?.id
-                    _incomingCall.value = null
-                    _callState.value = CallState.IDLE
-                    CallRingtoneController.stop(prevCallId)
-                    if (!prevCallId.isNullOrBlank()) {
-                        IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, prevCallId)
-                    }
+                    val prevCallId = _incomingCall.value?.id ?: return@collect
+                    verifyAndMaybeDismissRingingCall(prevCallId)
                 }
             }
+        }
+    }
+
+    private fun maybeDispatchFallbackSystemAlert(call: CallModel) {
+        if (!com.chroma.studio.ChatStateManager.isHomeCallHostActive.value &&
+            !IncomingCallNotificationManager.isNotificationActiveForCall(call.id) &&
+            !IncomingCallActivity.isShowingForCall(call.id)
+        ) {
+            IncomingCallNotificationManager.showIncomingCallNotification(
+                context = appContext,
+                call = call
+            )
+        }
+    }
+
+    private fun verifyAndMaybeDismissRingingCall(callId: String) {
+        ringVerificationJob?.cancel()
+        ringVerificationJob = scope.launch {
+            val (remoteCall, outcome) = withTimeoutOrNull(4_000L) {
+                signaling.getCallSnapshotOutcome(callId)
+            } ?: (null to RemoteCallFetchOutcome.NETWORK_ERROR)
+
+            if (_callState.value != CallState.RINGING || _incomingCall.value?.id != callId) {
+                return@launch
+            }
+            if (remoteCall != null && outcome == RemoteCallFetchOutcome.ACTIVE) {
+                _incomingCall.value = remoteCall
+                return@launch
+            }
+            val ringAgeMs = (System.currentTimeMillis() - ringingStartedAtMs).coerceAtLeast(0L)
+            val shouldDismiss = if (ringDeliveredViaPush) {
+                shouldDismissRingingCall(outcome = outcome, ringAgeMs = ringAgeMs)
+            } else {
+                outcome == RemoteCallFetchOutcome.TERMINAL ||
+                    shouldDismissRingingCall(outcome = outcome, ringAgeMs = ringAgeMs, minPushGraceMs = 4_000L)
+            }
+            if (shouldDismiss) {
+                clearIncomingRingingState(callId)
+            }
+        }
+    }
+
+    private fun clearIncomingRingingState(callId: String) {
+        incomingPushSessionJob?.cancel()
+        incomingPushSessionJob = null
+        ringVerificationJob?.cancel()
+        ringVerificationJob = null
+        ringDeliveredViaPush = false
+        ringingStartedAtMs = 0L
+        _incomingCall.value = null
+        if (_callState.value == CallState.RINGING) {
+            _callState.value = CallState.IDLE
+        }
+        CallRingtoneController.stop(callId)
+        if (callId.isNotBlank()) {
+            IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, callId)
         }
     }
 
@@ -140,12 +206,43 @@ class CallManager(
      */
     fun presentIncomingCallFromPush(call: CallModel) {
         if (call.id.isBlank()) return
-        scope.launch {
-            if (_callState.value == CallState.IDLE) {
-                _incomingCall.value = call
-                _callState.value = CallState.RINGING
-            } else if (_callState.value == CallState.RINGING && _incomingCall.value?.id == call.id) {
-                _incomingCall.value = call
+        val state = _callState.value
+        if (state == CallState.IDLE || state == CallState.ENDED) {
+            ringDeliveredViaPush = true
+            ringingStartedAtMs = System.currentTimeMillis()
+            _incomingCall.value = call
+            _callState.value = CallState.RINGING
+            watchIncomingPushSession(call.id)
+        } else if (state == CallState.RINGING && _incomingCall.value?.id == call.id) {
+            val current = _incomingCall.value
+            // Preserve offer SDP if already hydrated from Firestore
+            _incomingCall.value = if (call.offer.isNullOrEmpty() && !current?.offer.isNullOrEmpty()) {
+                call.copy(offer = current.offer)
+            } else {
+                call
+            }
+            if (incomingPushSessionJob?.isActive != true) {
+                watchIncomingPushSession(call.id)
+            }
+        }
+    }
+
+    private fun watchIncomingPushSession(callId: String) {
+        incomingPushSessionJob?.cancel()
+        incomingPushSessionJob = scope.launch {
+            signaling.listenToCall(callId).collect { session ->
+                if (_callState.value != CallState.RINGING || _incomingCall.value?.id != callId) {
+                    cancel()
+                    return@collect
+                }
+                if (session != null) {
+                    if (session.status !in listOf("calling", "ringing")) {
+                        clearIncomingRingingState(callId)
+                        cancel()
+                    } else {
+                        _incomingCall.value = session
+                    }
+                }
             }
         }
     }
@@ -157,10 +254,7 @@ class CallManager(
         if (callId.isBlank()) return
         scope.launch {
             if (_incomingCall.value?.id == callId && _callState.value == CallState.RINGING) {
-                _incomingCall.value = null
-                _callState.value = CallState.IDLE
-                CallRingtoneController.stop(callId)
-                IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, callId)
+                clearIncomingRingingState(callId)
             } else if (_activeCall.value?.id == callId) {
                 cleanupAndEnd(status)
             }
@@ -171,6 +265,10 @@ class CallManager(
         listeningUserId = null
         incomingCallJob?.cancel()
         incomingCallJob = null
+        incomingPushSessionJob?.cancel()
+        incomingPushSessionJob = null
+        ringVerificationJob?.cancel()
+        ringVerificationJob = null
     }
 
     fun startCall(
@@ -183,7 +281,13 @@ class CallManager(
         calleeAvatar: String,
         isVideo: Boolean
     ) {
-        if (_callState.value != CallState.IDLE) return
+        if (_callState.value != CallState.IDLE && _callState.value != CallState.ENDED) return
+        incomingPushSessionJob?.cancel()
+        incomingPushSessionJob = null
+        ringVerificationJob?.cancel()
+        ringVerificationJob = null
+        ringDeliveredViaPush = false
+        ringingStartedAtMs = 0L
 
         val callId = "${if (roomId.isNotBlank()) roomId.replace("/", "_") else "call"}_${System.currentTimeMillis()}"
         val call = CallModel(
@@ -351,6 +455,12 @@ class CallManager(
         )
         ringingTimeoutJob?.cancel()
         ringingTimeoutJob = null
+        incomingPushSessionJob?.cancel()
+        incomingPushSessionJob = null
+        ringVerificationJob?.cancel()
+        ringVerificationJob = null
+        ringDeliveredViaPush = false
+        ringingStartedAtMs = 0L
         isCleaningUp = false
         isCallerRole = false
         _isCaller.value = false
@@ -407,7 +517,7 @@ class CallManager(
                             _activeCall.value = fetched
                         }?.offer?.get("sdp")
                     if (!rawOfferSdp.isNullOrBlank()) {
-                        val offerSdp = com.chroma.studio.utils.DataCompressionUtils.decompressText(rawOfferSdp)
+                        val offerSdp = com.chroma.studio.utils.DataCompressionUtils.decompressSdp(rawOfferSdp)
                         if (offerSdp.isNotBlank()) {
                             applyRemoteOfferAndSendAnswer(resolvedCall.id, offerSdp, isVideo)
                         }
@@ -418,19 +528,27 @@ class CallManager(
             }
         } catch (e: Throwable) {
             Log.e("CallManager", "Error answering call", e)
-            cleanupAndEnd("error")
+            endCall("error")
         }
     }
 
     private fun applyRemoteOfferAndSendAnswer(callId: String, offerSdp: String, isVideo: Boolean) {
-        if (lastAppliedRemoteOfferSdp == offerSdp || isCleaningUp) return
-        lastAppliedRemoteOfferSdp = offerSdp
+        val shouldApply = synchronized(sdpLock) {
+            if (isCleaningUp || lastAppliedRemoteOfferSdp == offerSdp) {
+                false
+            } else {
+                lastAppliedRemoteOfferSdp = offerSdp
+                true
+            }
+        }
+        if (!shouldApply) return
+
         val sdp = SessionDescription(SessionDescription.Type.OFFER, offerSdp)
         webRTCClient?.setRemoteDescription(
             desc = sdp,
             onError = { err ->
                 Log.e("CallManager", "Set remote offer failed: $err")
-                scope.launch { cleanupAndEnd("error") }
+                scope.launch { endCall("error") }
             }
         ) {
             hasRemoteDescription = true
@@ -442,7 +560,7 @@ class CallManager(
                         desc = answerSdp,
                         onError = { err ->
                             Log.e("CallManager", "Set local answer failed: $err")
-                            scope.launch { cleanupAndEnd("error") }
+                            scope.launch { endCall("error") }
                         }
                     ) {
                         scope.launch {
@@ -468,6 +586,12 @@ class CallManager(
     fun rejectCall(call: CallModel) {
         ringingTimeoutJob?.cancel()
         ringingTimeoutJob = null
+        incomingPushSessionJob?.cancel()
+        incomingPushSessionJob = null
+        ringVerificationJob?.cancel()
+        ringVerificationJob = null
+        ringDeliveredViaPush = false
+        ringingStartedAtMs = 0L
         CallRingtoneController.stop(call.id)
         IncomingCallNotificationManager.cancelIncomingCallNotification(appContext, call.id)
         scope.launch {
@@ -529,7 +653,7 @@ class CallManager(
 
                 val rawOfferSdp = session.offer?.get("sdp")
                 val offerSdp = rawOfferSdp?.takeIf { it.isNotBlank() }?.let {
-                    com.chroma.studio.utils.DataCompressionUtils.decompressText(it)
+                    com.chroma.studio.utils.DataCompressionUtils.decompressSdp(it)
                 }
                 if (!offerSdp.isNullOrBlank() &&
                     offerSdp != lastAppliedRemoteOfferSdp &&
@@ -544,17 +668,21 @@ class CallManager(
 
                 val rawAnswerSdp = session.answer?.get("sdp")
                 val answerSdp = rawAnswerSdp?.takeIf { it.isNotBlank() }?.let {
-                    com.chroma.studio.utils.DataCompressionUtils.decompressText(it)
+                    com.chroma.studio.utils.DataCompressionUtils.decompressSdp(it)
                 }
-                if (!answerSdp.isNullOrBlank() &&
-                    answerSdp != lastAppliedRemoteAnswerSdp &&
-                    answerSdp != lastSentAnswerSdp
-                ) {
+                val shouldApplyAnswer = if (!answerSdp.isNullOrBlank()) {
+                    synchronized(sdpLock) {
+                        if (answerSdp != lastAppliedRemoteAnswerSdp && answerSdp != lastSentAnswerSdp) {
+                            lastAppliedRemoteAnswerSdp = answerSdp
+                            true
+                        } else false
+                    }
+                } else false
+                if (shouldApplyAnswer && answerSdp != null) {
                     callerTuneLookupJob?.cancel()
                     callerTuneLookupJob = null
                     CallerTunePlayer.stop(callId)
                     _activeCallerTune.value = null
-                    lastAppliedRemoteAnswerSdp = answerSdp
                     val sdp = SessionDescription(SessionDescription.Type.ANSWER, answerSdp)
                     webRTCClient?.setRemoteDescription(
                         desc = sdp,
@@ -880,6 +1008,12 @@ class CallManager(
         } catch (_: Throwable) {}
         ringingTimeoutJob?.cancel()
         ringingTimeoutJob = null
+        incomingPushSessionJob?.cancel()
+        incomingPushSessionJob = null
+        ringVerificationJob?.cancel()
+        ringVerificationJob = null
+        ringDeliveredViaPush = false
+        ringingStartedAtMs = 0L
         iceDisconnectJob?.cancel()
         iceDisconnectJob = null
         timerJob?.cancel()

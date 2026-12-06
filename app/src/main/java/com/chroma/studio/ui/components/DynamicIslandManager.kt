@@ -55,7 +55,7 @@ class DynamicIslandQueueCoordinator(
 
     fun enqueue(event: DynamicIslandEvent, nowMs: Long = System.currentTimeMillis()): DynamicIslandPresentation? {
         synchronized(lock) {
-            if (suppressed) return null
+            if (suppressed && event !is DynamicIslandEvent.IncomingCall) return null
 
             val presentation = DynamicIslandPresentation(
                 instanceId = idGenerator.incrementAndGet(),
@@ -169,9 +169,12 @@ class DynamicIslandQueueCoordinator(
         synchronized(lock) {
             suppressed = isSuppressed
             if (isSuppressed) {
-                pendingQueue.clear()
-                _currentPresentation.value = null
-                userInteracting = false
+                val activeCall = _currentPresentation.value?.takeIf { it.event is DynamicIslandEvent.IncomingCall }
+                pendingQueue.removeAll { it.event !is DynamicIslandEvent.IncomingCall }
+                _currentPresentation.value = activeCall
+                if (activeCall == null) {
+                    userInteracting = false
+                }
                 syncPendingCountLocked()
             }
         }
@@ -338,7 +341,7 @@ object DynamicIslandManager {
     private val recentChatEventTimes = ConcurrentHashMap<String, Long>()
 
     fun post(event: DynamicIslandEvent) {
-        if (isSuppressed) return
+        if (isSuppressed && event !is DynamicIslandEvent.IncomingCall) return
         if (!StorageCacheLogic.shouldPostDynamicIslandEvent(
                 alertsEnabled = isAlertsEnabled,
                 isIncomingCall = event is DynamicIslandEvent.IncomingCall

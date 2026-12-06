@@ -775,9 +775,11 @@ private fun AuthenticatedRoute(
                 val currentAuthUid = currentAuthUidState.value
                 val activeUidKey = currentAuthUid
 
-                // Keep CallManager singleton listening whenever authenticated user changes
-                LaunchedEffect(activeUidKey) {
+                // Keep Home call host status synced so background/auxiliary Activities (e.g. MainActivity Editor)
+                // trigger OS incoming call notifications instead of assuming HomeActivity can show the in-app overlay.
+                LaunchedEffect(activeUidKey, isHomeResumed) {
                     val uid = activeUidKey
+                    com.chroma.studio.ChatStateManager.setHomeCallHostActive(isHomeResumed && !uid.isNullOrBlank())
                     if (!uid.isNullOrBlank()) {
                         chatVm.initializeCallManager(this@HomeActivity)
                         chatVm.callManager?.startListeningForIncomingCalls(uid)
@@ -3557,7 +3559,7 @@ private fun AuthenticatedRoute(
             val rtcIncomingCall by chatVm.incomingCall.collectAsState()
             val rtcActiveCall by chatVm.activeCall.collectAsState()
             val rtcCallState by chatVm.callState.collectAsState()
-            val rtcIsCaller by (chatVm.callManager?.isCaller ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+            val rtcIsCaller by chatVm.isCaller.collectAsState()
             val chatProfiles by chatVm.userProfiles.collectAsState()
 
             var pendingAnswerCall by remember { mutableStateOf<com.chroma.studio.webrtc.CallModel?>(null) }
@@ -3649,11 +3651,29 @@ private fun AuthenticatedRoute(
                     com.chroma.studio.ui.components.DynamicIslandManager.dismissIncomingCall()
                     return@LaunchedEffect
                 }
-                if (isHomeResumed) {
-                    com.chroma.studio.webrtc.CallRingtoneController.start(this@HomeActivity, incoming.id)
-                }
                 val profile = chatProfiles[incoming.callerId]
                 val callerVerified = profile?.verified == true
+                val callerHandle = profile?.username?.takeIf { it.isNotBlank() }?.let {
+                    if (it.startsWith("@")) it else "@$it"
+                }.orEmpty()
+                if (isHomeResumed) {
+                    com.chroma.studio.webrtc.CallRingtoneController.start(this@HomeActivity, incoming.id)
+                } else {
+                    // Hand off seamlessly to system CallStyle/FullScreen notification if user left HomeActivity while ringing
+                    com.chroma.studio.ui.components.DynamicIslandManager.dismissIncomingCall(incoming.id)
+                    if (!com.chroma.studio.webrtc.IncomingCallNotificationManager.isNotificationActiveForCall(incoming.id) &&
+                        !com.chroma.studio.webrtc.IncomingCallActivity.isShowingForCall(incoming.id)
+                    ) {
+                        com.chroma.studio.webrtc.CallRingtoneController.stop(incoming.id)
+                        com.chroma.studio.webrtc.IncomingCallNotificationManager.showIncomingCallNotification(
+                            context = this@HomeActivity,
+                            call = incoming,
+                            callerHandle = callerHandle,
+                            isVerified = callerVerified
+                        )
+                    }
+                    return@LaunchedEffect
+                }
                 if (presentationMode == com.chroma.studio.webrtc.CallPresentationMode.POPUP_NOTIFICATION &&
                     expandedIncomingCallId != incoming.id
                 ) {

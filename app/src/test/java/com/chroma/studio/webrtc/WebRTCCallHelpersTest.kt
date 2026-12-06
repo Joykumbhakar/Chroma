@@ -137,8 +137,17 @@ class WebRTCCallHelpersTest {
         assertTrue(shouldDispatchSystemCallAlert(isAppForeground = true, isScreenInteractive = false, isDeviceLocked = false))
         assertTrue(shouldDispatchSystemCallAlert(isAppForeground = true, isScreenInteractive = true, isDeviceLocked = true))
 
-        // Unlocked foreground app user -> handled cleanly via in-app UI
+        // Unlocked foreground app user on Home host -> handled cleanly via in-app UI
         assertFalse(shouldDispatchSystemCallAlert(isAppForeground = true, isScreenInteractive = true, isDeviceLocked = false))
+        // Foreground process in auxiliary Activity (e.g. Video/Photo Editor) where Home call host is inactive -> dispatch OS alert!
+        assertTrue(
+            shouldDispatchSystemCallAlert(
+                isAppForeground = true,
+                isScreenInteractive = true,
+                isDeviceLocked = false,
+                isHomeCallHostActive = false
+            )
+        )
     }
 
     @Test
@@ -259,25 +268,77 @@ class WebRTCCallHelpersTest {
     }
 
     @Test
-    fun `DataCompressionUtils compresses WebRTC SDP payloads and round-trips losslessly`() {
+    fun `DataCompressionUtils compresses WebRTC SDP payloads and preserves CRLF line endings`() {
         val sampleSdp = buildString {
-            appendLine("v=0")
-            appendLine("o=- 4611731400430051336 2 IN IP4 127.0.0.1")
-            appendLine("s=-")
-            appendLine("t=0 0")
-            appendLine("a=group:BUNDLE 0 1")
+            append("v=0\r\n")
+            append("o=- 4611731400430051336 2 IN IP4 127.0.0.1\r\n")
+            append("s=-\r\n")
+            append("t=0 0\r\n")
+            append("a=group:BUNDLE 0 1\r\n")
             repeat(8) { idx ->
-                appendLine("a=rtpmap:${96 + idx} VP8/90000")
-                appendLine("a=rtcp-fb:${96 + idx} nack pli")
-                appendLine("a=fmtp:${96 + idx} x-google-start-bitrate=800")
+                append("a=rtpmap:${96 + idx} VP8/90000\r\n")
+                append("a=rtcp-fb:${96 + idx} nack pli\r\n")
+                append("a=fmtp:${96 + idx} x-google-start-bitrate=800\r\n")
             }
         }
         val compressed = com.chroma.studio.utils.DataCompressionUtils.compressText(sampleSdp)
         assertTrue(compressed.startsWith("gz:"))
         assertTrue(compressed.length < sampleSdp.length)
-        assertEquals(sampleSdp.trim(), com.chroma.studio.utils.DataCompressionUtils.decompressText(compressed))
-        // Legacy uncompressed SDP strings pass through unchanged
+        // Strict CRLF preservation including mandatory trailing \r\n for WebRTC libjingle parser
+        assertEquals(sampleSdp, com.chroma.studio.utils.DataCompressionUtils.decompressText(compressed))
+        assertEquals(sampleSdp, com.chroma.studio.utils.DataCompressionUtils.decompressSdp(compressed))
+        assertTrue(com.chroma.studio.utils.DataCompressionUtils.decompressSdp(compressed).endsWith("\r\n"))
+
+        // Also repairs legacy offers/answers whose trailing \r\n was trimmed before compression
+        val legacyStrippedCompressed = com.chroma.studio.utils.DataCompressionUtils.compressText(sampleSdp.trim())
+        val repaired = com.chroma.studio.utils.DataCompressionUtils.decompressSdp(legacyStrippedCompressed)
+        assertTrue(repaired.endsWith("\r\n"))
+        assertEquals(sampleSdp, repaired)
+
+        // Legacy uncompressed SDP strings pass through cleanly
         assertEquals(sampleSdp, com.chroma.studio.utils.DataCompressionUtils.decompressText(sampleSdp))
+    }
+
+    @Test
+    fun `selectLatestFreshIncomingCall ignores stale history and terminal calls`() {
+        val now = 1_796_600_000_000L
+        val historyAndMixed = (1..25).map { idx ->
+            CallModel(
+                id = "old_$idx",
+                status = if (idx % 2 == 0) "accepted" else "calling",
+                timestamp = now - 500_000L - (idx * 1000L)
+            )
+        } + listOf(
+            CallModel(id = "ended_recent", status = "ended", timestamp = now - 2_000L),
+            CallModel(id = "fresh_older", status = "calling", timestamp = now - 20_000L),
+            CallModel(id = "fresh_newest", status = "ringing", timestamp = now - 5_000L)
+        )
+
+        val picked = selectLatestFreshIncomingCall(historyAndMixed, nowMs = now)
+        assertEquals("fresh_newest", picked?.id)
+
+        assertNull(
+            selectLatestFreshIncomingCall(
+                listOf(CallModel(id = "expired", status = "calling", timestamp = now - 125_000L)),
+                nowMs = now
+            )
+        )
+    }
+
+    @Test
+    fun `shouldDismissRingingCall protects push calls during snapshot races and network blips`() {
+        assertFalse(shouldDismissRingingCall(RemoteCallFetchOutcome.ACTIVE, ringAgeMs = 1_000L))
+        assertFalse(shouldDismissRingingCall(RemoteCallFetchOutcome.ACTIVE, ringAgeMs = 150_000L))
+
+        assertTrue(shouldDismissRingingCall(RemoteCallFetchOutcome.TERMINAL, ringAgeMs = 500L))
+
+        // Transient NOT_FOUND right after FCM push must not kill ringing inside grace window
+        assertFalse(shouldDismissRingingCall(RemoteCallFetchOutcome.NOT_FOUND, ringAgeMs = 3_000L))
+        assertTrue(shouldDismissRingingCall(RemoteCallFetchOutcome.NOT_FOUND, ringAgeMs = 12_000L))
+
+        // Transient network errors never prematurely end push calls until max ring timeout
+        assertFalse(shouldDismissRingingCall(RemoteCallFetchOutcome.NETWORK_ERROR, ringAgeMs = 30_000L))
+        assertTrue(shouldDismissRingingCall(RemoteCallFetchOutcome.NETWORK_ERROR, ringAgeMs = 90_000L))
     }
 
     @Test

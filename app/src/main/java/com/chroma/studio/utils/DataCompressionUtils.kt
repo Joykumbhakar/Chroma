@@ -40,17 +40,22 @@ object DataCompressionUtils {
 
     /**
      * Compresses text or JSON payload with GZIP + Base64 if size exceeds threshold.
+     * Preserves non-JSON plain text verbatim (including mandatory trailing CRLF on WebRTC SDPs).
      */
     fun compressText(text: String): String {
         if (text.isBlank()) return text
         val alreadyTrimmed = text.trim()
         if (alreadyTrimmed.startsWith(GZIP_PREFIX)) return alreadyTrimmed
-        val minified = if (alreadyTrimmed.startsWith("{") || alreadyTrimmed.startsWith("[")) minifyJson(alreadyTrimmed) else alreadyTrimmed
-        val bytes = minified.toByteArray(StandardCharsets.UTF_8)
+        val payload = if (alreadyTrimmed.startsWith("{") || alreadyTrimmed.startsWith("[")) {
+            minifyJson(alreadyTrimmed)
+        } else {
+            text
+        }
+        val bytes = payload.toByteArray(StandardCharsets.UTF_8)
         
         // Only compress if the data is large enough to benefit from compression
         if (bytes.size < COMPRESSION_THRESHOLD_BYTES) {
-            return minified
+            return payload
         }
 
         return try {
@@ -62,11 +67,22 @@ object DataCompressionUtils {
             if (compressedBytes.size < bytes.size) {
                 GZIP_PREFIX + encodeBase64(compressedBytes)
             } else {
-                minified
+                payload
             }
         } catch (_: Exception) {
-            minified
+            payload
         }
+    }
+
+    /**
+     * Decompresses a WebRTC SDP offer/answer and restores strict RFC 4566 CRLF line endings
+     * including a terminating `\r\n` (fixing offers/answers compressed by older client versions).
+     */
+    fun decompressSdp(compressedOrRaw: String?): String {
+        val decoded = decompressText(compressedOrRaw)
+        if (decoded.isBlank()) return ""
+        val normalized = decoded.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+        return if (normalized.endsWith("\r\n")) normalized else "$normalized\r\n"
     }
 
     /**

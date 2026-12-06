@@ -382,7 +382,8 @@ open class ChromaMessagingService : FirebaseMessagingService() {
         if (com.chroma.studio.webrtc.shouldDispatchSystemCallAlert(
                 isAppForeground = ChatStateManager.isAppInForeground.value,
                 isScreenInteractive = isScreenInteractive,
-                isDeviceLocked = isDeviceLocked
+                isDeviceLocked = isDeviceLocked,
+                isHomeCallHostActive = ChatStateManager.isHomeCallHostActive.value
             )
         ) {
             com.chroma.studio.webrtc.IncomingCallNotificationManager.showIncomingCallNotification(

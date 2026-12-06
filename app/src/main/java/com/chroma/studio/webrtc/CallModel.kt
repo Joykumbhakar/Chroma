@@ -49,14 +49,55 @@ fun resolveIncomingCallPresentation(
 
 /**
  * Returns true when an incoming call must be alerted via system notification / lock-screen activity
- * instead of relying solely on an in-app foreground overlay (including when the phone is locked
- * while the app was still mid-transition into background).
+ * instead of relying solely on an in-app foreground overlay (including when the phone is locked,
+ * transitioning to background, or when the user is inside an auxiliary Activity such as the Editor
+ * where HomeActivity's call overlay host is not resumed).
  */
 fun shouldDispatchSystemCallAlert(
     isAppForeground: Boolean,
     isScreenInteractive: Boolean,
-    isDeviceLocked: Boolean
-): Boolean = !isAppForeground || !isScreenInteractive || isDeviceLocked
+    isDeviceLocked: Boolean,
+    isHomeCallHostActive: Boolean = isAppForeground
+): Boolean = !isAppForeground || !isScreenInteractive || isDeviceLocked || !isHomeCallHostActive
+
+/**
+ * Selects the freshest active incoming call (`calling` or `ringing`) within the valid signaling
+ * time window, discarding stale historical call docs cleanly on the client.
+ */
+fun selectLatestFreshIncomingCall(
+    calls: List<CallModel>,
+    nowMs: Long,
+    maxAgeMs: Long = 120_000L
+): CallModel? {
+    val cutoff = nowMs - maxAgeMs
+    return calls
+        .filter { c -> (c.status == "calling" || c.status == "ringing") && c.timestamp >= cutoff }
+        .maxByOrNull { it.timestamp }
+}
+
+/** Result of verifying a ringing call document directly from Firestore. */
+enum class RemoteCallFetchOutcome {
+    ACTIVE,
+    TERMINAL,
+    NOT_FOUND,
+    NETWORK_ERROR
+}
+
+/**
+ * Prevents transient empty collection snapshots or network blips from cancelling an active
+ * FCM push-delivered ringing call prematurely before server confirmation or timeout.
+ */
+fun shouldDismissRingingCall(
+    outcome: RemoteCallFetchOutcome,
+    ringAgeMs: Long,
+    minPushGraceMs: Long = 12_000L,
+    maxRingAgeMs: Long = 90_000L
+): Boolean = when (outcome) {
+    RemoteCallFetchOutcome.ACTIVE -> false
+    RemoteCallFetchOutcome.TERMINAL -> true
+    RemoteCallFetchOutcome.NOT_FOUND -> ringAgeMs >= minPushGraceMs
+    RemoteCallFetchOutcome.NETWORK_ERROR -> ringAgeMs >= maxRingAgeMs
+}
 
 /**
  * Determines whether the system CallStyle notification should attach `fullScreenIntent`.

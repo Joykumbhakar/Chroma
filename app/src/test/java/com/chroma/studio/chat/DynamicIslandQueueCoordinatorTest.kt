@@ -125,4 +125,33 @@ class DynamicIslandQueueCoordinatorTest {
         assertEquals("call_123", current?.callId)
         assertEquals(true, current?.isVideo)
     }
+
+    @Test
+    fun `incoming call still arrives when DynamicIsland suppression is active and survives setSuppressed`() {
+        val coordinator = DynamicIslandQueueCoordinator()
+        coordinator.enqueue(chat("r1", "m1", "Hello"))
+        coordinator.setSuppressed(true)
+
+        // Regular chat banner was cleared and remains suppressed
+        assertNull(coordinator.currentPresentation.value)
+        assertNull(coordinator.enqueue(chat("r1", "m2")))
+
+        // Incoming call bypasses suppression so users in editors never miss foreground calls
+        val call = DynamicIslandEvent.IncomingCall(
+            callId = "call_suppressed",
+            roomId = "room_1",
+            callerName = "Bholanath",
+            isVideo = false,
+            onAccept = {},
+            onDecline = {},
+            onExpand = {}
+        )
+        coordinator.enqueue(call)
+        val active = coordinator.currentPresentation.value?.event as? DynamicIslandEvent.IncomingCall
+        assertEquals("call_suppressed", active?.callId)
+
+        // Re-applying suppression clears non-call notifications without cancelling an active call alert
+        coordinator.setSuppressed(true)
+        assertEquals("call_suppressed", (coordinator.currentPresentation.value?.event as? DynamicIslandEvent.IncomingCall)?.callId)
+    }
 }

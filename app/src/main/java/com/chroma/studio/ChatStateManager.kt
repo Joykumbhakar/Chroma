@@ -72,7 +72,20 @@ object ChatStateManager {
 
     fun setAppInForeground(inForeground: Boolean) {
         _isAppInForeground.value = inForeground
+        if (!inForeground) {
+            _isHomeCallHostActive.value = false
+        }
         Log.d(TAG, "App in foreground updated: $inForeground")
+    }
+
+    private val _isHomeCallHostActive = MutableStateFlow(false)
+    val isHomeCallHostActive: StateFlow<Boolean> = _isHomeCallHostActive.asStateFlow()
+
+    fun setHomeCallHostActive(active: Boolean) {
+        if (_isHomeCallHostActive.value != active) {
+            _isHomeCallHostActive.value = active
+            Log.d(TAG, "Home call host active updated: $active")
+        }
     }
 
     // 3. Active chat recipient ID (and active room ID)

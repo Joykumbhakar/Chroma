@@ -42,6 +42,30 @@ class CallSignalingClient {
         }
     }
 
+    suspend fun getCallSnapshotOutcome(callId: String): Pair<CallModel?, RemoteCallFetchOutcome> {
+        if (callId.isBlank()) return null to RemoteCallFetchOutcome.NOT_FOUND
+        return try {
+            val snap = callsCollection.document(callId).get().await()
+            if (!snap.exists()) {
+                null to RemoteCallFetchOutcome.NOT_FOUND
+            } else {
+                val parsed = snap.toObject(CallModel::class.java)?.let { c ->
+                    if (c.id.isBlank()) c.copy(id = snap.id) else c
+                }
+                val status = parsed?.status
+                val outcome = if (status == "calling" || status == "ringing") {
+                    RemoteCallFetchOutcome.ACTIVE
+                } else {
+                    RemoteCallFetchOutcome.TERMINAL
+                }
+                parsed to outcome
+            }
+        } catch (e: Exception) {
+            Log.w("CallSignalingClient", "Network/error fetching call outcome $callId: ${e.message}")
+            null to RemoteCallFetchOutcome.NETWORK_ERROR
+        }
+    }
+
     suspend fun updateCallStatus(callId: String, status: String) {
         if (callId.isBlank()) return
         try {
@@ -201,19 +225,17 @@ class CallSignalingClient {
             close()
             return@callbackFlow
         }
-        // Query by calleeId only (single-field auto-indexed, matches Web client) and filter
-        // for fresh active ringing/calling sessions so stale abandoned docs never block new calls.
+        // Filter strictly to active signaling statuses without a small .limit() cap so users with
+        // >15 historical calls never starve new incoming calls (Document IDs sort oldest-first).
         val listener: ListenerRegistration = callsCollection
             .whereEqualTo("calleeId", calleeUid)
-            .limit(15)
+            .whereIn("status", listOf("calling", "ringing"))
             .addSnapshotListener { snapshots, error ->
                 if (error != null || snapshots == null) {
                     if (error != null) Log.w("CallSignalingClient", "listenForIncomingCalls error: ${error.message}")
-                    trySend(null)
                     return@addSnapshotListener
                 }
-                val cutoff = System.currentTimeMillis() - 120_000L
-                val freshCall = snapshots.documents.mapNotNull { doc ->
+                val parsed = snapshots.documents.mapNotNull { doc ->
                     try {
                         doc.toObject(CallModel::class.java)?.let { c ->
                             if (c.id.isBlank()) c.copy(id = doc.id) else c
@@ -222,11 +244,8 @@ class CallSignalingClient {
                         Log.w("CallSignalingClient", "Error parsing incoming call doc ${doc.id}: ${e.message}")
                         null
                     }
-                }.filter { c ->
-                    (c.status == "calling" || c.status == "ringing") && c.timestamp >= cutoff
-                }.maxByOrNull { it.timestamp }
-
-                trySend(freshCall)
+                }
+                trySend(selectLatestFreshIncomingCall(parsed, System.currentTimeMillis()))
             }
         awaitClose { listener.remove() }
     }

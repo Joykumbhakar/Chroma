@@ -484,7 +484,7 @@ class ChatViewModel : ViewModel() {
         loadStories()
         loadMutedChats()
         loadBlockedUsers()
-        callManager?.startListeningForIncomingCalls(uid)
+        ensureCallManagerAttached()?.startListeningForIncomingCalls(uid)
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -2789,21 +2789,40 @@ class ChatViewModel : ViewModel() {
     var callManager: com.chroma.studio.webrtc.CallManager? = null
         private set
 
-    val incomingCall: kotlinx.coroutines.flow.StateFlow<com.chroma.studio.webrtc.CallModel?>
-        get() = callManager?.incomingCall ?: kotlinx.coroutines.flow.MutableStateFlow<com.chroma.studio.webrtc.CallModel?>(null)
+    private var callManagerBridgeJob: Job? = null
 
-    val activeCall: kotlinx.coroutines.flow.StateFlow<com.chroma.studio.webrtc.CallModel?>
-        get() = callManager?.activeCall ?: kotlinx.coroutines.flow.MutableStateFlow<com.chroma.studio.webrtc.CallModel?>(null)
+    private val _incomingCall = MutableStateFlow<com.chroma.studio.webrtc.CallModel?>(null)
+    val incomingCall: StateFlow<com.chroma.studio.webrtc.CallModel?> = _incomingCall.asStateFlow()
 
-    val callState: kotlinx.coroutines.flow.StateFlow<com.chroma.studio.webrtc.CallState>
-        get() = callManager?.callState ?: kotlinx.coroutines.flow.MutableStateFlow<com.chroma.studio.webrtc.CallState>(com.chroma.studio.webrtc.CallState.IDLE)
+    private val _activeCall = MutableStateFlow<com.chroma.studio.webrtc.CallModel?>(null)
+    val activeCall: StateFlow<com.chroma.studio.webrtc.CallModel?> = _activeCall.asStateFlow()
 
-    val callDurationSec: kotlinx.coroutines.flow.StateFlow<Int>
-        get() = callManager?.callDurationSec ?: kotlinx.coroutines.flow.MutableStateFlow(0)
+    private val _callState = MutableStateFlow(com.chroma.studio.webrtc.CallState.IDLE)
+    val callState: StateFlow<com.chroma.studio.webrtc.CallState> = _callState.asStateFlow()
+
+    private val _callDurationSec = MutableStateFlow(0)
+    val callDurationSec: StateFlow<Int> = _callDurationSec.asStateFlow()
+
+    private val _isCaller = MutableStateFlow(false)
+    val isCaller: StateFlow<Boolean> = _isCaller.asStateFlow()
 
     fun initializeCallManager(context: android.content.Context) {
         val mgr = callManager ?: com.chroma.studio.webrtc.CallManager.getInstance(context.applicationContext).also {
             callManager = it
+        }
+        if (callManagerBridgeJob?.isActive != true) {
+            _incomingCall.value = mgr.incomingCall.value
+            _activeCall.value = mgr.activeCall.value
+            _callState.value = mgr.callState.value
+            _callDurationSec.value = mgr.callDurationSec.value
+            _isCaller.value = mgr.isCaller.value
+            callManagerBridgeJob = viewModelScope.launch {
+                launch { mgr.incomingCall.collect { _incomingCall.value = it } }
+                launch { mgr.activeCall.collect { _activeCall.value = it } }
+                launch { mgr.callState.collect { _callState.value = it } }
+                launch { mgr.callDurationSec.collect { _callDurationSec.value = it } }
+                launch { mgr.isCaller.collect { _isCaller.value = it } }
+            }
         }
         mgr.onCallEndedListener = { call, durationSec, status ->
             logCallHistory(call, durationSec, status)
@@ -2811,6 +2830,16 @@ class ChatViewModel : ViewModel() {
         val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
         if (!uid.isNullOrBlank()) {
             mgr.startListeningForIncomingCalls(uid)
+        }
+    }
+
+    private fun ensureCallManagerAttached(): com.chroma.studio.webrtc.CallManager? {
+        callManager?.let { return it }
+        return try {
+            initializeCallManager(com.chroma.studio.ChromaApp.instance)
+            callManager
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -2831,7 +2860,7 @@ class ChatViewModel : ViewModel() {
     ) {
         val user = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: return
         val currentProfile = userProfiles.value[user.uid]
-        callManager?.startCall(
+        ensureCallManagerAttached()?.startCall(
             roomId = roomId,
             callerId = user.uid,
             callerName = currentProfile?.displayName ?: user.displayName ?: "User",
@@ -2844,11 +2873,11 @@ class ChatViewModel : ViewModel() {
     }
 
     fun answerCall(call: com.chroma.studio.webrtc.CallModel) {
-        callManager?.answerCall(call)
+        ensureCallManagerAttached()?.answerCall(call)
     }
 
     fun rejectCall(call: com.chroma.studio.webrtc.CallModel) {
-        callManager?.rejectCall(call)
+        ensureCallManagerAttached()?.rejectCall(call)
     }
 
     fun toggleMute(): Boolean {
