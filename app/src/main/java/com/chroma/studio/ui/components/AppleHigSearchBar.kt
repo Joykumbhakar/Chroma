@@ -66,18 +66,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -108,7 +103,6 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -831,45 +825,19 @@ private fun AmbientFloorGlow(
         label = "floorGlowOpacity"
     )
     val effectiveAlpha = (baseOpacity + typingEnergy * 0.22f + voiceLevel * 0.34f).coerceIn(0f, 0.96f)
-    val scaleY = 1f + voiceLevel * 0.35f
 
-    Canvas(
-        modifier = modifier.graphicsLayer {
-            translationX = pointerShiftPx * 0.45f
-            this.scaleY = scaleY
-            alpha = effectiveAlpha
-        }
-    ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-
-        // Layered wide Gaussian-falloff radial ellipses kept strictly within Canvas bounds to avoid edge clipping
-        drawSoftEllipse(
-            center = Offset(w * 0.28f, h * 0.46f),
-            radiusX = w * 0.26f,
-            radiusY = h * 0.44f,
-            coreColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.24f)
-        )
-        drawSoftEllipse(
-            center = Offset(w * 0.50f, h * 0.48f),
-            radiusX = w * 0.34f,
-            radiusY = h * 0.46f,
-            coreColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.28f)
-        )
-        drawSoftEllipse(
-            center = Offset(w * 0.72f, h * 0.46f),
-            radiusX = w * 0.26f,
-            radiusY = h * 0.44f,
-            coreColor = HigSearchTokens.HorizonViolet.copy(alpha = 0.24f)
-        )
-    }
+    HorizonAmbientFloorGlow(
+        alphaLevel = effectiveAlpha,
+        energyLevel = voiceLevel,
+        pointerShiftPx = pointerShiftPx,
+        palette = DefaultSearchHorizonPalette,
+        modifier = modifier
+    )
 }
 
 /**
  * Feathered multi-layer animated liquid-light horizon drawn inside the bottom curve of the capsule.
- * Uses CompositingStrategy.Offscreen + smooth multi-stop DstIn masks across the full pill bounds so
- * there are never tile seams, horizontal rect lines, or abrupt corner clip artifacts.
+ * Delegates to the shared HorizonWaveGlowCanvas optical pipeline so Search Bar & Mini Players match.
  */
 @Composable
 private fun HorizonGlowLayer(
@@ -894,154 +862,16 @@ private fun HorizonGlowLayer(
     )
     val layerAlpha = (stateAlpha + typingEnergy * 0.14f).coerceIn(0f, 1f)
 
-    Canvas(
-        modifier = modifier.graphicsLayer {
-            compositingStrategy = CompositingStrategy.Offscreen
-            alpha = layerAlpha
-        }
-    ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-
-        val waveHeightPx = waveHeight.toPx().coerceIn(h * 0.52f, h * 1.15f)
-        val verticalSpread = (waveHeightPx / h).coerceIn(0.65f, 1.12f)
-        val parallaxX = pointerShiftPx * 0.30f
-
-        // 1. Single Seamless Tiled Horizon Gradient (no multiple tiled rects -> zero Skia sub-pixel seams)
-        val ribbonPhase = (clockSeconds / 8.5f) % 1f
-        val ribbonStartX = -ribbonPhase * w + parallaxX
-        val ribbonColors = listOf(
-            HigSearchTokens.HorizonBlue.copy(alpha = 0.44f),
-            HigSearchTokens.HorizonCyan.copy(alpha = 0.54f),
-            HigSearchTokens.HorizonViolet.copy(alpha = 0.44f),
-            HigSearchTokens.HorizonSky.copy(alpha = 0.50f),
-            HigSearchTokens.HorizonBlue.copy(alpha = 0.44f)
-        )
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = ribbonColors,
-                start = Offset(ribbonStartX, h),
-                end = Offset(ribbonStartX + w, h),
-                tileMode = TileMode.Repeated
-            ),
-            topLeft = Offset.Zero,
-            size = Size(w, h)
-        )
-
-        // 2. Three Organic Undulating Diffused Light Orbs (softly feathered over bottom half)
-        val orb1Progress = (1f - cos((clockSeconds / 6.2f) * PI.toFloat())) * 0.5f
-        val orb1CenterX = w * (0.20f + orb1Progress * 0.32f) + parallaxX
-        val orb1CenterY = h - 3.dp.toPx() - sin(orb1Progress * PI.toFloat()) * 3.dp.toPx()
-        val orb1Scale = 0.96f + sin(orb1Progress * PI.toFloat()) * 0.16f
-        drawSoftEllipse(
-            center = Offset(orb1CenterX, orb1CenterY),
-            radiusX = (w * 0.34f) * orb1Scale,
-            radiusY = (h * 0.58f) * orb1Scale,
-            coreColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.62f),
-            midColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.30f)
-        )
-
-        val orb2Progress = (1f - cos((clockSeconds / 7.6f) * PI.toFloat())) * 0.5f
-        val orb2CenterX = w * (0.62f - orb2Progress * 0.30f) + parallaxX
-        val orb2CenterY = h - 3.dp.toPx() - sin(orb2Progress * PI.toFloat()) * 4.dp.toPx()
-        val orb2Scale = 0.94f + sin(orb2Progress * PI.toFloat()) * 0.18f
-        drawSoftEllipse(
-            center = Offset(orb2CenterX, orb2CenterY),
-            radiusX = (w * 0.36f) * orb2Scale,
-            radiusY = (h * 0.62f) * orb2Scale,
-            coreColor = HigSearchTokens.HorizonBlue.copy(alpha = 0.66f),
-            midColor = HigSearchTokens.HorizonPurple.copy(alpha = 0.36f)
-        )
-
-        val orb3Progress = (1f - cos((clockSeconds / 5.4f) * PI.toFloat())) * 0.5f
-        val orb3CenterX = w * (0.80f - orb3Progress * 0.32f) + parallaxX
-        val orb3CenterY = h - 3.dp.toPx() - sin(orb3Progress * PI.toFloat()) * 3.dp.toPx()
-        val orb3Scale = 0.94f + sin(orb3Progress * PI.toFloat()) * 0.18f
-        drawSoftEllipse(
-            center = Offset(orb3CenterX, orb3CenterY),
-            radiusX = (w * 0.32f) * orb3Scale,
-            radiusY = (h * 0.58f) * orb3Scale,
-            coreColor = HigSearchTokens.HorizonLavender.copy(alpha = 0.52f),
-            midColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.28f)
-        )
-
-        // 3. Luminous Soft Inner Horizon Core right along the bottom edge
-        val coreShimmer = (sin((clockSeconds / 4.8f) * PI.toFloat() * 2f) + 1f) * 0.5f
-        val coreHeight = (10.dp.toPx() + typingEnergy * 3.dp.toPx() + voiceLevel * 5.dp.toPx())
-        val coreAlpha = (0.68f + typingEnergy * 0.22f + voiceLevel * 0.22f).coerceIn(0f, 1f)
-        val coreShiftX = (coreShimmer - 0.5f) * w * 0.14f + parallaxX * 0.5f
-
-        drawSoftEllipse(
-            center = Offset(w * 0.5f + coreShiftX, h - 1.dp.toPx()),
-            radiusX = w * (0.46f + coreShimmer * 0.04f),
-            radiusY = coreHeight,
-            coreColor = HigSearchTokens.HorizonSkyBright.copy(alpha = 0.86f * coreAlpha),
-            midColor = HigSearchTokens.HorizonCyan.copy(alpha = 0.54f * coreAlpha)
-        )
-
-        // 4. Full-Capsule Vertical Feathering Mask (silky exponential ease-in from upper third to bottom rim)
-        val fadeStart = (1f - 0.72f * verticalSpread).coerceIn(0.16f, 0.42f)
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.00f to Color.Transparent,
-                fadeStart to Color.Transparent,
-                (fadeStart + (1f - fadeStart) * 0.24f) to Color.Black.copy(alpha = 0.04f),
-                (fadeStart + (1f - fadeStart) * 0.48f) to Color.Black.copy(alpha = 0.18f),
-                (fadeStart + (1f - fadeStart) * 0.72f) to Color.Black.copy(alpha = 0.48f),
-                (fadeStart + (1f - fadeStart) * 0.88f) to Color.Black.copy(alpha = 0.80f),
-                1.00f to Color.Black
-            ),
-            blendMode = BlendMode.DstIn
-        )
-
-        // 5. Gentle Full-Span Horizontal Feather (eliminates sharp left/right cutoff next to icons)
-        drawRect(
-            brush = Brush.horizontalGradient(
-                0.00f to Color.Black.copy(alpha = 0.34f),
-                0.10f to Color.Black.copy(alpha = 0.78f),
-                0.22f to Color.Black,
-                0.78f to Color.Black,
-                0.90f to Color.Black.copy(alpha = 0.78f),
-                1.00f to Color.Black.copy(alpha = 0.34f)
-            ),
-            blendMode = BlendMode.DstIn
-        )
-    }
-}
-
-/**
- * Helper to draw a silky, multi-stop Gaussian-approximated elliptical light orb on Canvas.
- */
-private fun DrawScope.drawSoftEllipse(
-    center: Offset,
-    radiusX: Float,
-    radiusY: Float,
-    coreColor: Color,
-    midColor: Color = coreColor.copy(alpha = coreColor.alpha * 0.52f)
-) {
-    val safeRx = radiusX.coerceAtLeast(1f)
-    val safeRy = radiusY.coerceAtLeast(1f)
-    scale(
-        scaleX = 1f,
-        scaleY = safeRy / safeRx,
-        pivot = center
-    ) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.00f to coreColor,
-                0.22f to coreColor.copy(alpha = coreColor.alpha * 0.72f),
-                0.45f to midColor,
-                0.70f to midColor.copy(alpha = midColor.alpha * 0.24f),
-                0.88f to midColor.copy(alpha = midColor.alpha * 0.05f),
-                1.00f to Color.Transparent,
-                center = center,
-                radius = safeRx
-            ),
-            radius = safeRx,
-            center = center
-        )
-    }
+    HorizonWaveGlowCanvas(
+        clockSeconds = clockSeconds,
+        waveHeight = waveHeight,
+        layerAlpha = layerAlpha,
+        energyBoost = typingEnergy,
+        voiceOrBeatLevel = voiceLevel,
+        pointerShiftPx = pointerShiftPx,
+        palette = DefaultSearchHorizonPalette,
+        modifier = modifier
+    )
 }
 
 /**

@@ -2834,7 +2834,6 @@ fun DeviceMusicTrimmerModal(
                                 miniArt = TrackArtworkCache.load(context, track)
                             }
                         }
-                        val miniBg = if (isDark) Color(0xFF28282C) else Color(0xFFFDFDFE)
                         val progressRatio = (currentPlaybackSec / track.durationSec.coerceAtLeast(1f)).coerceIn(0f, 1f)
                         var miniSwipeX by remember { mutableFloatStateOf(0f) }
                         val animatedMiniOffsetX by animateFloatAsState(
@@ -2842,19 +2841,52 @@ fun DeviceMusicTrimmerModal(
                             animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
                             label = "miniPlayerSwipeX"
                         )
+                        val wavePalette = remember(track.id, miniArt) {
+                            MusicBeatWaveLogic.extractVibrantPaletteFromBitmap(miniArt, track.id)
+                        }
+                        val miniWaveform = remember(track.id) {
+                            generateTrackWaveform(track.id, 48)
+                        }
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = miniBg.copy(alpha = 0.96f),
-                            shadowElevation = 14.dp,
+                        BeatSyncedMiniPlayerCapsule(
+                            title = track.title,
+                            artist = track.artist,
+                            progress = progressRatio,
+                            timeText = formatAudioTime(currentPlaybackSec),
+                            isPlaying = isPlaying,
+                            isBuffering = isBuffering,
+                            waveform = miniWaveform,
+                            palette = wavePalette,
+                            isDark = isDark,
+                            onCardClick = { isNowPlayingExpanded = true },
+                            onPrevious = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                skipToAdjacentTrack(-1)
+                            },
+                            onTogglePlay = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                OscellionMusicPlaybackCoordinator.togglePlayPause(context)
+                            },
+                            onNext = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                skipToAdjacentTrack(1)
+                            },
+                            onSecondaryAction = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                isQueueDrawerOpen = true
+                                isTrimDrawerOpen = false
+                                isNowPlayingExpanded = true
+                            },
+                            secondaryActionDescription = "Open playing next queue",
+                            onDismiss = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                runCatching { OscellionMusicPlaybackCoordinator.stopAndDismiss(context) }
+                                selectedTrack = null
+                                isNowPlayingExpanded = false
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .offset { IntOffset(animatedMiniOffsetX.roundToInt(), 0) }
-                                .border(
-                                    0.5.dp,
-                                    if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f),
-                                    RoundedCornerShape(14.dp)
-                                )
                                 .pointerInput(track.id, activeQueueIds) {
                                     detectHorizontalDragGestures(
                                         onDragEnd = {
@@ -2875,125 +2907,18 @@ fun DeviceMusicTrimmerModal(
                                             miniSwipeX = (miniSwipeX + dragAmount * 0.6f).coerceIn(-160f, 160f)
                                         }
                                     )
-                                }
-                                .clickable { isNowPlayingExpanded = true }
-                        ) {
-                            Column {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AppleMusicArtwork(
-                                        track = track,
-                                        artworkBitmap = miniArt,
-                                        cornerRadius = 6.dp,
-                                        iconSize = 18.dp,
-                                        isDark = isDark,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-
-                                    Spacer(Modifier.width(10.dp))
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = track.title,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = primaryLabel,
-                                            fontFamily = InterFontFamily,
-                                            maxLines = 1,
-                                            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                        )
-                                        Text(
-                                            text = track.artist,
-                                            fontSize = 12.sp,
-                                            color = secondaryLabel,
-                                            fontFamily = InterFontFamily,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .clickable(role = Role.Button) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                OscellionMusicPlaybackCoordinator.togglePlayPause(context)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        ApplePlayPauseGlyph(
-                                            isPlaying = isPlaying,
-                                            tint = primaryLabel,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .clickable(role = Role.Button) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                skipToAdjacentTrack(1)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AppleSkipIcon(
-                                            forward = true,
-                                            tint = primaryLabel,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-
-                                    Spacer(Modifier.width(4.dp))
-
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(appleAccent)
-                                            .clickable {
-                                                runCatching { OscellionMusicPlaybackCoordinator.stopAndDismiss(context) }
-                                                onAudioSelected(
-                                                    track.uri,
-                                                    track.title,
-                                                    track.durationSec,
-                                                    trimStartSec,
-                                                    trimEndSec
-                                                )
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "Use",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White,
-                                            fontFamily = InterFontFamily
-                                        )
-                                    }
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(2.dp)
-                                        .background(dividerColor.copy(alpha = 0.4f))
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(progressRatio)
-                                            .background(appleAccent)
-                                    )
-                                }
+                                },
+                            artworkContent = {
+                                AppleMusicArtwork(
+                                    track = track,
+                                    artworkBitmap = miniArt,
+                                    cornerRadius = 22.dp,
+                                    iconSize = 18.dp,
+                                    isDark = isDark,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
-                        }
+                        )
                     }
                 }
             }

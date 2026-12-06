@@ -145,7 +145,10 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.chroma.studio.R
 import com.chroma.studio.data.AttachedMusicSelection
 import com.chroma.studio.data.CatalogMusicTrack
@@ -1061,6 +1064,7 @@ fun StoryMusicPickerScreen(
                         trackChorusSec = track.chorusSec,
                         trackDurationSec = track.durationSec
                     )
+                    val miniNavList = filteredTracks.ifEmpty { tracks }
                     FloatingMiniPlayer(
                         track = track,
                         isPlaying = isPlaying,
@@ -1068,7 +1072,25 @@ fun StoryMusicPickerScreen(
                         progress = playheadProgress,
                         previewDurationSec = miniDurSec,
                         onOpenTrimmer = { openTrimmer(track) },
+                        onPreviousTrack = {
+                            if (miniNavList.isNotEmpty()) {
+                                val idx = miniNavList.indexOfFirst { it.id == track.id }
+                                val prevIdx = if (idx <= 0) miniNavList.lastIndex else idx - 1
+                                val prevTrack = miniNavList[prevIdx]
+                                activePreviewTrackId = null
+                                startPlayback(prevTrack, prevTrack.chorusSec)
+                            }
+                        },
                         onTogglePlay = { togglePlayback(track) },
+                        onNextTrack = {
+                            if (miniNavList.isNotEmpty()) {
+                                val idx = miniNavList.indexOfFirst { it.id == track.id }
+                                val nextIdx = if (idx < 0 || idx >= miniNavList.lastIndex) 0 else idx + 1
+                                val nextTrack = miniNavList[nextIdx]
+                                activePreviewTrackId = null
+                                startPlayback(nextTrack, nextTrack.chorusSec)
+                            }
+                        },
                         onDismissPlayer = { stopPlayback(clearTrack = true) }
                     )
                 }
@@ -2043,165 +2065,76 @@ private fun FloatingMiniPlayer(
     progress: Float,
     previewDurationSec: Int = 20,
     onOpenTrimmer: () -> Unit,
+    onPreviousTrack: () -> Unit,
     onTogglePlay: () -> Unit,
+    onNextTrack: () -> Unit,
     onDismissPlayer: () -> Unit
 ) {
+    val context = LocalContext.current
     val colors = LocalMusicPickerColors.current
     val safePreviewDur = previewDurationSec.coerceAtLeast(1)
     val elapsedSec = (progress.coerceIn(0f, 1f) * safePreviewDur).roundToInt()
 
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = colors.elevatedSurface.copy(alpha = 0.98f),
-        shadowElevation = if (colors.isDark) 18.dp else 14.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(0.85.dp, colors.coverBorder, RoundedCornerShape(22.dp))
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onOpenTrimmer)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    BeveledSongCover(
-                        size = 44.dp,
-                        cornerRadius = 11.dp,
-                        coverUrl = track.coverUrl,
-                        isActive = true,
-                        showEqualizer = isPlaying && !isBuffering,
-                        iconSize = 20.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(1.dp))
-                        Text(
-                            text = if (isPlaying || progress > 0.01f) {
-                                "${track.artist} • ${formatMusicTime(elapsedSec)} / ${formatMusicTime(safePreviewDur)} • Tap to trim"
-                            } else {
-                                "${track.artist} • Tap to trim"
-                            },
-                            fontSize = 12.sp,
-                            color = colors.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = TextStyle(fontFeatureSettings = "tnum")
-                        )
-                    }
-                }
+    var artworkBitmap by remember(track.id) { mutableStateOf<Bitmap?>(null) }
+    val wavePalette = remember(track.id, artworkBitmap) {
+        MusicBeatWaveLogic.extractVibrantPaletteFromBitmap(
+            bitmap = artworkBitmap,
+            fallbackSeed = track.id.hashCode().toLong()
+        )
+    }
 
-                Spacer(modifier = Modifier.width(8.dp))
-
+    BeatSyncedMiniPlayerCapsule(
+        title = track.title,
+        artist = track.artist,
+        progress = progress,
+        timeText = formatMusicTime(elapsedSec),
+        isPlaying = isPlaying,
+        isBuffering = isBuffering,
+        waveform = track.waveform,
+        palette = wavePalette,
+        isDark = colors.isDark,
+        onCardClick = onOpenTrimmer,
+        onPrevious = onPreviousTrack,
+        onTogglePlay = onTogglePlay,
+        onNext = onNextTrack,
+        onSecondaryAction = onOpenTrimmer,
+        secondaryActionDescription = "Trim track",
+        onDismiss = onDismissPlayer,
+        artworkContent = {
+            if (track.coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(track.coverUrl)
+                        .allowHardware(false)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "Album Art",
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { state ->
+                        val bmp = (state.result.drawable as? BitmapDrawable)?.bitmap
+                        if (bmp != null) artworkBitmap = bmp
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onTogglePlay)
-                        .semantics { contentDescription = if (isPlaying) "Pause preview" else "Play preview" }
-                ) {
-                    if (isBuffering) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(colors.accent.copy(alpha = 0.16f))
-                        ) {
-                            CircularProgressIndicator(
-                                color = colors.accent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    } else {
-                        com.chroma.studio.ui.screens.GradientFlashPlayPauseIcon(
-                            isPause = isPlaying,
-                            modifier = Modifier.size(40.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .clip(CircleShape)
+                        .fillMaxSize()
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(Color(0xFF3897F0), Color(0xFF007AFF), Color(0xFF0066C0))
+                                colors = listOf(wavePalette.secondary, wavePalette.primary, wavePalette.accent)
                             )
                         )
-                        .clickable(role = Role.Button, onClick = onOpenTrimmer)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text(
-                        text = "Trim",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button, onClick = onDismissPlayer)
-                        .semantics { contentDescription = "Stop preview" }
-                ) {
-                    CloseCrossIcon(
-                        tint = colors.textTertiary,
-                        modifier = Modifier.size(10.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-            ) {
-                val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                drawRoundRect(
-                    color = colors.separator,
-                    topLeft = Offset.Zero,
-                    size = size,
-                    cornerRadius = trackRadius
-                )
-                val fillW = (size.width * progress.coerceIn(0f, 1f)).coerceAtLeast(0f)
-                if (fillW > 0.5f) {
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color(0xFF3897F0), colors.accent)
-                        ),
-                        topLeft = Offset.Zero,
-                        size = Size(fillW, size.height),
-                        cornerRadius = trackRadius
+                    MusicNote3DIcon(
+                        isActive = true,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
-    }
+    )
 }
 
 // ============================================================================
