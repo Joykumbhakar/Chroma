@@ -1,465 +1,1186 @@
 package com.chroma.studio.ui.components
 
-import android.net.Uri
-import androidx.compose.animation.*
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import com.composables.icons.lucide.FileText
+import com.composables.icons.lucide.Film
+import com.composables.icons.lucide.ImagePlus
+import com.composables.icons.lucide.Link
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.MessageCircle
+import com.composables.icons.lucide.Music
+import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Timer
+import com.composables.icons.lucide.TriangleAlert
+import com.composables.icons.lucide.Users
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
-import com.chroma.studio.chat.sound.SoundManager
+import coil.request.ImageRequest
+import com.chroma.studio.chat.data.getFileBadgeVisual
+import com.chroma.studio.chat.media.ChatMediaLimiter
+import com.chroma.studio.data.IncomingShareParser
+import com.chroma.studio.model.ChatRoom
 import com.chroma.studio.model.SharedIncomingData
-import com.chroma.studio.ui.theme.InterFontFamily
+import com.chroma.studio.model.SharedItemKind
+import com.chroma.studio.model.SharedMediaItem
+import com.chroma.studio.model.UserProfile
 import com.chroma.studio.ui.theme.LocalOscellionColors
-import com.composables.icons.lucide.*
 
-enum class SharedTargetAction {
-    POST_CREATION,
-    CHAT_MESSAGE,
-    VIDEO_EDITOR,
-    AUDIO_STUDIO
-}
+typealias SharedTargetAction = com.chroma.studio.model.SharedTargetAction
+
+private data class ResolvedRecipient(
+    val room: ChatRoom,
+    val displayName: String,
+    val subtitle: String,
+    val avatarUrl: String,
+    val isVerified: Boolean,
+    val verifiedTone: String?,
+    val isOnline: Boolean
+)
 
 /**
- * Flagship Samsung One UI 7 / iOS styled Incoming Share Modal.
- * Prompts the user with contextual studio actions whenever files, media, or text
- * are shared into Oscellion from external apps (Gallery, Files, Browser, etc.).
+ * Rich edge-to-edge modal sheet shown when the user shares content into Oscellion from the
+ * Android system Share Sheet or a Direct Share contact shortcut.
  */
 @Composable
 fun OscellionIncomingShareSheet(
     sharedData: SharedIncomingData,
+    recentChats: List<ChatRoom> = emptyList(),
+    userProfiles: Map<String, UserProfile> = emptyMap(),
+    currentUserId: String = "",
+    onSendToChats: (roomIds: List<String>, caption: String, viewOnce: Boolean) -> Unit,
     onSelectAction: (SharedTargetAction) -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = LocalOscellionColors.current
-    val isDark = colors.isDark
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
 
-    val sheetBg = if (isDark) Color(0xFF141416) else Color(0xFFFFFFFF)
-    val cardBg = if (isDark) Color(0xFF1F1F24) else Color(0xFFF2F4F7)
-    val cardBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-    val textMain = if (isDark) Color(0xFFF2F2F7) else Color(0xFF0A0A0C)
-    val textMuted = if (isDark) Color(0xFF8E8E93) else Color(0xFF71717A)
-    val brandBlue = Color(0xFF0381FE)
+    val resolvedRecipients = remember(recentChats, userProfiles, currentUserId) {
+        recentChats
+            .filter { it.id.isNotBlank() }
+            .sortedByDescending { it.lastMessageTime }
+            .map { room ->
+                val peerUid = if (!room.isGroup) {
+                    room.participants.firstOrNull { it != currentUserId }
+                } else {
+                    null
+                }
+                val peerProfile = peerUid?.let { userProfiles[it] }
+                val roomTitle = room.name.orEmpty().trim()
+                val title = when {
+                    room.isGroup -> roomTitle.ifBlank { "Group Chat" }
+                    !peerProfile?.displayName.isNullOrBlank() -> peerProfile!!.displayName
+                    roomTitle.isNotBlank() -> roomTitle
+                    else -> "Oscellion Chat"
+                }
+                val subtitle = when {
+                    room.isGroup -> "${room.participants.size.coerceAtLeast(1)} members"
+                    !peerProfile?.username.isNullOrBlank() -> "@${peerProfile!!.username}"
+                    else -> "Direct message"
+                }
+                ResolvedRecipient(
+                    room = room,
+                    displayName = title,
+                    subtitle = subtitle,
+                    avatarUrl = if (room.isGroup) {
+                        room.avatarUrl.orEmpty()
+                    } else {
+                        peerProfile?.avatarUrl?.takeIf { it.isNotBlank() } ?: room.avatarUrl.orEmpty()
+                    },
+                    isVerified = !room.isGroup && (peerProfile?.verified == true),
+                    verifiedTone = peerProfile?.verifiedTone,
+                    isOnline = !room.isGroup && (peerProfile?.online == true)
+                )
+            }
+    }
 
-    // Scrim overlay
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) {
-                SoundManager.playReaction()
-                onDismiss()
-            },
-        contentAlignment = Alignment.BottomCenter
+    var searchQuery by rememberSaveable(sharedData.id) { mutableStateOf("") }
+    var caption by rememberSaveable(sharedData.id) {
+        mutableStateOf(if (sharedData.hasUris) sharedData.text.orEmpty() else "")
+    }
+    var viewOnce by rememberSaveable(sharedData.id) { mutableStateOf(false) }
+    var selectedRoomIds by remember(sharedData.id) {
+        val preselected = sharedData.directShareRoomId
+            ?.takeIf { targetId -> resolvedRecipients.any { it.room.id == targetId } }
+        mutableStateOf(if (preselected != null) setOf(preselected) else emptySet())
+    }
+
+    val filteredRecipients = remember(resolvedRecipients, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) {
+            resolvedRecipients
+        } else {
+            resolvedRecipients.filter {
+                it.displayName.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
+            }
+        }
+    }
+
+    val normalizedItems = remember(sharedData.id) {
+        if (sharedData.items.isNotEmpty()) {
+            sharedData.items
+        } else {
+            sharedData.uris.map { uri ->
+                val kind = IncomingShareParser.classifyShareMimeAndExtension(
+                    mimeType = sharedData.mimeType,
+                    fileNameOrPath = uri.lastPathSegment ?: uri.toString()
+                )
+                val ext = IncomingShareParser.extractExtension(uri.lastPathSegment)
+                SharedMediaItem(
+                    uri = uri,
+                    originalUri = uri,
+                    displayName = IncomingShareParser.sanitizeSharedFileName(
+                        rawName = uri.lastPathSegment,
+                        fallbackExt = ext.ifBlank { "bin" }
+                    ),
+                    mimeType = sharedData.mimeType ?: "*/*",
+                    extension = ext,
+                    kind = kind
+                )
+            }
+        }
+    }
+
+    val canToggleViewOnce = normalizedItems.size == 1 &&
+        (normalizedItems.first().kind == SharedItemKind.IMAGE ||
+            normalizedItems.first().kind == SharedItemKind.VIDEO)
+
+    val supportedActions = remember(sharedData.id) {
+        IncomingShareParser.resolveSupportedShareActions(sharedData)
+            .filter { it != SharedTargetAction.CHAT_MESSAGE }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        // Bottom Sheet Surface
+        ConfigureDialogEdgeToEdge(
+            isDark = colors.isDark,
+            isBottomSheet = true
+        )
+
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight()
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {} // Prevent closing when tapping inside
-                .shadow(elevation = 24.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(sheetBg)
-                .border(
-                    width = 1.dp,
-                    color = if (isDark) Color.White.copy(0.12f) else Color.Black.copy(0.06f),
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                )
-                .navigationBarsPadding()
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .heightIn(max = (screenHeightDp * 0.90f).dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = colors.cardSurfaceElevated,
+                tonalElevation = 0.dp,
+                shadowElevation = 18.dp
             ) {
-                // Drag handle
-                Box(
+                Column(
                     modifier = Modifier
-                        .width(38.dp)
-                        .height(4.5.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(if (isDark) Color.White.copy(0.25f) else Color.Black.copy(0.18f))
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Header Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Brand Icon Badge
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(Color(0xFF0381FE), Color(0xFF0051D5))
-                                    )
-                                )
-                                .border(0.75.dp, Color.White.copy(0.35f), RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Lucide.Share2,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        Column {
-                            Text(
-                                text = "Share to Oscellion",
-                                fontSize = 17.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = InterFontFamily,
-                                color = textMain
-                            )
-                            Text(
-                                text = sharedData.displayHeadline,
-                                fontSize = 12.5.sp,
-                                fontFamily = InterFontFamily,
-                                color = brandBlue,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    // Close Button
+                    // Drag handle
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(if (isDark) Color.White.copy(0.08f) else Color.Black.copy(0.06f))
-                            .clickable {
-                                SoundManager.playReaction()
-                                onDismiss()
-                            },
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Lucide.X,
-                            contentDescription = "Close",
-                            tint = textMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Media Preview Box
-                if (sharedData.hasUris) {
-                    if (sharedData.uris.size == 1) {
-                        // Single Media Preview
-                        val uri = sharedData.uris.first()
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(150.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(cardBg)
-                                .border(1.dp, cardBorder, RoundedCornerShape(20.dp)),
-                            contentAlignment = Alignment.Center
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(colors.textMuted.copy(alpha = 0.35f))
+                        )
+                    }
+
+                    // Header row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Share to Oscellion",
+                                color = colors.textMain,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val countSummary = buildShareSummaryLabel(sharedData, normalizedItems)
+                            if (countSummary.isNotBlank()) {
+                                Text(
+                                    text = countSummary,
+                                    color = colors.textMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.cardSurface)
                         ) {
-                            if (sharedData.isAudio) {
-                                // Audio Track Card
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                    modifier = Modifier.padding(16.dp)
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss share sheet",
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    // Scrollable body
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Oversized warning banner if any files were filtered
+                        AnimatedVisibility(visible = sharedData.rejectedOversizedCount > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.warning.copy(alpha = 0.14f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Lucide.TriangleAlert,
+                                    contentDescription = null,
+                                    tint = colors.warning,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "${sharedData.rejectedOversizedCount} item(s) exceeded the 100 MB limit and were skipped.",
+                                    color = colors.textMain,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+
+                        // Rich contextual preview
+                        ShareContentPreviewSection(
+                            sharedData = sharedData,
+                            items = normalizedItems
+                        )
+
+                        // Quick Send to Chats section
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.cardSurface)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Send to Chats",
+                                    color = colors.textMain,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (selectedRoomIds.isNotEmpty()) {
+                                    Text(
+                                        text = "${selectedRoomIds.size} selected",
+                                        color = colors.primary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            if (resolvedRecipients.isNotEmpty()) {
+                                // Search field
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(colors.inputBg)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.radialGradient(
-                                                    listOf(Color(0xFFEC4899), Color(0xFFBE185D))
-                                                )
-                                            )
-                                            .border(1.5.dp, Color.White.copy(0.35f), CircleShape),
-                                        contentAlignment = Alignment.Center
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Lucide.Music,
+                                            imageVector = Icons.Rounded.Search,
                                             contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(24.dp)
+                                            tint = colors.textMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            if (searchQuery.isEmpty()) {
+                                                Text(
+                                                    text = "Search people or groups",
+                                                    color = colors.textMuted,
+                                                    fontSize = 14.sp
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = searchQuery,
+                                                onValueChange = { searchQuery = it },
+                                                singleLine = true,
+                                                textStyle = TextStyle(
+                                                    color = colors.textMain,
+                                                    fontSize = 14.sp
+                                                ),
+                                                cursorBrush = SolidColor(colors.primary),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        if (searchQuery.isNotEmpty()) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Clear search",
+                                                tint = colors.textMuted,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clickable { searchQuery = "" }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Horizontal recipient strip
+                                if (filteredRecipients.isEmpty()) {
+                                    Text(
+                                        text = "No matching conversations",
+                                        color = colors.textMuted,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                } else {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(vertical = 2.dp)
+                                    ) {
+                                        items(
+                                            items = filteredRecipients,
+                                            key = { it.room.id }
+                                        ) { recipient ->
+                                            val isSelected = recipient.room.id in selectedRoomIds
+                                            RecipientChipItem(
+                                                recipient = recipient,
+                                                isSelected = isSelected,
+                                                onToggle = {
+                                                    selectedRoomIds = if (isSelected) {
+                                                        selectedRoomIds - recipient.room.id
+                                                    } else {
+                                                        selectedRoomIds + recipient.room.id
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Inline caption / comment input
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(colors.inputBg)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    if (caption.isEmpty()) {
+                                        Text(
+                                            text = if (sharedData.hasUris) {
+                                                "Add a caption (optional)..."
+                                            } else {
+                                                "Add a note (optional)..."
+                                            },
+                                            color = colors.textMuted,
+                                            fontSize = 14.sp
                                         )
                                     }
+                                    BasicTextField(
+                                        value = caption,
+                                        onValueChange = { caption = it },
+                                        maxLines = 3,
+                                        textStyle = TextStyle(
+                                            color = colors.textMain,
+                                            fontSize = 14.sp
+                                        ),
+                                        cursorBrush = SolidColor(colors.primary),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
 
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Audio Recording / Music",
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = textMain,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                // Action bar: optional View Once + Send button
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (canToggleViewOnce) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (viewOnce) {
+                                                        colors.primary.copy(alpha = 0.16f)
+                                                    } else {
+                                                        colors.inputBg
+                                                    }
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (viewOnce) colors.primary else Color.Transparent,
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable { viewOnce = !viewOnce }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Lucide.Timer,
+                                                contentDescription = "Toggle View Once",
+                                                tint = if (viewOnce) colors.primary else colors.textMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Once",
+                                                color = if (viewOnce) colors.primary else colors.textMuted,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            if (selectedRoomIds.isNotEmpty()) {
+                                                onSendToChats(
+                                                    selectedRoomIds.toList(),
+                                                    caption,
+                                                    viewOnce
+                                                )
+                                            }
+                                        },
+                                        enabled = selectedRoomIds.isNotEmpty(),
+                                        shape = RoundedCornerShape(11.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = colors.primary,
+                                            contentColor = colors.onPrimary,
+                                            disabledContainerColor = colors.inputBg,
+                                            disabledContentColor = colors.textMuted
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(44.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(17.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = uri.lastPathSegment ?: "audio_track.mp3",
-                                            fontSize = 12.sp,
-                                            color = textMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = when {
+                                                selectedRoomIds.isEmpty() -> "Select a chat to send"
+                                                selectedRoomIds.size == 1 -> "Send to 1 Chat"
+                                                else -> "Send to ${selectedRoomIds.size} Chats"
+                                            },
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
                             } else {
-                                // Image / Video Preview
-                                AsyncImage(
-                                    model = uri,
-                                    contentDescription = "Shared Media",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                ShareActionTile(
+                                    icon = Lucide.MessageCircle,
+                                    title = "Open Chats",
+                                    subtitle = "Pick a conversation in Messages",
+                                    accentColor = colors.primary,
+                                    onClick = { onSelectAction(SharedTargetAction.CHAT_MESSAGE) }
+                                )
+                            }
+                        }
+
+                        // Other Oscellion destinations based on content capabilities
+                        if (supportedActions.isNotEmpty() || resolvedRecipients.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.cardSurface)
+                            ) {
+                                Text(
+                                    text = "More Destinations",
+                                    color = colors.textMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 4.dp)
                                 )
 
-                                if (sharedData.isVideo) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(0.60f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Lucide.Play,
-                                            contentDescription = "Video",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
+                                supportedActions.forEachIndexed { index, action ->
+                                    if (index > 0) {
+                                        HorizontalDivider(
+                                            color = colors.cardBorderSubtle,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
                                         )
                                     }
+                                    when (action) {
+                                        SharedTargetAction.STORY_EDITOR -> {
+                                            ShareActionTile(
+                                                icon = Lucide.Sparkles,
+                                                title = "Share to Story",
+                                                subtitle = if (sharedData.hasImages) {
+                                                    "Customize and post to your 24h Story"
+                                                } else {
+                                                    "Turn this text or link into a Story status"
+                                                },
+                                                accentColor = Color(0xFFFF9F0A),
+                                                onClick = { onSelectAction(SharedTargetAction.STORY_EDITOR) }
+                                            )
+                                        }
+                                        SharedTargetAction.POST_CREATION -> {
+                                            ShareActionTile(
+                                                icon = Lucide.ImagePlus,
+                                                title = if (sharedData.hasVideos && !sharedData.hasImages) {
+                                                    "Upload to Flash"
+                                                } else {
+                                                    "Create Post"
+                                                },
+                                                subtitle = if (sharedData.hasVideos && !sharedData.hasImages) {
+                                                    "Share video to the Flash feed"
+                                                } else {
+                                                    "Post to your feed, Flash, or Gallery"
+                                                },
+                                                accentColor = Color(0xFF0A84FF),
+                                                onClick = { onSelectAction(SharedTargetAction.POST_CREATION) }
+                                            )
+                                        }
+                                        SharedTargetAction.VIDEO_EDITOR -> {
+                                            ShareActionTile(
+                                                icon = Lucide.Film,
+                                                title = "Open in Video Editor",
+                                                subtitle = "Trim clips, add filters & soundtrack",
+                                                accentColor = Color(0xFFBF5AF2),
+                                                onClick = { onSelectAction(SharedTargetAction.VIDEO_EDITOR) }
+                                            )
+                                        }
+                                        SharedTargetAction.AUDIO_STUDIO -> {
+                                            ShareActionTile(
+                                                icon = Lucide.Music,
+                                                title = "Open in Music Studio",
+                                                subtitle = "Preview waveform & trim shared audio",
+                                                accentColor = Color(0xFFFF375F),
+                                                onClick = { onSelectAction(SharedTargetAction.AUDIO_STUDIO) }
+                                            )
+                                        }
+                                        SharedTargetAction.CHAT_MESSAGE -> Unit
+                                    }
+                                }
+
+                                if (resolvedRecipients.isNotEmpty()) {
+                                    HorizontalDivider(
+                                        color = colors.cardBorderSubtle,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    )
+                                    ShareActionTile(
+                                        icon = Lucide.MessageCircle,
+                                        title = "Browse All Chats",
+                                        subtitle = "Jump directly to the Messages tab",
+                                        accentColor = colors.textMuted,
+                                        onClick = { onSelectAction(SharedTargetAction.CHAT_MESSAGE) }
+                                    )
                                 }
                             }
                         }
-                    } else {
-                        // Multi-Item Carousel
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "${sharedData.uris.size} items selected",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textMuted,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                items(sharedData.uris) { uri ->
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 110.dp, height = 110.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(cardBg)
-                                            .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
-                                    ) {
-                                        AsyncImage(
-                                            model = uri,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if (sharedData.hasText) {
-                    // Text / URL Snippet Preview
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(cardBg)
-                            .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
-                            .padding(14.dp)
-                    ) {
-                        Text(
-                            text = "\"${sharedData.text?.trim()}\"",
-                            fontSize = 13.5.sp,
-                            color = textMain,
-                            fontFamily = InterFontFamily,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Actions Section
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(cardBg)
-                        .border(1.dp, cardBorder, RoundedCornerShape(22.dp)),
-                    verticalArrangement = Arrangement.spacedBy(0.dp)
-                ) {
-                    // Action 1: Create Post / Story
-                    ShareActionRow(
-                        title = "Create Community Post / Story",
-                        subtitle = "Publish to your public portfolio or stories",
-                        icon = LucideFilled.User,
-                        iconTint = brandBlue,
-                        textMain = textMain,
-                        textMuted = textMuted,
-                        onClick = {
-                            SoundManager.playReaction()
-                            onSelectAction(SharedTargetAction.POST_CREATION)
-                        }
-                    )
-
-                    HorizontalDivider(thickness = 0.5.dp, color = cardBorder)
-
-                    // Action 2: Send in Chat
-                    ShareActionRow(
-                        title = "Send in Chat / DM",
-                        subtitle = "Send directly to a friend or group room",
-                        icon = Lucide.MessageCircle,
-                        iconTint = Color(0xFF06B6D4),
-                        textMain = textMain,
-                        textMuted = textMuted,
-                        onClick = {
-                            SoundManager.playReaction()
-                            onSelectAction(SharedTargetAction.CHAT_MESSAGE)
-                        }
-                    )
-
-                    // Action 3: Studio Video Editor (if video or photos)
-                    if (sharedData.isVideo || sharedData.isImage || !sharedData.hasUris) {
-                        HorizontalDivider(thickness = 0.5.dp, color = cardBorder)
-                        ShareActionRow(
-                            title = "Studio Video & Motion Editor",
-                            subtitle = "Color grade, trim, layer effects & music",
-                            icon = Lucide.Video,
-                            iconTint = Color(0xFF0381FE),
-                            textMain = textMain,
-                            textMuted = textMuted,
-                            onClick = {
-                                SoundManager.playReaction()
-                                onSelectAction(SharedTargetAction.VIDEO_EDITOR)
-                            }
-                        )
-                    }
-
-                    // Action 4: Audio Studio (if audio)
-                    if (sharedData.isAudio) {
-                        HorizontalDivider(thickness = 0.5.dp, color = cardBorder)
-                        ShareActionRow(
-                            title = "Audio Studio & Waveform Trimmer",
-                            subtitle = "Inspect frequencies, trim beat, or remix",
-                            icon = Lucide.Music,
-                            iconTint = Color(0xFFEC4899),
-                            textMain = textMain,
-                            textMuted = textMuted,
-                            onClick = {
-                                SoundManager.playReaction()
-                                onSelectAction(SharedTargetAction.AUDIO_STUDIO)
-                            }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }
 }
 
 @Composable
-private fun ShareActionRow(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    iconTint: Color,
-    textMain: Color,
-    textMuted: Color,
-    onClick: () -> Unit
+private fun ShareContentPreviewSection(
+    sharedData: SharedIncomingData,
+    items: List<SharedMediaItem>
 ) {
+    val colors = LocalOscellionColors.current
+    val context = LocalContext.current
+
+    when {
+        items.isEmpty() && sharedData.hasText -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.cardSurface)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val isUrl = sharedData.text?.contains("http", ignoreCase = true) == true
+                    Icon(
+                        imageVector = if (isUrl) Lucide.Link else Lucide.FileText,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    if (!sharedData.subject.isNullOrBlank()) {
+                        Text(
+                            text = sharedData.subject,
+                            color = colors.textMain,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
+                    Text(
+                        text = sharedData.text.orEmpty(),
+                        color = colors.textMain,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        items.size == 1 -> {
+            val single = items.first()
+            when (single.kind) {
+                SharedItemKind.IMAGE, SharedItemKind.VIDEO -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.cardSurface)
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.inputBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(single.uri)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = single.displayName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (single.kind == SharedItemKind.VIDEO) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.62f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = single.displayName.ifBlank {
+                                    if (single.kind == SharedItemKind.VIDEO) "Shared Video" else "Shared Photo"
+                                },
+                                color = colors.textMain,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            val meta = buildList {
+                                add(if (single.kind == SharedItemKind.VIDEO) "Video" else "Photo")
+                                if (single.extension.isNotBlank()) add(single.extension.uppercase())
+                                if (single.sizeBytes > 0L) add(ChatMediaLimiter.formatFileSize(single.sizeBytes))
+                            }.joinToString(" • ")
+                            Text(
+                                text = meta,
+                                color = colors.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
+                SharedItemKind.AUDIO, SharedItemKind.DOCUMENT -> {
+                    DocumentOrAudioPreviewCard(item = single)
+                }
+            }
+        }
+
+        items.size > 1 -> {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(
+                    items = items,
+                    key = { "${it.uri}_${it.displayName}" }
+                ) { item ->
+                    when (item.kind) {
+                        SharedItemKind.IMAGE, SharedItemKind.VIDEO -> {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 88.dp, height = 104.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.cardSurface)
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(item.uri)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = item.displayName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (item.kind == SharedItemKind.VIDEO) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.62f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        SharedItemKind.AUDIO, SharedItemKind.DOCUMENT -> {
+                            val badge = getFileBadgeVisual(item.extension.ifBlank { item.displayName })
+                            val accent = Color(badge.accentColorHex)
+                            Column(
+                                modifier = Modifier
+                                    .width(116.dp)
+                                    .height(104.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.cardSurface)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(accent.copy(alpha = 0.16f))
+                                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (item.kind == SharedItemKind.AUDIO) "AUDIO" else badge.extensionLabel,
+                                        color = accent,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = item.displayName.ifBlank { "File" },
+                                        color = colors.textMain,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (item.sizeBytes > 0L) {
+                                        Text(
+                                            text = ChatMediaLimiter.formatFileSize(item.sizeBytes),
+                                            color = colors.textMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentOrAudioPreviewCard(item: SharedMediaItem) {
+    val colors = LocalOscellionColors.current
+    val badge = getFileBadgeVisual(item.extension.ifBlank { item.displayName })
+    val accent = if (item.kind == SharedItemKind.AUDIO) Color(0xFFFF375F) else Color(badge.accentColorHex)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.cardSurface)
+            .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp),
-            modifier = Modifier.weight(1f)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center
         ) {
-            OneUiIconBadge(
-                icon = icon,
-                iconColor = iconTint
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    text = title,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textMain,
-                    fontFamily = InterFontFamily
+            if (item.kind == SharedItemKind.AUDIO) {
+                Icon(
+                    imageVector = Lucide.Music,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(24.dp)
                 )
+            } else {
                 Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    color = textMuted,
-                    fontFamily = InterFontFamily,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = badge.extensionLabel,
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
 
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.displayName.ifBlank { "Shared File" },
+                color = colors.textMain,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            val subtitle = buildList {
+                add(if (item.kind == SharedItemKind.AUDIO) "Audio Track" else badge.typeDescription)
+                if (item.sizeBytes > 0L) add(ChatMediaLimiter.formatFileSize(item.sizeBytes))
+            }.joinToString(" • ")
+            Text(
+                text = subtitle,
+                color = colors.textMuted,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecipientChipItem(
+    recipient: ResolvedRecipient,
+    isSelected: Boolean,
+    onToggle: () -> Unit
+) {
+    val colors = LocalOscellionColors.current
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .width(68.dp)
+            .clickable(onClick = onToggle),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier.size(56.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .border(
+                        width = if (isSelected) 2.5.dp else 1.dp,
+                        color = if (isSelected) colors.primary else colors.cardBorderSubtle,
+                        shape = CircleShape
+                    )
+                    .padding(if (isSelected) 2.dp else 0.dp)
+                    .clip(CircleShape)
+                    .background(colors.inputBg),
+                contentAlignment = Alignment.Center
+            ) {
+                if (recipient.avatarUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(recipient.avatarUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = recipient.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (recipient.room.isGroup) {
+                    Icon(
+                        imageVector = Lucide.Users,
+                        contentDescription = null,
+                        tint = colors.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                } else {
+                    Text(
+                        text = recipient.displayName.take(1).uppercase(),
+                        color = colors.textMain,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(colors.primary)
+                        .border(2.dp, colors.cardSurface, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = colors.onPrimary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            } else if (recipient.isOnline) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(13.dp)
+                        .clip(CircleShape)
+                        .background(colors.onlineStatus)
+                        .border(2.dp, colors.cardSurface, CircleShape)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(5.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = recipient.displayName,
+                color = if (isSelected) colors.primary else colors.textMain,
+                fontSize = 11.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (recipient.isVerified) {
+                Spacer(modifier = Modifier.width(2.dp))
+                VerifiedBadge(
+                    size = 11.dp,
+                    tone = recipient.verifiedTone
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareActionTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalOscellionColors.current
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accentColor.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = colors.textMain,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                color = colors.textMuted,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         Icon(
-            imageVector = Lucide.ChevronRight,
+            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
             contentDescription = null,
-            tint = textMuted,
-            modifier = Modifier.size(17.dp)
+            tint = colors.textMuted,
+            modifier = Modifier.size(16.dp)
         )
+    }
+}
+
+private fun buildShareSummaryLabel(
+    sharedData: SharedIncomingData,
+    items: List<SharedMediaItem>
+): String {
+    if (items.isEmpty()) {
+        return if (sharedData.hasText) "Shared text / link" else ""
+    }
+    if (items.size == 1) {
+        val single = items.first()
+        val typeLabel = when (single.kind) {
+            SharedItemKind.IMAGE -> "Photo"
+            SharedItemKind.VIDEO -> "Video"
+            SharedItemKind.AUDIO -> "Audio"
+            SharedItemKind.DOCUMENT -> "File"
+        }
+        return if (single.sizeBytes > 0L) {
+            "$typeLabel • ${ChatMediaLimiter.formatFileSize(single.sizeBytes)}"
+        } else {
+            typeLabel
+        }
+    }
+    val totalBytes = items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    return if (totalBytes > 0L) {
+        "${items.size} items • ${ChatMediaLimiter.formatFileSize(totalBytes)}"
+    } else {
+        "${items.size} items"
     }
 }

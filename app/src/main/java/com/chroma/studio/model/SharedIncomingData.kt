@@ -1,53 +1,135 @@
 package com.chroma.studio.model
 
 import android.net.Uri
+import java.util.UUID
+
+enum class SharedItemKind {
+    IMAGE,
+    VIDEO,
+    AUDIO,
+    DOCUMENT
+}
+
+enum class SharedTargetAction {
+    CHAT_MESSAGE,
+    STORY_EDITOR,
+    POST_CREATION,
+    VIDEO_EDITOR,
+    AUDIO_STUDIO
+}
 
 /**
- * Encapsulates data received from external apps via Android Share Sheet (ACTION_SEND / ACTION_SEND_MULTIPLE).
+ * Resolved & staged item imported from external apps via Android Share Sheet.
+ */
+data class SharedMediaItem(
+    val uri: Uri,
+    val originalUri: Uri = uri,
+    val displayName: String = "",
+    val mimeType: String = "*/*",
+    val sizeBytes: Long = -1L,
+    val extension: String = "",
+    val kind: SharedItemKind = SharedItemKind.DOCUMENT
+)
+
+/**
+ * Encapsulates staged data received from external apps via Android Share Sheet
+ * (`ACTION_SEND` / `ACTION_SEND_MULTIPLE` / Direct Share shortcuts).
  */
 data class SharedIncomingData(
     val uris: List<Uri> = emptyList(),
     val text: String? = null,
     val mimeType: String? = null,
-    val subject: String? = null
+    val subject: String? = null,
+    val id: String = UUID.randomUUID().toString(),
+    val items: List<SharedMediaItem> = emptyList(),
+    val directShareRoomId: String? = null,
+    val rejectedOversizedCount: Int = 0
 ) {
-    val hasUris: Boolean get() = uris.isNotEmpty()
+    val resolvedUris: List<Uri>
+        get() = if (items.isNotEmpty()) items.map { it.uri } else uris
+
+    val hasUris: Boolean get() = resolvedUris.isNotEmpty()
     val hasText: Boolean get() = !text.isNullOrBlank()
+    val isSingleItem: Boolean get() = resolvedUris.size == 1
 
-    val isSingleItem: Boolean get() = uris.size == 1
+    val hasImages: Boolean
+        get() = if (items.isNotEmpty()) {
+            items.any { it.kind == SharedItemKind.IMAGE }
+        } else {
+            mimeType?.startsWith("image/") == true ||
+                uris.any { uriHasExtension(it, IMAGE_EXTENSIONS) }
+        }
 
-    val isImage: Boolean
-        get() = mimeType?.startsWith("image/") == true ||
-                uris.any { it.toString().endsWith(".jpg", true) || it.toString().endsWith(".jpeg", true) || it.toString().endsWith(".png", true) || it.toString().endsWith(".webp", true) }
+    val hasVideos: Boolean
+        get() = if (items.isNotEmpty()) {
+            items.any { it.kind == SharedItemKind.VIDEO }
+        } else {
+            mimeType?.startsWith("video/") == true ||
+                uris.any { uriHasExtension(it, VIDEO_EXTENSIONS) }
+        }
 
-    val isVideo: Boolean
-        get() = mimeType?.startsWith("video/") == true ||
-                uris.any { it.toString().endsWith(".mp4", true) || it.toString().endsWith(".mov", true) || it.toString().endsWith(".mkv", true) || it.toString().endsWith(".webm", true) }
+    val hasAudio: Boolean
+        get() = if (items.isNotEmpty()) {
+            items.any { it.kind == SharedItemKind.AUDIO }
+        } else {
+            mimeType?.startsWith("audio/") == true ||
+                uris.any { uriHasExtension(it, AUDIO_EXTENSIONS) }
+        }
 
-    val isAudio: Boolean
-        get() = mimeType?.startsWith("audio/") == true ||
-                uris.any { it.toString().endsWith(".mp3", true) || it.toString().endsWith(".wav", true) || it.toString().endsWith(".m4a", true) || it.toString().endsWith(".aac", true) || it.toString().endsWith(".ogg", true) }
+    val hasDocuments: Boolean
+        get() = if (items.isNotEmpty()) {
+            items.any { it.kind == SharedItemKind.DOCUMENT }
+        } else {
+            hasUris && !hasImages && !hasVideos && !hasAudio
+        }
 
-    val isMedia: Boolean get() = isImage || isVideo
+    val isImage: Boolean get() = hasImages
+    val isVideo: Boolean get() = hasVideos
+    val isAudio: Boolean get() = hasAudio
+    val isMedia: Boolean get() = hasImages || hasVideos
 
     val displayHeadline: String
-        get() = when {
-            isAudio -> if (uris.size > 1) "${uris.size} Audio Tracks" else "Audio Track"
-            isVideo -> if (uris.size > 1) "${uris.size} Videos" else "Video Clip"
-            isImage -> if (uris.size > 1) "${uris.size} Photos" else "Photo"
-            hasUris -> if (uris.size > 1) "${uris.size} Files" else "File Attachment"
-            hasText -> "Shared Snippet"
-            else -> "Shared Content"
+        get() {
+            val count = resolvedUris.size
+            return when {
+                hasImages && hasVideos -> "$count Photos & Videos"
+                hasAudio && count > 1 -> "$count Audio Tracks"
+                hasAudio -> "Audio Track"
+                hasVideos && count > 1 -> "$count Videos"
+                hasVideos -> "Video Clip"
+                hasImages && count > 1 -> "$count Photos"
+                hasImages -> "Photo"
+                hasUris && count > 1 -> "$count Files"
+                hasUris -> items.firstOrNull()?.displayName?.takeIf { it.isNotBlank() } ?: "File Attachment"
+                hasText -> "Shared Text & Link"
+                else -> "Shared Content"
+            }
         }
 
     val displayDetail: String
-        get() = when {
-            hasUris && hasText -> "${text?.take(40)}... (${uris.size} attached)"
-            hasText -> text?.take(60) ?: ""
-            uris.size > 1 -> "Select how you would like to import or share these ${uris.size} items in Oscellion"
-            isAudio -> "Import to Audio Studio & Trimmer or share with a friend"
-            isVideo -> "Open in Video Editor, post to community feed, or send in chat"
-            isImage -> "Publish as new post, edit in Studio, or send in chat"
-            else -> "Choose an action in Oscellion"
+        get() {
+            val count = resolvedUris.size
+            return when {
+                hasUris && hasText -> "${text?.trim()?.take(40)}... ($count attached)"
+                hasText -> text?.trim()?.take(60) ?: ""
+                count > 1 -> "Choose where to send or edit these $count items in Oscellion"
+                hasAudio -> "Send in chat or open in Audio Studio & Trimmer"
+                hasVideos -> "Send in chat, publish Flash Reel, or edit video"
+                hasImages -> "Send in chat, add to Story, publish post, or edit"
+                hasDocuments -> "Send file attachment directly to any friend or group chat"
+                else -> "Choose an action in Oscellion"
+            }
         }
+
+    companion object {
+        private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "svg")
+        private val VIDEO_EXTENSIONS = setOf("mp4", "mov", "mkv", "webm", "3gp", "avi", "m4v")
+        private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "ogg", "flac", "opus")
+
+        private fun uriHasExtension(uri: Uri, exts: Set<String>): Boolean {
+            val raw = uri.lastPathSegment ?: uri.toString()
+            val ext = raw.substringAfterLast('.', "").substringBefore('?').lowercase()
+            return ext.isNotBlank() && ext in exts
+        }
+    }
 }

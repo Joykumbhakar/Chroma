@@ -477,12 +477,12 @@ private fun AuthenticatedRoute(
                 var remixPrepJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
                 var remixTargetPost by remember { mutableStateOf<DiscoverPost?>(null) }
                 var incomingSharedData by remember { mutableStateOf<com.chroma.studio.model.SharedIncomingData?>(null) }
+                var sharedAudioInitialUri by remember { mutableStateOf<Uri?>(null) }
+                var storyInitialText by remember { mutableStateOf("") }
                 var showDeviceMusicTrimmer by remember { mutableStateOf(false) }
+                val pendingShareFlowData by com.chroma.studio.AppIntentManager.pendingShareFlow.collectAsState()
 
                 androidx.compose.runtime.DisposableEffect(Unit) {
-                    com.chroma.studio.AppIntentManager.onIncomingShare = { data ->
-                        incomingSharedData = data
-                    }
                     com.chroma.studio.AppIntentManager.onWidgetAction = { action ->
                         when {
                             action == com.chroma.studio.widget.OscellionQuickActionsWidgetProvider.ACTION_CREATE_POST -> {
@@ -585,20 +585,19 @@ private fun AuthenticatedRoute(
                         }
                     }
 
-                    com.chroma.studio.AppIntentManager.consumePendingIncomingShare()?.let { pending ->
-                        com.chroma.studio.AppIntentManager.onIncomingShare?.invoke(pending)
-                    }
                     com.chroma.studio.AppIntentManager.consumePendingWidgetAction()?.let { pending ->
                         com.chroma.studio.AppIntentManager.onWidgetAction?.invoke(pending)
                     }
 
                     onDispose {
-                        com.chroma.studio.AppIntentManager.onIncomingShare = null
                         com.chroma.studio.AppIntentManager.onWidgetAction = null
                     }
                 }
 
                 androidx.compose.runtime.LaunchedEffect(Unit) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.chroma.studio.data.IncomingShareParser.pruneStaleSharedImports(applicationContext.cacheDir)
+                    }
                     handleIncomingIntent(intent)
                 }
 
@@ -2245,6 +2244,7 @@ private fun AuthenticatedRoute(
                                 initialTrimEndMs = flashTrimEnd,
                                 initialDraftId = activePostDraftId,
                                 openAtDetails = flashOpenAtDetails,
+                                initialCaption = flashInitialCaption,
                                 flashViewModel = flashVm,
                                 discoverViewModel = discoverVm,
                                 onNavigateToDrafts = { navController.navigate("drafts_list") },
@@ -2256,6 +2256,7 @@ private fun AuthenticatedRoute(
                                     flashTrimEnd = 0L
                                     activePostDraftId = null
                                     flashOpenAtDetails = false
+                                    flashInitialCaption = ""
                                     navController.popBackStack()
                                     discoverVm.loadWorks(isRefresh = true)
                                     navigateToTab(2)
@@ -2268,6 +2269,7 @@ private fun AuthenticatedRoute(
                                     flashTrimStart = 0L
                                     flashTrimEnd = 0L
                                     activePostDraftId = null
+                                    flashInitialCaption = ""
                                     flashOpenAtDetails = false
                                     if (!navController.popBackStack()) {
                                         navController.navigate("main") { popUpTo(0) { inclusive = true } }
@@ -2316,7 +2318,7 @@ private fun AuthenticatedRoute(
                                 openAtDetails = flashOpenAtDetails || (routeDraftId != null),
                                 remixedFromPostId = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixPostId else null,
                                 remixedFromAuthorUsername = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashRemixAuthorUsername else null,
-                                initialCaption = if (postType == com.chroma.studio.ui.screens.PostType.FLASH) flashInitialCaption else "",
+                                initialCaption = flashInitialCaption,
                                 flashViewModel = flashVm,
                                 discoverViewModel = discoverVm,
                                 onNavigateToDrafts = { navController.navigate("drafts_list") },
@@ -3471,12 +3473,15 @@ private fun AuthenticatedRoute(
                             com.chroma.studio.ui.screens.StoryEditorScreen(
                                 storyViewModel = storyVm,
                                 initialBackgroundUri = storyInitialPhotoUri,
+                                initialText = storyInitialText,
                                 onNavigateBack = {
                                     storyInitialPhotoUri = null
+                                    storyInitialText = ""
                                     navController.popBackStack()
                                 },
                                 onStoryPosted = {
                                     storyInitialPhotoUri = null
+                                    storyInitialText = ""
                                     navController.popBackStack()
                                     com.chroma.studio.ui.components.ToastManager.showToast("Story published! 🌟")
                                 }
@@ -3808,8 +3813,10 @@ private fun AuthenticatedRoute(
                 com.chroma.studio.ui.components.DeviceMusicTrimmerModal(
                     videoDurationSec = 60f,
                     allowBackgroundPlayback = true,
+                    initialSharedAudioUri = sharedAudioInitialUri,
                     onAudioSelected = { uri, name, dur, start, end ->
                         showDeviceMusicTrimmer = false
+                        sharedAudioInitialUri = null
                         val startSec = start.toInt().coerceAtLeast(0)
                         val clipSec = (end - start).toInt().coerceIn(5, 60)
                         val totalSec = dur.toInt().coerceAtLeast(clipSec)
@@ -3838,40 +3845,7 @@ private fun AuthenticatedRoute(
                     },
                     onDismiss = {
                         showDeviceMusicTrimmer = false
-                    }
-                )
-            }
-
-            // ── Incoming Share Sheet Modal ──
-            incomingSharedData?.let { shared ->
-                com.chroma.studio.ui.components.OscellionIncomingShareSheet(
-                    sharedData = shared,
-                    onSelectAction = { action ->
-                        when (action) {
-                            com.chroma.studio.ui.components.SharedTargetAction.POST_CREATION -> {
-                                flashImportedMediaUris = shared.uris
-                                flashPickerPhotoUris = shared.uris
-                                incomingSharedData = null
-                                navController.navigate("create_post")
-                            }
-                            com.chroma.studio.ui.components.SharedTargetAction.CHAT_MESSAGE -> {
-                                incomingSharedData = null
-                                navigateToTab(3)
-                            }
-                            com.chroma.studio.ui.components.SharedTargetAction.VIDEO_EDITOR -> {
-                                flashPickerVideoUri = shared.uris.firstOrNull()
-                                flashImportedMediaUris = shared.uris
-                                incomingSharedData = null
-                                navController.navigate("flash_video_editor")
-                            }
-                            com.chroma.studio.ui.components.SharedTargetAction.AUDIO_STUDIO -> {
-                                incomingSharedData = null
-                                showDeviceMusicTrimmer = true
-                            }
-                        }
-                    },
-                    onDismiss = {
-                        incomingSharedData = null
+                        sharedAudioInitialUri = null
                     }
                 )
             }
@@ -4176,6 +4150,144 @@ private fun AuthenticatedRoute(
                 }
             )
 
+            // ── Gate & Dispatch Incoming Share Sheet after Splash, Biometric Unlock & Auth ──
+            androidx.compose.runtime.LaunchedEffect(
+                pendingShareFlowData,
+                incomingSharedData,
+                showComposeSplash,
+                isAppBiometricLockEnabled,
+                isAppBiometricUnlocked,
+                currentRoute
+            ) {
+                val unlocked = !isAppBiometricLockEnabled || isAppBiometricUnlocked
+                val pending = pendingShareFlowData
+                if (!showComposeSplash && unlocked && pending != null && incomingSharedData == null) {
+                    val isGuestUser = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
+                    val signedInUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                    if (isGuestUser || signedInUid.isNullOrBlank()) {
+                        if (currentRoute != "login") {
+                            com.chroma.studio.ui.components.ToastManager.showToast(
+                                "Sign in or create an account to share into Oscellion"
+                            )
+                            navController.navigate("login")
+                        }
+                    } else {
+                        com.chroma.studio.AppIntentManager.consumePendingIncomingShare(pending.id)?.let { consumed ->
+                            incomingSharedData = consumed
+                        }
+                    }
+                }
+            }
+
+            incomingSharedData?.let { shared ->
+                val shareRecentChats by chatVm.recentChats.collectAsState()
+                val shareUserProfiles by chatVm.userProfiles.collectAsState()
+                val currentChatUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+
+                com.chroma.studio.ui.components.OscellionIncomingShareSheet(
+                    sharedData = shared,
+                    recentChats = shareRecentChats,
+                    userProfiles = shareUserProfiles,
+                    currentUserId = currentChatUid,
+                    onSendToChats = { roomIds, caption, viewOnce ->
+                        com.chroma.studio.AppIntentManager.markShareConsumed(shared.id)
+                        incomingSharedData = null
+                        chatVm.sendSharedContentToRooms(
+                            context = this@HomeActivity,
+                            roomIds = roomIds,
+                            sharedData = shared,
+                            caption = caption,
+                            viewOnce = viewOnce
+                        ) { singleRoomId ->
+                            if (!singleRoomId.isNullOrBlank()) {
+                                navigateToTab(3)
+                                navController.navigate("chat/$singleRoomId") {
+                                    launchSingleTop = true
+                                }
+                            } else {
+                                navigateToTab(3)
+                                val count = roomIds.size
+                                com.chroma.studio.ui.components.ToastManager.showToast(
+                                    "Sending to $count chat${if (count == 1) "" else "s"}..."
+                                )
+                            }
+                        }
+                    },
+                    onSelectAction = { action ->
+                        com.chroma.studio.AppIntentManager.markShareConsumed(shared.id)
+                        when (action) {
+                            com.chroma.studio.ui.components.SharedTargetAction.STORY_EDITOR -> {
+                                val firstImage = shared.items.firstOrNull {
+                                    it.kind == com.chroma.studio.model.SharedItemKind.IMAGE
+                                }?.uri ?: shared.resolvedUris.firstOrNull()
+                                if (shared.hasImages && firstImage != null) {
+                                    storyInitialPhotoUri = firstImage
+                                    incomingSharedData = null
+                                    navController.navigate("story_editor")
+                                } else {
+                                    storyInitialPhotoUri = null
+                                    storyInitialText = shared.text.orEmpty()
+                                    incomingSharedData = null
+                                    navController.navigate("create_text_status")
+                                }
+                            }
+                            com.chroma.studio.ui.components.SharedTargetAction.POST_CREATION -> {
+                                val postUris = shared.items
+                                    .filter {
+                                        it.kind == com.chroma.studio.model.SharedItemKind.IMAGE ||
+                                            it.kind == com.chroma.studio.model.SharedItemKind.VIDEO
+                                    }
+                                    .map { it.uri }
+                                    .ifEmpty { shared.resolvedUris }
+                                flashImportedMediaUris = postUris
+                                flashPickerPhotoUris = if (shared.hasImages) postUris else emptyList()
+                                flashPickerVideoUri = shared.items.firstOrNull {
+                                    it.kind == com.chroma.studio.model.SharedItemKind.VIDEO
+                                }?.uri ?: if (shared.hasVideos) postUris.firstOrNull() else null
+                                flashInitialCaption = shared.text.orEmpty()
+                                incomingSharedData = null
+                                if (shared.hasVideos && !shared.hasImages) {
+                                    navController.navigate("create_post/flash")
+                                } else {
+                                    navController.navigate("create_post")
+                                }
+                            }
+                            com.chroma.studio.ui.components.SharedTargetAction.VIDEO_EDITOR -> {
+                                val videoUris = shared.items
+                                    .filter {
+                                        it.kind == com.chroma.studio.model.SharedItemKind.VIDEO ||
+                                            it.kind == com.chroma.studio.model.SharedItemKind.IMAGE
+                                    }
+                                    .map { it.uri }
+                                    .ifEmpty { shared.resolvedUris }
+                                flashPickerVideoUri = shared.items.firstOrNull {
+                                    it.kind == com.chroma.studio.model.SharedItemKind.VIDEO
+                                }?.uri ?: videoUris.firstOrNull()
+                                flashImportedMediaUris = videoUris
+                                flashInitialCaption = shared.text.orEmpty()
+                                incomingSharedData = null
+                                navController.navigate("flash_video_editor")
+                            }
+                            com.chroma.studio.ui.components.SharedTargetAction.AUDIO_STUDIO -> {
+                                sharedAudioInitialUri = shared.items.firstOrNull {
+                                    it.kind == com.chroma.studio.model.SharedItemKind.AUDIO
+                                }?.uri ?: shared.resolvedUris.firstOrNull()
+                                incomingSharedData = null
+                                showDeviceMusicTrimmer = true
+                            }
+                            com.chroma.studio.ui.components.SharedTargetAction.CHAT_MESSAGE -> {
+                                incomingSharedData = null
+                                navigateToTab(3)
+                            }
+                        }
+                    },
+                    onDismiss = {
+                        com.chroma.studio.AppIntentManager.markShareConsumed(shared.id)
+                        incomingSharedData = null
+                    }
+                )
+            }
+
             if (isAppBiometricLockEnabled && !isAppBiometricUnlocked) {
                 androidx.compose.runtime.key(appBiometricLockGeneration) {
                     com.chroma.studio.ui.components.OscellionLockScreen(
@@ -4307,24 +4419,36 @@ private fun AuthenticatedRoute(
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
 
+        // ShareTargetActivity already staged this share into AppIntentManager.pendingShareFlow
+        if (!intent.getStringExtra(ShareTargetActivity.EXTRA_FROM_SHARE_TRAMPOLINE).isNullOrBlank()) {
+            return
+        }
+
         val action = intent.action
         if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
-            val shared = parseShareIntent(intent)
-            if (shared != null) {
-                if (shared.uris.isEmpty() && !shared.text.isNullOrBlank()) {
-                    val urlRegex = Regex("""(https?://[^\s]+|oscellion://[^\s]+|chromastudio://[^\s]+)""", RegexOption.IGNORE_CASE)
-                    val matchedUrl = urlRegex.find(shared.text)?.value
-                    val matchedAction = matchedUrl?.let { raw ->
-                        runCatching { parseUriToDeepLinkAction(android.net.Uri.parse(raw)) }.getOrNull()
+            if (intent.getBooleanExtra(EXTRA_SHARE_STAGED_BY_HOME, false)) return
+            intent.putExtra(EXTRA_SHARE_STAGED_BY_HOME, true)
+            lifecycleScope.launch {
+                val staged = com.chroma.studio.data.IncomingShareParser.parseAndStageShareIntent(
+                    applicationContext,
+                    intent
+                )
+                if (staged != null) {
+                    if (staged.rejectedOversizedCount > 0 && !staged.hasUris && !staged.hasText) {
+                        com.chroma.studio.ui.components.ToastManager.showToast(
+                            "Shared files exceed the 100 MB limit"
+                        )
+                        return@launch
                     }
-                    if (!matchedAction.isNullOrBlank()) {
-                        com.chroma.studio.AppIntentManager.dispatchWidgetAction(matchedAction)
-                        return
+                    if (staged.rejectedOversizedCount > 0) {
+                        com.chroma.studio.ui.components.ToastManager.showToast(
+                            "${staged.rejectedOversizedCount} oversized file(s) (>100 MB) were skipped"
+                        )
                     }
+                    com.chroma.studio.AppIntentManager.dispatchIncomingShare(staged)
                 }
-                com.chroma.studio.AppIntentManager.dispatchIncomingShare(shared)
-                return
             }
+            return
         }
 
         val widgetAction = intent.getStringExtra(com.chroma.studio.widget.OscellionQuickActionsWidgetProvider.EXTRA_WIDGET_ACTION)
@@ -4354,66 +4478,8 @@ private fun AuthenticatedRoute(
         }
     }
 
-    private fun parseShareIntent(intent: Intent): com.chroma.studio.model.SharedIncomingData? {
-        val action = intent.action ?: return null
-        val type = intent.type
-
-        val uris = mutableListOf<android.net.Uri>()
-
-        if (action == Intent.ACTION_SEND) {
-            val streamUri = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? android.net.Uri
-            }
-            if (streamUri != null) {
-                uris.add(streamUri)
-            } else {
-                intent.clipData?.let { clip ->
-                    for (i in 0 until clip.itemCount) {
-                        clip.getItemAt(i).uri?.let { uris.add(it) }
-                    }
-                }
-            }
-        } else if (action == Intent.ACTION_SEND_MULTIPLE) {
-            val streamUris = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, android.net.Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-            }
-            if (streamUris != null) {
-                uris.addAll(streamUris.filterNotNull())
-            } else {
-                intent.clipData?.let { clip ->
-                    for (i in 0 until clip.itemCount) {
-                        clip.getItemAt(i).uri?.let { uris.add(it) }
-                    }
-                }
-            }
-        }
-
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-
-        if (uris.isEmpty() && text.isNullOrBlank()) {
-            return null
-        }
-
-        for (u in uris) {
-            try {
-                contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {
-            }
-        }
-
-        return com.chroma.studio.model.SharedIncomingData(
-            uris = uris,
-            text = text,
-            mimeType = type,
-            subject = subject
-        )
+    companion object {
+        private const val EXTRA_SHARE_STAGED_BY_HOME = "extra_share_staged_by_home"
     }
 }
 

@@ -938,6 +938,7 @@ private fun ApplePlayPauseGlyph(
 fun DeviceMusicTrimmerModal(
     videoDurationSec: Float = 30f,
     allowBackgroundPlayback: Boolean = false,
+    initialSharedAudioUri: Uri? = null,
     onAudioSelected: (uri: Uri, name: String, durationSec: Float, trimStartSec: Float, trimEndSec: Float) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1150,6 +1151,16 @@ fun DeviceMusicTrimmerModal(
 
             val track = queryRichImportedTrackInfo(context, pickedUri)
             audioTracks = listOf(track) + audioTracks.filter { it.uri != pickedUri }
+            selectTrack(track, openNowPlaying = true)
+        }
+    }
+
+    LaunchedEffect(initialSharedAudioUri) {
+        if (initialSharedAudioUri != null) {
+            val track = withContext(Dispatchers.IO) {
+                queryRichImportedTrackInfo(context, initialSharedAudioUri)
+            }
+            audioTracks = listOf(track) + audioTracks.filter { it.uri != initialSharedAudioUri }
             selectTrack(track, openNowPlaying = true)
         }
     }

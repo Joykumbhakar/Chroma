@@ -213,6 +213,7 @@ enum class StoryEditorToolbarTab {
 fun StoryEditorScreen(
     storyViewModel: StoryViewModel,
     initialBackgroundUri: Uri? = null,
+    initialText: String = "",
     onNavigateBack: () -> Unit,
     onStoryPosted: () -> Unit
 ) {
@@ -222,7 +223,7 @@ fun StoryEditorScreen(
 
     // Document State
     var headlineText by remember { mutableStateOf("") }
-    var bodyContent by remember { mutableStateOf("") }
+    var bodyContent by remember(initialText) { mutableStateOf(initialText) }
     var backgroundImageUri by remember { mutableStateOf<Uri?>(initialBackgroundUri) }
     val photoPickerLauncher = com.chroma.studio.ui.components.rememberOscellionMediaPicker(
         title = "Story Background",

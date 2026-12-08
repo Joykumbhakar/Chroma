@@ -84,8 +84,17 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="chromastudio" />
             </intent-filter>
+        </activity>
 
-            <!-- Android System Share Sheet Target (Receive Files & Media) -->
+        <!-- Dedicated Transparent Share Target Trampoline (Receive Files, Media, Audio & Links) -->
+        <activity
+            android:name=".ShareTargetActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Oscellion.Transparent"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:documentLaunchMode="never">
+
             <intent-filter android:label="Oscellion">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -112,7 +121,6 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
 
-            <!-- Android System Share Sheet Target (Multiple Files / Media) -->
             <intent-filter android:label="Oscellion">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -122,6 +130,11 @@
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter android:label="Oscellion">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="audio/*" />
             </intent-filter>
             <intent-filter android:label="Oscellion">
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -143,6 +156,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -157,6 +173,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <!-- Editor — opened by HomeActivity via Intent -->

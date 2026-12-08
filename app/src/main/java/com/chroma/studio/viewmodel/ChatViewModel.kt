@@ -145,6 +145,15 @@ class ChatViewModel : ViewModel() {
                 }
             }
             _userProfiles.value = currentMap
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+            if (uid.isNotBlank() && _recentChats.value.isNotEmpty()) {
+                com.chroma.studio.data.DirectShareShortcuts.publishRecentChatShortcuts(
+                    com.chroma.studio.ChromaApp.instance,
+                    _recentChats.value,
+                    currentMap,
+                    uid
+                )
+            }
             try {
                 com.chroma.studio.data.OfflineDataCacheManager.saveUserProfiles(
                     com.chroma.studio.ChromaApp.instance,
@@ -427,6 +436,13 @@ class ChatViewModel : ViewModel() {
                     observeUsersPresence(otherUids)
 
                     observeTypingStatuses(chats)
+
+                    com.chroma.studio.data.DirectShareShortcuts.publishRecentChatShortcuts(
+                        com.chroma.studio.ChromaApp.instance,
+                        chats,
+                        _userProfiles.value,
+                        currentUid
+                    )
 
                     // Auto-mark incoming undelivered messages as delivered in realtime
                     launch(Dispatchers.IO) {
@@ -2001,6 +2017,137 @@ class ChatViewModel : ViewModel() {
         }
     }
 
+    private fun readUriBytesSafely(context: android.content.Context, uri: android.net.Uri): ByteArray? {
+        return try {
+            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                java.io.File(uri.path!!).takeIf { it.exists() }?.readBytes()
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Batch-sends external Android Share Sheet content (photos, videos, audio, files, or text/URLs)
+     * to one or more target conversation rooms without requiring them to be currently open.
+     */
+    fun sendSharedContentToRooms(
+        context: android.content.Context,
+        roomIds: List<String>,
+        sharedData: com.chroma.studio.model.SharedIncomingData,
+        caption: String = "",
+        viewOnce: Boolean = false,
+        onComplete: (firstRoomId: String?) -> Unit = {}
+    ) {
+        val targets = roomIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (targets.isEmpty()) {
+            onComplete(null)
+            return
+        }
+
+        val cleanCaption = caption.trim()
+        val sharedText = sharedData.text?.trim().orEmpty()
+
+        val resolvedItems = if (sharedData.items.isNotEmpty()) {
+            sharedData.items
+        } else {
+            sharedData.uris.map { uri ->
+                val kind = com.chroma.studio.data.IncomingShareParser.classifyShareMimeAndExtension(
+                    mimeType = sharedData.mimeType,
+                    fileNameOrPath = uri.lastPathSegment ?: uri.toString()
+                )
+                val ext = com.chroma.studio.data.IncomingShareParser.extractExtension(uri.lastPathSegment)
+                com.chroma.studio.model.SharedMediaItem(
+                    uri = uri,
+                    originalUri = uri,
+                    displayName = com.chroma.studio.data.IncomingShareParser.sanitizeSharedFileName(
+                        rawName = uri.lastPathSegment,
+                        fallbackExt = ext.ifBlank { "bin" }
+                    ),
+                    mimeType = sharedData.mimeType ?: "*/*",
+                    extension = ext,
+                    kind = kind
+                )
+            }
+        }
+
+        val mediaItems = resolvedItems.filter {
+            it.kind == com.chroma.studio.model.SharedItemKind.IMAGE ||
+                it.kind == com.chroma.studio.model.SharedItemKind.VIDEO
+        }
+        val fileItems = resolvedItems.filter {
+            it.kind == com.chroma.studio.model.SharedItemKind.AUDIO ||
+                it.kind == com.chroma.studio.model.SharedItemKind.DOCUMENT
+        }
+
+        val effectiveMediaCaption = cleanCaption.ifBlank {
+            if (resolvedItems.isNotEmpty()) sharedText else ""
+        }
+
+        for (roomId in targets) {
+            if (resolvedItems.isEmpty()) {
+                val textBody = listOf(cleanCaption, sharedText)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString("\n")
+                if (textBody.isNotBlank()) {
+                    sendMessageToRoom(roomId = roomId, text = textBody)
+                }
+                continue
+            }
+
+            mediaItems.forEachIndexed { index, item ->
+                val explicitType = if (item.kind == com.chroma.studio.model.SharedItemKind.VIDEO) {
+                    "video"
+                } else {
+                    "image"
+                }
+                val itemCaption = if (fileItems.isEmpty() && index == mediaItems.lastIndex) {
+                    effectiveMediaCaption
+                } else {
+                    ""
+                }
+                sendMediaUriToRoom(
+                    context = context,
+                    roomId = roomId,
+                    uri = item.uri,
+                    caption = itemCaption,
+                    explicitMessageType = explicitType,
+                    viewOnce = viewOnce && mediaItems.size == 1 && fileItems.isEmpty()
+                )
+            }
+
+            if (fileItems.isNotEmpty()) {
+                val chatFiles = fileItems.map { item ->
+                    val extUpper = item.extension.ifBlank {
+                        if (item.kind == com.chroma.studio.model.SharedItemKind.AUDIO) "MP3" else "FILE"
+                    }.uppercase()
+                    val sizeText = if (item.sizeBytes > 0L) {
+                        com.chroma.studio.chat.media.ChatMediaLimiter.formatFileSize(item.sizeBytes)
+                    } else {
+                        ""
+                    }
+                    com.chroma.studio.chat.data.ChatFileItem(
+                        name = item.displayName.ifBlank { "Shared file" },
+                        size = sizeText,
+                        uri = item.uri.toString(),
+                        extension = extUpper
+                    )
+                }
+                sendFileItemsToRoom(
+                    context = context,
+                    roomId = roomId,
+                    files = chatFiles,
+                    caption = effectiveMediaCaption
+                )
+            }
+        }
+
+        onComplete(if (targets.size == 1) targets.first() else null)
+    }
+
     fun sendMediaUri(
         context: android.content.Context,
         uri: android.net.Uri,
@@ -2010,6 +2157,26 @@ class ChatViewModel : ViewModel() {
         viewOnce: Boolean = false
     ) {
         val roomId = _activeRoomId.value ?: return
+        sendMediaUriToRoom(
+            context = context,
+            roomId = roomId,
+            uri = uri,
+            caption = caption,
+            replyToMessageId = replyToMessageId,
+            explicitMessageType = explicitMessageType,
+            viewOnce = viewOnce
+        )
+    }
+
+    fun sendMediaUriToRoom(
+        context: android.content.Context,
+        roomId: String,
+        uri: android.net.Uri,
+        caption: String = "",
+        replyToMessageId: String? = null,
+        explicitMessageType: String? = null,
+        viewOnce: Boolean = false
+    ) {
         val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
         val isVideo = explicitMessageType == "video" || com.chroma.studio.chat.media.ChatMediaLimiter.isVideoUri(context, uri)
         val messageType = explicitMessageType ?: if (isVideo) "video" else "image"
@@ -2026,7 +2193,9 @@ class ChatViewModel : ViewModel() {
             return
         }
 
-        setTypingStatus(false)
+        if (_activeRoomId.value == roomId) {
+            setTypingStatus(false)
+        }
         val msgId = java.util.UUID.randomUUID().toString()
         val timestamp = System.currentTimeMillis()
         val previewStr = uri.toString()
@@ -2044,7 +2213,9 @@ class ChatViewModel : ViewModel() {
             replyToMessageId = replyToMessageId,
             viewOnce = viewOnce
         )
-        _localMessages.value = listOf(pendingMsg) + _localMessages.value
+        if (_activeRoomId.value == roomId) {
+            _localMessages.value = listOf(pendingMsg) + _localMessages.value
+        }
 
         try {
             com.chroma.studio.chat.data.ChatLocalCacheManager.appendOrUpdateMessage(
@@ -2075,12 +2246,18 @@ class ChatViewModel : ViewModel() {
             }
             val bytes = if (isVideo) {
                 com.chroma.studio.chat.media.ChatMediaLimiter.processAndCompressVideo(context, uri)
-                    ?: context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: readUriBytesSafely(context, uri)
             } else {
                 com.chroma.studio.chat.media.ChatMediaLimiter.processAndCompressPhoto(context, uri)
-                    ?: context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: readUriBytesSafely(context, uri)
             }
-            val extLower = if (isVideo) "mp4" else (com.chroma.studio.chat.media.MediaStoreHelper.getFileExtension(context, uri)?.lowercase() ?: "jpg")
+            val extLower = if (isVideo) {
+                "mp4"
+            } else {
+                com.chroma.studio.data.IncomingShareParser.extractExtension(uri.lastPathSegment).ifBlank {
+                    com.chroma.studio.chat.media.MediaStoreHelper.getFileExtension(context, uri)?.lowercase() ?: "jpg"
+                }
+            }
             if (bytes != null) {
                 if (messageType == "image" || messageType == "video") {
                     updateLocalUploadProgress(msgId, 12)
@@ -2222,10 +2399,28 @@ class ChatViewModel : ViewModel() {
         replyToMessageId: String? = null
     ) {
         val roomId = _activeRoomId.value ?: return
+        sendFileItemsToRoom(
+            context = context,
+            roomId = roomId,
+            files = files,
+            caption = caption,
+            replyToMessageId = replyToMessageId
+        )
+    }
+
+    fun sendFileItemsToRoom(
+        context: android.content.Context,
+        roomId: String,
+        files: List<com.chroma.studio.chat.data.ChatFileItem>,
+        caption: String = "",
+        replyToMessageId: String? = null
+    ) {
         val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
         if (files.isEmpty()) return
 
-        setTypingStatus(false)
+        if (_activeRoomId.value == roomId) {
+            setTypingStatus(false)
+        }
         val cleanCaption = caption.trim()
 
         files.forEachIndexed { index, file ->
@@ -2260,7 +2455,9 @@ class ChatViewModel : ViewModel() {
                 fileSizeBytes = probedSize.takeIf { it > 0L },
                 fileExtension = extLower.uppercase()
             )
-            _localMessages.value = listOf(pendingMsg) + _localMessages.value
+            if (_activeRoomId.value == roomId) {
+                _localMessages.value = listOf(pendingMsg) + _localMessages.value
+            }
             try {
                 com.chroma.studio.chat.data.ChatLocalCacheManager.appendOrUpdateMessage(
                     com.chroma.studio.ChromaApp.instance,
