@@ -503,8 +503,8 @@ fun FlashFeedScreen(
                             if (requireSignedIn()) onNavigateToFlashPicker()
                         },
                         onJumpToFlashVideo = { clickedFlash ->
+                            flashVm.addOptimisticFlash(clickedFlash)
                             if (customFeed == null) {
-                                flashVm.addOptimisticFlash(clickedFlash)
                                 if (selectedTab != "For You") {
                                     selectedTab = "For You"
                                 }
@@ -1006,6 +1006,7 @@ private fun FlashVideoItem(
     var showStopSharingConfirm by remember(video.id) { mutableStateOf(false) }
     var showManageCollabPicker by remember(video.id) { mutableStateOf(false) }
     var showAudioDetailModal by remember(video.id) { mutableStateOf(false) }
+    var showViewRemixesSheet by remember(video.id) { mutableStateOf(false) }
     val acceptedCollaborators = remember(localCollabs, localAcceptedCollabIds) {
         com.chroma.studio.model.resolveAcceptedCollaborators(localCollabs, localAcceptedCollabIds)
     }
@@ -1649,7 +1650,7 @@ private fun FlashVideoItem(
                 )
             }
 
-            if (!video.turnOffRemix) {
+            if (com.chroma.studio.model.FlashRemixPolicy.canAnyRemix(video)) {
                 ReelsActionButton(
                     icon = Lucide.HeartHandshake,
                     tint = Color.White,
@@ -1922,6 +1923,76 @@ private fun FlashVideoItem(
 
             Spacer(Modifier.height(5.dp))
 
+            // Visible clickable Remix Attribution Pill & View Remixes trigger (even while collapsed)
+            val attributionText = com.chroma.studio.model.FlashRemixPolicy.attributionLabel(
+                remixModeKey = video.remixMode,
+                authorUsername = video.remixedFromAuthorUsername
+            )
+            if (attributionText != null || video.remixCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(bottom = 5.dp)
+                ) {
+                    if (attributionText != null) {
+                        val origPostId = video.remixedFromPostId
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable(enabled = !origPostId.isNullOrBlank()) {
+                                    val targetId = origPostId ?: return@clickable
+                                    coroutineScope.launch {
+                                        val existing = flashVm.flashFeed.value.firstOrNull { it.id == targetId }
+                                            ?: com.chroma.studio.data.FlashRepository().getFlashById(targetId)
+                                        if (existing != null) {
+                                            onJumpToFlashVideo(existing)
+                                        } else {
+                                            onNavigateToPost?.invoke(targetId)
+                                        }
+                                    }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 3.5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Lucide.HeartHandshake,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = attributionText,
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (video.remixCount > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xFF0A84FF).copy(alpha = 0.28f))
+                                .clickable { showViewRemixesSheet = true }
+                                .padding(horizontal = 9.dp, vertical = 3.5.dp)
+                        ) {
+                            Text(
+                                text = "${formatCount(video.remixCount)} remix${if (video.remixCount == 1) "" else "es"}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
             val compactTitleText = video.caption
                 .lineSequence()
                 .firstOrNull { it.isNotBlank() }
@@ -1999,30 +2070,6 @@ private fun FlashVideoItem(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    if (!video.remixedFromAuthorUsername.isNullOrBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier
-                                .padding(bottom = 6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Lucide.HeartHandshake,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = "Remixed from @${video.remixedFromAuthorUsername}",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -2478,6 +2525,23 @@ private fun FlashVideoItem(
                     if (uid == video.creatorId) onAuthorClick()
                     else onNavigateToPost?.invoke(uid)
                 }
+            )
+        }
+        if (showViewRemixesSheet) {
+            com.chroma.studio.ui.components.FlashRemixesSheet(
+                sourceVideo = video,
+                onSelectRemix = { clickedRmx ->
+                    showViewRemixesSheet = false
+                    onJumpToFlashVideo(clickedRmx)
+                },
+                onRemixNow = if (com.chroma.studio.model.FlashRemixPolicy.canAnyRemix(video)) {
+                    {
+                        if (requireSignedIn()) {
+                            onRemixVideo?.invoke(video)
+                        }
+                    }
+                } else null,
+                onDismiss = { showViewRemixesSheet = false }
             )
         }
     }

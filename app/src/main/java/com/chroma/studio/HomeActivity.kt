@@ -472,6 +472,8 @@ private fun AuthenticatedRoute(
                 var flashRemixAuthorUsername by remember { mutableStateOf<String?>(null) }
                 var flashInitialCaption by remember { mutableStateOf("") }
                 var pendingFlashRemixSource by remember { mutableStateOf<com.chroma.studio.model.FlashVideo?>(null) }
+                var remixEntryTargetVideo by remember { mutableStateOf<com.chroma.studio.model.FlashVideo?>(null) }
+                var viewRemixesTargetVideo by remember { mutableStateOf<com.chroma.studio.model.FlashVideo?>(null) }
                 var preparedFlashRemixAudio by remember { mutableStateOf<com.chroma.studio.utils.VideoProcessor.FlashRemixAudioPrepared?>(null) }
                 var isPreparingRemixAudio by remember { mutableStateOf(false) }
                 var remixPrepJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -2014,26 +2016,8 @@ private fun AuthenticatedRoute(
                                 val isGuest = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
                                 if (uid.isNullOrBlank() || isGuest) {
                                     navController.navigate("login")
-                                } else if (!isPreparingRemixAudio) {
-                                    remixPrepJob?.cancel()
-                                    pendingFlashRemixSource = video
-                                    isPreparingRemixAudio = true
-                                    remixPrepJob = coroutineScope.launch {
-                                        val prepared = com.chroma.studio.utils.VideoProcessor.prepareFlashRemixAudio(
-                                            context = this@HomeActivity,
-                                            video = video
-                                        )
-                                        isPreparingRemixAudio = false
-                                        if (prepared != null) {
-                                            preparedFlashRemixAudio = prepared
-                                            navController.navigate("flash_remix_camera")
-                                        } else {
-                                            pendingFlashRemixSource = null
-                                            com.chroma.studio.ui.components.ToastManager.showToast(
-                                                "This Flash video has no audio track to remix"
-                                            )
-                                        }
-                                    }
+                                } else {
+                                    remixEntryTargetVideo = video
                                 }
                             },
                             onRequireLogin = { navController.navigate("login") },
@@ -2333,12 +2317,14 @@ private fun AuthenticatedRoute(
                                     flashRemixPostId = null
                                     flashRemixAuthorUsername = null
                                     flashInitialCaption = ""
+                                    com.chroma.studio.data.FlashRemixHandoffStore.clear()
                                     navController.popBackStack()
                                     discoverVm.loadWorks(isRefresh = true)
                                     navigateToTab(2)
                                 },
                                 onClose = {
                                     com.chroma.studio.data.PendingEditedTemplateRecipeStore.clear()
+                                    com.chroma.studio.data.FlashRemixHandoffStore.clear()
                                     flashImportedMediaUris = emptyList()
                                     flashPickerPhotoUris = emptyList()
                                     flashPickerVideoUri = null
@@ -2512,26 +2498,8 @@ private fun AuthenticatedRoute(
                                 val isGuest = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
                                 if (currentUid.isNullOrBlank() || isGuest) {
                                     navController.navigate("login")
-                                } else if (!isPreparingRemixAudio) {
-                                    remixPrepJob?.cancel()
-                                    pendingFlashRemixSource = video
-                                    isPreparingRemixAudio = true
-                                    remixPrepJob = coroutineScope.launch {
-                                        val prepared = com.chroma.studio.utils.VideoProcessor.prepareFlashRemixAudio(
-                                            context = this@HomeActivity,
-                                            video = video
-                                        )
-                                        isPreparingRemixAudio = false
-                                        if (prepared != null) {
-                                            preparedFlashRemixAudio = prepared
-                                            navController.navigate("flash_remix_camera")
-                                        } else {
-                                            pendingFlashRemixSource = null
-                                            com.chroma.studio.ui.components.ToastManager.showToast(
-                                                "This Flash video has no audio track to remix"
-                                            )
-                                        }
-                                    }
+                                } else {
+                                    remixEntryTargetVideo = video
                                 }
                             },
                             onNavigateToPost = { postId ->
@@ -3016,38 +2984,57 @@ private fun AuthenticatedRoute(
                         AuthenticatedRoute(navController, "Flash Remix Camera") {
                             val sourceVideo = pendingFlashRemixSource
                             val preparedAudio = preparedFlashRemixAudio
-                            if (sourceVideo == null || preparedAudio == null) {
+                            val remixCfg = com.chroma.studio.data.FlashRemixHandoffStore.peek()
+                            if (sourceVideo == null || (preparedAudio == null && remixCfg == null)) {
                                 androidx.compose.runtime.LaunchedEffect(Unit) { navController.popBackStack() }
                                 return@AuthenticatedRoute
                             }
                             com.chroma.studio.chat.ui.components.IosCameraScreen(
                                 initialMode = com.chroma.studio.chat.ui.components.IosCameraMode.VIDEO,
                                 lockToVideoMode = true,
-                                presetAudioUri = preparedAudio.localAudioUri,
-                                presetAudioLabel = preparedAudio.label,
-                                presetAudioStartMs = preparedAudio.startMs,
-                                presetAudioDurationMs = preparedAudio.durationMs,
-                                muxPresetAudioIntoOutput = true,
+                                presetAudioUri = if (remixCfg?.mode?.isVisualComposite == true) null else preparedAudio?.localAudioUri,
+                                presetAudioLabel = preparedAudio?.label ?: remixCfg?.sourceMusicLabel,
+                                presetAudioStartMs = preparedAudio?.startMs ?: 0L,
+                                presetAudioDurationMs = preparedAudio?.durationMs ?: 0L,
+                                muxPresetAudioIntoOutput = remixCfg == null || !remixCfg.mode.isVisualComposite,
+                                remixConfig = remixCfg,
+                                onUpdateRemixConfig = { updated ->
+                                    com.chroma.studio.data.FlashRemixHandoffStore.set(updated)
+                                },
                                 initialCaption = "",
                                 autoDismissOnCapture = false,
                                 onDismiss = {
                                     preparedFlashRemixAudio = null
                                     pendingFlashRemixSource = null
+                                    flashRemixPostId = null
+                                    flashRemixAuthorUsername = null
+                                    com.chroma.studio.data.FlashRemixHandoffStore.clear()
                                     navController.popBackStack()
                                 },
                                 onPhotoCaptured = { _, _ -> },
                                 onVideoCaptured = { capturedUri, enteredCaption ->
+                                    val activeCfg = com.chroma.studio.data.FlashRemixHandoffStore.peek()
                                     flashPickerVideoUri = capturedUri
                                     flashMediaType = FlashMediaType.VIDEO
                                     flashImportedMediaUris = listOf(capturedUri)
                                     flashRemixPostId = sourceVideo.id
                                     flashRemixAuthorUsername = sourceVideo.authorUsername
                                     flashInitialCaption = enteredCaption.orEmpty()
-                                    com.chroma.studio.data.PendingMusicHandoff.set(preparedAudio.attachedMusic)
-                                    preparedFlashRemixAudio = null
-                                    pendingFlashRemixSource = null
-                                    navController.navigate("create_post/flash") {
-                                        popUpTo("flash_remix_camera") { inclusive = true }
+                                    if (activeCfg != null && activeCfg.mode.isVisualComposite) {
+                                        com.chroma.studio.data.PendingMusicHandoff.set(null)
+                                        preparedFlashRemixAudio = null
+                                        pendingFlashRemixSource = null
+                                        navController.navigate("flash_video_editor") {
+                                            popUpTo("flash_remix_camera") { inclusive = true }
+                                        }
+                                    } else {
+                                        com.chroma.studio.data.FlashRemixHandoffStore.clear()
+                                        com.chroma.studio.data.PendingMusicHandoff.set(preparedAudio?.attachedMusic)
+                                        preparedFlashRemixAudio = null
+                                        pendingFlashRemixSource = null
+                                        navController.navigate("create_post/flash") {
+                                            popUpTo("flash_remix_camera") { inclusive = true }
+                                        }
                                     }
                                 }
                             )
@@ -3082,6 +3069,9 @@ private fun AuthenticatedRoute(
                         val latchedTemplate = androidx.compose.runtime.remember(backStackEntry.id) {
                             com.chroma.studio.data.VideoTemplateHandoffStore.peek()
                         }
+                        val latchedRemixConfig = androidx.compose.runtime.remember(backStackEntry.id) {
+                            com.chroma.studio.data.FlashRemixHandoffStore.peekForEntry(backStackEntry.id)
+                        }
                         val toLoadUris = androidx.compose.runtime.remember(backStackEntry.id, draftId, latchedTemplate) {
                             when {
                                 latchedTemplate != null && latchedTemplate.selections.isNotEmpty() ->
@@ -3111,7 +3101,8 @@ private fun AuthenticatedRoute(
                             initialUris = toLoadUris,
                             draftId = draftId,
                             initialTemplateHandoff = latchedTemplate,
-                            remixedFromAuthorUsername = if (latchedTemplate != null) null else flashRemixAuthorUsername,
+                            initialRemixConfig = if (latchedTemplate != null) null else latchedRemixConfig,
+                            remixedFromAuthorUsername = if (latchedTemplate != null) null else (latchedRemixConfig?.sourceAuthorUsername ?: flashRemixAuthorUsername),
                             onDone = { startMs, endMs, clips ->
                                 com.chroma.studio.data.VideoTemplateHandoffStore.clear()
                                 flashImportedMediaUris = emptyList()
@@ -3138,6 +3129,9 @@ private fun AuthenticatedRoute(
                             onBack = {
                                 com.chroma.studio.data.VideoTemplateHandoffStore.clear()
                                 com.chroma.studio.data.ActiveRestrictedTemplateSessionStore.clear()
+                                com.chroma.studio.data.FlashRemixHandoffStore.clear()
+                                flashRemixPostId = null
+                                flashRemixAuthorUsername = null
                                 flashImportedMediaUris = emptyList()
                                 flashPickerVideoUri = null
                                 if (!navController.popBackStack()) {
@@ -3489,6 +3483,66 @@ private fun AuthenticatedRoute(
                         }
                     }
                 }
+            }
+            if (remixEntryTargetVideo != null) {
+                val targetVideo = remixEntryTargetVideo!!
+                com.chroma.studio.ui.components.FlashRemixEntrySheet(
+                    sourceVideo = targetVideo,
+                    onStartVisualRemix = { remixCfg, _ ->
+                        remixEntryTargetVideo = null
+                        com.chroma.studio.data.FlashRemixHandoffStore.set(remixCfg)
+                        pendingFlashRemixSource = targetVideo
+                        flashRemixPostId = targetVideo.id
+                        flashRemixAuthorUsername = targetVideo.authorUsername
+                        navController.navigate("flash_remix_camera")
+                    },
+                    onStartAudioRemix = {
+                        remixEntryTargetVideo = null
+                        com.chroma.studio.data.FlashRemixHandoffStore.clear()
+                        if (!isPreparingRemixAudio) {
+                            remixPrepJob?.cancel()
+                            pendingFlashRemixSource = targetVideo
+                            isPreparingRemixAudio = true
+                            remixPrepJob = coroutineScope.launch {
+                                val prepared = com.chroma.studio.utils.VideoProcessor.prepareFlashRemixAudio(
+                                    context = this@HomeActivity,
+                                    video = targetVideo
+                                )
+                                isPreparingRemixAudio = false
+                                if (prepared != null) {
+                                    preparedFlashRemixAudio = prepared
+                                    navController.navigate("flash_remix_camera")
+                                } else {
+                                    pendingFlashRemixSource = null
+                                    com.chroma.studio.ui.components.ToastManager.showToast(
+                                        "This Flash video has no audio track to remix"
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onViewExistingRemixes = {
+                        remixEntryTargetVideo = null
+                        viewRemixesTargetVideo = targetVideo
+                    },
+                    onDismiss = { remixEntryTargetVideo = null }
+                )
+            }
+            if (viewRemixesTargetVideo != null) {
+                val sourceForGrid = viewRemixesTargetVideo!!
+                com.chroma.studio.ui.components.FlashRemixesSheet(
+                    sourceVideo = sourceForGrid,
+                    onSelectRemix = { rmx ->
+                        viewRemixesTargetVideo = null
+                        flashVm.addOptimisticFlash(rmx)
+                        navController.navigate("flash_feed?videoId=${android.net.Uri.encode(rmx.id)}")
+                    },
+                    onRemixNow = {
+                        viewRemixesTargetVideo = null
+                        remixEntryTargetVideo = sourceForGrid
+                    },
+                    onDismiss = { viewRemixesTargetVideo = null }
+                )
             }
             if (isPreparingRemixAudio) {
                 Box(
@@ -4161,7 +4215,12 @@ private fun AuthenticatedRoute(
             ) {
                 val unlocked = !isAppBiometricLockEnabled || isAppBiometricUnlocked
                 val pending = pendingShareFlowData
-                if (!showComposeSplash && unlocked && pending != null && incomingSharedData == null) {
+                if (
+                    !showComposeSplash &&
+                    unlocked &&
+                    pending != null &&
+                    (incomingSharedData == null || pending.id != incomingSharedData?.id)
+                ) {
                     val isGuestUser = com.chroma.studio.data.SavedAccountManager.isGuest(this@HomeActivity)
                     val signedInUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
                     if (isGuestUser || signedInUid.isNullOrBlank()) {

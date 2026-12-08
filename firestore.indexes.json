@@ -125,6 +125,24 @@
       ]
     },
     {
+      "collectionGroup": "flash_videos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "remixedFromPostId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "isArchived",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "timestamp",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "flash_comments",
       "queryScope": "COLLECTION",
       "fields": [

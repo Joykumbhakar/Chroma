@@ -17,7 +17,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.ExifInterface
+import android.view.TextureView
 import androidx.compose.foundation.layout.PaddingValues
 import android.net.Uri
 import android.os.Build
@@ -358,6 +361,8 @@ fun IosCameraScreen(
     presetAudioStartMs: Long = 0L,
     presetAudioDurationMs: Long = 0L,
     muxPresetAudioIntoOutput: Boolean = false,
+    remixConfig: com.chroma.studio.model.FlashRemixConfig? = null,
+    onUpdateRemixConfig: ((com.chroma.studio.model.FlashRemixConfig) -> Unit)? = null,
     initialCaption: String = "",
     autoDismissOnCapture: Boolean = true,
     showViewOnceToggle: Boolean = false,
@@ -372,19 +377,34 @@ fun IosCameraScreen(
     var hasCameraPermission by remember {
         mutableStateOf(PermissionHelper.hasCameraPermission(context))
     }
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasCameraPermission = granted
-        if (!granted) {
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val camGranted = grants[Manifest.permission.CAMERA] ?: PermissionHelper.hasCameraPermission(context)
+        val micGranted = grants[Manifest.permission.RECORD_AUDIO]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        hasCameraPermission = camGranted
+        hasMicPermission = micGranted
+        if (!camGranted) {
             onDismiss()
         }
     }
 
     LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+        val needed = buildList {
+            if (!hasCameraPermission) add(Manifest.permission.CAMERA)
+            if ((lockToVideoMode || remixConfig != null || initialMode == IosCameraMode.VIDEO) && !hasMicPermission) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
         }
     }
 
@@ -405,15 +425,20 @@ fun IosCameraScreen(
         return
     }
 
+    var activeRemixConfig by remember(remixConfig?.sourcePostId) { mutableStateOf(remixConfig) }
+    val isVisualRemixMode = activeRemixConfig?.mode?.isVisualComposite == true
+    var recordingSpeed by remember { mutableFloatStateOf(1f) }
+    var isCountdownRunning by remember { mutableStateOf(false) }
+
     // Camera Configuration State
     var cameraSelector by remember { mutableStateOf(CameraSelector.DEFAULT_BACK_CAMERA) }
     var flashMode by remember { mutableStateOf(IosFlashMode.OFF) }
     var selectedMode by remember {
-        mutableStateOf(if (lockToVideoMode || presetAudioUri != null) IosCameraMode.VIDEO else initialMode)
+        mutableStateOf(if (lockToVideoMode || presetAudioUri != null || activeRemixConfig != null) IosCameraMode.VIDEO else initialMode)
     }
     var aspectRatio by remember {
         mutableStateOf(
-            if (lockToVideoMode || presetAudioUri != null) ProAspectRatio.RATIO_16_9
+            if (lockToVideoMode || presetAudioUri != null || activeRemixConfig != null) ProAspectRatio.RATIO_16_9
             else ProAspectRatio.RATIO_4_3
         )
     }
@@ -516,6 +541,61 @@ fun IosCameraScreen(
         }
     }
 
+    val headphonesConnected = remember(context) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any { dev ->
+            dev.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                dev.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        } == true
+    }
+
+    // Synchronized Reference Video Player for Visual Remix Modes (Duet / Top-Bottom / PiP / Stitch)
+    val referenceVideoPlayer = remember(activeRemixConfig?.sourceLocalVideoUri, context) {
+        val uriStr = activeRemixConfig?.takeIf { it.mode.isVisualComposite }?.sourceLocalVideoUri
+        if (uriStr.isNullOrBlank()) null
+        else androidx.media3.exoplayer.ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                false
+            )
+            .build().apply {
+                setMediaItem(androidx.media3.common.MediaItem.fromUri(Uri.parse(uriStr)))
+                repeatMode = if (activeRemixConfig?.mode?.isSimultaneousSplitOrOverlay == true) {
+                    androidx.media3.common.Player.REPEAT_MODE_ONE
+                } else {
+                    androidx.media3.common.Player.REPEAT_MODE_OFF
+                }
+                prepare()
+            }
+    }
+    DisposableEffect(referenceVideoPlayer) {
+        onDispose {
+            try {
+                referenceVideoPlayer?.stop()
+                referenceVideoPlayer?.release()
+            } catch (_: Throwable) {}
+        }
+    }
+    LaunchedEffect(referenceVideoPlayer, isRecordingVideo, activeRemixConfig?.mode, activeRemixConfig?.stitchTrimStartMs) {
+        val rp = referenceVideoPlayer ?: return@LaunchedEffect
+        val cfg = activeRemixConfig ?: return@LaunchedEffect
+        if (!isRecordingVideo) {
+            if (cfg.mode == com.chroma.studio.model.FlashRemixMode.STITCH) {
+                rp.seekTo(cfg.stitchTrimStartMs)
+                rp.volume = if (headphonesConnected) 0.9f else 0.65f
+                rp.playWhenReady = true
+            } else {
+                rp.playWhenReady = false
+                rp.seekTo(0L)
+            }
+        }
+    }
+
     // Recent device media thumbnail for bottom-left preview
     var recentMediaUri by remember { mutableStateOf<Uri?>(null) }
     LaunchedEffect(Unit) {
@@ -564,12 +644,14 @@ fun IosCameraScreen(
             try {
                 presetAudioPlayer?.pause()
                 if (presetAudioStartMs > 0L) presetAudioPlayer?.seekTo(presetAudioStartMs) else presetAudioPlayer?.seekTo(0L)
+                referenceVideoPlayer?.pause()
+                referenceVideoPlayer?.seekTo(0L)
             } catch (_: Throwable) {}
             SoundManager.playPop()
         }
     }
 
-    androidx.activity.compose.BackHandler(enabled = lockToVideoMode || presetAudioUri != null) {
+    androidx.activity.compose.BackHandler(enabled = lockToVideoMode || presetAudioUri != null || activeRemixConfig != null) {
         when {
             isMuxingPresetAudio -> Unit
             isRecordingVideo -> stopVideoRecording()
@@ -600,8 +682,9 @@ fun IosCameraScreen(
         val videoFile = File(context.cacheDir, "camera_video_${System.currentTimeMillis()}.mp4")
         val outputOptions = FileOutputOptions.Builder(videoFile).build()
 
+        val skipCameraMic = muxPresetAudioIntoOutput && !isVisualRemixMode
         val pendingRecording = cap.output.prepareRecording(context, outputOptions)
-        if (!muxPresetAudioIntoOutput &&
+        if (!skipCameraMic &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         ) {
             try {
@@ -616,8 +699,19 @@ fun IosCameraScreen(
                     try {
                         presetAudioPlayer?.let { audioExo ->
                             audioExo.seekTo(presetAudioStartMs.coerceAtLeast(0L))
+                            audioExo.setPlaybackSpeed(recordingSpeed)
                             audioExo.volume = 1f
                             audioExo.play()
+                        }
+                        if (isVisualRemixMode && activeRemixConfig?.mode?.isSimultaneousSplitOrOverlay == true) {
+                            referenceVideoPlayer?.let { refExo ->
+                                refExo.seekTo(0L)
+                                refExo.setPlaybackSpeed(recordingSpeed)
+                                refExo.volume = if (headphonesConnected) 1f else 0.65f
+                                refExo.play()
+                            }
+                        } else {
+                            referenceVideoPlayer?.pause()
                         }
                     } catch (_: Throwable) {}
                 }
@@ -626,9 +720,11 @@ fun IosCameraScreen(
                     try {
                         presetAudioPlayer?.pause()
                         presetAudioPlayer?.seekTo(presetAudioStartMs.coerceAtLeast(0L))
+                        referenceVideoPlayer?.pause()
+                        referenceVideoPlayer?.seekTo(0L)
                     } catch (_: Throwable) {}
                     if (!recordEvent.hasError()) {
-                        if (presetAudioUri != null && muxPresetAudioIntoOutput) {
+                        if (!isVisualRemixMode && presetAudioUri != null && muxPresetAudioIntoOutput) {
                             coroutineScope.launch {
                                 isMuxingPresetAudio = true
                                 val muxedFile = File(context.cacheDir, "camera_remix_${System.currentTimeMillis()}.mp4")
@@ -716,7 +812,9 @@ fun IosCameraScreen(
                 val recorder = Recorder.Builder()
                     .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
                     .build()
-                val vidCapture = VideoCapture.withOutput(recorder)
+                val vidCapture = VideoCapture.Builder(recorder)
+                    .setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY)
+                    .build()
                 videoCapture = vidCapture
 
                 cameraProvider.unbindAll()
@@ -841,75 +939,178 @@ fun IosCameraScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // ── 1. CameraX Viewfinder (aspect-aligned with ProAspectRatio + live zoom & tap metering) ──
-        AndroidView(
-            factory = { ctx ->
-                val previewView = PreviewView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    scaleType = PreviewView.ScaleType.FILL_CENTER
-                }
-
-                // Pinch to Zoom gesture with fresh state refs
-                val scaleGestureDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                    override fun onScale(detector: ScaleGestureDetector): Boolean {
-                        val newZoom = (latestZoomRatio * detector.scaleFactor).coerceIn(latestMinZoom, latestMaxZoom)
-                        latestCameraControl?.setZoomRatio(newZoom)
-                        return true
-                    }
-                })
-
-                previewView.setOnTouchListener { _, event ->
-                    scaleGestureDetector.onTouchEvent(event)
-                    event.pointerCount > 1
-                }
-
-                previewViewRef = previewView
-                previewView
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onTap = { offset ->
-                            focusPoint = offset
-                            isFocusing = true
-                            isAeAfLocked = false
-                            cameraControl?.let { control ->
-                                val factory = previewViewRef?.meteringPointFactory
-                                    ?: SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
-                                val meteringPoint = factory.createPoint(offset.x, offset.y)
-                                val action = FocusMeteringAction.Builder(
-                                    meteringPoint,
-                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                                ).build()
-                                control.startFocusAndMetering(action)
-                            }
-                        },
-                        onLongPress = { offset ->
-                            focusPoint = offset
-                            isFocusing = true
-                            isAeAfLocked = true
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            SoundManager.playPop()
-                            cameraControl?.let { control ->
-                                val factory = previewViewRef?.meteringPointFactory
-                                    ?: SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
-                                val meteringPoint = factory.createPoint(offset.x, offset.y)
-                                val action = FocusMeteringAction.Builder(
-                                    meteringPoint,
-                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-                                )
-                                    .disableAutoCancel()
-                                    .build()
-                                control.startFocusAndMetering(action)
-                            }
+        // ── 1. CameraX Viewfinder (with Synchronized Visual Remix Layout when active) ──
+        val cameraViewfinderComposable: @Composable (Modifier) -> Unit = { vfModifier ->
+            AndroidView(
+                factory = { ctx ->
+                    val previewView = PreviewView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        implementationMode = if (isVisualRemixMode) {
+                            PreviewView.ImplementationMode.COMPATIBLE
+                        } else {
+                            PreviewView.ImplementationMode.PERFORMANCE
                         }
-                    )
+                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                    }
+
+                    // Pinch to Zoom gesture with fresh state refs
+                    val scaleGestureDetector = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                        override fun onScale(detector: ScaleGestureDetector): Boolean {
+                            val newZoom = (latestZoomRatio * detector.scaleFactor).coerceIn(latestMinZoom, latestMaxZoom)
+                            latestCameraControl?.setZoomRatio(newZoom)
+                            return true
+                        }
+                    })
+
+                    previewView.setOnTouchListener { _, event ->
+                        scaleGestureDetector.onTouchEvent(event)
+                        event.pointerCount > 1
+                    }
+
+                    previewViewRef = previewView
+                    previewView
+                },
+                modifier = vfModifier
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { offset ->
+                                focusPoint = offset
+                                isFocusing = true
+                                isAeAfLocked = false
+                                cameraControl?.let { control ->
+                                    val factory = previewViewRef?.meteringPointFactory
+                                        ?: SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
+                                    val meteringPoint = factory.createPoint(offset.x, offset.y)
+                                    val action = FocusMeteringAction.Builder(
+                                        meteringPoint,
+                                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                    ).build()
+                                    control.startFocusAndMetering(action)
+                                }
+                            },
+                            onLongPress = { offset ->
+                                focusPoint = offset
+                                isFocusing = true
+                                isAeAfLocked = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                SoundManager.playPop()
+                                cameraControl?.let { control ->
+                                    val factory = previewViewRef?.meteringPointFactory
+                                        ?: SurfaceOrientedMeteringPointFactory(size.width.toFloat(), size.height.toFloat())
+                                    val meteringPoint = factory.createPoint(offset.x, offset.y)
+                                    val action = FocusMeteringAction.Builder(
+                                        meteringPoint,
+                                        FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                    )
+                                        .disableAutoCancel()
+                                        .build()
+                                    control.startFocusAndMetering(action)
+                                }
+                            }
+                        )
+                    }
+            )
+        }
+
+        val referenceVideoSurface: @Composable (Modifier) -> Unit = { refMod ->
+            val rp = referenceVideoPlayer
+            if (rp != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).also { tv -> rp.setVideoTextureView(tv) }
+                    },
+                    onRelease = { tv ->
+                        runCatching { rp.clearVideoTextureView(tv) }
+                    },
+                    modifier = refMod
+                )
+            } else {
+                Box(modifier = refMod.background(Color.Black))
+            }
+        }
+
+        val activeRmx = activeRemixConfig
+        when {
+            activeRmx != null && activeRmx.mode == com.chroma.studio.model.FlashRemixMode.SIDE_BY_SIDE -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (activeRmx.swapPanels) {
+                        cameraViewfinderComposable(Modifier.weight(1f).fillMaxHeight())
+                        referenceVideoSurface(Modifier.weight(1f).fillMaxHeight())
+                    } else {
+                        referenceVideoSurface(Modifier.weight(1f).fillMaxHeight())
+                        cameraViewfinderComposable(Modifier.weight(1f).fillMaxHeight())
+                    }
                 }
-        )
+            }
+            activeRmx != null && activeRmx.mode == com.chroma.studio.model.FlashRemixMode.TOP_BOTTOM -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (activeRmx.swapPanels) {
+                        cameraViewfinderComposable(Modifier.weight(1f).fillMaxWidth())
+                        referenceVideoSurface(Modifier.weight(1f).fillMaxWidth())
+                    } else {
+                        referenceVideoSurface(Modifier.weight(1f).fillMaxWidth())
+                        cameraViewfinderComposable(Modifier.weight(1f).fillMaxWidth())
+                    }
+                }
+            }
+            activeRmx != null && activeRmx.mode == com.chroma.studio.model.FlashRemixMode.PIP_REACT -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    referenceVideoSurface(Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 66.dp, end = 14.dp)
+                            .size(width = 112.dp, height = 186.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                    ) {
+                        cameraViewfinderComposable(Modifier.fillMaxSize())
+                    }
+                }
+            }
+            activeRmx != null && activeRmx.mode.isSequential -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    cameraViewfinderComposable(Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 66.dp, end = 14.dp)
+                            .size(width = 96.dp, height = 152.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                    ) {
+                        referenceVideoSurface(Modifier.fillMaxSize())
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(vertical = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (activeRmx.mode == com.chroma.studio.model.FlashRemixMode.STITCH) {
+                                    "Hook Preview"
+                                } else {
+                                    "Original 1st"
+                                },
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+            else -> {
+                cameraViewfinderComposable(Modifier.fillMaxSize())
+            }
+        }
 
         // ── 2. Photographic Style & Beauty Color Grading Overlay ───────────
         if (selectedFilter != ProCameraFilter.STANDARD && selectedFilter.liveOverlayColor != null) {
@@ -1002,17 +1203,19 @@ fun IosCameraScreen(
         }
 
         // ── 4. Aspect Ratio Masking (1:1 Square & 4:3 Viewfinder Framing) ────
-        if (aspectRatio == ProAspectRatio.RATIO_1_1) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.85f)))
-                Spacer(modifier = Modifier.fillMaxWidth().aspectRatio(1f))
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.85f)))
-            }
-        } else if (aspectRatio == ProAspectRatio.RATIO_4_3 && !lockToVideoMode) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.65f)))
-                Spacer(modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f))
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.65f)))
+        if (!lockToVideoMode && !isVisualRemixMode) {
+            if (aspectRatio == ProAspectRatio.RATIO_1_1) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.85f)))
+                    Spacer(modifier = Modifier.fillMaxWidth().aspectRatio(1f))
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.85f)))
+                }
+            } else if (aspectRatio == ProAspectRatio.RATIO_4_3) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.65f)))
+                    Spacer(modifier = Modifier.fillMaxWidth().aspectRatio(3f / 4f))
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color.Black.copy(alpha = 0.65f)))
+                }
             }
         }
 
@@ -1254,29 +1457,31 @@ fun IosCameraScreen(
                         }
                     }
 
-                    // Aspect Ratio Toggle (4:3, 16:9, 1:1)
-                    Box(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                aspectRatio = when (aspectRatio) {
-                                    ProAspectRatio.RATIO_4_3 -> ProAspectRatio.RATIO_16_9
-                                    ProAspectRatio.RATIO_16_9 -> ProAspectRatio.RATIO_1_1
-                                    ProAspectRatio.RATIO_1_1 -> ProAspectRatio.RATIO_4_3
+                    // Aspect Ratio Toggle (4:3, 16:9, 1:1) — hidden during locked video / Remix capture
+                    if (!lockToVideoMode && !isVisualRemixMode) {
+                        Box(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    aspectRatio = when (aspectRatio) {
+                                        ProAspectRatio.RATIO_4_3 -> ProAspectRatio.RATIO_16_9
+                                        ProAspectRatio.RATIO_16_9 -> ProAspectRatio.RATIO_1_1
+                                        ProAspectRatio.RATIO_1_1 -> ProAspectRatio.RATIO_4_3
+                                    }
                                 }
-                            }
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = aspectRatio.title,
-                            color = Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = aspectRatio.title,
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     // Grid & Level Reticle Toggle
@@ -1368,8 +1573,126 @@ fun IosCameraScreen(
             }
         }
 
+        // Visual Remix Mode Controls Pill (Layout Switcher, Swap, Speed & Headphone Hint)
+        val rmxHud = activeRemixConfig
+        if (rmxHud != null && rmxHud.mode.isVisualComposite && !isRecordingVideo) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Black.copy(alpha = 0.68f),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.24f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (rmxHud.mode.isSimultaneousSplitOrOverlay) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf(
+                                    com.chroma.studio.model.FlashRemixMode.SIDE_BY_SIDE to "Side",
+                                    com.chroma.studio.model.FlashRemixMode.TOP_BOTTOM to "Stack",
+                                    com.chroma.studio.model.FlashRemixMode.PIP_REACT to "PiP"
+                                ).forEach { (modeItem, titleText) ->
+                                    val selected = rmxHud.mode == modeItem
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.14f))
+                                            .clickable {
+                                                val next = rmxHud.copy(mode = modeItem)
+                                                activeRemixConfig = next
+                                                onUpdateRemixConfig?.invoke(next)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = titleText,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (rmxHud.swapPanels) Color(0xFFFF9F0A) else Color.White.copy(alpha = 0.14f))
+                                        .clickable {
+                                            val next = rmxHud.copy(swapPanels = !rmxHud.swapPanels)
+                                            activeRemixConfig = next
+                                            onUpdateRemixConfig?.invoke(next)
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Swap",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "${rmxHud.mode.displayLabel} · @${rmxHud.sourceAuthorUsername}",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(0.5f to "0.5x", 1f to "1x", 2f to "2x").forEach { (spd, spdLbl) ->
+                                val activeSpd = kotlin.math.abs(recordingSpeed - spd) < 0.05f
+                                Text(
+                                    text = spdLbl,
+                                    color = if (activeSpd) Color(0xFFFFCC00) else Color.White.copy(alpha = 0.72f),
+                                    fontSize = 11.sp,
+                                    fontWeight = if (activeSpd) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { recordingSpeed = spd }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (!headphonesConnected && rmxHud.mode.isSimultaneousSplitOrOverlay) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Lucide.Headphones,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFCC00),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "Headphones tip",
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        fontSize = 10.5.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Preset Original Audio / Soundtrack Pill when Remixing in Camera
-        if (!presetAudioLabel.isNullOrBlank() && presetAudioUri != null) {
+        if (!presetAudioLabel.isNullOrBlank() && presetAudioUri != null && !isVisualRemixMode) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1756,9 +2079,22 @@ fun IosCameraScreen(
                                     }
                                 },
                                 onTap = {
+                                    if (isCountdownRunning) return@detectTapGestures
                                     if (selectedMode == IosCameraMode.VIDEO) {
                                         if (isRecordingVideo) {
                                             stopVideoRecording()
+                                        } else if (timerSeconds > 0) {
+                                            coroutineScope.launch {
+                                                isCountdownRunning = true
+                                                countdownValue = timerSeconds
+                                                while (countdownValue > 0 && isCountdownRunning) {
+                                                    SoundManager.playReaction()
+                                                    delay(1000)
+                                                    countdownValue--
+                                                }
+                                                isCountdownRunning = false
+                                                startVideoRecording(videoCapture)
+                                            }
                                         } else {
                                             startVideoRecording(videoCapture)
                                         }

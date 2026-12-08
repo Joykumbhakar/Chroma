@@ -718,6 +718,127 @@ object VideoProcessor {
         val attachedMusic: com.chroma.studio.data.AttachedMusicSelection?
     )
 
+    data class FlashRemixSourcePrepared(
+        val localVideoUri: Uri,
+        val durationMs: Long,
+        val hasAudio: Boolean,
+        val width: Int,
+        val height: Int,
+        val label: String,
+        val attachedMusic: com.chroma.studio.data.AttachedMusicSelection?
+    )
+
+    private const val REMIX_CACHE_DIR = "remix_cache"
+    private const val REMIX_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
+    private fun getRemixCacheDir(context: Context): File {
+        val dir = File(context.cacheDir, REMIX_CACHE_DIR).apply { mkdirs() }
+        val cutoff = System.currentTimeMillis() - REMIX_CACHE_MAX_AGE_MS
+        dir.listFiles()?.forEach { child ->
+            if (child.isFile && child.lastModified() < cutoff) {
+                runCatching { child.delete() }
+            }
+        }
+        return dir
+    }
+
+    private fun probeVideoHasAudioTrack(context: Context, uri: Uri): Boolean {
+        val extractor = MediaExtractor()
+        return try {
+            configureExtractorDataSource(context, extractor, uri)
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) return true
+            }
+            false
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    /**
+     * Downloads, caches, and probes the full source video of a [FlashVideo] for visual Remix modes
+     * (Side-by-Side, Top/Bottom, Reaction PiP, Sequence After, Stitch). Works cleanly even when the
+     * source video has no audio stream.
+     */
+    suspend fun prepareFlashRemixSource(
+        context: Context,
+        video: com.chroma.studio.model.FlashVideo
+    ): FlashRemixSourcePrepared? = withContext(Dispatchers.IO) {
+        val videoUrl = com.chroma.studio.data.normalizeMusicStreamUrl(video.videoUrl)
+        if (videoUrl.isBlank()) return@withContext null
+
+        val cacheDir = getRemixCacheDir(context)
+        val cachedVideo = File(cacheDir, "remix_src_${video.id.ifBlank { videoUrl.hashCode().toString() }}.mp4")
+        if (!downloadUrlToCacheFile(videoUrl, cachedVideo)) return@withContext null
+
+        val localUri = Uri.fromFile(cachedVideo)
+        val retriever = MediaMetadataRetriever()
+        var width = 720
+        var height = 1280
+        var durationMs = video.duration
+        try {
+            retriever.setDataSource(cachedVideo.absolutePath)
+            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 720
+            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 1280
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (rot == 90 || rot == 270) {
+                width = rawH
+                height = rawW
+            } else {
+                width = rawW
+                height = rawH
+            }
+            val metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            if (metaDur > 0L) durationMs = metaDur
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { retriever.release() }
+        }
+        if (durationMs <= 0L) {
+            durationMs = getVideoDurationMs(context, localUri).coerceAtLeast(1_000L)
+        }
+        val hasAudio = probeVideoHasAudioTrack(context, localUri)
+
+        val creatorHandle = video.authorUsername.ifBlank { video.authorDisplayName.ifBlank { "creator" } }
+        val attributionUser = video.remixedFromAuthorUsername?.takeIf { it.isNotBlank() } ?: creatorHandle
+        val label = if (!video.musicTitle.isNullOrBlank()) {
+            val artist = video.musicArtist?.takeIf { it.isNotBlank() } ?: attributionUser
+            "${video.musicTitle} · $artist"
+        } else {
+            "Original audio · @$attributionUser"
+        }
+
+        val normalizedMusic = com.chroma.studio.data.normalizeMusicStreamUrl(video.musicAudioUrl)
+        val attached = if (!video.musicTrackId.isNullOrBlank() && normalizedMusic.isNotBlank()) {
+            com.chroma.studio.data.AttachedMusicSelection(
+                trackId = video.musicTrackId,
+                title = video.musicTitle.orEmpty(),
+                artist = video.musicArtist.orEmpty(),
+                album = video.musicAlbum.orEmpty(),
+                coverUrl = video.musicCoverUrl.orEmpty(),
+                audioUrl = normalizedMusic,
+                startSec = video.musicStartSec,
+                durationSec = video.musicDurationSec.coerceAtLeast(5),
+                totalTrackSec = (durationMs / 1000L).toInt().coerceAtLeast(video.musicDurationSec),
+                showLyricsSticker = video.musicShowLyrics,
+                mixedInVideo = true
+            )
+        } else null
+
+        FlashRemixSourcePrepared(
+            localVideoUri = localUri,
+            durationMs = durationMs,
+            hasAudio = hasAudio,
+            width = width,
+            height = height,
+            label = label,
+            attachedMusic = attached
+        )
+    }
+
     private fun configureExtractorDataSource(context: Context, extractor: MediaExtractor, uri: Uri) {
         if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
             extractor.setDataSource(uri.path!!)

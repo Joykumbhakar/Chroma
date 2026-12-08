@@ -449,45 +449,12 @@ fun UserProfileScreen(
             !it.isArchived && !it.isTakedown && (isVideoPost(it) || it.postType == "video")
         }.forEach { w ->
             if (!merged.containsKey(w.id)) {
-                val resolvedVideoUrl = extractVideoUrlFromPost(w).orEmpty().ifBlank { w.videoUrl.orEmpty() }
-                merged[w.id] = FlashVideo(
-                    id = w.id,
-                    creatorId = w.creatorId,
-                    authorUsername = w.authorUsername,
-                    authorDisplayName = w.authorDisplayName,
-                    authorAvatarUrl = w.authorAvatarUrl,
-                    authorVerified = w.authorVerified,
-                    authorVerifiedTone = w.authorVerifiedTone,
-                    videoUrl = resolvedVideoUrl,
-                    thumbnailUrl = (w.thumbnailUrl?.takeIf { t -> t.isNotBlank() } ?: w.imageUrl).orEmpty(),
-                    caption = w.title.ifBlank { w.description },
-                    hashtags = w.tags,
-                    mentions = w.mentions,
-                    collaborators = w.collaborators,
-                    pendingCollaboratorIds = w.pendingCollaboratorIds,
-                    collaboratorIds = w.collaboratorIds,
-                    likesCount = w.likesCount,
-                    likedBy = w.likedBy,
-                    commentCount = w.effectiveCommentsCount,
-                    remixCount = w.remixCount,
-                    remixedBy = w.remixedBy,
-                    shareCount = w.shareCount,
-                    sharedBy = w.sharedBy,
-                    saveCount = w.saveCount,
-                    savedBy = w.savedBy,
-                    remixedFromPostId = w.remixedFromPostId,
-                    remixedFromAuthorUsername = w.remixedFromAuthorUsername,
-                    timestamp = w.timestamp,
-                    musicTrackId = w.musicTrackId,
-                    musicTitle = w.musicTitle,
-                    musicArtist = w.musicArtist,
-                    musicAlbum = w.musicAlbum,
-                    musicCoverUrl = w.musicCoverUrl,
-                    musicAudioUrl = w.musicAudioUrl,
-                    musicStartSec = w.musicStartSec,
-                    musicDurationSec = w.musicDurationSec,
-                    musicShowLyrics = w.musicShowLyrics
-                )
+                val base = com.chroma.studio.ui.screens.convertDiscoverPostToFlashVideo(w)
+                merged[w.id] = if (base.videoUrl.isBlank()) {
+                    base.copy(videoUrl = extractVideoUrlFromPost(w).orEmpty())
+                } else {
+                    base
+                }
             }
         }
         merged.values.sortedByDescending { it.timestamp }

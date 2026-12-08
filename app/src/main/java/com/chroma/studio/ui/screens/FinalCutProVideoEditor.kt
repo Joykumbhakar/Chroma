@@ -1500,6 +1500,7 @@ fun FinalCutProVideoEditorScreen(
     initialUris: List<Uri> = emptyList(),
     draftId: String? = null,
     initialTemplateHandoff: com.chroma.studio.data.PendingVideoTemplateHandoff? = null,
+    initialRemixConfig: com.chroma.studio.model.FlashRemixConfig? = null,
     remixedFromAuthorUsername: String? = null,
     onDone: (startMs: Long, endMs: Long, clips: List<Uri>) -> Unit,
     onMusicAttached: (com.chroma.studio.data.AttachedMusicSelection?) -> Unit = {},
@@ -1556,6 +1557,10 @@ fun FinalCutProVideoEditorScreen(
     var showSnapCenterV by remember { mutableStateOf(false) }
     var showSnapCenterH by remember { mutableStateOf(false) }
     var showSafeGrid by remember { mutableStateOf(false) }
+    var activeRemixConfig by remember(draftId, initialRemixConfig) {
+        mutableStateOf(initialRemixConfig ?: com.chroma.studio.data.FlashRemixHandoffStore.peek())
+    }
+    var showRemixAudioMixer by remember { mutableStateOf(false) }
     var showToolFinder by remember { mutableStateOf(false) }
     LaunchedEffect(showSnapCenterV, showSnapCenterH) {
         if (showSnapCenterV || showSnapCenterH) {
@@ -1631,29 +1636,33 @@ fun FinalCutProVideoEditorScreen(
     // ── Custom Soundtrack & Video Audio Extraction State ──────────────────
     var customAudio by remember {
         mutableStateOf<FcpCustomAudio?>(
-            com.chroma.studio.data.PendingMusicHandoff.peek()
-                ?.takeIf { it.audioUrl.isNotBlank() && !it.mixedInVideo }
-                ?.let { pending ->
-                FcpCustomAudio(
-                    uri = Uri.parse(pending.audioUrl),
-                    name = "${pending.title} · ${pending.artist}",
-                    durationSec = pending.totalTrackSec.toFloat().coerceAtLeast(pending.durationSec.toFloat()),
-                    volume = 1f,
-                    isExtractedFromVideo = false,
-                    muteOriginalVideo = true,
-                    loopAudio = true,
-                    trimStartSec = pending.startSec.toFloat(),
-                    trimEndSec = (pending.startSec + pending.durationSec).toFloat(),
-                    musicTrackId = pending.trackId,
-                    musicTitle = pending.title,
-                    musicArtist = pending.artist,
-                    musicAlbum = pending.album,
-                    musicCoverUrl = pending.coverUrl,
-                    musicAudioUrl = pending.audioUrl,
-                    musicStartSec = pending.startSec,
-                    musicDurationSec = pending.durationSec,
-                    musicShowLyrics = pending.showLyricsSticker
-                )
+            if (initialRemixConfig?.mode?.isVisualComposite == true) {
+                null
+            } else {
+                com.chroma.studio.data.PendingMusicHandoff.peek()
+                    ?.takeIf { it.audioUrl.isNotBlank() && !it.mixedInVideo }
+                    ?.let { pending ->
+                    FcpCustomAudio(
+                        uri = Uri.parse(pending.audioUrl),
+                        name = "${pending.title} · ${pending.artist}",
+                        durationSec = pending.totalTrackSec.toFloat().coerceAtLeast(pending.durationSec.toFloat()),
+                        volume = 1f,
+                        isExtractedFromVideo = false,
+                        muteOriginalVideo = true,
+                        loopAudio = true,
+                        trimStartSec = pending.startSec.toFloat(),
+                        trimEndSec = (pending.startSec + pending.durationSec).toFloat(),
+                        musicTrackId = pending.trackId,
+                        musicTitle = pending.title,
+                        musicArtist = pending.artist,
+                        musicAlbum = pending.album,
+                        musicCoverUrl = pending.coverUrl,
+                        musicAudioUrl = pending.audioUrl,
+                        musicStartSec = pending.startSec,
+                        musicDurationSec = pending.durationSec,
+                        musicShowLyrics = pending.showLyricsSticker
+                    )
+                }
             }
         )
     }
@@ -2113,7 +2122,9 @@ fun FinalCutProVideoEditorScreen(
         }
         val needsStudioUpload = (!saveToGallery && !shareExternal) || alsoPostToStudio
         // Validate 60-second Studio upload limit BEFORE rendering so users never wait for a discarded render
-        if (needsStudioUpload && totalDurationSec > 60f) {
+        val effectiveTotalDurationSec = totalDurationSec +
+            com.chroma.studio.utils.FcpRemixFilterGraphBuilder.computeSequentialPrependSec(activeRemixConfig)
+        if (needsStudioUpload && effectiveTotalDurationSec > 60f) {
             showExportSheet = false
             showDurationWarningDialog = true
             ToastManager.showToast("Videos shared to Studio must be 60 seconds or less")
@@ -2132,6 +2143,7 @@ fun FinalCutProVideoEditorScreen(
                 val clipsSnapshot = clips.toList()
                 val audioSnapshot = customAudio
                 val textSnapshot = textLayers.toList()
+                val remixSnapshot = activeRemixConfig
                 val exportedFile = withContext(Dispatchers.Default) {
                     FcpTimelineExporter.exportTimeline(
                         context = context,
@@ -2148,6 +2160,7 @@ fun FinalCutProVideoEditorScreen(
                         voiceIsolation = voiceIsolation,
                         aiMaskEnabled = aiMaskEnabled,
                         bokehAperture = bokehAperture,
+                        remixConfig = remixSnapshot,
                         onProgress = { p, stage ->
                             scope.launch(Dispatchers.Main) {
                                 exportProgress = p
@@ -2164,7 +2177,7 @@ fun FinalCutProVideoEditorScreen(
                     return@launch
                 }
                 exportProgress = 0.88f
-                val totalTimelineDurationMs = (totalDurationSec * 1000f).toLong().coerceAtLeast(1000L)
+                val totalTimelineDurationMs = (effectiveTotalDurationSec * 1000f).toLong().coerceAtLeast(1000L)
                 if (saveToGallery || shareExternal) {
                     exportStageText = if (shareExternal) "Preparing video for sharing..." else "Saving to Gallery (DCIM/ChromaStudio)..."
                     val galleryTitle = "ChromaStudio_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}"
@@ -2270,6 +2283,13 @@ fun FinalCutProVideoEditorScreen(
                                 videoUri = Uri.fromFile(exportedFile).toString(),
                                 flashTrimStartMs = 0L,
                                 flashTrimEndMs = totalTimelineDurationMs,
+                                remixedFromPostId = remixSnapshot?.sourcePostId ?: existingDraft.remixedFromPostId,
+                                remixedFromAuthorId = remixSnapshot?.sourceAuthorId ?: existingDraft.remixedFromAuthorId,
+                                remixedFromAuthorUsername = remixSnapshot?.sourceAuthorUsername ?: remixedFromAuthorUsername ?: existingDraft.remixedFromAuthorUsername,
+                                remixedFromVideoUrl = remixSnapshot?.sourceVideoUrl ?: existingDraft.remixedFromVideoUrl,
+                                remixMode = remixSnapshot?.mode?.key ?: existingDraft.remixMode,
+                                stitchTrimStartMs = remixSnapshot?.stitchTrimStartMs ?: existingDraft.stitchTrimStartMs,
+                                stitchTrimEndMs = remixSnapshot?.stitchTrimEndMs ?: existingDraft.stitchTrimEndMs,
                                 musicTrackId = customAudio?.musicTrackId ?: existingDraft.musicTrackId,
                                 musicTitle = customAudio?.musicTitle ?: customAudio?.name ?: existingDraft.musicTitle,
                                 musicArtist = customAudio?.musicArtist ?: existingDraft.musicArtist,
@@ -2289,6 +2309,13 @@ fun FinalCutProVideoEditorScreen(
                                 videoUri = Uri.fromFile(exportedFile).toString(),
                                 flashTrimStartMs = 0L,
                                 flashTrimEndMs = totalTimelineDurationMs,
+                                remixedFromPostId = remixSnapshot?.sourcePostId,
+                                remixedFromAuthorId = remixSnapshot?.sourceAuthorId,
+                                remixedFromAuthorUsername = remixSnapshot?.sourceAuthorUsername ?: remixedFromAuthorUsername,
+                                remixedFromVideoUrl = remixSnapshot?.sourceVideoUrl,
+                                remixMode = remixSnapshot?.mode?.key,
+                                stitchTrimStartMs = remixSnapshot?.stitchTrimStartMs ?: 0L,
+                                stitchTrimEndMs = remixSnapshot?.stitchTrimEndMs ?: 0L,
                                 musicTrackId = customAudio?.musicTrackId,
                                 musicTitle = customAudio?.musicTitle ?: customAudio?.name,
                                 musicArtist = customAudio?.musicArtist,
@@ -2301,6 +2328,9 @@ fun FinalCutProVideoEditorScreen(
                         }
                         draftRepo.saveDraft(draft)
                     } catch (_: Throwable) {}
+                    if (remixSnapshot != null) {
+                        com.chroma.studio.data.FlashRemixHandoffStore.set(remixSnapshot)
+                    }
                     exportProgress = 1.0f
                     delay(150L)
                     SoundManager.playSend(context)
@@ -2879,18 +2909,28 @@ fun FinalCutProVideoEditorScreen(
         }
     }
     // Audio Gain, Voice Isolation & Custom Audio Volume/Muting mapping
-    LaunchedEffect(dialogueGainDb, voiceIsolation, customAudio?.muteOriginalVideo, customAudio?.volume) {
+    LaunchedEffect(
+        dialogueGainDb,
+        voiceIsolation,
+        customAudio?.muteOriginalVideo,
+        customAudio?.volume,
+        activeRemixConfig?.creatorMicVolume
+    ) {
         val audio = customAudio
-        val isMuted = audio?.muteOriginalVideo == true || dialogueGainDb <= -55f
+        val hasVisualRemix = activeRemixConfig?.mode?.isVisualComposite == true
+        val remixMicScale = activeRemixConfig?.creatorMicVolume?.coerceIn(0f, 1f) ?: 1f
+        val isMuted = (audio?.muteOriginalVideo == true && !hasVisualRemix) ||
+            dialogueGainDb <= -55f ||
+            remixMicScale <= 0.01f
         if (isMuted) {
             exoPlayer.volume = 0f
             try { loudnessEnhancer?.setTargetGain(0) } catch (_: Throwable) {}
         } else if (dialogueGainDb < 0f) {
-            val volume = (10f.pow(dialogueGainDb / 20f)).coerceIn(0f, 1f)
+            val volume = ((10f.pow(dialogueGainDb / 20f)) * remixMicScale).coerceIn(0f, 1f)
             exoPlayer.volume = volume
             try { loudnessEnhancer?.setTargetGain(0) } catch (_: Throwable) {}
         } else {
-            exoPlayer.volume = 1f
+            exoPlayer.volume = remixMicScale
             val boostMb = (dialogueGainDb * 100f).toInt() + (if (voiceIsolation) 300 else 0)
             try {
                 loudnessEnhancer?.apply {
@@ -3353,7 +3393,7 @@ fun FinalCutProVideoEditorScreen(
                 enter = fadeIn(tween(150)) + expandVertically(tween(180)),
                 exit = fadeOut(tween(120)) + shrinkVertically(tween(160))
             ) {
-                Box(modifier = Modifier.graphicsLayer { alpha = topChromeAlpha }) {
+                Column(modifier = Modifier.graphicsLayer { alpha = topChromeAlpha }) {
                     CapCutTopBar(
                         context = context,
                         clipsCount = clips.size,
@@ -3362,7 +3402,7 @@ fun FinalCutProVideoEditorScreen(
                         selectedFps = selectedExportFps,
                         totalDurationSec = totalDurationSec,
                         isOverOneMinute = isOverOneMinute,
-                        remixedFromAuthorUsername = remixedFromAuthorUsername,
+                        remixedFromAuthorUsername = if (activeRemixConfig?.mode?.isVisualComposite == true) null else remixedFromAuthorUsername,
                         isTemplateRestricted = isTemplateRestrictedMode,
                         onSelectAspect = { mode ->
                             aspectRatio = mode
@@ -3398,6 +3438,16 @@ fun FinalCutProVideoEditorScreen(
                             }
                         }
                     )
+                    activeRemixConfig?.takeIf { it.mode.isVisualComposite }?.let { rmxCfg ->
+                        FcpRemixToolbarBanner(
+                            remixConfig = rmxCfg,
+                            onUpdateConfig = { updated ->
+                                activeRemixConfig = updated
+                                com.chroma.studio.data.FlashRemixHandoffStore.set(updated)
+                            },
+                            onOpenAudioMixer = { showRemixAudioMixer = true }
+                        )
+                    }
                 }
             }
             // ══════════════════════════════════════════════════════════════════
@@ -3564,77 +3614,107 @@ fun FinalCutProVideoEditorScreen(
                     val isCurrentClipPhoto = remember(activeClip?.uri) {
                         activeClip?.let { isClipPhoto(it) } ?: false
                     }
-                    AndroidView(
-                        factory = { ctx ->
-                            val aspectRatioLayout = AspectRatioFrameLayout(ctx).apply {
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                isClickable = false
-                                isFocusable = false
-                                val vs = exoPlayer.videoSize
-                                if (vs.width > 0 && vs.height > 0) {
-                                    setAspectRatio((vs.width * vs.pixelWidthHeightRatio) / vs.height)
-                                }
-                            }
-                            aspectRatioLayoutRef = aspectRatioLayout
-                            val textureView = TextureView(ctx).apply {
-                                isOpaque = true
-                                isClickable = false
-                                isFocusable = false
-                            }
-                            activeTextureView = textureView
-                            val layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            ).apply { gravity = Gravity.CENTER }
-                            aspectRatioLayout.addView(textureView, layoutParams)
-                            exoPlayer.setVideoTextureView(textureView)
-                            aspectRatioLayout
-                        },
-                        onRelease = { layout ->
-                            val tv = (layout.getChildAt(0) as? TextureView) ?: activeTextureView
-                            aspectRatioLayoutRef = null
-                            activeTextureView = null
-                            try { exoPlayer.clearVideoTextureView(tv) } catch (_: Throwable) {}
-                        },
-                        update = { _ -> },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = if (isCurrentClipPhoto) 0f else 1f
-                                val baseScaleX = if (activeClip?.isMirrored == true) -kfScale else kfScale
-                                scaleX = baseScaleX * animTransforms.scale
-                                scaleY = kfScale * animTransforms.scale
-                                translationX = kfPanX + animTransforms.panX
-                                translationY = kfPanY + animTransforms.panY
-                                rotationZ = kfRot + animTransforms.rotationZ
-                                if (supportsRenderEffect) {
-                                    renderEffect = if (isComparingOriginal) null else activeRenderEffect
-                                }
-                            }
-                    )
-                    // Photo Overlay for Image Clips
-                    if (isCurrentClipPhoto && activeClip != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(activeClip.uri)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = "Photo Clip",
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    val baseScaleX = if (activeClip.isMirrored) -kfScale else kfScale
-                                    scaleX = baseScaleX * animTransforms.scale
-                                    scaleY = kfScale * animTransforms.scale
-                                    translationX = kfPanX + animTransforms.panX
-                                    translationY = kfPanY + animTransforms.panY
-                                    rotationZ = kfRot + animTransforms.rotationZ
-                                    if (supportsRenderEffect) {
-                                        renderEffect = if (isComparingOriginal) null else activeRenderEffect
+                    val creatorStageContent: @Composable (Modifier) -> Unit = { stageModifier ->
+                        Box(modifier = stageModifier) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    val aspectRatioLayout = AspectRatioFrameLayout(ctx).apply {
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                        isClickable = false
+                                        isFocusable = false
+                                        val vs = exoPlayer.videoSize
+                                        if (vs.width > 0 && vs.height > 0) {
+                                            setAspectRatio((vs.width * vs.pixelWidthHeightRatio) / vs.height)
+                                        }
                                     }
+                                    aspectRatioLayoutRef = aspectRatioLayout
+                                    val textureView = TextureView(ctx).apply {
+                                        isOpaque = true
+                                        isClickable = false
+                                        isFocusable = false
+                                    }
+                                    activeTextureView = textureView
+                                    val layoutParams = FrameLayout.LayoutParams(
+                                        FrameLayout.LayoutParams.MATCH_PARENT,
+                                        FrameLayout.LayoutParams.MATCH_PARENT
+                                    ).apply { gravity = Gravity.CENTER }
+                                    aspectRatioLayout.addView(textureView, layoutParams)
+                                    exoPlayer.setVideoTextureView(textureView)
+                                    aspectRatioLayout
                                 },
-                            contentScale = ContentScale.Fit
+                                onRelease = { layout ->
+                                    val tv = (layout.getChildAt(0) as? TextureView) ?: activeTextureView
+                                    aspectRatioLayoutRef = null
+                                    activeTextureView = null
+                                    try { exoPlayer.clearVideoTextureView(tv) } catch (_: Throwable) {}
+                                },
+                                update = { _ -> },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = if (isCurrentClipPhoto) 0f else 1f
+                                        val baseScaleX = if (activeClip?.isMirrored == true) -kfScale else kfScale
+                                        scaleX = baseScaleX * animTransforms.scale
+                                        scaleY = kfScale * animTransforms.scale
+                                        translationX = kfPanX + animTransforms.panX
+                                        translationY = kfPanY + animTransforms.panY
+                                        rotationZ = kfRot + animTransforms.rotationZ
+                                        if (supportsRenderEffect) {
+                                            renderEffect = if (isComparingOriginal) null else activeRenderEffect
+                                        }
+                                    }
+                            )
+                            // Photo Overlay for Image Clips
+                            if (isCurrentClipPhoto && activeClip != null) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(activeClip.uri)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = "Photo Clip",
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val baseScaleX = if (activeClip.isMirrored) -kfScale else kfScale
+                                            scaleX = baseScaleX * animTransforms.scale
+                                            scaleY = kfScale * animTransforms.scale
+                                            translationX = kfPanX + animTransforms.panX
+                                            translationY = kfPanY + animTransforms.panY
+                                            rotationZ = kfRot + animTransforms.rotationZ
+                                            if (supportsRenderEffect) {
+                                                renderEffect = if (isComparingOriginal) null else activeRenderEffect
+                                            }
+                                        },
+                                    contentScale = ContentScale.Fit
+                                )
+                            }
+                        }
+                    }
+                    val visualRemix = activeRemixConfig?.takeIf { it.mode.isVisualComposite }
+                    if (visualRemix != null) {
+                        FcpRemixPreviewStage(
+                            remixConfig = visualRemix,
+                            isPlaying = isPlaying,
+                            creatorCurrentTimeSec = currentTimeSec,
+                            creatorDurationSec = totalDurationSec,
+                            onUpdateConfig = { updated ->
+                                activeRemixConfig = updated
+                                com.chroma.studio.data.FlashRemixHandoffStore.set(updated)
+                            },
+                            creatorContent = creatorStageContent
+                        )
+                    } else {
+                        creatorStageContent(Modifier.fillMaxSize())
+                    }
+                    if (showRemixAudioMixer && activeRemixConfig != null) {
+                        FcpRemixAudioMixerDialog(
+                            remixConfig = activeRemixConfig!!,
+                            onUpdateConfig = { updated ->
+                                activeRemixConfig = updated
+                                com.chroma.studio.data.FlashRemixHandoffStore.set(updated)
+                            },
+                            onDismiss = { showRemixAudioMixer = false }
                         )
                     }
                     // Live Visual Effects Layer (isolated time provider avoids full-preview recomposition when idle)

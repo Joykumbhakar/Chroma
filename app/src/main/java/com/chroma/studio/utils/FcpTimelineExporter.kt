@@ -779,6 +779,7 @@ object FcpTimelineExporter {
         voiceIsolation: Boolean = false,
         aiMaskEnabled: Boolean = false,
         bokehAperture: Float = 2.8f,
+        remixConfig: com.chroma.studio.model.FlashRemixConfig? = null,
         onProgress: (Float, String) -> Unit
     ): File? = exportMutex.withLock {
         withContext(Dispatchers.IO) {
@@ -971,8 +972,67 @@ object FcpTimelineExporter {
                 }
 
                 val customAudioFile = customAudio?.let { getLocalMediaFile(it.uri, isAudio = true) }
-                val totalTimelineDurationSec = clipSpecs.sumOf { it.effectiveDur.toDouble() }.toFloat().coerceAtLeast(0.5f)
+                val activeRemixConfig = remixConfig?.takeIf {
+                    it.mode.isVisualComposite && it.sourceLocalVideoUri.isNotBlank()
+                }
+                val remixSourceFile = activeRemixConfig?.let {
+                    getLocalMediaFile(Uri.parse(it.sourceLocalVideoUri), isAudio = false)
+                }
+                val hasVisualRemix = activeRemixConfig != null && remixSourceFile != null && remixSourceFile.exists()
+                val remixSourceHasAudio = if (hasVisualRemix && remixSourceFile != null) {
+                    var foundAudio = false
+                    val rmxExt = MediaExtractor()
+                    try {
+                        rmxExt.setDataSource(remixSourceFile.absolutePath)
+                        for (t in 0 until rmxExt.trackCount) {
+                            val m = rmxExt.getTrackFormat(t).getString(MediaFormat.KEY_MIME).orEmpty()
+                            if (m.startsWith("audio/")) {
+                                foundAudio = true
+                                break
+                            }
+                        }
+                    } catch (_: Throwable) {
+                        foundAudio = activeRemixConfig?.sourceHasAudio == true
+                    } finally {
+                        runCatching { rmxExt.release() }
+                    }
+                    foundAudio
+                } else false
+
+                val creatorDurationSec = clipSpecs.sumOf { it.effectiveDur.toDouble() }.toFloat().coerceAtLeast(0.5f)
+                val remixPrependSec = if (hasVisualRemix) {
+                    FcpRemixFilterGraphBuilder.computeSequentialPrependSec(activeRemixConfig)
+                } else 0f
+                val totalTimelineDurationSec = (creatorDurationSec + remixPrependSec).coerceAtLeast(0.5f)
                 val totalTimelineDurationUs = (totalTimelineDurationSec * 1_000_000.0).toLong().coerceAtLeast(500_000L)
+
+                val remixPipMaskFile = if (hasVisualRemix && activeRemixConfig?.mode == com.chroma.studio.model.FlashRemixMode.PIP_REACT) {
+                    runCatching {
+                        val maskW = FcpRemixFilterGraphBuilder.roundEven((finalW * activeRemixConfig.pipScale.coerceIn(0.18f, 0.48f)).roundToInt())
+                        val maskH = FcpRemixFilterGraphBuilder.roundEven((finalH * activeRemixConfig.pipScale.coerceIn(0.18f, 0.48f)).roundToInt())
+                        val bmp = Bitmap.createBitmap(maskW, maskH, Bitmap.Config.ARGB_8888)
+                        val canvas = android.graphics.Canvas(bmp)
+                        canvas.drawColor(android.graphics.Color.BLACK)
+                        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                            color = android.graphics.Color.WHITE
+                            style = android.graphics.Paint.Style.FILL
+                        }
+                        if (activeRemixConfig.pipShape == "circle") {
+                            val r = kotlin.math.min(maskW, maskH) / 2f
+                            canvas.drawCircle(maskW / 2f, maskH / 2f, r, paint)
+                        } else {
+                            val r = kotlin.math.min(maskW, maskH) * 0.14f
+                            canvas.drawRoundRect(
+                                0f, 0f, maskW.toFloat(), maskH.toFloat(), r, r, paint
+                            )
+                        }
+                        File(context.cacheDir, "fcp_pip_mask_${System.currentTimeMillis()}.png").also { f ->
+                            FileOutputStream(f).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+                            bmp.recycle()
+                            tempFiles.add(f)
+                        }
+                    }.getOrNull()
+                } else null
 
                 // 3. Prepare canvas backdrop image if FcpCanvasBgType.IMAGE
                 val canvasBackdropFile = if (canvasBackground.type == FcpCanvasBgType.IMAGE) {
@@ -1059,6 +1119,25 @@ object FcpTimelineExporter {
                         nextInputIdx++
                     } else null
 
+                    val remixSourceInputIndex = if (hasVisualRemix && remixSourceFile != null) {
+                        val cfg = activeRemixConfig!!
+                        if (cfg.mode.isSimultaneousSplitOrOverlay &&
+                            cfg.loopOriginalToMatchCreator &&
+                            creatorDurationSec > ((cfg.sourceDurationMs / 1000f) + 0.15f)
+                        ) {
+                            cmdArgs.add("-stream_loop"); cmdArgs.add("-1")
+                        }
+                        cmdArgs.add("-i")
+                        cmdArgs.add(remixSourceFile.absolutePath)
+                        nextInputIdx++
+                    } else null
+
+                    val remixMaskInputIndex = if (!compatibilityMode && remixSourceInputIndex != null && remixPipMaskFile != null) {
+                        cmdArgs.add("-i")
+                        cmdArgs.add(remixPipMaskFile.absolutePath)
+                        nextInputIdx++
+                    } else null
+
                     val textInputIndices = IntArray(textOverlaySpecs.size) { -1 }
                     for (tIdx in textOverlaySpecs.indices) {
                         val tSpec = textOverlaySpecs[tIdx]
@@ -1075,7 +1154,7 @@ object FcpTimelineExporter {
                     val filterGraph = StringBuilder()
                     val concatVideoLabels = mutableListOf<String>()
                     val concatAudioLabels = mutableListOf<String>()
-                    val needOriginalAudio = (customAudioInputIndex == null || customAudio == null || !customAudio.muteOriginalVideo)
+                    val needOriginalAudio = hasVisualRemix || (customAudioInputIndex == null || customAudio == null || !customAudio.muteOriginalVideo)
 
                     val padColorHex = if (canvasBackground.type == FcpCanvasBgType.COLOR &&
                         canvasBackground.solidColor != androidx.compose.ui.graphics.Color.Black
@@ -1434,6 +1513,30 @@ object FcpTimelineExporter {
                         filterGraph.append(concatBuilder.toString())
                     }
 
+                    // Dual-stream Remix compositing (Side-by-Side, Top-Bottom, PiP React, Sequence After, Stitch)
+                    if (hasVisualRemix && remixSourceInputIndex != null && activeRemixConfig != null) {
+                        val creatorHasAnyAudio = clipSpecs.any { !it.isImage && it.hasAudio }
+                        val remixStage = FcpRemixFilterGraphBuilder.buildRemixStage(
+                            remixInputIndex = remixSourceInputIndex,
+                            maskInputIndex = remixMaskInputIndex,
+                            creatorVideoStream = finalVideoStream,
+                            creatorAudioStream = finalAudioStream,
+                            creatorDurationSec = creatorDurationSec,
+                            config = activeRemixConfig,
+                            targetW = finalW,
+                            targetH = finalH,
+                            targetFps = targetFps,
+                            sourceHasAudio = remixSourceHasAudio,
+                            creatorHasAudio = creatorHasAnyAudio,
+                            compatibilityMode = compatibilityMode
+                        )
+                        if (remixStage.filterFragment.isNotBlank()) {
+                            filterGraph.append(remixStage.filterFragment)
+                            finalVideoStream = remixStage.outputVideoStream
+                            finalAudioStream = remixStage.outputAudioStream
+                        }
+                    }
+
                     // Custom audio soundtrack
                     if (customAudioInputIndex != null && customAudio != null) {
                         val vol = customAudio.volume.coerceIn(0f, 1f)
@@ -1460,7 +1563,7 @@ object FcpTimelineExporter {
                             String.format(Locale.US, ",afade=t=out:st=%.3f:d=%.3f", fadeOutStart, durOut)
                         } else ""
 
-                        if (muteOrig || !needOriginalAudio) {
+                        if ((muteOrig && !hasVisualRemix) || !needOriginalAudio) {
                             filterGraph.append(
                                 String.format(
                                     Locale.US,

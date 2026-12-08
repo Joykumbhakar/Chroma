@@ -549,10 +549,18 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         imageUris: List<Uri> = emptyList(),
         durationPerSlideMs: Long = 3000L,
         remixedFromPostId: String? = null,
+        remixedFromAuthorId: String? = null,
         remixedFromAuthorUsername: String? = null,
+        remixedFromVideoUrl: String? = null,
+        remixMode: String? = null,
+        stitchTrimStartMs: Long = 0L,
+        stitchTrimEndMs: Long = 0L,
         hideLikesCount: Boolean = false,
         turnOffComments: Boolean = false,
         turnOffRemix: Boolean = false,
+        allowVisualRemix: Boolean = true,
+        allowAudioRemix: Boolean = true,
+        allowStitch: Boolean = true,
         audienceVisibility: String = "public",
         allowedViewerIds: List<String> = emptyList(),
         location: String = "",
@@ -687,10 +695,18 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     mentions = mentions,
                     duration = duration.coerceIn(1_000L, 60_000L),
                     remixedFromPostId = remixedFromPostId,
+                    remixedFromAuthorId = remixedFromAuthorId,
                     remixedFromAuthorUsername = remixedFromAuthorUsername,
+                    remixedFromVideoUrl = remixedFromVideoUrl,
+                    remixMode = remixMode,
+                    stitchTrimStartMs = stitchTrimStartMs,
+                    stitchTrimEndMs = stitchTrimEndMs,
                     hideLikesCount = hideLikesCount,
                     turnOffComments = turnOffComments,
                     turnOffRemix = turnOffRemix,
+                    allowVisualRemix = allowVisualRemix,
+                    allowAudioRemix = allowAudioRemix,
+                    allowStitch = allowStitch,
                     audienceVisibility = audienceVisibility,
                     allowedViewerIds = allowedViewerIds,
                     location = location,
@@ -781,7 +797,14 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     contrast = obj.optDouble("contrast", 1.0).toFloat(),
                     saturation = obj.optDouble("saturation", 1.0).toFloat(),
                     hue = obj.optDouble("hue", 0.0).toFloat(),
-                    createdAt = obj.optLong("createdAt")
+                    createdAt = obj.optLong("createdAt"),
+                    remixedFromPostId = obj.optString("remixedFromPostId").takeIf { it.isNotBlank() },
+                    remixedFromAuthorId = obj.optString("remixedFromAuthorId").takeIf { it.isNotBlank() },
+                    remixedFromAuthorUsername = obj.optString("remixedFromAuthorUsername").takeIf { it.isNotBlank() },
+                    remixedFromVideoUrl = obj.optString("remixedFromVideoUrl").takeIf { it.isNotBlank() },
+                    remixMode = obj.optString("remixMode").takeIf { it.isNotBlank() },
+                    stitchTrimStartMs = obj.optLong("stitchTrimStartMs", 0L),
+                    stitchTrimEndMs = obj.optLong("stitchTrimEndMs", 0L)
                 )
             }
         } catch (e: Exception) {
@@ -806,6 +829,13 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                 put("saturation", d.saturation.toDouble())
                 put("hue", d.hue.toDouble())
                 put("createdAt", d.createdAt)
+                if (!d.remixedFromPostId.isNullOrBlank()) put("remixedFromPostId", d.remixedFromPostId)
+                if (!d.remixedFromAuthorId.isNullOrBlank()) put("remixedFromAuthorId", d.remixedFromAuthorId)
+                if (!d.remixedFromAuthorUsername.isNullOrBlank()) put("remixedFromAuthorUsername", d.remixedFromAuthorUsername)
+                if (!d.remixedFromVideoUrl.isNullOrBlank()) put("remixedFromVideoUrl", d.remixedFromVideoUrl)
+                if (!d.remixMode.isNullOrBlank()) put("remixMode", d.remixMode)
+                if (d.stitchTrimStartMs > 0L) put("stitchTrimStartMs", d.stitchTrimStartMs)
+                if (d.stitchTrimEndMs > 0L) put("stitchTrimEndMs", d.stitchTrimEndMs)
             })
         }
         prefs.edit().putString("drafts_json", arr.toString()).apply()

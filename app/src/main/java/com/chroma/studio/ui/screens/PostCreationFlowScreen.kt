@@ -267,6 +267,7 @@ fun PostCreationFlowScreen(
     val discoverRepo = remember { DiscoverRepository() }
     val workRepo = remember { WorkRepository(context) }
     val draftRepo = remember { DraftPostRepository(context) }
+    val activeRemixConfig = remember(initialDraftId) { com.chroma.studio.data.FlashRemixHandoffStore.peek() }
     val allDrafts by draftRepo.draftsFlow.collectAsState()
     val storyVm: StoryViewModel = viewModel()
     val flashVm: FlashViewModel = flashViewModel ?: viewModel()
@@ -278,6 +279,13 @@ fun PostCreationFlowScreen(
     val loadedDraft = remember(initialDraftId) {
         initialDraftId?.takeIf { it.isNotBlank() }?.let { draftRepo.getDraftById(it) }
     }
+    val effectiveRemixPostId = remixedFromPostId ?: activeRemixConfig?.sourcePostId ?: loadedDraft?.remixedFromPostId
+    val effectiveRemixAuthorId = activeRemixConfig?.sourceAuthorId ?: loadedDraft?.remixedFromAuthorId
+    val effectiveRemixAuthorUsername = remixedFromAuthorUsername ?: activeRemixConfig?.sourceAuthorUsername ?: loadedDraft?.remixedFromAuthorUsername
+    val effectiveRemixVideoUrl = activeRemixConfig?.sourceVideoUrl ?: loadedDraft?.remixedFromVideoUrl
+    val effectiveRemixMode = activeRemixConfig?.mode?.key ?: loadedDraft?.remixMode
+    val effectiveStitchStartMs = activeRemixConfig?.stitchTrimStartMs ?: loadedDraft?.stitchTrimStartMs ?: 0L
+    val effectiveStitchEndMs = activeRemixConfig?.stitchTrimEndMs ?: loadedDraft?.stitchTrimEndMs ?: 0L
     var activeDraftId by remember(initialDraftId) {
         mutableStateOf(initialDraftId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString())
     }
@@ -387,14 +395,14 @@ fun PostCreationFlowScreen(
     }
     var flashThumbnailBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showCoverPickerSheet by remember { mutableStateOf(false) }
-    var audioTrackName by remember(remixedFromAuthorUsername, loadedDraft) {
+    var audioTrackName by remember(effectiveRemixAuthorUsername, loadedDraft) {
         val pending = com.chroma.studio.data.PendingMusicHandoff.peek()
         mutableStateOf(
             when {
                 pending != null -> "${pending.title} · ${pending.artist}"
                 !loadedDraft?.musicTitle.isNullOrBlank() ->
                     "${loadedDraft.musicTitle} · ${loadedDraft.musicArtist.orEmpty().ifBlank { "Chroma Music" }}"
-                !remixedFromAuthorUsername.isNullOrBlank() -> "Original audio · @$remixedFromAuthorUsername"
+                !effectiveRemixAuthorUsername.isNullOrBlank() -> "Original audio · @$effectiveRemixAuthorUsername"
                 else -> "Original Audio"
             }
         )
@@ -438,7 +446,7 @@ fun PostCreationFlowScreen(
                 initialCaption.isNotBlank() -> initialCaption
                 !loadedDraft?.description.isNullOrBlank() -> loadedDraft.description.orEmpty()
                 !loadedDraft?.title.isNullOrBlank() && currentPostType != PostType.WORK -> loadedDraft.title.orEmpty()
-                !remixedFromAuthorUsername.isNullOrBlank() -> "Remix of @$remixedFromAuthorUsername "
+                !effectiveRemixAuthorUsername.isNullOrBlank() -> "Remix with @$effectiveRemixAuthorUsername "
                 else -> ""
             }
         )
@@ -497,6 +505,9 @@ fun PostCreationFlowScreen(
     var hideLikesCount by remember { mutableStateOf(loadedDraft?.hideLikeCount ?: false) }
     var turnOffComments by remember { mutableStateOf(loadedDraft?.turnOffComments ?: false) }
     var allowRemix by remember { mutableStateOf(!(loadedDraft?.turnOffRemix ?: false)) }
+    var allowVisualRemix by remember { mutableStateOf(loadedDraft?.allowVisualRemix ?: true) }
+    var allowStitchRemix by remember { mutableStateOf(loadedDraft?.allowStitch ?: true) }
+    var allowAudioRemix by remember { mutableStateOf(loadedDraft?.allowAudioRemix ?: true) }
     var highQualityUpload by remember { mutableStateOf(loadedDraft?.highQualityUpload ?: true) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDiscardDialog by remember { mutableStateOf(false) }
@@ -699,7 +710,17 @@ fun PostCreationFlowScreen(
             mentions = resolvedMergedMentions(),
             hideLikeCount = hideLikesCount,
             turnOffComments = turnOffComments,
-            turnOffRemix = !allowRemix,
+            turnOffRemix = !allowRemix || (!allowVisualRemix && !allowStitchRemix && !allowAudioRemix),
+            remixedFromPostId = effectiveRemixPostId,
+            remixedFromAuthorId = effectiveRemixAuthorId,
+            remixedFromAuthorUsername = effectiveRemixAuthorUsername,
+            remixedFromVideoUrl = effectiveRemixVideoUrl,
+            remixMode = effectiveRemixMode,
+            stitchTrimStartMs = effectiveStitchStartMs,
+            stitchTrimEndMs = effectiveStitchEndMs,
+            allowVisualRemix = allowRemix && allowVisualRemix,
+            allowAudioRemix = allowRemix && allowAudioRemix,
+            allowStitch = allowRemix && allowStitchRemix,
             imageUris = finalImageUris,
             videoUri = finalVideoUri,
             workIds = listOfNotNull(selectedLocalWork?.id),
@@ -931,7 +952,17 @@ fun PostCreationFlowScreen(
                                 audienceVisibility = audienceKey,
                                 hideLikesCount = hideLikesCount,
                                 turnOffComments = turnOffComments,
-                                turnOffRemix = turnOffRemix,
+                                turnOffRemix = !allowRemix || (!allowVisualRemix && !allowStitchRemix && !allowAudioRemix),
+                                remixedFromPostId = effectiveRemixPostId,
+                                remixedFromAuthorId = effectiveRemixAuthorId,
+                                remixedFromAuthorUsername = effectiveRemixAuthorUsername,
+                                remixedFromVideoUrl = effectiveRemixVideoUrl,
+                                remixMode = effectiveRemixMode,
+                                stitchTrimStartMs = effectiveStitchStartMs,
+                                stitchTrimEndMs = effectiveStitchEndMs,
+                                allowVisualRemix = allowRemix && allowVisualRemix,
+                                allowAudioRemix = allowRemix && allowAudioRemix,
+                                allowStitch = allowRemix && allowStitchRemix,
                                 templateId = usedTemplateAttribution?.templateId,
                                 templateTitle = usedTemplateAttribution?.templateTitle,
                                 templateCreatorUsername = usedTemplateAttribution?.creatorUsername,
@@ -969,11 +1000,19 @@ fun PostCreationFlowScreen(
                                 hashtags = finalTags,
                                 mentions = finalMentions,
                                 filterName = "Normal",
-                                remixedFromPostId = remixedFromPostId,
-                                remixedFromAuthorUsername = remixedFromAuthorUsername,
+                                remixedFromPostId = effectiveRemixPostId,
+                                remixedFromAuthorId = effectiveRemixAuthorId,
+                                remixedFromAuthorUsername = effectiveRemixAuthorUsername,
+                                remixedFromVideoUrl = effectiveRemixVideoUrl,
+                                remixMode = effectiveRemixMode,
+                                stitchTrimStartMs = effectiveStitchStartMs,
+                                stitchTrimEndMs = effectiveStitchEndMs,
                                 hideLikesCount = hideLikesCount,
                                 turnOffComments = turnOffComments,
-                                turnOffRemix = turnOffRemix,
+                                turnOffRemix = !allowRemix || (!allowVisualRemix && !allowStitchRemix && !allowAudioRemix),
+                                allowVisualRemix = allowRemix && allowVisualRemix,
+                                allowAudioRemix = allowRemix && allowAudioRemix,
+                                allowStitch = allowRemix && allowStitchRemix,
                                 audienceVisibility = audienceKey,
                                 allowedViewerIds = resolvedAllowedViewerIds,
                                 location = cleanLocation,
@@ -984,6 +1023,7 @@ fun PostCreationFlowScreen(
                                 templateCreatorUsername = usedTemplateAttribution?.creatorUsername,
                                 onSuccess = {
                                     com.chroma.studio.data.PendingMusicHandoff.consume()
+                                    com.chroma.studio.data.FlashRemixHandoffStore.clear()
                                     PendingEditedTemplateRecipeStore.consume()
                                     com.chroma.studio.data.PendingUsedTemplateAttributionStore.consume()
                                     draftRepo.deleteDraft(savedDraftId)
@@ -1302,7 +1342,8 @@ fun PostCreationFlowScreen(
                         initialUri = activeOriginalRaw,
                         initialUris = selectedPhotoUris,
                         draftId = activeDraftId,
-                        remixedFromAuthorUsername = remixedFromAuthorUsername,
+                        initialRemixConfig = activeRemixConfig,
+                        remixedFromAuthorUsername = effectiveRemixAuthorUsername,
                         onDone = { startMs, endMs, clips ->
                             val renderedUri = clips.firstOrNull() ?: activeOriginalRaw
                             selectedPhotoUris = clips.ifEmpty { listOf(renderedUri) }
@@ -1823,6 +1864,12 @@ fun PostCreationFlowScreen(
                         onTurnOffCommentsChange = { turnOffComments = it },
                         allowRemix = allowRemix,
                         onAllowRemixChange = { allowRemix = it },
+                        allowVisualRemix = allowVisualRemix,
+                        onAllowVisualRemixChange = { allowVisualRemix = it },
+                        allowStitchRemix = allowStitchRemix,
+                        onAllowStitchRemixChange = { allowStitchRemix = it },
+                        allowAudioRemix = allowAudioRemix,
+                        onAllowAudioRemixChange = { allowAudioRemix = it },
                         shareAsTemplate = shareAsTemplate && usedTemplateAttribution == null,
                         onShareAsTemplateChange = { enabled ->
                             if (usedTemplateAttribution == null) {
@@ -2994,6 +3041,12 @@ private fun UniversalPostDetailsInputView(
     onTurnOffCommentsChange: (Boolean) -> Unit = {},
     allowRemix: Boolean,
     onAllowRemixChange: (Boolean) -> Unit,
+    allowVisualRemix: Boolean = true,
+    onAllowVisualRemixChange: (Boolean) -> Unit = {},
+    allowStitchRemix: Boolean = true,
+    onAllowStitchRemixChange: (Boolean) -> Unit = {},
+    allowAudioRemix: Boolean = true,
+    onAllowAudioRemixChange: (Boolean) -> Unit = {},
     shareAsTemplate: Boolean = false,
     onShareAsTemplateChange: (Boolean) -> Unit = {},
     usedTemplateAttribution: com.chroma.studio.model.TemplateAttributionRef? = null,
@@ -4210,6 +4263,29 @@ private fun UniversalPostDetailsInputView(
                                     checked = allowRemix,
                                     onCheckedChange = onAllowRemixChange
                                 )
+                                if (allowRemix && postType == PostType.FLASH) {
+                                    HigHairlineDivider()
+                                    HigSettingToggleRow(
+                                        title = "Allow Duet & Visual Remix",
+                                        subtitle = "Side-by-Side, Top/Bottom, PiP & After Original",
+                                        checked = allowVisualRemix,
+                                        onCheckedChange = onAllowVisualRemixChange
+                                    )
+                                    HigHairlineDivider()
+                                    HigSettingToggleRow(
+                                        title = "Allow Stitch (1s–5s)",
+                                        subtitle = "Others can clip a short hook before their reply",
+                                        checked = allowStitchRemix,
+                                        onCheckedChange = onAllowStitchRemixChange
+                                    )
+                                    HigHairlineDivider()
+                                    HigSettingToggleRow(
+                                        title = "Allow Audio Reuse",
+                                        subtitle = "Creators can record new videos with this sound",
+                                        checked = allowAudioRemix,
+                                        onCheckedChange = onAllowAudioRemixChange
+                                    )
+                                }
                             }
 
                             if (postType == PostType.WORK || postType == PostType.PHOTO) {

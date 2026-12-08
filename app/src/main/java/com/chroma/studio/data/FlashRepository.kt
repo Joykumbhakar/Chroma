@@ -100,6 +100,32 @@ class FlashRepository {
         }
     }
 
+    /** Retrieve published Flash Remixes whose origin matches [originalPostId]. */
+    suspend fun fetchRemixesForVideo(
+        originalPostId: String,
+        limit: Long = 30L
+    ): List<FlashVideo> {
+        if (originalPostId.isBlank()) return emptyList()
+        return try {
+            val snapshot = collection
+                .whereEqualTo("remixedFromPostId", originalPostId)
+                .whereEqualTo("isArchived", false)
+                .orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(limit)
+                .get()
+                .await()
+            val viewerUid = auth.currentUser?.uid
+            val followingIds = getViewerFollowingIds(forceRefresh = false)
+            snapshot.toObjects(FlashVideo::class.java).filter { fv ->
+                !fv.isArchived && !fv.isTakedown && isFlashVisibleToViewer(fv, viewerUid, followingIds)
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("FlashRepository", "Error fetching remixes for $originalPostId", e)
+            emptyList()
+        }
+    }
+
     /** Real-time Flow of the latest 30 flashes — used for live updates. */
     fun listenToFlashFeed(): Flow<List<FlashVideo>> = callbackFlow {
         val listener = collection
@@ -126,10 +152,18 @@ class FlashRepository {
         mentions: List<String>,
         duration: Long,
         remixedFromPostId: String? = null,
+        remixedFromAuthorId: String? = null,
         remixedFromAuthorUsername: String? = null,
+        remixedFromVideoUrl: String? = null,
+        remixMode: String? = null,
+        stitchTrimStartMs: Long = 0L,
+        stitchTrimEndMs: Long = 0L,
         hideLikesCount: Boolean = false,
         turnOffComments: Boolean = false,
         turnOffRemix: Boolean = false,
+        allowVisualRemix: Boolean = true,
+        allowAudioRemix: Boolean = true,
+        allowStitch: Boolean = true,
         audienceVisibility: String = "public",
         allowedViewerIds: List<String> = emptyList(),
         location: String = "",
@@ -177,12 +211,20 @@ class FlashRepository {
             collaboratorIds = emptyList(),
             duration = duration.coerceAtMost(60_000L),
             remixedFromPostId = remixedFromPostId,
+            remixedFromAuthorId = remixedFromAuthorId,
             remixedFromAuthorUsername = remixedFromAuthorUsername,
+            remixedFromVideoUrl = remixedFromVideoUrl,
+            remixMode = remixMode,
+            stitchTrimStartMs = stitchTrimStartMs,
+            stitchTrimEndMs = stitchTrimEndMs,
             timestamp = System.currentTimeMillis(),
             isArchived = false,
             hideLikesCount = hideLikesCount,
             turnOffComments = turnOffComments,
             turnOffRemix = turnOffRemix,
+            allowVisualRemix = allowVisualRemix && !turnOffRemix,
+            allowAudioRemix = allowAudioRemix && !turnOffRemix,
+            allowStitch = allowStitch && !turnOffRemix,
             audienceVisibility = cleanAudience,
             allowedViewerIds = resolvedAllowedIds,
             location = location.trim(),
@@ -224,7 +266,12 @@ class FlashRepository {
                 pendingCollaboratorIds = pendingCollabIds,
                 collaboratorIds = emptyList(),
                 remixedFromPostId = remixedFromPostId,
+                remixedFromAuthorId = remixedFromAuthorId,
                 remixedFromAuthorUsername = remixedFromAuthorUsername,
+                remixedFromVideoUrl = remixedFromVideoUrl,
+                remixMode = remixMode,
+                stitchTrimStartMs = stitchTrimStartMs,
+                stitchTrimEndMs = stitchTrimEndMs,
                 timestamp = flash.timestamp,
                 audienceVisibility = cleanAudience,
                 allowedViewerIds = resolvedAllowedIds,
@@ -233,6 +280,9 @@ class FlashRepository {
                 hideRemixesCount = turnOffRemix,
                 turnOffComments = turnOffComments,
                 turnOffRemix = turnOffRemix,
+                allowVisualRemix = allowVisualRemix && !turnOffRemix,
+                allowAudioRemix = allowAudioRemix && !turnOffRemix,
+                allowStitch = allowStitch && !turnOffRemix,
                 musicTrackId = musicTrack?.trackId,
                 musicTitle = musicTrack?.title,
                 musicArtist = musicTrack?.artist,
@@ -280,6 +330,25 @@ class FlashRepository {
                     .await()
             } catch (re: Exception) {
                 if (re is kotlinx.coroutines.CancellationException) throw re
+            }
+            if (!remixedFromAuthorId.isNullOrBlank() && remixedFromAuthorId != user.uid) {
+                try {
+                    NotificationDispatcher.sendNotification(
+                        targetUserId = remixedFromAuthorId,
+                        type = com.chroma.studio.model.NotificationActionType.REMIX,
+                        actionText = when (com.chroma.studio.model.FlashRemixMode.fromKey(remixMode)) {
+                            com.chroma.studio.model.FlashRemixMode.SIDE_BY_SIDE,
+                            com.chroma.studio.model.FlashRemixMode.TOP_BOTTOM -> "dueted your Flash video"
+                            com.chroma.studio.model.FlashRemixMode.STITCH -> "stitched your Flash video"
+                            else -> "remixed your Flash video"
+                        },
+                        detailText = caption.ifBlank { "New Flash Remix" },
+                        targetPreviewUrl = thumbnailUrl.ifBlank { null },
+                        targetId = docRef.id
+                    )
+                } catch (ne: Exception) {
+                    if (ne is kotlinx.coroutines.CancellationException) throw ne
+                }
             }
         }
 

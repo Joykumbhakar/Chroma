@@ -68,7 +68,8 @@ object ChatMediaLimiter {
     fun isVideoUri(context: Context, uri: Uri): Boolean {
         val mime = context.contentResolver.getType(uri) ?: ""
         if (mime.startsWith("video/")) return true
-        val ext = MediaStoreHelper.getFileExtension(context, uri)?.lowercase() ?: ""
+        val ext = (MediaStoreHelper.getFileExtension(context, uri)
+            ?: uri.lastPathSegment?.substringAfterLast('.', ""))?.lowercase() ?: ""
         return ext in listOf("mp4", "mov", "avi", "mkv", "3gp", "webm", "m4v")
     }
 

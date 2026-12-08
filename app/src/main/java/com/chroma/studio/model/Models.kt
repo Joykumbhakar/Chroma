@@ -173,6 +173,13 @@ data class DiscoverPost(
     val remixedFromAuthorDisplayName: String? = null,
     val remixedFromAuthorAvatar: String? = null,
     val remixedFromAuthorVerified: Boolean = false,
+    val remixedFromVideoUrl: String? = null,
+    val remixMode: String? = null,
+    val stitchTrimStartMs: Long = 0L,
+    val stitchTrimEndMs: Long = 0L,
+    val allowVisualRemix: Boolean = true,
+    val allowAudioRemix: Boolean = true,
+    val allowStitch: Boolean = true,
     
     // Archive & Trending Curation state
     @get:com.google.firebase.firestore.PropertyName("archived")
@@ -231,6 +238,16 @@ data class CreatorPostDraft(
     val hideLikeCount: Boolean = false,
     val turnOffComments: Boolean = false,
     val turnOffRemix: Boolean = false,
+    val remixedFromPostId: String? = null,
+    val remixedFromAuthorId: String? = null,
+    val remixedFromAuthorUsername: String? = null,
+    val remixedFromVideoUrl: String? = null,
+    val remixMode: String? = null,
+    val stitchTrimStartMs: Long = 0L,
+    val stitchTrimEndMs: Long = 0L,
+    val allowVisualRemix: Boolean = true,
+    val allowAudioRemix: Boolean = true,
+    val allowStitch: Boolean = true,
     val imageUris: List<String> = emptyList(),
     val videoUri: String? = null,
     val workIds: List<String> = emptyList(),
@@ -591,13 +608,21 @@ data class FlashVideo(
     val sharedBy: List<String> = emptyList(),
     val saveCount: Int = 0,
     val savedBy: List<String> = emptyList(),
-    val duration: Long = 0L,       // ms, capped at 30 000
+    val duration: Long = 0L,       // ms, capped at 60 000
     val remixedFromPostId: String? = null,
+    val remixedFromAuthorId: String? = null,
     val remixedFromAuthorUsername: String? = null,
+    val remixedFromVideoUrl: String? = null,
+    val remixMode: String? = null,
+    val stitchTrimStartMs: Long = 0L,
+    val stitchTrimEndMs: Long = 0L,
     val timestamp: Long = System.currentTimeMillis(),
     val hideLikesCount: Boolean = false,
     val turnOffComments: Boolean = false,
     val turnOffRemix: Boolean = false,
+    val allowVisualRemix: Boolean = true,
+    val allowAudioRemix: Boolean = true,
+    val allowStitch: Boolean = true,
     val audienceVisibility: String = "public", // "public" | "followers" | "only_friends"
     val allowedViewerIds: List<String> = emptyList(),
     val location: String = "",
@@ -647,8 +672,107 @@ data class FlashDraft(
     val contrast: Float = 1f,
     val saturation: Float = 1f,
     val hue: Float = 0f,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val remixedFromPostId: String? = null,
+    val remixedFromAuthorId: String? = null,
+    val remixedFromAuthorUsername: String? = null,
+    val remixedFromVideoUrl: String? = null,
+    val remixMode: String? = null,
+    val stitchTrimStartMs: Long = 0L,
+    val stitchTrimEndMs: Long = 0L
 )
+
+/** Visual & audio Remix modes supported for Oscellion Flash Videos. */
+enum class FlashRemixMode(val key: String, val displayLabel: String) {
+    SIDE_BY_SIDE("duet_side", "Side by Side"),
+    TOP_BOTTOM("duet_top_bottom", "Top & Bottom"),
+    PIP_REACT("pip_react", "Reaction"),
+    SEQUENCE_AFTER("sequence_after", "After Original"),
+    STITCH("stitch", "Stitch"),
+    AUDIO_ONLY("audio_only", "Use Audio");
+
+    val isVisualComposite: Boolean
+        get() = this != AUDIO_ONLY
+
+    val isSimultaneousSplitOrOverlay: Boolean
+        get() = this == SIDE_BY_SIDE || this == TOP_BOTTOM || this == PIP_REACT
+
+    val isSequential: Boolean
+        get() = this == SEQUENCE_AFTER || this == STITCH
+
+    companion object {
+        fun fromKey(key: String?): FlashRemixMode? {
+            val clean = key?.trim()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+            return entries.firstOrNull { it.key == clean || it.name.lowercase() == clean }
+        }
+    }
+}
+
+/** Configuration describing how an original Flash video is remixed into a new video. */
+@Immutable
+data class FlashRemixConfig(
+    val sourcePostId: String,
+    val sourceVideoUrl: String,
+    val sourceLocalVideoUri: String,
+    val sourceDurationMs: Long,
+    val sourceHasAudio: Boolean = true,
+    val sourceAuthorId: String = "",
+    val sourceAuthorUsername: String = "",
+    val sourceAuthorDisplayName: String = "",
+    val sourceAuthorAvatar: String? = null,
+    val sourceThumbnailUrl: String = "",
+    val sourceMusicLabel: String = "",
+    val mode: FlashRemixMode = FlashRemixMode.SIDE_BY_SIDE,
+    val swapPanels: Boolean = false,
+    val fitInsteadOfCrop: Boolean = false,
+    val pipNormalizedX: Float = 0.64f,
+    val pipNormalizedY: Float = 0.08f,
+    val pipScale: Float = 0.30f,
+    val pipShape: String = "rounded",
+    val stitchTrimStartMs: Long = 0L,
+    val stitchTrimEndMs: Long = 5000L,
+    val originalAudioVolume: Float = 1.0f,
+    val creatorMicVolume: Float = 1.0f,
+    val loopOriginalToMatchCreator: Boolean = true
+)
+
+object FlashRemixPolicy {
+    const val MIN_STITCH_DURATION_MS = 1_000L
+    const val MAX_STITCH_DURATION_MS = 5_000L
+
+    fun clampStitchWindow(
+        sourceDurationMs: Long,
+        startMs: Long,
+        endMs: Long
+    ): Pair<Long, Long> {
+        val safeTotal = sourceDurationMs.coerceAtLeast(MIN_STITCH_DURATION_MS)
+        val clampedStart = startMs.coerceIn(0L, (safeTotal - MIN_STITCH_DURATION_MS).coerceAtLeast(0L))
+        val desiredDur = (endMs - clampedStart).coerceIn(MIN_STITCH_DURATION_MS, MAX_STITCH_DURATION_MS)
+        val clampedEnd = (clampedStart + desiredDur).coerceAtMost(safeTotal)
+        val finalStart = if (clampedEnd - clampedStart < MIN_STITCH_DURATION_MS && safeTotal >= MIN_STITCH_DURATION_MS) {
+            (clampedEnd - MIN_STITCH_DURATION_MS).coerceAtLeast(0L)
+        } else {
+            clampedStart
+        }
+        return finalStart to clampedEnd
+    }
+
+    fun canVisualRemix(video: FlashVideo): Boolean = !video.turnOffRemix && video.allowVisualRemix
+    fun canStitchRemix(video: FlashVideo): Boolean = !video.turnOffRemix && video.allowStitch
+    fun canAudioRemix(video: FlashVideo): Boolean = !video.turnOffRemix && video.allowAudioRemix
+    fun canAnyRemix(video: FlashVideo): Boolean = canVisualRemix(video) || canStitchRemix(video) || canAudioRemix(video)
+
+    fun attributionLabel(remixModeKey: String?, authorUsername: String?): String? {
+        val handle = authorUsername?.trim()?.removePrefix("@")?.takeIf { it.isNotBlank() } ?: return null
+        return when (FlashRemixMode.fromKey(remixModeKey)) {
+            FlashRemixMode.SIDE_BY_SIDE, FlashRemixMode.TOP_BOTTOM -> "Duet with @$handle"
+            FlashRemixMode.STITCH -> "Stitched with @$handle"
+            FlashRemixMode.PIP_REACT -> "Reacted to @$handle"
+            FlashRemixMode.SEQUENCE_AFTER -> "Remix after @$handle"
+            else -> "Remixed from @$handle"
+        }
+    }
+}
 
 // ──────────────────────────────────────────────────────
 // Persisted work (saved locally in SharedPreferences)

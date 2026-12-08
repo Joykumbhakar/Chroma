@@ -26,6 +26,48 @@ object DirectShareShortcuts {
     @Volatile
     private var lastPublishedFingerprint: String = ""
 
+    @Volatile
+    private var lastPublishedShortcutIds: List<String> = emptyList()
+
+    internal data class ResolvedShortcutTarget(
+        val room: ChatRoom,
+        val peerUid: String?,
+        val label: String
+    )
+
+    internal fun resolveShortcutEntries(
+        rooms: List<ChatRoom>,
+        profiles: Map<String, UserProfile>,
+        currentUserId: String
+    ): Pair<List<ResolvedShortcutTarget>, String> {
+        val topRooms = rooms
+            .filter { it.id.isNotBlank() }
+            .sortedByDescending { it.lastMessageTime }
+            .take(6)
+
+        val resolvedEntries = topRooms.map { room ->
+            val peerUid = if (!room.isGroup) {
+                room.participants.firstOrNull { it != currentUserId }
+            } else {
+                null
+            }
+            val peerProfile = peerUid?.let { profiles[it] }
+            val roomName = room.name.orEmpty().trim()
+            val label = when {
+                room.isGroup -> roomName.ifBlank { "Group Chat" }
+                peerProfile != null && peerProfile.displayName.isNotBlank() -> peerProfile.displayName
+                roomName.isNotBlank() -> roomName
+                else -> "Oscellion Chat"
+            }.take(40)
+            ResolvedShortcutTarget(room, peerUid, label)
+        }
+
+        val fingerprint = resolvedEntries.joinToString("|") { entry ->
+            "${entry.room.id}:${entry.peerUid.orEmpty()}:${entry.label}"
+        }
+        return resolvedEntries to fingerprint
+    }
+
     fun publishRecentChatShortcuts(
         context: Context,
         rooms: List<ChatRoom>,
@@ -35,35 +77,15 @@ object DirectShareShortcuts {
         if (currentUserId.isBlank() || rooms.isEmpty()) return
         val app = context.applicationContext
 
-        val topRooms = rooms
-            .filter { it.id.isNotBlank() }
-            .sortedByDescending { it.lastMessageTime }
-            .take(6)
-        if (topRooms.isEmpty()) return
-
-        val fingerprint = topRooms.joinToString("|") { "${it.id}:${it.name}" }
-        if (fingerprint == lastPublishedFingerprint) return
+        val (resolvedEntries, fingerprint) = resolveShortcutEntries(rooms, profiles, currentUserId)
+        if (resolvedEntries.isEmpty() || fingerprint == lastPublishedFingerprint) return
         lastPublishedFingerprint = fingerprint
 
         scope.launch {
             try {
                 val maxAllowed = ShortcutManagerCompat.getMaxShortcutCountPerActivity(app)
                     .coerceIn(1, 6)
-                val shortcuts = topRooms.take(maxAllowed).mapNotNull { room ->
-                    val peerUid = if (!room.isGroup) {
-                        room.participants.firstOrNull { it != currentUserId }
-                    } else {
-                        null
-                    }
-                    val peerProfile = peerUid?.let { profiles[it] }
-                    val roomName = room.name.orEmpty().trim()
-                    val label = when {
-                        room.isGroup -> roomName.ifBlank { "Group Chat" }
-                        !peerProfile?.displayName.isNullOrBlank() -> peerProfile!!.displayName
-                        roomName.isNotBlank() -> roomName
-                        else -> "Oscellion Chat"
-                    }.take(40)
-
+                val shortcuts = resolvedEntries.take(maxAllowed).map { (room, peerUid, label) ->
                     val launchIntent = Intent(app, ShareTargetActivity::class.java).apply {
                         action = Intent.ACTION_SEND
                     }
@@ -82,8 +104,11 @@ object DirectShareShortcuts {
                         .build()
                 }
                 if (shortcuts.isNotEmpty()) {
-                    ShortcutManagerCompat.removeAllDynamicShortcuts(app)
+                    if (lastPublishedShortcutIds.isNotEmpty()) {
+                        ShortcutManagerCompat.removeDynamicShortcuts(app, lastPublishedShortcutIds)
+                    }
                     ShortcutManagerCompat.addDynamicShortcuts(app, shortcuts)
+                    lastPublishedShortcutIds = shortcuts.map { it.id }
                 }
             } catch (_: Throwable) {
                 // Non-fatal: some OEM launchers restrict shortcut counts

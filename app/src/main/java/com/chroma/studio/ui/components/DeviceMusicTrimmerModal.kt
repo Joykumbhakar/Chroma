@@ -475,6 +475,14 @@ private fun queryRichImportedTrackInfo(context: Context, uri: Uri): DeviceAudioT
     var mimeType = runCatching { context.contentResolver.getType(uri).orEmpty() }.getOrDefault("")
     var durationMs = 0L
     var sizeBytes = 0L
+    if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+        val localFile = java.io.File(uri.path!!)
+        if (localFile.exists()) {
+            displayName = localFile.name
+            title = localFile.nameWithoutExtension.ifBlank { title }
+            sizeBytes = localFile.length()
+        }
+    }
     try {
         context.contentResolver.query(
             uri,

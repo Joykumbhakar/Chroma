@@ -129,13 +129,13 @@ fun OscellionIncomingShareSheet(
                 val roomTitle = room.name.orEmpty().trim()
                 val title = when {
                     room.isGroup -> roomTitle.ifBlank { "Group Chat" }
-                    !peerProfile?.displayName.isNullOrBlank() -> peerProfile!!.displayName
+                    peerProfile != null && peerProfile.displayName.isNotBlank() -> peerProfile.displayName
                     roomTitle.isNotBlank() -> roomTitle
                     else -> "Oscellion Chat"
                 }
                 val subtitle = when {
                     room.isGroup -> "${room.participants.size.coerceAtLeast(1)} members"
-                    !peerProfile?.username.isNullOrBlank() -> "@${peerProfile!!.username}"
+                    peerProfile != null && peerProfile.username.isNotBlank() -> "@${peerProfile.username}"
                     else -> "Direct message"
                 }
                 ResolvedRecipient(

@@ -2039,6 +2039,7 @@ class ChatViewModel : ViewModel() {
         sharedData: com.chroma.studio.model.SharedIncomingData,
         caption: String = "",
         viewOnce: Boolean = false,
+        fallbackSharedTextIfBlank: Boolean = false,
         onComplete: (firstRoomId: String?) -> Unit = {}
     ) {
         val targets = roomIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -2082,7 +2083,9 @@ class ChatViewModel : ViewModel() {
                 it.kind == com.chroma.studio.model.SharedItemKind.DOCUMENT
         }
 
-        val effectiveMediaCaption = cleanCaption.ifBlank {
+        val effectiveMediaCaption = if (cleanCaption.isNotBlank() || !fallbackSharedTextIfBlank) {
+            cleanCaption
+        } else {
             if (resolvedItems.isNotEmpty()) sharedText else ""
         }
 
