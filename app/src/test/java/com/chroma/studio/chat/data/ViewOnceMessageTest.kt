@@ -154,4 +154,79 @@ class ViewOnceMessageTest {
         assertTrue(updated.isRead)
         assertEquals("", updated.text)
     }
+
+    @Test
+    fun mergeMonotonic_preservesViewedOnceBy_againstStaleServerSnapshot() {
+        val openedLocal = com.chroma.studio.model.ChatMessage(
+            id = "m_vo_2",
+            senderId = "sender_1",
+            text = "",
+            timestamp = 1700000000000L,
+            imageUrl = "https://example.com/vo2.jpg",
+            messageType = "image",
+            viewOnce = true,
+            viewedOnceBy = mapOf("recipient_1" to 1700000005000L),
+            readBy = mapOf("recipient_1" to 1700000005000L),
+            isRead = true
+        )
+        val staleIncoming = openedLocal.copy(
+            viewedOnceBy = emptyMap(),
+            text = "Top secret"
+        )
+
+        val merged = MessageStatusMachine.mergeMonotonic(
+            previous = openedLocal,
+            incoming = staleIncoming,
+            currentUid = "recipient_1"
+        )
+
+        assertTrue(merged.viewOnce)
+        assertEquals(1700000005000L, merged.viewedOnceBy["recipient_1"])
+        val display = ChatAdapters.toDisplayMessage(
+            msg = merged,
+            currentUid = "recipient_1",
+            userProfiles = emptyMap()
+        )
+        assertTrue(display.isViewOnceOpenedFor("recipient_1", isOutgoing = false))
+    }
+
+    @Test
+    fun localLedger_preventsReopenAcrossEmptyCache_coldRestart_andStaleSave() {
+        val roomId = "room_vo_ledger"
+        val uid = "recipient_1"
+        val msgId = "m_vo_uncached"
+
+        // Mark opened BEFORE any messages exist in RAM/disk cache for that room
+        ChatLocalCacheManager.markViewOnceOpenedLocally(
+            context = dummyContext,
+            roomId = roomId,
+            messageId = msgId,
+            viewerUid = uid,
+            openedAtMs = 1700000009999L,
+            userId = uid
+        )
+        assertTrue(ChatLocalCacheManager.isViewOnceOpenedLocally(dummyContext, msgId, userId = uid))
+        assertFalse(ChatLocalCacheManager.isViewOnceOpenedLocally(dummyContext, msgId, userId = "other_user"))
+
+        // Simulate cold process restart by clearing all L1 memory caches
+        ChatLocalCacheManager.clearMemoryCache()
+        assertTrue(ChatLocalCacheManager.isViewOnceOpenedLocally(dummyContext, msgId, userId = uid))
+
+        // Saving a stale server copy without viewedOnceBy must still stay marked opened
+        val staleServerMsg = com.chroma.studio.model.ChatMessage(
+            id = msgId,
+            senderId = "sender_1",
+            text = "Secret caption",
+            timestamp = 1700000001000L,
+            imageUrl = "https://example.com/vo3.jpg",
+            messageType = "image",
+            viewOnce = true,
+            viewedOnceBy = emptyMap()
+        )
+        ChatLocalCacheManager.saveMessages(dummyContext, roomId, listOf(staleServerMsg), userId = uid)
+        val reloaded = ChatLocalCacheManager.getCachedMessages(dummyContext, roomId, userId = uid)
+        assertEquals(1, reloaded.size)
+        assertEquals(1700000009999L, reloaded.first().viewedOnceBy[uid])
+        assertEquals("", reloaded.first().text)
+    }
 }

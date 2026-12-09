@@ -298,6 +298,16 @@ object MessageStatusMachine {
                 }
             }
         }
+        val mergedViewedOnceBy = buildMap<String, Long> {
+            putAll(previous.viewedOnceBy)
+            incoming.viewedOnceBy.forEach { (uid, ts) ->
+                val cur = this[uid]
+                if (cur == null || (ts > 0L && (cur <= 0L || ts < cur))) {
+                    put(uid, ts)
+                }
+            }
+        }
+        val mergedViewOnce = previous.viewOnce || incoming.viewOnce
 
         val prevStatus = resolveMessageStatus(previous, currentUid, groupParticipants)
         val incStatus = resolveMessageStatus(incoming, currentUid, groupParticipants)
@@ -342,7 +352,9 @@ object MessageStatusMachine {
             deliveredTo = mergedDeliveredTo,
             readBy = mergedReadBy,
             isDelivered = mergedDelivered,
-            isRead = mergedRead
+            isRead = mergedRead,
+            viewOnce = mergedViewOnce,
+            viewedOnceBy = mergedViewedOnceBy
         )
     }
 }

@@ -5,6 +5,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -32,6 +34,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +60,27 @@ import com.chroma.studio.viewmodel.ChatViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/**
+ * Computes how many pixels of content remain below the visual bottom edge of the chat viewport.
+ * Returns 0 when the last item's bottom sits at or above `viewportEndOffset - afterContentPadding`
+ * (or when `canScrollForward` is false).
+ */
+internal fun computeRemainingBelowBottomPx(
+    totalItemsCount: Int,
+    canScrollForward: Boolean,
+    lastVisibleIndex: Int?,
+    lastVisibleOffset: Int,
+    lastVisibleSize: Int,
+    viewportEndOffset: Int,
+    afterContentPadding: Int
+): Int {
+    if (totalItemsCount <= 0 || !canScrollForward) return 0
+    if (lastVisibleIndex == null || lastVisibleIndex < totalItemsCount - 1) return Int.MAX_VALUE
+    val contentBottomEdge = lastVisibleOffset + lastVisibleSize
+    val viewportBottomEdge = viewportEndOffset - afterContentPadding
+    return (contentBottomEdge - viewportBottomEdge).coerceAtLeast(0)
+}
 
 fun toggleOrUpdateReactionHelper(msg: ChatMessage, emoji: String): ChatMessage {
     val prevReaction = msg.userReaction
@@ -155,11 +180,117 @@ fun ActiveChatMessageStream(
     onViewOnceClick: (ChatMessage) -> Unit = {}
 ) {
     val colors = LocalChatColors.current
+    val density = LocalDensity.current
+    val bottomTolerancePx = remember(density) { with(density) { 20.dp.roundToPx() } }
     var quoteHighlightedMessageId by remember(activeChat.id) { mutableStateOf<String?>(null) }
     val effectiveHighlightedId = highlightedMessageId ?: quoteHighlightedMessageId
 
-    LaunchedEffect(listState.canScrollForward, listState.layoutInfo.totalItemsCount) {
-        if (!listState.canScrollForward && listState.layoutInfo.totalItemsCount > 0) {
+    val isUserDraggingList by listState.interactionSource.collectIsDraggedAsState()
+    var isPinnedToBottom by remember(activeChat.id) { mutableStateOf(true) }
+    var userScrolledAway by remember(activeChat.id) { mutableStateOf(false) }
+    var isAnchoringBottom by remember(activeChat.id) { mutableStateOf(false) }
+
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            userScrolledAway = true
+            isPinnedToBottom = false
+        }
+    }
+
+    val remainingBelowBottomPx by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            computeRemainingBelowBottomPx(
+                totalItemsCount = info.totalItemsCount,
+                canScrollForward = listState.canScrollForward,
+                lastVisibleIndex = lastVisible?.index,
+                lastVisibleOffset = lastVisible?.offset ?: 0,
+                lastVisibleSize = lastVisible?.size ?: 0,
+                viewportEndOffset = info.viewportEndOffset,
+                afterContentPadding = info.afterContentPadding
+            )
+        }
+    }
+
+    val isVisuallyAtBottom by remember(bottomTolerancePx) {
+        derivedStateOf { remainingBelowBottomPx <= bottomTolerancePx }
+    }
+
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            listState.layoutInfo.totalItemsCount > 0 && !isPinnedToBottom && !isVisuallyAtBottom
+        }
+    }
+
+    // Track whether the user manually scrolled away from the bottom vs remained pinned.
+    // Viewport/IME animations never flip userScrolledAway because isUserDraggingList is false.
+    LaunchedEffect(activeChat.id, listState) {
+        snapshotFlow {
+            Triple(isUserDraggingList, listState.isScrollInProgress, isVisuallyAtBottom)
+        }
+            .distinctUntilChanged()
+            .collect { (dragging, scrolling, atBottom) ->
+                if ((dragging || (!scrolling && !isAnchoringBottom)) && !atBottom) {
+                    userScrolledAway = true
+                    isPinnedToBottom = false
+                } else if (!scrolling && atBottom) {
+                    userScrolledAway = false
+                    isPinnedToBottom = true
+                } else if (userScrolledAway && atBottom) {
+                    userScrolledAway = false
+                    isPinnedToBottom = true
+                }
+            }
+    }
+
+    // Keep the last message bubble glued immediately above the input bar on EVERY frame
+    // when the keyboard opens or closes, media finishes measuring, or reply/typing bars toggle.
+    LaunchedEffect(activeChat.id, listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            val remaining = computeRemainingBelowBottomPx(
+                totalItemsCount = info.totalItemsCount,
+                canScrollForward = listState.canScrollForward,
+                lastVisibleIndex = lastVisible?.index,
+                lastVisibleOffset = lastVisible?.offset ?: 0,
+                lastVisibleSize = lastVisible?.size ?: 0,
+                viewportEndOffset = info.viewportEndOffset,
+                afterContentPadding = info.afterContentPadding
+            )
+            listOf(
+                if (isPinnedToBottom && !userScrolledAway && !isUserDraggingList) 1 else 0,
+                info.totalItemsCount,
+                info.viewportSize.height,
+                lastVisible?.index ?: -1,
+                remaining
+            )
+        }
+            .distinctUntilChanged()
+            .collect { tuple ->
+                val pinned = tuple[0] == 1
+                val total = tuple[1]
+                val lastIdx = tuple[3]
+                val remaining = tuple[4]
+                if (pinned && total > 0 && remaining > 0) {
+                    isAnchoringBottom = true
+                    try {
+                        if (lastIdx == total - 1 && remaining < 10_000) {
+                            listState.scrollBy(remaining.toFloat())
+                        } else {
+                            listState.scrollToItem(total - 1, Int.MAX_VALUE / 2)
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        isAnchoringBottom = false
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(isVisuallyAtBottom, listState.layoutInfo.totalItemsCount) {
+        if (isVisuallyAtBottom && listState.layoutInfo.totalItemsCount > 0) {
             onReachedBottom()
         }
     }
@@ -183,13 +314,12 @@ fun ActiveChatMessageStream(
     val isRecordingActive = isRemoteRecording
     val shouldShowActivityBubble = isRemoteTyping || isRemoteRecording
 
-    LaunchedEffect(shouldShowActivityBubble) {
-        if (shouldShowActivityBubble) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        LaunchedEffect(shouldShowActivityBubble) {
+        if (shouldShowActivityBubble && isPinnedToBottom) {
             val total = listState.layoutInfo.totalItemsCount
-            if (total > 0 && lastVisible >= (total - 3).coerceAtLeast(0)) {
+            if (total > 0) {
                 try {
-                    listState.animateScrollToItem((total - 1).coerceAtLeast(0))
+                    listState.animateScrollToItem((total - 1).coerceAtLeast(0), Int.MAX_VALUE / 2)
                 } catch (_: Exception) {}
             }
         }
@@ -224,7 +354,7 @@ fun ActiveChatMessageStream(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 14.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 10.dp)
         ) {
             // Top Loading Indicator when paging in older messages
             if (allMessages.size > visibleMessageCount) {
@@ -441,6 +571,8 @@ fun ActiveChatMessageStream(
                             }
                         },
                         onQuoteClick = { targetMsgId ->
+                            userScrolledAway = true
+                            isPinnedToBottom = false
                             coroutineScope.launch {
                                 val targetIdx = activeChat.messages.indexOfFirst { it.id == targetMsgId }
                                 if (targetIdx != -1) {
@@ -879,7 +1011,7 @@ fun ActiveChatMessageStream(
 
         // Scroll To Bottom Button (Luxury Frosted Glass Capsule)
         androidx.compose.animation.AnimatedVisibility(
-            visible = listState.canScrollForward,
+            visible = showScrollToBottom,
             enter = scaleIn(initialScale = 0.7f, animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
             exit = scaleOut(targetScale = 0.7f) + fadeOut(),
             modifier = Modifier
@@ -913,13 +1045,16 @@ fun ActiveChatMessageStream(
                         )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            userScrolledAway = false
+                            isPinnedToBottom = true
                             coroutineScope.launch {
-                                val targetIndex = ((if (allMessages.size > visibleMessageCount) 1 else 0) + activeChat.messages.size).coerceAtLeast(0)
+                                val total = listState.layoutInfo.totalItemsCount
+                                val targetIndex = (total - 1).coerceAtLeast(0)
                                 val firstVis = listState.firstVisibleItemIndex
                                 if (targetIndex - firstVis > 18) {
                                     listState.scrollToItem((targetIndex - 8).coerceAtLeast(0))
                                 }
-                                listState.animateScrollToItem(targetIndex)
+                                listState.animateScrollToItem(targetIndex, Int.MAX_VALUE / 2)
                                 onReachedBottom()
                             }
                         },

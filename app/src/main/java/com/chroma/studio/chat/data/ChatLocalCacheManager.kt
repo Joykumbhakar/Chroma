@@ -40,9 +40,14 @@ object ChatLocalCacheManager {
     private const val RECENT_CHATS_FILE_NAME = "recent_chats_cache.json"
     private const val DECRYPTED_TEXTS_FILE_NAME = "decrypted_texts_cache.json"
     private const val ROOM_WATERMARKS_FILE_NAME = "room_watermarks_cache.json"
+    private const val VIEW_ONCE_OPENED_FILE_NAME = "view_once_opened.json"
     private const val MAX_WATERMARK_IDS = 64
     const val DEFAULT_MEMORY_PAGE_SIZE = 60
     private const val MAX_JSON_FALLBACK_MESSAGES = 2000
+
+    private data class ViewOnceOpenedLedger(
+        val entries: Map<String, Long> = emptyMap()
+    )
 
     private data class LocalRoomWatermark(
         val lastReadMessageTs: Long = 0L,
@@ -55,6 +60,8 @@ object ChatLocalCacheManager {
     private val cachedRecentChatsByUser = ConcurrentHashMap<String, List<ChatRoom>>()
     private val decryptedTextMemoryCache = ConcurrentHashMap<String, String>()
     private val watermarksByUser = ConcurrentHashMap<String, ConcurrentHashMap<String, LocalRoomWatermark>>()
+    private val viewOnceOpenedByUser = ConcurrentHashMap<String, ConcurrentHashMap<String, Long>>()
+    private val viewOnceDiskLock = Any()
     private val cacheScope = CoroutineScope(Dispatchers.IO)
     private val activeDownloads = ConcurrentHashMap.newKeySet<String>()
 
@@ -142,6 +149,98 @@ object ChatLocalCacheManager {
 
     private fun getWatermarksFile(context: Context, uid: String): File {
         return File(getUserCacheDir(context, uid), ROOM_WATERMARKS_FILE_NAME)
+    }
+
+    private fun getViewOnceOpenedFile(context: Context, uid: String): File {
+        return File(getUserCacheDir(context, uid), VIEW_ONCE_OPENED_FILE_NAME)
+    }
+
+    private fun getOrLoadViewOnceOpened(
+        context: Context,
+        uid: String
+    ): ConcurrentHashMap<String, Long> {
+        viewOnceOpenedByUser[uid]?.let { return it }
+        val loaded = ConcurrentHashMap<String, Long>()
+        synchronized(viewOnceDiskLock) {
+            viewOnceOpenedByUser[uid]?.let { return it }
+            try {
+                val file = getViewOnceOpenedFile(context, uid)
+                if (file.exists()) {
+                    val ledger = gson.fromJson(file.readText(Charsets.UTF_8), ViewOnceOpenedLedger::class.java)
+                    ledger?.entries?.forEach { (msgId, ts) ->
+                        if (msgId.isNotBlank() && ts > 0L) {
+                            loaded[msgId] = ts
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            val raced = viewOnceOpenedByUser.putIfAbsent(uid, loaded)
+            return raced ?: loaded
+        }
+    }
+
+    private fun persistViewOnceOpened(context: Context, uid: String, map: ConcurrentHashMap<String, Long>) {
+        synchronized(viewOnceDiskLock) {
+            try {
+                val file = getViewOnceOpenedFile(context, uid)
+                val dir = file.parentFile
+                if (dir != null && !dir.exists()) dir.mkdirs()
+                val snapshot = map.entries
+                    .sortedByDescending { it.value }
+                    .take(2000)
+                    .associate { it.key to it.value }
+                val tempFile = File(dir, "${file.name}.tmp")
+                tempFile.writeText(gson.toJson(ViewOnceOpenedLedger(snapshot)), Charsets.UTF_8)
+                if (file.exists()) file.delete()
+                if (!tempFile.renameTo(file)) {
+                    tempFile.copyTo(file, overwrite = true)
+                    tempFile.delete()
+                }
+            } catch (e: Exception) {
+                logE(TAG, "Failed persisting view-once ledger for $uid", e)
+            }
+        }
+    }
+
+    fun isViewOnceOpenedLocally(
+        context: Context,
+        messageId: String,
+        userId: String? = null
+    ): Boolean {
+        if (messageId.isBlank()) return false
+        val uid = resolveUserId(userId) ?: return false
+        return getOrLoadViewOnceOpened(context, uid).containsKey(messageId)
+    }
+
+    fun applyLocalViewOnceState(
+        context: Context,
+        messages: List<ChatMessage>,
+        userId: String? = null
+    ): List<ChatMessage> {
+        if (messages.isEmpty()) return messages
+        val uid = resolveUserId(userId) ?: return messages
+        val openedMap = getOrLoadViewOnceOpened(context, uid)
+        if (openedMap.isEmpty()) return messages
+        var modified = false
+        val result = messages.map { msg ->
+            if (!msg.viewOnce) {
+                msg
+            } else {
+                val openedTs = openedMap[msg.id]
+                if (openedTs != null && !msg.viewedOnceBy.containsKey(uid)) {
+                    modified = true
+                    msg.copy(
+                        viewedOnceBy = msg.viewedOnceBy + (uid to openedTs),
+                        readBy = msg.readBy + (uid to (msg.readBy[uid] ?: openedTs)),
+                        isRead = true,
+                        text = if (msg.senderId != uid) "" else msg.text
+                    )
+                } else {
+                    msg
+                }
+            }
+        }
+        return if (modified) result else messages
     }
 
     private fun getOrLoadUserWatermarks(
@@ -345,27 +444,44 @@ object ChatLocalCacheManager {
     ) {
         val uid = resolveUserId(userId) ?: viewerUid.takeIf { it.isNotBlank() } ?: return
         if (roomId.isBlank() || messageId.isBlank() || viewerUid.isBlank()) return
+
+        // Always record in persistent per-user View-Once ledger synchronously first so
+        // rapid re-taps, offline sessions, page evictions, and app restarts never allow re-open.
+        val openedMap = getOrLoadViewOnceOpened(context, uid)
+        val effectiveOpenedAt = openedMap[messageId] ?: openedAtMs
+        openedMap.putIfAbsent(messageId, effectiveOpenedAt)
+        if (viewerUid != uid) {
+            getOrLoadViewOnceOpened(context, viewerUid).putIfAbsent(messageId, effectiveOpenedAt)
+        }
+
         val key = memKey(uid, roomId)
         val currentMsgs = memoryCache[key] ?: getCachedMessages(context, roomId, uid, DEFAULT_MEMORY_PAGE_SIZE)
-        if (currentMsgs.isEmpty()) return
-        val updatedMsgs = currentMsgs.map { msg ->
-            if (msg.id == messageId && msg.viewOnce) {
-                val updatedViewed = msg.viewedOnceBy + (viewerUid to (msg.viewedOnceBy[viewerUid] ?: openedAtMs))
-                val updatedReadBy = msg.readBy + (viewerUid to (msg.readBy[viewerUid] ?: openedAtMs))
-                msg.copy(
-                    viewedOnceBy = updatedViewed,
-                    readBy = updatedReadBy,
-                    isRead = true,
-                    text = ""
-                )
-            } else msg
+        val updatedMsgs = if (currentMsgs.isNotEmpty()) {
+            currentMsgs.map { msg ->
+                if (msg.id == messageId && msg.viewOnce) {
+                    val ts = msg.viewedOnceBy[viewerUid] ?: effectiveOpenedAt
+                    val updatedViewed = msg.viewedOnceBy + (viewerUid to ts)
+                    val updatedReadBy = msg.readBy + (viewerUid to (msg.readBy[viewerUid] ?: ts))
+                    msg.copy(
+                        viewedOnceBy = updatedViewed,
+                        readBy = updatedReadBy,
+                        isRead = true,
+                        text = if (msg.senderId != viewerUid) "" else msg.text
+                    )
+                } else msg
+            }.also { memoryCache[key] = it }
+        } else {
+            emptyList()
         }
-        memoryCache[key] = updatedMsgs
+
         val persistBlock = {
-            if (ChatSQLiteStore.isAvailable(context)) {
-                ChatSQLiteStore.upsertMessages(context, uid, roomId, updatedMsgs, gson)
-            } else {
-                writeLegacyRoomMessages(context, uid, roomId, updatedMsgs)
+            persistViewOnceOpened(context, uid, openedMap)
+            if (updatedMsgs.isNotEmpty()) {
+                if (ChatSQLiteStore.isAvailable(context)) {
+                    ChatSQLiteStore.upsertMessages(context, uid, roomId, updatedMsgs, gson)
+                } else {
+                    writeLegacyRoomMessages(context, uid, roomId, updatedMsgs)
+                }
             }
         }
         if (testCacheDir != null) {
@@ -424,7 +540,7 @@ object ChatLocalCacheManager {
 
         memoryCache[key]?.let { cached ->
             if (cached.size >= effectiveLimit || isTestEnvironment()) {
-                return cached.take(effectiveLimit)
+                return applyLocalViewOnceState(context, cached.take(effectiveLimit), uid)
             }
             // If caller wants more than what is in L1 RAM, fall through to SQLite
         }
@@ -439,14 +555,19 @@ object ChatLocalCacheManager {
             gson = gson
         )
         if (!sqliteMsgs.isNullOrEmpty()) {
-            memoryCache[key] = sqliteMsgs.take(DEFAULT_MEMORY_PAGE_SIZE)
-            return sqliteMsgs
+            val reconciled = applyLocalViewOnceState(context, sqliteMsgs, uid)
+            memoryCache[key] = reconciled.take(DEFAULT_MEMORY_PAGE_SIZE)
+            return reconciled
         }
 
         // Fallback / legacy migration from JSON file
-        val legacyMsgs = readLegacyRoomMessages(context, uid, roomId)
-            .distinctBy { it.id }
-            .sortedByDescending { it.timestamp }
+        val legacyMsgs = applyLocalViewOnceState(
+            context,
+            readLegacyRoomMessages(context, uid, roomId)
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestamp },
+            uid
+        )
         if (legacyMsgs.isNotEmpty()) {
             memoryCache[key] = legacyMsgs.take(DEFAULT_MEMORY_PAGE_SIZE)
             if (ChatSQLiteStore.isAvailable(context)) {
@@ -457,7 +578,7 @@ object ChatLocalCacheManager {
             return legacyMsgs.take(effectiveLimit)
         }
 
-        return memoryCache[key]?.take(effectiveLimit) ?: emptyList()
+        return applyLocalViewOnceState(context, memoryCache[key]?.take(effectiveLimit) ?: emptyList(), uid)
     }
 
     /**
@@ -484,25 +605,33 @@ object ChatLocalCacheManager {
             gson = gson
         )
         if (sqliteOlder != null) {
-            return sqliteOlder
+            return applyLocalViewOnceState(context, sqliteOlder, uid)
         }
 
-        return readLegacyRoomMessages(context, uid, roomId)
-            .asSequence()
-            .filter { it.timestamp < beforeTimestamp }
-            .distinctBy { it.id }
-            .sortedByDescending { it.timestamp }
-            .take(effectiveLimit)
-            .toList()
+        return applyLocalViewOnceState(
+            context,
+            readLegacyRoomMessages(context, uid, roomId)
+                .asSequence()
+                .filter { it.timestamp < beforeTimestamp }
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestamp }
+                .take(effectiveLimit)
+                .toList(),
+            uid
+        )
     }
 
     fun saveMessages(context: Context, roomId: String, messages: List<ChatMessage>, userId: String? = null) {
         val uid = resolveUserId(userId) ?: return
         if (messages.isEmpty()) return
 
-        val normalized = messages
-            .distinctBy { it.id }
-            .sortedByDescending { it.timestamp }
+        val normalized = applyLocalViewOnceState(
+            context = context,
+            messages = messages
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestamp },
+            userId = uid
+        )
 
         // Merge with existing L1 top window so partial updates never shrink RAM window unexpectedly
         val key = memKey(uid, roomId)
@@ -1135,6 +1264,7 @@ object ChatLocalCacheManager {
         cachedRecentChatsByUser.clear()
         decryptedTextMemoryCache.clear()
         watermarksByUser.clear()
+        viewOnceOpenedByUser.clear()
     }
 
     /**

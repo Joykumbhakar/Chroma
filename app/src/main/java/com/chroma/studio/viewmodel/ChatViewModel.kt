@@ -63,6 +63,10 @@ class ChatViewModel : ViewModel() {
     private val _outboxRoomStatuses = MutableStateFlow<Map<String, com.chroma.studio.chat.data.OutboxRoomStatus>>(emptyMap())
     val outboxRoomStatuses: StateFlow<Map<String, com.chroma.studio.chat.data.OutboxRoomStatus>> = _outboxRoomStatuses.asStateFlow()
     private val inFlightSendIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val viewOnceSyncInFlightIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val pendingViewOnceSyncScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
 
     val currentMessages: StateFlow<List<ChatMessage>> = combine(_serverMessages, _localMessages, _activeRoomId, _recentChats) { server, local, roomId, rooms ->
         val uid = currentAuthUserId ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: ""
@@ -980,9 +984,38 @@ class ChatViewModel : ViewModel() {
                     // Never wipe out non-empty cached messages if an empty list arrives during offline transitions.
                     if (msgs.isNotEmpty()) {
                         val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                        val appCtx = com.chroma.studio.ChromaApp.instance
+                        // Re-sync any View Once message whose local tombstone exists but server still missed viewedOnceBy
+                        if (!currentUserId.isNullOrBlank()) {
+                            msgs.forEach { rawIncoming ->
+                                if (rawIncoming.viewOnce &&
+                                    rawIncoming.senderId != currentUserId &&
+                                    !rawIncoming.viewedOnceBy.containsKey(currentUserId) &&
+                                    com.chroma.studio.chat.data.ChatLocalCacheManager.isViewOnceOpenedLocally(
+                                        context = appCtx,
+                                        messageId = rawIncoming.id,
+                                        userId = currentUserId
+                                    ) &&
+                                    viewOnceSyncInFlightIds.add("${currentUserId}_${rawIncoming.id}")
+                                ) {
+                                    pendingViewOnceSyncScope.launch {
+                                        try {
+                                            repository.markViewOnceOpened(roomId, rawIncoming.id)
+                                        } finally {
+                                            viewOnceSyncInFlightIds.remove("${currentUserId}_${rawIncoming.id}")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        val locallyReconciled = com.chroma.studio.chat.data.ChatLocalCacheManager.applyLocalViewOnceState(
+                            context = appCtx,
+                            messages = msgs,
+                            userId = currentUserId
+                        )
                         val participants = _recentChats.value.find { it.id == roomId }?.participants.orEmpty()
                         val prevById = _serverMessages.value.associateBy { it.id }
-                        val mergedIncoming = msgs.map { incoming ->
+                        val mergedIncoming = locallyReconciled.map { incoming ->
                             com.chroma.studio.chat.data.MessageStatusMachine.mergeMonotonic(
                                 previous = prevById[incoming.id],
                                 incoming = incoming,
@@ -2943,7 +2976,12 @@ class ChatViewModel : ViewModel() {
             if (msg.id == messageId && msg.viewOnce) {
                 val updatedViewed = msg.viewedOnceBy + (currentUid to (msg.viewedOnceBy[currentUid] ?: now))
                 val updatedReadBy = msg.readBy + (currentUid to (msg.readBy[currentUid] ?: now))
-                msg.copy(viewedOnceBy = updatedViewed, readBy = updatedReadBy, isRead = true)
+                msg.copy(
+                    viewedOnceBy = updatedViewed,
+                    readBy = updatedReadBy,
+                    isRead = true,
+                    text = if (msg.senderId != currentUid) "" else msg.text
+                )
             } else msg
         }
         _localMessages.value = _localMessages.value.map(markOpenedTransform)
@@ -2962,8 +3000,15 @@ class ChatViewModel : ViewModel() {
             com.chroma.studio.chat.data.ChatLocalCacheManager.evictCachedMediaUrl(appCtx, targetMsg?.mediaUrl)
         } catch (_: Exception) {}
 
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.markViewOnceOpened(roomId, messageId)
+        val syncKey = "${currentUid}_$messageId"
+        if (viewOnceSyncInFlightIds.add(syncKey)) {
+            pendingViewOnceSyncScope.launch {
+                try {
+                    repository.markViewOnceOpened(roomId, messageId)
+                } finally {
+                    viewOnceSyncInFlightIds.remove(syncKey)
+                }
+            }
         }
     }
 

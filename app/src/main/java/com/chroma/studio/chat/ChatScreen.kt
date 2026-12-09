@@ -714,9 +714,11 @@ private fun ChatScreenContent(
 
     // Server Messages
 
+    val locallyOpenedViewOnceIds = remember(currentUid, activeChatId) { mutableStateMapOf<String, Long>() }
+
     val rawMessages by (chatViewModel?.currentMessages?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
 
-    val liveMessages = remember(rawMessages, userProfiles, currentUid, isOtherOnline, isActiveOnline, activeRoom?.participants, activeRoom?.isGroup) {
+    val liveMessages = remember(rawMessages, userProfiles, currentUid, isOtherOnline, isActiveOnline, activeRoom?.participants, activeRoom?.isGroup, locallyOpenedViewOnceIds.size) {
 
         if (rawMessages.isNotEmpty()) {
 
@@ -725,7 +727,7 @@ private fun ChatScreenContent(
 
             rawMessages.reversed().map { msg ->
 
-                ChatAdapters.toDisplayMessage(
+                val uiMsg = ChatAdapters.toDisplayMessage(
                     msg = msg,
                     currentUid = currentUid,
                     userProfiles = userProfiles,
@@ -733,6 +735,15 @@ private fun ChatScreenContent(
                     isOtherOnline = isActiveOnline,
                     groupParticipants = groupMembers
                 )
+                val localOpenedTs = locallyOpenedViewOnceIds[uiMsg.id]
+                if (uiMsg.viewOnce && currentUid.isNotBlank() && uiMsg.senderId != currentUid && localOpenedTs != null && !uiMsg.viewedOnceBy.containsKey(currentUid)) {
+                    uiMsg.copy(
+                        viewedOnceBy = uiMsg.viewedOnceBy + (currentUid to localOpenedTs),
+                        text = null
+                    )
+                } else {
+                    uiMsg
+                }
 
             }
 
@@ -929,7 +940,7 @@ private fun ChatScreenContent(
 
             val currentLatestId = activeChat.messages.lastOrNull()?.id
 
-            val totalItemCount = (if (allMessages.size > visibleMessageCount) 1 else 0) + 1 + activeChat.messages.size
+            val totalItemCount = (if (allMessages.size > visibleMessageCount) 1 else 0) + activeChat.messages.size
 
             val targetIndex = (totalItemCount - 1).coerceAtLeast(0)
 
@@ -943,7 +954,7 @@ private fun ChatScreenContent(
 
                     // Instantly snap to the bottom on initial open or when a message batch arrives (no lag, no stutter)
 
-                    listState.scrollToItem(targetIndex)
+                    listState.scrollToItem(targetIndex, Int.MAX_VALUE / 2)
 
                     isInitialScrollDone = true
 
@@ -965,7 +976,7 @@ private fun ChatScreenContent(
 
                     if (isOutgoing || isNearBottom) {
 
-                        listState.animateScrollToItem(targetIndex)
+                        listState.animateScrollToItem(targetIndex, Int.MAX_VALUE / 2)
 
                     }
 
@@ -988,15 +999,6 @@ private fun ChatScreenContent(
 
 
     val imeVisible = WindowInsets.isImeVisible
-
-    LaunchedEffect(imeVisible) {
-        if (imeVisible && isInsideChat && activeChat.messages.isNotEmpty()) {
-            delay(50)
-            val totalItemCount = (if (allMessages.size > visibleMessageCount) 1 else 0) + 1 + activeChat.messages.size
-            val targetIndex = (totalItemCount - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(targetIndex)
-        }
-    }
 
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -2899,18 +2901,46 @@ private fun ChatScreenContent(
                             previewLightboxIndex = idx
                         },
                         onViewOnceClick = { msg ->
-                            val isOutgoingMsg = msg.senderId == currentUser.id
+                            val effectiveUid = currentUid.ifBlank { currentUser.id }
+                            val isOutgoingMsg = effectiveUid.isNotBlank() && msg.senderId == effectiveUid
+                            val isOpenedLocally = locallyOpenedViewOnceIds.containsKey(msg.id) ||
+                                (effectiveUid.isNotBlank() && com.chroma.studio.chat.data.ChatLocalCacheManager.isViewOnceOpenedLocally(
+                                    context = context,
+                                    messageId = msg.id,
+                                    userId = effectiveUid
+                                ))
                             when {
                                 isOutgoingMsg -> {
                                     showToast("For privacy, view once media can't be viewed after sending")
                                 }
-                                msg.isViewOnceOpenedFor(currentUser.id, isOutgoing = false) -> {
+                                activeViewOnceMessage != null -> {
+                                    // Prevent rapid double-tap from opening the same message twice
+                                }
+                                isOpenedLocally || msg.isViewOnceOpenedFor(effectiveUid, isOutgoing = false) -> {
                                     showToast("This view once media has already been opened")
                                 }
                                 (msg.mediaUrl ?: msg.localUri).isNullOrBlank() -> {
                                     showToast("This view once media is unavailable")
                                 }
                                 else -> {
+                                    val now = System.currentTimeMillis()
+                                    locallyOpenedViewOnceIds[msg.id] = now
+                                    if (chatViewModel == null || activeChatId.startsWith("mock_")) {
+                                        chats = chats.map { c ->
+                                            if (c.id == activeChatId) {
+                                                c.copy(messages = c.messages.map { m ->
+                                                    if (m.id == msg.id) {
+                                                        m.copy(
+                                                            viewedOnceBy = m.viewedOnceBy + (effectiveUid to now),
+                                                            status = "read"
+                                                        )
+                                                    } else m
+                                                })
+                                            } else c
+                                        }
+                                    } else {
+                                        chatViewModel.markViewOnceOpened(msg.id)
+                                    }
                                     activeViewOnceMessage = msg
                                 }
                             }
@@ -3640,14 +3670,18 @@ private fun ChatScreenContent(
             ViewOnceMediaViewerModal(
                 message = voMsg,
                 onMarkViewed = {
+                    val effectiveUid = currentUid.ifBlank { currentUser.id }
                     val now = System.currentTimeMillis()
+                    if (!locallyOpenedViewOnceIds.containsKey(voMsg.id)) {
+                        locallyOpenedViewOnceIds[voMsg.id] = now
+                    }
                     if (chatViewModel == null || activeChatId.startsWith("mock_")) {
                         chats = chats.map { c ->
                             if (c.id == activeChatId) {
                                 c.copy(messages = c.messages.map { m ->
                                     if (m.id == voMsg.id) {
                                         m.copy(
-                                            viewedOnceBy = m.viewedOnceBy + (currentUser.id to now),
+                                            viewedOnceBy = m.viewedOnceBy + (effectiveUid to (m.viewedOnceBy[effectiveUid] ?: now)),
                                             status = "read"
                                         )
                                     } else m
@@ -4840,6 +4874,8 @@ internal fun groupContinuousMediaMessages(messages: List<ChatMessage>): List<Cha
 
 
 private fun isStackableMedia(msg: ChatMessage): Boolean {
+
+    if (msg.viewOnce) return false
 
     return msg.mediaType in listOf("image", "image_stack") ||
 

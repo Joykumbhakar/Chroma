@@ -1641,7 +1641,13 @@ private fun MessageBubbleInnerContent(
         val effectiveUserId = currentUserId.ifBlank {
             remember { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: "" }
         }
-        val isViewOnceOpened = message.isViewOnceOpenedFor(effectiveUserId, isOutgoing)
+        val isViewOnceOpened = message.isViewOnceOpenedFor(effectiveUserId, isOutgoing) ||
+            (!isOutgoing && isViewOnceMedia && effectiveUserId.isNotBlank() &&
+                com.chroma.studio.chat.data.ChatLocalCacheManager.isViewOnceOpenedLocally(
+                    context = context,
+                    messageId = message.id,
+                    userId = effectiveUserId
+                ))
 
         if (isViewOnceMedia) {
             ViewOnceMediaBubbleRow(

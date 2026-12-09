@@ -132,7 +132,19 @@ fun DocumentSnapshot.toChatMessageSafe(): ChatMessage? {
     try {
         val parsed = toObject(ChatMessage::class.java)
         if (parsed != null) {
-            return if (parsed.id.isBlank()) parsed.copy(id = id) else parsed
+            val rawData = data
+            val resolvedId = if (parsed.id.isBlank()) id else parsed.id
+            val resolvedViewOnce = parsed.viewOnce || (rawData?.get("viewOnce")?.asBooleanCompat(false) == true)
+            val resolvedViewedOnceBy = if (parsed.viewedOnceBy.isNotEmpty()) {
+                parsed.viewedOnceBy
+            } else {
+                rawData?.get("viewedOnceBy").asLongMapCompat()
+            }
+            return parsed.copy(
+                id = resolvedId,
+                viewOnce = resolvedViewOnce,
+                viewedOnceBy = resolvedViewedOnceBy
+            )
         }
     } catch (t: Throwable) {
         Log.w(SAFE_MAPPER_TAG, "Fallback manual parsing for ChatMessage($id): ${t.message}")
@@ -175,7 +187,17 @@ fun DocumentSnapshot.toChatMessageSafe(): ChatMessage? {
             callType = d["callType"] as? String,
             deliveredTo = d["deliveredTo"].asLongMapCompat(),
             readBy = d["readBy"].asLongMapCompat(),
-            fontStyle = d["fontStyle"] as? String
+            fontStyle = d["fontStyle"] as? String,
+            fileName = d["fileName"] as? String,
+            fileSizeBytes = d["fileSizeBytes"].asNullableLongCompat(),
+            fileExtension = d["fileExtension"] as? String,
+            viewOnce = d["viewOnce"].asBooleanCompat(false),
+            viewedOnceBy = d["viewedOnceBy"].asLongMapCompat(),
+            expiresAt = d["expiresAt"].asNullableLongCompat(),
+            e2eeVersion = d["e2eeVersion"].asIntCompat(1),
+            locationLat = (d["locationLat"] as? Number)?.toDouble(),
+            locationLng = (d["locationLng"] as? Number)?.toDouble(),
+            locationLabel = d["locationLabel"] as? String
         )
     } catch (t: Throwable) {
         Log.e(SAFE_MAPPER_TAG, "Failed fallback parsing ChatMessage($id)", t)

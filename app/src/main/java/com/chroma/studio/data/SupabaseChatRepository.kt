@@ -741,8 +741,8 @@ class SupabaseChatRepository {
         val currentUser = auth.currentUser ?: return@withContext false
         if (roomId.isBlank() || messageId.isBlank()) return@withContext false
         val now = System.currentTimeMillis()
+        val msgRef = chatsCollection.document(roomId).collection("messages").document(messageId)
         try {
-            val msgRef = chatsCollection.document(roomId).collection("messages").document(messageId)
             val updates = mutableMapOf<String, Any>(
                 "viewedOnceBy.${currentUser.uid}" to now,
                 "readBy.${currentUser.uid}" to now,
@@ -757,9 +757,19 @@ class SupabaseChatRepository {
             }
             msgRef.update(updates).await()
             true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("SupabaseChatRepository", "Error marking View Once message opened", e)
-            false
+            Log.w("SupabaseChatRepository", "Full View-Once update failed for $messageId, retrying minimal viewedOnceBy write: ${e.message}")
+            try {
+                msgRef.update(mapOf("viewedOnceBy.${currentUser.uid}" to now)).await()
+                true
+            } catch (fallbackEx: kotlinx.coroutines.CancellationException) {
+                throw fallbackEx
+            } catch (fallbackEx: Exception) {
+                Log.e("SupabaseChatRepository", "Error marking View Once message opened", fallbackEx)
+                false
+            }
         }
     }
 

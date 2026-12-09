@@ -5270,9 +5270,13 @@ fun ViewOnceMediaViewerModal(
     val context = LocalContext.current
     val mediaUrl = message.mediaUrl ?: message.localUri
     val isVideo = message.mediaType == "video"
+    var hasMarkedViewed by remember(message.id) { mutableStateOf(false) }
 
     LaunchedEffect(message.id) {
-        onMarkViewed()
+        if (!hasMarkedViewed) {
+            hasMarkedViewed = true
+            onMarkViewed()
+        }
     }
 
     Dialog(

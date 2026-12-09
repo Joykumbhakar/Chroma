@@ -67,11 +67,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1494,7 +1498,9 @@ internal fun OscellionProfileTabsBar(
 
 /**
  * Swipe-down-to-dismiss native Oscellion Bottom Slider used for Website links & QR Card.
+ * Hosted in a Material 3 [ModalBottomSheet] window so it renders above the floating bottom nav bar.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OscellionBottomSlider(
     visible: Boolean,
@@ -1503,100 +1509,34 @@ internal fun OscellionBottomSlider(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    val animatedDrag by animateFloatAsState(
-        targetValue = dragOffsetPx,
-        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
-        label = "sliderDrag"
-    )
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(220)),
-        exit = fadeOut(tween(200)),
-        modifier = modifier.fillMaxSize()
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0x66070B18))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-        )
-    }
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = slideInVertically(
-            initialOffsetY = { it },
-            animationSpec = tween(320, easing = FastOutSlowInEasing)
-        ) + fadeIn(tween(220)),
-        exit = slideOutVertically(
-            targetOffsetY = { it },
-            animationSpec = tween(240, easing = FastOutSlowInEasing)
-        ) + fadeOut(tween(180)),
-        modifier = modifier.fillMaxSize()
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            Column(
+    if (!visible) return
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = modifier,
+        containerColor = OscellionProfilePalette.elevatedCard(isDark),
+        dragHandle = {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, animatedDrag.roundToInt()) }
-                    .shadow(
-                        elevation = 24.dp,
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                    )
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(OscellionProfilePalette.elevatedCard(isDark))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (dragOffsetPx > 120f) {
-                                    onDismiss()
-                                }
-                                scope.launch { dragOffsetPx = 0f }
-                            },
-                            onDragCancel = {
-                                scope.launch { dragOffsetPx = 0f }
-                            },
-                            onVerticalDrag = { _, dragAmount ->
-                                dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
-                            }
-                        )
-                    }
-                    .navigationBarsPadding()
-                    .padding(bottom = 22.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp, bottom = 6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(38.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(if (isDark) Color(0xFF3A4458) else Color(0xFFCBD5E1))
-                    )
-                }
-
-                content()
-            }
-        }
+                    .padding(top = 12.dp, bottom = 6.dp)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) Color(0xFF3A4458) else Color(0xFFCBD5E1))
+            )
+        },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        windowInsets = WindowInsets(0.dp)
+    ) {
+        ConfigureDialogEdgeToEdge(isDark = isDark, isBottomSheet = true)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp),
+            content = content
+        )
     }
 }
 
