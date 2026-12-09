@@ -19,6 +19,7 @@ import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.google.gson.JsonSerializationContext
 import com.google.gson.JsonSerializer
 import com.google.gson.reflect.TypeToken
@@ -120,12 +121,18 @@ object WorkspaceCodec {
 
         return try {
             if (raw.startsWith("[")) {
-                val parsedLayers = chromaGson.fromJson<List<GradientLayer>>(raw, layerListType) ?: emptyList()
+                val parsedLayers = (chromaGson.fromJson<List<GradientLayer>>(raw, layerListType) ?: emptyList())
+                    .filterIsInstance<GradientLayer>()
                 ParsedWorkspaceWork(layers = parsedLayers, fx = WorkspaceFxConfig())
             } else if (raw.startsWith("{")) {
-                val dto = chromaGson.fromJson(raw, WorkspacePayloadDto::class.java)
-                val parsedLayers = dto?.layers ?: emptyList()
-                val fxDto = dto?.fx
+                val rootObj = JsonParser.parseString(raw).asJsonObject
+                val parsedLayers = rootObj.get("layers")?.takeIf { it.isJsonArray }?.let { layersEl ->
+                    (chromaGson.fromJson<List<GradientLayer>>(layersEl, layerListType) ?: emptyList())
+                        .filterIsInstance<GradientLayer>()
+                } ?: emptyList()
+                val fxDto = rootObj.get("fx")?.takeIf { it.isJsonObject }?.let { fxEl ->
+                    chromaGson.fromJson(fxEl, WorkspaceFxDto::class.java)
+                }
                 val parsedFx = if (fxDto == null) {
                     WorkspaceFxConfig()
                 } else {
