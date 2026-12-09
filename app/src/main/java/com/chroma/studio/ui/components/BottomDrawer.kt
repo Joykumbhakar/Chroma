@@ -55,10 +55,12 @@ import com.chroma.studio.viewmodel.MobileTab
 @Composable
 fun BottomDrawer(vm: ChromaViewModel, modifier: Modifier = Modifier) {
     val colors = LocalOscellionColors.current
+    val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val maxFullHeight = (screenHeightDp - 128).coerceIn(380, 620).dp
     val targetHeight = when (vm.drawerLevel) {
         DrawerLevel.COLLAPSED -> 96.dp
-        DrawerLevel.MID -> 340.dp
-        DrawerLevel.FULL -> 620.dp
+        DrawerLevel.MID -> 340.dp.coerceAtMost(maxFullHeight)
+        DrawerLevel.FULL -> maxFullHeight
     }
     val animatedHeight by animateDpAsState(
         targetValue = targetHeight,
@@ -78,6 +80,7 @@ fun BottomDrawer(vm: ChromaViewModel, modifier: Modifier = Modifier) {
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(drawerBg)
             .border(0.5.dp, drawerBorder, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {}
     ) {
         Column(Modifier.fillMaxWidth()) {
             // .drawer-handle — 36x4 grab bar, drag up/down cycles COLLAPSED/MID/FULL
@@ -153,7 +156,8 @@ private fun UiverseTabs(
     isDarkMode: Boolean
 ) {
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
-    
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+
     val containerColor = if (isDarkMode) Color(0xFF1E1E1E) else Color(0xFFF3F4F6)
     val indicatorColor = if (isDarkMode) Color(0xFF333333) else Color.White
     val activeTextColor = if (isDarkMode) Color.White else Color(0xFF111827)
@@ -177,13 +181,13 @@ private fun UiverseTabs(
             .clip(RoundedCornerShape(50))
             .background(containerColor)
             .pointerInput(activeTab) {
-                var dragAmountTotal = 0f
+                var dragDpTotal = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { dragAmountTotal = 0f },
+                    onDragStart = { dragDpTotal = 0f },
                     onDragEnd = {
-                        if (dragAmountTotal > 30f && activeTab == MobileTab.LAYERS) {
+                        if (dragDpTotal > 24f && activeTab == MobileTab.LAYERS) {
                             onTabSelected(MobileTab.GLOBAL_FX)
-                        } else if (dragAmountTotal < -30f && activeTab == MobileTab.GLOBAL_FX) {
+                        } else if (dragDpTotal < -24f && activeTab == MobileTab.GLOBAL_FX) {
                             onTabSelected(MobileTab.LAYERS)
                         } else {
                             // Snap back if threshold not met
@@ -205,10 +209,10 @@ private fun UiverseTabs(
                     }
                 ) { change, dragAmount ->
                     change.consume()
-                    dragAmountTotal += dragAmount
+                    dragDpTotal += dragAmount / density
                     coroutineScope.launch {
                         val base = if (activeTab == MobileTab.LAYERS) 2f else 132f
-                        indicatorOffsetAnim.snapTo((base + dragAmountTotal).coerceIn(2f, 132f))
+                        indicatorOffsetAnim.snapTo((base + dragDpTotal).coerceIn(2f, 132f))
                     }
                 }
             }

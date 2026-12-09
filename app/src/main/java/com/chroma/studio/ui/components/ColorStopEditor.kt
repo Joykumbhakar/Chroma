@@ -109,9 +109,12 @@ fun ColorStopEditor(
             // Gradient preview strip — key on sorted identities so it only recomposes when stop list changes
             val gradientBrush by remember(sorted) {
                 derivedStateOf {
-                    Brush.linearGradient(
-                        colorStops = sorted.map { (it.position / 100f) to it.color }.toTypedArray()
-                    )
+                    val safePairs = when {
+                        sorted.isEmpty() -> arrayOf(0f to Color.Transparent, 1f to Color.Transparent)
+                        sorted.size == 1 -> arrayOf(0f to sorted[0].color, 1f to sorted[0].color)
+                        else -> sorted.map { (it.position / 100f).coerceIn(0f, 1f) to it.color }.toTypedArray()
+                    }
+                    Brush.linearGradient(colorStops = safePairs)
                 }
             }
 
@@ -163,8 +166,10 @@ fun ColorStopEditor(
                             .pointerInput(stop.id) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
-                                    val deltaPct = (dragAmount.x / trackWidthPx) * 100f
-                                    val newPos = (stop.position + deltaPct).coerceIn(0f, 100f)
+                                    val liveStop = currentStops.firstOrNull { it.id == stop.id } ?: return@detectDragGestures
+                                    val safeWidth = trackWidthPx.coerceAtLeast(1f)
+                                    val deltaPct = (dragAmount.x / safeWidth) * 100f
+                                    val newPos = (liveStop.position + deltaPct).coerceIn(0f, 100f)
                                     currentOnStopsChange(
                                         currentStops.map { if (it.id == stop.id) it.copy(position = newPos) else it }
                                     )
@@ -219,8 +224,11 @@ fun ColorStopEditor(
             }
         }
 
+        val currentSorted by androidx.compose.runtime.rememberUpdatedState(sorted)
+
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             sorted.forEachIndexed { index, stop ->
+                androidx.compose.runtime.key(stop.id) {
                 val isSelected = stop.id == editingStopId
                 val itemBg = if (isSelected) colors.primary.copy(alpha = 0.12f) else colors.glassBg
                 val itemBorder = if (isSelected) colors.primary.copy(alpha = 0.4f) else colors.glassBorder
@@ -229,14 +237,14 @@ fun ColorStopEditor(
                 val flipOffset = remember { androidx.compose.animation.core.Animatable(0f) }
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val spacingPx = remember { with(density) { 6.dp.toPx() } }
-                val fullItemHeight = itemHeightPx + spacingPx
+                val fullItemHeight = (itemHeightPx + spacingPx).coerceAtLeast(1f)
 
                 val targetFlipOffset = when {
                     draggingIndex < 0 -> 0f
                     isDragging -> 0f
                     else -> {
                         val steps = Math.round(dragOffsetAnim.value / fullItemHeight)
-                        val draggedToIndex = (draggingIndex + steps).coerceIn(0, sorted.size - 1)
+                        val draggedToIndex = (draggingIndex + steps).coerceIn(0, (sorted.size - 1).coerceAtLeast(0))
                         when {
                             draggingIndex < draggedToIndex && index in (draggingIndex + 1)..draggedToIndex -> -fullItemHeight
                             draggingIndex > draggedToIndex && index in draggedToIndex until draggingIndex -> fullItemHeight
@@ -298,9 +306,12 @@ fun ColorStopEditor(
                                 .pointerInput(stop.id) {
                                     detectDragGestures(
                                         onDragStart = {
-                                            draggingIndex = index
-                                            coroutineScope.launch {
-                                                dragOffsetAnim.snapTo(0f)
+                                            val liveIdx = currentSorted.indexOfFirst { it.id == stop.id }
+                                            if (liveIdx >= 0) {
+                                                draggingIndex = liveIdx
+                                                coroutineScope.launch {
+                                                    dragOffsetAnim.snapTo(0f)
+                                                }
                                             }
                                         },
                                         onDrag = { change, dragAmount ->
@@ -310,23 +321,29 @@ fun ColorStopEditor(
                                             }
                                         },
                                         onDragEnd = {
+                                            val liveSorted = currentSorted
+                                            val fromIdx = draggingIndex
+                                            if (fromIdx !in liveSorted.indices) {
+                                                draggingIndex = -1
+                                                return@detectDragGestures
+                                            }
                                             val steps = Math.round(dragOffsetAnim.value / fullItemHeight)
-                                            val to = (draggingIndex + steps).coerceIn(0, sorted.size - 1)
-                                            
+                                            val to = (fromIdx + steps).coerceIn(0, (liveSorted.size - 1).coerceAtLeast(0))
+
                                             coroutineScope.launch {
-                                                val targetOffset = (to - draggingIndex) * fullItemHeight
+                                                val targetOffset = (to - fromIdx) * fullItemHeight
                                                 dragOffsetAnim.animateTo(targetOffset, androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMedium))
-                                                
-                                                if (to != draggingIndex) {
-                                                    val sortedMutable = sorted.toMutableList()
-                                                    val moved = sortedMutable.removeAt(draggingIndex)
+
+                                                if (to != fromIdx && fromIdx in liveSorted.indices && to in liveSorted.indices) {
+                                                    val sortedMutable = liveSorted.toMutableList()
+                                                    val moved = sortedMutable.removeAt(fromIdx)
                                                     sortedMutable.add(to, moved)
-                                                    
-                                                    val oldPositions = sorted.map { it.position }
+
+                                                    val oldPositions = liveSorted.map { it.position }
                                                     val updatedStops = sortedMutable.mapIndexed { i, s ->
                                                         s.copy(position = oldPositions[i])
                                                     }
-                                                    
+
                                                     val finalStops = currentStops.map { c ->
                                                         updatedStops.find { it.id == c.id } ?: c
                                                     }
@@ -417,6 +434,7 @@ fun ColorStopEditor(
                             )
                         }
                     }
+                }
                 }
             }
         }

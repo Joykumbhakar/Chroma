@@ -422,20 +422,11 @@ object OnlineStatusManager {
     }
 
     fun normalizeRoomId(roomId: String, currentUid: String, otherUid: String? = null): String {
-        if (roomId.startsWith("group_")) return roomId
-        if (roomId.contains("_")) {
-            val parts = roomId.split("_")
-            if (parts.size == 2) {
-                val u1 = parts[0]
-                val u2 = parts[1]
-                return if (u1 < u2) "${u1}_$u2" else "${u2}_$u1"
-            }
-        }
-        val targetUid = otherUid ?: roomId.removePrefix("direct_")
-        if (targetUid.isNotBlank() && currentUid.isNotBlank() && targetUid != currentUid) {
-            return if (currentUid < targetUid) "${currentUid}_$targetUid" else "${targetUid}_$currentUid"
-        }
-        return roomId
+        return com.chroma.studio.chat.data.ChatRoomSuppressionLogic.normalizeRoomId(
+            roomId = roomId,
+            currentUid = currentUid,
+            otherUid = otherUid
+        )
     }
 
     private var backgroundGraceJob: Job? = null

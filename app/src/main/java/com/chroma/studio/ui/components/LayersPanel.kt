@@ -150,7 +150,7 @@ fun LayersPanel(
 
                 val density = androidx.compose.ui.platform.LocalDensity.current
                 val spacingPx = remember { with(density) { 16.dp.toPx() } }
-                val fullItemHeight = itemHeightPx + spacingPx
+                val fullItemHeight = (itemHeightPx + spacingPx).coerceAtLeast(1f)
 
                 // Compute where this item should be relative to its natural position.
                 // If dragging index has crossed over this item, shift it by one item height.
@@ -234,18 +234,22 @@ fun LayersPanel(
                                     }
                                 },
                                 onDragEnd = {
+                                    val fromIdx = draggingIndex
+                                    if (fromIdx !in layers.indices) {
+                                        draggingIndex = -1
+                                        return@detectDragGesturesAfterLongPress
+                                    }
                                     val spacingPx = with(density) { 16.dp.toPx() }
-                                    val currentFullItemHeight = itemHeightPx + spacingPx
+                                    val currentFullItemHeight = (itemHeightPx + spacingPx).coerceAtLeast(1f)
                                     val steps = Math.round(dragOffsetAnim.value / currentFullItemHeight)
-                                    val to = (draggingIndex + steps).coerceIn(0, layers.size - 1)
-                                    
+                                    val to = (fromIdx + steps).coerceIn(0, (layers.size - 1).coerceAtLeast(0))
+
                                     coroutineScope.launch {
-                                        // Animate drop into slot
-                                        val targetOffset = (to - draggingIndex) * currentFullItemHeight
+                                        val targetOffset = (to - fromIdx) * currentFullItemHeight
                                         dragOffsetAnim.animateTo(targetOffset, spring(stiffness = Spring.StiffnessMedium))
-                                        
-                                        if (to != draggingIndex) {
-                                            vm.moveLayer(draggingIndex, to)
+
+                                        if (to != fromIdx && fromIdx in layers.indices && to in layers.indices) {
+                                            vm.moveLayer(fromIdx, to)
                                         }
                                         draggingIndex = -1
                                         dragOffsetAnim.snapTo(0f)

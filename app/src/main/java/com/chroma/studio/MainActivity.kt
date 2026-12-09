@@ -244,10 +244,15 @@ fun OscellionApp(vm: ChromaViewModel, workName: String, repository: com.chroma.s
     }
 
     BackHandler {
-        if (vm.drawerLevel != DrawerLevel.COLLAPSED) {
-            vm.updateDrawerLevel(DrawerLevel.COLLAPSED)
-        } else {
-            onBackAction()
+        when {
+            showAIGenerator -> showAIGenerator = false
+            showPublishDialog && publishStatus != com.chroma.studio.ui.screens.ShareStatus.PUBLISHING -> {
+                showPublishDialog = false
+                publishStatus = com.chroma.studio.ui.screens.ShareStatus.IDLE
+            }
+            vm.showExportModal -> vm.toggleExportModal()
+            vm.drawerLevel != DrawerLevel.COLLAPSED -> vm.updateDrawerLevel(DrawerLevel.COLLAPSED)
+            else -> onBackAction()
         }
     }
 
@@ -280,7 +285,7 @@ fun OscellionApp(vm: ChromaViewModel, workName: String, repository: com.chroma.s
                         } else {
                             allShapes
                         }
-                        val shapesState = remember { shapes }
+                        val shapesState = remember(vm.isHomeBackgroundMode, vm.isPassCardMode) { shapes }
                         shapesState.forEach { (key, label) -> ShapePill(label, key == vm.canvasShape) { vm.setShape(key) } }
                     }
 
@@ -342,20 +347,22 @@ fun OscellionApp(vm: ChromaViewModel, workName: String, repository: com.chroma.s
                                     blobDragOverrides.remove(idx)
                                 },
                                 onBlobScale = { idx, zoom ->
-                                    val b = layer.blobs[idx]
+                                    val b = layer.blobs.getOrNull(idx) ?: return@MeshBlobHandlesOverlay
                                     vm.updateBlobParam(layer.id, idx, "width", (b.width * zoom).coerceIn(10f, 300f))
                                     vm.updateBlobParam(layer.id, idx, "height", (b.height * zoom).coerceIn(10f, 300f))
                                 },
                                 onPointDrag = { idx, pos -> vm.setMeshPoint(layer.id, idx, pos) },
-                                modifier = Modifier.fillMaxWidth().aspectRatio(3f / 2f)
+                                modifier = Modifier.matchParentSize()
                             )
                         }
-                        if (vm.isPassCardMode && vm.passUserProfile != null) {
-                            PassCardLiveOverlay(
-                                profile = vm.passUserProfile!!,
-                                userId = vm.passUserProfile!!.uid,
-                                modifier = Modifier.fillMaxWidth().aspectRatio(3f / 2f)
-                            )
+                        if (vm.isPassCardMode) {
+                            vm.passUserProfile?.let { passProfile ->
+                                PassCardLiveOverlay(
+                                    profile = passProfile,
+                                    userId = passProfile.uid,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
                         }
                     }
 
@@ -444,7 +451,7 @@ fun OscellionApp(vm: ChromaViewModel, workName: String, repository: com.chroma.s
                     } else {
                         allShapes
                     }
-                    val shapesState = remember { shapes }
+                    val shapesState = remember(vm.isHomeBackgroundMode, vm.isPassCardMode) { shapes }
                     shapesState.forEach { (key, label) -> ShapePill(label, key == vm.canvasShape) { vm.setShape(key) } }
                 }
 
@@ -454,6 +461,7 @@ fun OscellionApp(vm: ChromaViewModel, workName: String, repository: com.chroma.s
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 8.dp)
+                        .weight(1f, fill = (vm.canvasShape == "full"))
                         .onSizeChanged { boxSize = it }
                         .pointerInput(vm.mouseReactivity) {
                             if (!vm.mouseReactivity) {
@@ -506,21 +514,23 @@ fun OscellionApp(vm: ChromaViewModel, workName: String, repository: com.chroma.s
                                 blobDragOverrides.remove(idx)
                             },
                             onBlobScale = { idx, zoom ->
-                                val b = layer.blobs[idx]
+                                val b = layer.blobs.getOrNull(idx) ?: return@MeshBlobHandlesOverlay
                                 vm.updateBlobParam(layer.id, idx, "width", (b.width * zoom).coerceIn(10f, 300f))
                                 vm.updateBlobParam(layer.id, idx, "height", (b.height * zoom).coerceIn(10f, 300f))
                             },
                             onPointDrag = { idx, pos -> vm.setMeshPoint(layer.id, idx, pos) },
-                            modifier = Modifier.fillMaxWidth().aspectRatio(3f / 2f)
+                            modifier = Modifier.matchParentSize()
                         )
                     }
 
-                    if (vm.isPassCardMode && vm.passUserProfile != null) {
-                        PassCardLiveOverlay(
-                            profile = vm.passUserProfile!!,
-                            userId = vm.passUserProfile!!.uid,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(3f / 2f)
-                        )
+                    if (vm.isPassCardMode) {
+                        vm.passUserProfile?.let { passProfile ->
+                            PassCardLiveOverlay(
+                                profile = passProfile,
+                                userId = passProfile.uid,
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
                     }
                 }
 

@@ -643,6 +643,15 @@ class ChatViewModel : ViewModel() {
         val previousRoomId = _activeRoomId.value
         val isAlreadyActiveForRoom = previousRoomId == roomId && messagesJob?.isActive == true
         if (isAlreadyActiveForRoom) {
+            val uid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+            val currentRoom = _recentChats.value.find { it.id == roomId }
+            val otherUid = currentRoom?.participants?.firstOrNull { it != uid }
+                ?: if (!roomId.startsWith("group_") && uid != null) {
+                    if (roomId.startsWith("direct_")) roomId.removePrefix("direct_").takeIf { it.isNotBlank() && it != uid }
+                    else if (roomId.contains("_")) roomId.split("_").firstOrNull { it != uid }
+                    else null
+                } else null
+            com.chroma.studio.ChatStateManager.setActiveChat(recipientId = otherUid, roomId = roomId)
             return
         }
 

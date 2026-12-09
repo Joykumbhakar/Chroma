@@ -1,8 +1,10 @@
 package com.chroma.studio.chat
 
+import com.chroma.studio.chat.data.ChatRoomSuppressionLogic
 import com.chroma.studio.ui.components.DynamicIslandEvent
 import com.chroma.studio.ui.components.DynamicIslandQueueCoordinator
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -153,5 +155,129 @@ class DynamicIslandQueueCoordinatorTest {
         // Re-applying suppression clears non-call notifications without cancelling an active call alert
         coordinator.setSuppressed(true)
         assertEquals("call_suppressed", (coordinator.currentPresentation.value?.event as? DynamicIslandEvent.IncomingCall)?.callId)
+    }
+
+    @Test
+    fun `dismissMatching removes current and queued messages for active room while keeping others`() {
+        val coordinator = DynamicIslandQueueCoordinator()
+        coordinator.enqueue(chat("uidA_uidB", "m1", "Voice 1"))
+        coordinator.enqueue(chat("uidA_uidB", "m2", "Voice 2"))
+        coordinator.enqueue(chat("uidA_uidC", "m3", "Other chat"))
+
+        coordinator.dismissMatching { event ->
+            event is DynamicIslandEvent.ChatMessage && event.roomId == "uidA_uidB"
+        }
+
+        val current = coordinator.currentPresentation.value?.event as? DynamicIslandEvent.ChatMessage
+        assertEquals("uidA_uidC", current?.roomId)
+        assertEquals("m3", current?.messageId)
+        assertEquals(0, coordinator.pendingCount())
+    }
+
+    @Test
+    fun `normalizeRoomId and doRoomIdsMatch unify direct reversed and canonical room ids`() {
+        val canonical = "userA_userB"
+        assertEquals(canonical, ChatRoomSuppressionLogic.normalizeRoomId("userB_userA", "userA"))
+        assertEquals(canonical, ChatRoomSuppressionLogic.normalizeRoomId("direct_userB", "userA"))
+        assertEquals("group_123", ChatRoomSuppressionLogic.normalizeRoomId("group_123", "userA"))
+
+        assertTrue(ChatRoomSuppressionLogic.doRoomIdsMatch("userA_userB", "userB_userA", currentUid = "userA"))
+        assertTrue(ChatRoomSuppressionLogic.doRoomIdsMatch("userA_userB", "direct_userB", currentUid = "userA"))
+        assertFalse(ChatRoomSuppressionLogic.doRoomIdsMatch("userA_userB", "userA_userC", currentUid = "userA"))
+    }
+
+    @Test
+    fun `isChatSurfaceActiveForRoute recognizes stripped chat route when foreground resumed`() {
+        // NavBackStack route stripped via substringBefore("/") produces "chat" for "chat/{roomId}"
+        assertTrue(
+            ChatRoomSuppressionLogic.isChatSurfaceActiveForRoute(
+                currentRoute = "chat",
+                fullRoute = "chat/{roomId}",
+                pagerPage = 0,
+                activeRoomId = null,
+                isInsideChatTab = false,
+                isHomeResumed = true
+            )
+        )
+        // Messages tab (page 3) with open thread is active; inbox list alone is not active
+        assertTrue(
+            ChatRoomSuppressionLogic.isChatSurfaceActiveForRoute(
+                currentRoute = "main",
+                fullRoute = "main",
+                pagerPage = 3,
+                activeRoomId = "userA_userB",
+                isInsideChatTab = true,
+                isHomeResumed = true
+            )
+        )
+        assertFalse(
+            ChatRoomSuppressionLogic.isChatSurfaceActiveForRoute(
+                currentRoute = "main",
+                fullRoute = "main",
+                pagerPage = 3,
+                activeRoomId = null,
+                isInsideChatTab = false,
+                isHomeResumed = true
+            )
+        )
+        // Background/paused activity never counts as visible chat surface
+        assertFalse(
+            ChatRoomSuppressionLogic.isChatSurfaceActiveForRoute(
+                currentRoute = "chat",
+                fullRoute = "chat/{roomId}",
+                pagerPage = 0,
+                activeRoomId = "userA_userB",
+                isInsideChatTab = true,
+                isHomeResumed = false
+            )
+        )
+    }
+
+    @Test
+    fun `shouldSuppressChatBanner suppresses active user or normalized room only while foreground chat visible`() {
+        assertTrue(
+            ChatRoomSuppressionLogic.shouldSuppressChatBanner(
+                isAppInForeground = true,
+                isChatSurfaceVisible = true,
+                activeRoomId = "direct_userB",
+                activeRecipientId = "userB",
+                targetRoomId = "userB_userA",
+                targetSenderId = "userB",
+                currentUid = "userA"
+            )
+        )
+        assertTrue(
+            ChatRoomSuppressionLogic.shouldSuppressChatBanner(
+                isAppInForeground = true,
+                isChatSurfaceVisible = true,
+                activeRoomId = "userA_userB",
+                activeRecipientId = null,
+                targetRoomId = "",
+                targetSenderId = "userB",
+                currentUid = "userA"
+            )
+        )
+        assertFalse(
+            ChatRoomSuppressionLogic.shouldSuppressChatBanner(
+                isAppInForeground = true,
+                isChatSurfaceVisible = true,
+                activeRoomId = "userA_userB",
+                activeRecipientId = "userB",
+                targetRoomId = "userA_userC",
+                targetSenderId = "userC",
+                currentUid = "userA"
+            )
+        )
+        assertFalse(
+            ChatRoomSuppressionLogic.shouldSuppressChatBanner(
+                isAppInForeground = true,
+                isChatSurfaceVisible = false,
+                activeRoomId = "userA_userB",
+                activeRecipientId = "userB",
+                targetRoomId = "userA_userB",
+                targetSenderId = "userB",
+                currentUid = "userA"
+            )
+        )
     }
 }

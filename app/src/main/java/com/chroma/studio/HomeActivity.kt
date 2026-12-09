@@ -815,7 +815,9 @@ private fun AuthenticatedRoute(
 
                 // Keep ChatStateManager surface visibility strictly synced to actual visible chat thread + resumed lifecycle
                 val activeSurfaceLifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
-                var isHomeResumed by remember { mutableStateOf(true) }
+                var isHomeResumed by remember {
+                    mutableStateOf(activeSurfaceLifecycle.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+                }
                 val currentActiveChatRoomId by chatVm.activeRoomId.collectAsState()
                 val isChatSurfaceVisibleState by com.chroma.studio.ChatStateManager.isChatSurfaceVisible.collectAsState()
                 androidx.compose.runtime.DisposableEffect(activeSurfaceLifecycle) {
@@ -830,12 +832,27 @@ private fun AuthenticatedRoute(
                     activeSurfaceLifecycle.lifecycle.addObserver(obs)
                     onDispose { activeSurfaceLifecycle.lifecycle.removeObserver(obs) }
                 }
-                androidx.compose.runtime.LaunchedEffect(currentRoute, pagerState.currentPage, currentActiveChatRoomId, isHomeResumed) {
-                    val routeActive = currentRoute == "chat/{roomId}" || currentRoute?.startsWith("chat/") == true
-                    val tabActive = (currentRoute == "main" || currentRoute == null) &&
-                        pagerState.currentPage == 3 &&
-                        !currentActiveChatRoomId.isNullOrBlank()
-                    com.chroma.studio.ChatStateManager.setChatSurfaceVisible(isHomeResumed && (routeActive || tabActive))
+                androidx.compose.runtime.LaunchedEffect(
+                    currentRoute,
+                    fullRoute,
+                    pagerState.currentPage,
+                    currentActiveChatRoomId,
+                    isInsideChatTab,
+                    isHomeResumed,
+                    com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId
+                ) {
+                    val effectiveRoomId = currentActiveChatRoomId
+                        ?: com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId
+                    com.chroma.studio.ChatStateManager.setChatSurfaceVisible(
+                        com.chroma.studio.ChatStateManager.isChatSurfaceActiveForRoute(
+                            currentRoute = currentRoute,
+                            fullRoute = fullRoute,
+                            pagerPage = pagerState.currentPage,
+                            activeRoomId = effectiveRoomId,
+                            isInsideChatTab = isInsideChatTab,
+                            isHomeResumed = isHomeResumed
+                        )
+                    )
                 }
 
                 // ── In-App Dynamic Island Notification HUD ──────────────────
@@ -991,18 +1008,21 @@ private fun AuthenticatedRoute(
                                         if (quietMode || !masterPush || !dmPush) return@forEach
 
                                         val currentBackStack = navController.currentBackStackEntry
-                                        val currentRoute = currentBackStack?.destination?.route
+                                        val activeDestRoute = currentBackStack?.destination?.route
                                         val routeRoomId = currentBackStack?.arguments?.getString("roomId")
-                                        val isViewingInChatRoute = (currentRoute == "chat/{roomId}" || currentRoute?.startsWith("chat/") == true) &&
-                                            (routeRoomId == room.id || chatVm.activeRoomId.value == room.id || com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId == room.id)
-                                        val isViewingInChatTab = (currentRoute == "main" || currentRoute == null) &&
+                                        val senderId: String = room.lastSender.orEmpty()
+                                        val matchesActiveRoom = com.chroma.studio.ChatStateManager.doRoomIdsMatch(routeRoomId, room.id) ||
+                                            com.chroma.studio.ChatStateManager.doRoomIdsMatch(chatVm.activeRoomId.value, room.id) ||
+                                            com.chroma.studio.ChatStateManager.doRoomIdsMatch(com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId, room.id)
+                                        val isViewingInChatRoute = (activeDestRoute == "chat/{roomId}" || activeDestRoute?.startsWith("chat/") == true) && matchesActiveRoom
+                                        val isViewingInChatTab = (activeDestRoute == "main" || activeDestRoute == null) &&
                                             pagerState.currentPage == 3 &&
-                                            (chatVm.activeRoomId.value == room.id || com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId == room.id)
+                                            matchesActiveRoom
                                         val isUserViewingThisRoom = com.chroma.studio.ChatStateManager.isChatScreenVisible(room.id) ||
+                                            com.chroma.studio.ChatStateManager.isChatActive(recipientId = senderId, roomId = room.id) ||
                                             isViewingInChatRoute ||
                                             isViewingInChatTab
 
-                                        val senderId: String = room.lastSender.orEmpty()
                                         if (isUserViewingThisRoom) {
                                             com.chroma.studio.ChatNotificationBuilder.cancelForRoom(
                                                 context = this@HomeActivity,

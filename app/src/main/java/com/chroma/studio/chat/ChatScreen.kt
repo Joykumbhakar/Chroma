@@ -497,15 +497,28 @@ private fun ChatScreenContent(
             val currentRoom = recentRooms.find { it.id == activeChatId }
             val resolvedOtherUid = currentRoom?.participants?.firstOrNull { it != currentUid }
                 ?: if (!activeChatId.startsWith("group_")) {
-                    if (activeChatId.contains("_")) activeChatId.split("_").firstOrNull { it != currentUid }
-                    else activeChatId.removePrefix("direct_").takeIf { it != currentUid }
+                    if (activeChatId.startsWith("direct_")) {
+                        activeChatId.removePrefix("direct_").takeIf { it.isNotBlank() && it != currentUid }
+                    } else if (activeChatId.contains("_")) {
+                        activeChatId.split("_").firstOrNull { it != currentUid }
+                    } else {
+                        activeChatId.takeIf { it != currentUid }
+                    }
                 } else null
+
+            com.chroma.studio.ChatStateManager.setActiveChat(
+                recipientId = resolvedOtherUid,
+                roomId = activeChatId
+            )
 
             if (resolvedOtherUid != null) {
                 chatViewModel?.observeUserOnlineStatus(resolvedOtherUid)
             }
             chatViewModel?.observeRoomTyping(activeChatId)
-        } else {
+        } else if (effectiveRoomId == null &&
+            (activeChatId.isBlank() ||
+                com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId == activeChatId)
+        ) {
             com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId = null
         }
     }
@@ -514,10 +527,12 @@ private fun ChatScreenContent(
         onDispose {
             if (effectiveRoomId != null) {
                 chatViewModel?.closeChat()
+                if (com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId == effectiveRoomId) {
+                    com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId = null
+                }
             }
             try { AudioPlayerManager.stop() } catch (_: Exception) {}
             try { AudioRecorderManager.cancelRecording() } catch (_: Exception) {}
-            com.chroma.studio.ui.components.DynamicIslandManager.currentlyActiveRoomId = null
         }
     }
 
@@ -827,7 +842,7 @@ private fun ChatScreenContent(
 
 
 
-    // Scroll-up trigger to load older messages seamlessly (ONLY after initial bottom scroll is done)
+    // Scroll-up trigger to load older messages seamlessly (visual top sits at tail of reverseLayout = true)
 
     val shouldLoadOlderMessages by remember {
 
@@ -835,11 +850,16 @@ private fun ChatScreenContent(
 
             if (!isInsideChat || !isInitialScrollDone) return@derivedStateOf false
 
-            val firstVisibleIndex = listState.firstVisibleItemIndex
+            val info = listState.layoutInfo
+            val lastVisibleIdx = info.visibleItemsInfo.lastOrNull()?.index ?: 0
 
-            // When user scrolls near top (within first 4 items) and there are more messages to display
-
-            firstVisibleIndex <= 4 && (allMessages.size > visibleMessageCount || (allMessages.size >= 25 && chatViewModel != null))
+            com.chroma.studio.chat.ui.components.ChatMessageListCoordinates.shouldLoadOlderMessages(
+                lastVisibleIndex = lastVisibleIdx,
+                totalItemsCount = info.totalItemsCount,
+                totalMessagesCount = allMessages.size,
+                visibleMessagesCount = visibleMessageCount,
+                hasViewModel = chatViewModel != null
+            )
 
         }
 
@@ -851,27 +871,10 @@ private fun ChatScreenContent(
 
         if (shouldLoadOlderMessages) {
 
-            val prevCount = visibleMessageCount
-
             if (visibleMessageCount < allMessages.size) {
 
-                val nextCount = (visibleMessageCount + 25).coerceAtMost(allMessages.size)
-
-                val added = nextCount - prevCount
-
-                if (added > 0) {
-
-                    visibleMessageCount = nextCount
-
-                    // Preserve scroll position so LazyColumn does not jump when prepending items
-
-                    val currentIdx = listState.firstVisibleItemIndex
-
-                    val currentOffset = listState.firstVisibleItemScrollOffset
-
-                    listState.scrollToItem(currentIdx + added, currentOffset)
-
-                }
+                // With reverseLayout = true, appending older items to tail leaves bottom scroll untouched (zero jump).
+                visibleMessageCount = (visibleMessageCount + 25).coerceAtMost(allMessages.size)
 
             } else {
 
@@ -940,21 +943,19 @@ private fun ChatScreenContent(
 
             val currentLatestId = activeChat.messages.lastOrNull()?.id
 
-            val totalItemCount = (if (allMessages.size > visibleMessageCount) 1 else 0) + activeChat.messages.size
-
-            val targetIndex = (totalItemCount - 1).coerceAtLeast(0)
-
             val sizeDiff = activeChat.messages.size - previousMessageCount
+
+            val isNearBottom = listState.firstVisibleItemIndex <= 3
 
 
 
             try {
 
-                if (!isInitialScrollDone || sizeDiff > 1) {
+                if (!isInitialScrollDone) {
 
-                    // Instantly snap to the bottom on initial open or when a message batch arrives (no lag, no stutter)
+                    // Under reverseLayout = true, index 0 is anchored flush above the input bar.
 
-                    listState.scrollToItem(targetIndex, Int.MAX_VALUE / 2)
+                    listState.scrollToItem(0)
 
                     isInitialScrollDone = true
 
@@ -962,11 +963,7 @@ private fun ChatScreenContent(
 
                 } else if (currentLatestId != null && currentLatestId != lastBottomMessageId) {
 
-                    // Auto-scroll ONLY when a single genuinely new message arrives at the bottom
-
-                    val isNearBottom = (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
-
-                        (listState.layoutInfo.totalItemsCount - 4).coerceAtLeast(0)
+                    // Auto-scroll ONLY when a genuinely new latest message arrives at the bottom
 
                     val lastMsg = activeChat.messages.last()
 
@@ -974,9 +971,15 @@ private fun ChatScreenContent(
 
 
 
-                    if (isOutgoing || isNearBottom) {
+                    if (isOutgoing || isNearBottom || sizeDiff > 1 && !listState.canScrollBackward) {
 
-                        listState.animateScrollToItem(targetIndex, Int.MAX_VALUE / 2)
+                        if (listState.firstVisibleItemIndex > 12) {
+
+                            listState.scrollToItem(6)
+
+                        }
+
+                        listState.animateScrollToItem(0)
 
                     }
 
@@ -2044,9 +2047,10 @@ private fun ChatScreenContent(
 
         coroutineScope.launch {
             kotlinx.coroutines.delay(24)
-            val totalItemCount = (if (allMessages.size > visibleMessageCount) 1 else 0) + 1 + activeChat.messages.size
-            val targetIndex = (totalItemCount - 1).coerceAtLeast(0)
-            listState.animateScrollToItem(targetIndex)
+            if (listState.firstVisibleItemIndex > 12) {
+                listState.scrollToItem(6)
+            }
+            listState.animateScrollToItem(0)
         }
 
     }
@@ -2434,8 +2438,13 @@ private fun ChatScreenContent(
                             val targetMsgId = matchingMessageIds[targetIdx]
                             val listIndex = activeChat.messages.indexOfFirst { it.id == targetMsgId }
                             if (listIndex != -1) {
-                                val offsetHeader = if (allMessages.size > visibleMessageCount) 1 else 0
-                                listState.animateScrollToItem((listIndex + offsetHeader).coerceAtLeast(0))
+                                val hasBottomActivitySlot = activeChat.messages.isNotEmpty()
+                                val lazyIdx = com.chroma.studio.chat.ui.components.ChatMessageListCoordinates.chronologicalToLazyIndex(
+                                    chronIndex = listIndex,
+                                    messageCount = activeChat.messages.size,
+                                    hasBottomActivitySlot = hasBottomActivitySlot
+                                )
+                                listState.animateScrollToItem(lazyIdx)
                                 searchHighlightedMessageId = targetMsgId
                             } else {
                                 val fullIdx = allMessages.indexOfFirst { it.id == targetMsgId }
@@ -2457,8 +2466,12 @@ private fun ChatScreenContent(
                             coroutineScope.launch {
                                 val listIndex = activeChat.messages.indexOfFirst { it.id == targetMsgId }
                                 if (listIndex != -1) {
-                                    val offsetHeader = if (allMessages.size > visibleMessageCount) 1 else 0
-                                    listState.animateScrollToItem((listIndex + offsetHeader).coerceAtLeast(0))
+                                    val lazyIdx = com.chroma.studio.chat.ui.components.ChatMessageListCoordinates.chronologicalToLazyIndex(
+                                        chronIndex = listIndex,
+                                        messageCount = activeChat.messages.size,
+                                        hasBottomActivitySlot = activeChat.messages.isNotEmpty()
+                                    )
+                                    listState.animateScrollToItem(lazyIdx)
                                     searchHighlightedMessageId = targetMsgId
                                 } else {
                                     val fullIdx = allMessages.indexOfFirst { it.id == targetMsgId }
@@ -2467,8 +2480,12 @@ private fun ChatScreenContent(
                                         delay(60L)
                                         val updatedListIdx = activeChat.messages.indexOfFirst { it.id == targetMsgId }
                                         if (updatedListIdx != -1) {
-                                            val offsetHeader = if (allMessages.size > visibleMessageCount) 1 else 0
-                                            listState.animateScrollToItem((updatedListIdx + offsetHeader).coerceAtLeast(0))
+                                            val lazyIdx = com.chroma.studio.chat.ui.components.ChatMessageListCoordinates.chronologicalToLazyIndex(
+                                                chronIndex = updatedListIdx,
+                                                messageCount = activeChat.messages.size,
+                                                hasBottomActivitySlot = activeChat.messages.isNotEmpty()
+                                            )
+                                            listState.animateScrollToItem(lazyIdx)
                                             searchHighlightedMessageId = targetMsgId
                                         }
                                     }

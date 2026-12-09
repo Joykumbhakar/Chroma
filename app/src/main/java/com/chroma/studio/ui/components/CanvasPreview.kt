@@ -77,6 +77,7 @@ fun CanvasPreview(
     onTextContentChange: (String) -> Unit = {},
     isStatic: Boolean = false,
     timeMillisOverride: Long? = null,
+    fillContainer: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var internalTimeMillis by remember { mutableStateOf(0L) }
@@ -89,8 +90,10 @@ fun CanvasPreview(
         animStatus
     }
     
-    if (effectiveAnimStatus == com.chroma.studio.model.AnimStatus.STOPPED) {
-        internalTimeMillis = 0L
+    LaunchedEffect(effectiveAnimStatus) {
+        if (effectiveAnimStatus == com.chroma.studio.model.AnimStatus.STOPPED && internalTimeMillis != 0L) {
+            internalTimeMillis = 0L
+        }
     }
     
     LaunchedEffect(effectiveAnimStatus, animSpeed, isStatic, timeMillisOverride) {
@@ -164,21 +167,28 @@ fun CanvasPreview(
 
     androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
             .run {
-                when (shape) {
-                    "circle" -> aspectRatio(1f)
-                    "full" -> fillMaxHeight()
-                    "text" -> aspectRatio(3f / 1f)
-                    else -> aspectRatio(3f / 2f)
+                if (fillContainer) {
+                    fillMaxSize()
+                } else {
+                    fillMaxWidth().run {
+                        when (shape) {
+                            "circle" -> aspectRatio(1f)
+                            "full" -> fillMaxHeight()
+                            "text" -> aspectRatio(3f / 1f)
+                            else -> aspectRatio(3f / 2f)
+                        }
+                    }
                 }
             }
             .run {
-                if (shape == "full") this else shadow(elevation = 20.dp, shape = outerShape, ambientColor = Color(0x26000000), spotColor = Color(0x26000000))
+                if (fillContainer || shape == "full") this else shadow(elevation = 20.dp, shape = outerShape, ambientColor = Color(0x26000000), spotColor = Color(0x26000000))
             }
-            .clip(outerShape)
             .run {
-                if (shape == "full") this else border(1.dp, borderColor, outerShape)
+                if (fillContainer && shape != "circle") this else clip(outerShape)
+            }
+            .run {
+                if (fillContainer || shape == "full") this else border(1.dp, borderColor, outerShape)
             }
             .background(if (shape == "full") Color.Transparent else if (shape == "circle" && borderColor == Color.Transparent) Color.Black else Color.White)
             .then(resolvedPostFxModifier)
@@ -286,7 +296,7 @@ fun CanvasPreview(
             }
         }
 
-        if (shape == "text") {
+        if (shape == "text" && !isStatic) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = androidx.compose.ui.Alignment.Center
@@ -320,7 +330,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
 ) {
     val stops = layer.stops.sortedBy { it.position }.map { (it.position / 100f).coerceIn(0f, 1f) to it.color }
     if (stops.isEmpty()) return
-    val stopPairs = stops.toTypedArray()
+    val stopPairs = if (stops.size == 1) {
+        arrayOf(0f to stops[0].second, 1f to stops[0].second)
+    } else {
+        stops.toTypedArray()
+    }
 
     val paint = androidx.compose.ui.graphics.Paint().apply {
         alpha = layer.opacity
@@ -329,6 +343,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
     }
 
     drawContext.canvas.saveLayer(androidx.compose.ui.geometry.Rect(0f, 0f, w, h), paint)
+    try {
     
     // Apply interactive touch/pointer parallax reactivity
     val reactScale = when (layer.type) {
@@ -582,7 +597,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChromaLayer(
     if (reactOffset != Offset.Zero) {
         drawContext.transform.translate(-reactOffset.x * reactScale, -reactOffset.y * reactScale)
     }
-    drawContext.canvas.restore()
+    } finally {
+        drawContext.canvas.restore()
+    }
 }
 
 private fun colorBlindColorFilter(mode: ColorBlindMode): ColorFilter? {

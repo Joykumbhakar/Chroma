@@ -108,7 +108,8 @@ fun DeveloperHandoffModal(vm: ChromaViewModel, workName: String, onClose: () -> 
                         picture.endRecording()
                         drawIntoCanvas { canvas -> canvas.nativeCanvas.drawPicture(picture) }
                     }
-                }
+                },
+            contentAlignment = Alignment.Center
         ) {
             CanvasPreview(
                 layers = vm.layers,

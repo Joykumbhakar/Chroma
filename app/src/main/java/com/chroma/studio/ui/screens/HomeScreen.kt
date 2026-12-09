@@ -34,7 +34,9 @@ import com.chroma.studio.ui.components.ActionMenuType
 import com.chroma.studio.ui.components.AiWaveSphereIcon
 import com.chroma.studio.ui.components.FluentDiamondGemIcon
 
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 
 import androidx.compose.ui.text.TextStyle
 
@@ -542,6 +544,8 @@ fun HomeScreen(
 
                 }
 
+                com.chroma.studio.security.SecurityPinManager.markInternalNavigation()
+
                 context.startActivity(intent)
 
             },
@@ -645,6 +649,8 @@ fun HomeScreen(
                         putExtra("EXTRA_START_AI_GENERATOR", true)
 
                     }
+
+                    com.chroma.studio.security.SecurityPinManager.markInternalNavigation()
 
                     context.startActivity(intent)
 
@@ -1380,13 +1386,14 @@ fun HomeScreen(
                                             val intent = Intent(context, MainActivity::class.java).apply {
                                                 putExtra("EXTRA_START_AI_GENERATOR", true)
                                             }
+                                            com.chroma.studio.security.SecurityPinManager.markInternalNavigation()
                                             context.startActivity(intent)
                                         } else {
                                             onRequireLogin()
                                         }
                                     }
                             ) {
-                                CanvasPreview(layers = generateButtonLayers, shape = "full", borderColor = Color.Transparent, modifier = Modifier.fillMaxSize())
+                                CanvasPreview(layers = generateButtonLayers, shape = "full", borderColor = Color.Transparent, fillContainer = true, modifier = Modifier.fillMaxSize())
                                 // Glossy highlight overlay
                                 Box(modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.3f), Color.Transparent))))
 
@@ -2942,6 +2949,8 @@ fun WorkCard(
 
                         isStatic = true,
 
+                        fillContainer = true,
+
                         modifier = Modifier.fillMaxSize()
 
                     )
@@ -3794,9 +3803,11 @@ fun EmptyState(
 
                 .fillMaxSize()
 
-                .padding(bottom = 135.dp)
+                .verticalScroll(rememberScrollState())
 
-                .padding(horizontal = 32.dp, vertical = 24.dp),
+                .padding(bottom = 112.dp)
+
+                .padding(horizontal = 32.dp, vertical = 16.dp),
 
             horizontalAlignment = Alignment.CenterHorizontally,
 

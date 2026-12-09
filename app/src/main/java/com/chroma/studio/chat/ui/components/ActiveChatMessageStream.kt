@@ -5,7 +5,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,24 +61,81 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Computes how many pixels of content remain below the visual bottom edge of the chat viewport.
- * Returns 0 when the last item's bottom sits at or above `viewportEndOffset - afterContentPadding`
- * (or when `canScrollForward` is false).
+ * Pure coordinate helpers for the WhatsApp-style `LazyColumn(reverseLayout = true)` message list,
+ * where index `0` is anchored flush above the input bar and older history extends upward.
  */
-internal fun computeRemainingBelowBottomPx(
-    totalItemsCount: Int,
-    canScrollForward: Boolean,
-    lastVisibleIndex: Int?,
-    lastVisibleOffset: Int,
-    lastVisibleSize: Int,
-    viewportEndOffset: Int,
-    afterContentPadding: Int
-): Int {
-    if (totalItemsCount <= 0 || !canScrollForward) return 0
-    if (lastVisibleIndex == null || lastVisibleIndex < totalItemsCount - 1) return Int.MAX_VALUE
-    val contentBottomEdge = lastVisibleOffset + lastVisibleSize
-    val viewportBottomEdge = viewportEndOffset - afterContentPadding
-    return (contentBottomEdge - viewportBottomEdge).coerceAtLeast(0)
+object ChatMessageListCoordinates {
+    const val TYPING_SLOT_KEY = "typing_activity_bubble"
+    const val TOP_LOADING_KEY = "top_history_loading"
+    const val EMPTY_PLACEHOLDER_KEY = "empty_chat_placeholder"
+
+    val NON_MESSAGE_ITEM_KEYS: Set<String> = setOf(
+        TYPING_SLOT_KEY,
+        TOP_LOADING_KEY,
+        EMPTY_PLACEHOLDER_KEY
+    )
+
+    fun chronologicalToLazyIndex(
+        chronIndex: Int,
+        messageCount: Int,
+        hasBottomActivitySlot: Boolean
+    ): Int {
+        if (messageCount <= 0) return 0
+        val clampedChron = chronIndex.coerceIn(0, messageCount - 1)
+        val slotOffset = if (hasBottomActivitySlot) 1 else 0
+        return slotOffset + (messageCount - 1 - clampedChron)
+    }
+
+    fun lazyIndexToChronologicalIndex(
+        lazyIndex: Int,
+        messageCount: Int,
+        hasBottomActivitySlot: Boolean
+    ): Int {
+        if (messageCount <= 0) return 0
+        val slotOffset = if (hasBottomActivitySlot) 1 else 0
+        val reversedMsgIdx = lazyIndex - slotOffset
+        return (messageCount - 1 - reversedMsgIdx).coerceIn(0, messageCount - 1)
+    }
+
+    fun computeBottomDistancePx(
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        typingSlotSizePx: Int,
+        canScrollBackward: Boolean,
+        isMessageListEmpty: Boolean
+    ): Int {
+        if (isMessageListEmpty || !canScrollBackward) return 0
+        if (firstVisibleItemIndex == 0) return firstVisibleItemScrollOffset.coerceAtLeast(0)
+        // Slot 0 is the collapsible typing indicator; when hidden (0px), index 1 sits flush at bottom.
+        if (firstVisibleItemIndex == 1 && typingSlotSizePx == 0) {
+            return firstVisibleItemScrollOffset.coerceAtLeast(0)
+        }
+        return Int.MAX_VALUE
+    }
+
+    fun shouldShowScrollToBottomButton(
+        bottomDistancePx: Int,
+        tolerancePx: Int,
+        isMessageListEmpty: Boolean
+    ): Boolean {
+        if (isMessageListEmpty) return false
+        return bottomDistancePx > tolerancePx.coerceAtLeast(0)
+    }
+
+    fun shouldLoadOlderMessages(
+        lastVisibleIndex: Int,
+        totalItemsCount: Int,
+        totalMessagesCount: Int,
+        visibleMessagesCount: Int,
+        hasViewModel: Boolean,
+        threshold: Int = 5
+    ): Boolean {
+        if (totalItemsCount <= 0) return false
+        val hasMoreToLoad = totalMessagesCount > visibleMessagesCount ||
+            (visibleMessagesCount >= 25 && hasViewModel)
+        if (!hasMoreToLoad) return false
+        return lastVisibleIndex >= (totalItemsCount - threshold).coerceAtLeast(0)
+    }
 }
 
 fun toggleOrUpdateReactionHelper(msg: ChatMessage, emoji: String): ChatMessage {
@@ -184,11 +240,11 @@ fun ActiveChatMessageStream(
     val bottomTolerancePx = remember(density) { with(density) { 20.dp.roundToPx() } }
     var quoteHighlightedMessageId by remember(activeChat.id) { mutableStateOf<String?>(null) }
     val effectiveHighlightedId = highlightedMessageId ?: quoteHighlightedMessageId
+    val reversedMessages = remember(activeChat.messages) { activeChat.messages.asReversed() }
 
     val isUserDraggingList by listState.interactionSource.collectIsDraggedAsState()
     var isPinnedToBottom by remember(activeChat.id) { mutableStateOf(true) }
     var userScrolledAway by remember(activeChat.id) { mutableStateOf(false) }
-    var isAnchoringBottom by remember(activeChat.id) { mutableStateOf(false) }
 
     LaunchedEffect(highlightedMessageId) {
         if (highlightedMessageId != null) {
@@ -197,100 +253,55 @@ fun ActiveChatMessageStream(
         }
     }
 
-    val remainingBelowBottomPx by remember(listState) {
+    val bottomDistancePx by remember(listState, activeChat.messages.isEmpty()) {
         derivedStateOf {
             val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            computeRemainingBelowBottomPx(
-                totalItemsCount = info.totalItemsCount,
-                canScrollForward = listState.canScrollForward,
-                lastVisibleIndex = lastVisible?.index,
-                lastVisibleOffset = lastVisible?.offset ?: 0,
-                lastVisibleSize = lastVisible?.size ?: 0,
-                viewportEndOffset = info.viewportEndOffset,
-                afterContentPadding = info.afterContentPadding
+            val typingSlotSizePx = info.visibleItemsInfo
+                .firstOrNull { it.key == ChatMessageListCoordinates.TYPING_SLOT_KEY }
+                ?.size ?: 0
+            ChatMessageListCoordinates.computeBottomDistancePx(
+                firstVisibleItemIndex = listState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                typingSlotSizePx = typingSlotSizePx,
+                canScrollBackward = listState.canScrollBackward,
+                isMessageListEmpty = activeChat.messages.isEmpty()
             )
         }
     }
 
     val isVisuallyAtBottom by remember(bottomTolerancePx) {
-        derivedStateOf { remainingBelowBottomPx <= bottomTolerancePx }
+        derivedStateOf { bottomDistancePx <= bottomTolerancePx }
     }
 
-    val showScrollToBottom by remember {
+    val showScrollToBottom by remember(bottomTolerancePx, activeChat.messages.isEmpty()) {
         derivedStateOf {
-            listState.layoutInfo.totalItemsCount > 0 && !isPinnedToBottom && !isVisuallyAtBottom
+            ChatMessageListCoordinates.shouldShowScrollToBottomButton(
+                bottomDistancePx = bottomDistancePx,
+                tolerancePx = bottomTolerancePx,
+                isMessageListEmpty = activeChat.messages.isEmpty()
+            )
         }
     }
 
-    // Track whether the user manually scrolled away from the bottom vs remained pinned.
-    // Viewport/IME animations never flip userScrolledAway because isUserDraggingList is false.
+    // Track user intent cleanly without fighting native reverseLayout = true bottom-edge anchoring.
     LaunchedEffect(activeChat.id, listState) {
         snapshotFlow {
             Triple(isUserDraggingList, listState.isScrollInProgress, isVisuallyAtBottom)
         }
             .distinctUntilChanged()
             .collect { (dragging, scrolling, atBottom) ->
-                if ((dragging || (!scrolling && !isAnchoringBottom)) && !atBottom) {
+                if (atBottom) {
+                    userScrolledAway = false
+                    isPinnedToBottom = true
+                } else if (dragging || !scrolling) {
                     userScrolledAway = true
                     isPinnedToBottom = false
-                } else if (!scrolling && atBottom) {
-                    userScrolledAway = false
-                    isPinnedToBottom = true
-                } else if (userScrolledAway && atBottom) {
-                    userScrolledAway = false
-                    isPinnedToBottom = true
                 }
             }
     }
 
-    // Keep the last message bubble glued immediately above the input bar on EVERY frame
-    // when the keyboard opens or closes, media finishes measuring, or reply/typing bars toggle.
-    LaunchedEffect(activeChat.id, listState) {
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()
-            val remaining = computeRemainingBelowBottomPx(
-                totalItemsCount = info.totalItemsCount,
-                canScrollForward = listState.canScrollForward,
-                lastVisibleIndex = lastVisible?.index,
-                lastVisibleOffset = lastVisible?.offset ?: 0,
-                lastVisibleSize = lastVisible?.size ?: 0,
-                viewportEndOffset = info.viewportEndOffset,
-                afterContentPadding = info.afterContentPadding
-            )
-            listOf(
-                if (isPinnedToBottom && !userScrolledAway && !isUserDraggingList) 1 else 0,
-                info.totalItemsCount,
-                info.viewportSize.height,
-                lastVisible?.index ?: -1,
-                remaining
-            )
-        }
-            .distinctUntilChanged()
-            .collect { tuple ->
-                val pinned = tuple[0] == 1
-                val total = tuple[1]
-                val lastIdx = tuple[3]
-                val remaining = tuple[4]
-                if (pinned && total > 0 && remaining > 0) {
-                    isAnchoringBottom = true
-                    try {
-                        if (lastIdx == total - 1 && remaining < 10_000) {
-                            listState.scrollBy(remaining.toFloat())
-                        } else {
-                            listState.scrollToItem(total - 1, Int.MAX_VALUE / 2)
-                        }
-                    } catch (_: Exception) {
-                    } finally {
-                        isAnchoringBottom = false
-                    }
-                }
-            }
-    }
-
-    LaunchedEffect(isVisuallyAtBottom, listState.layoutInfo.totalItemsCount) {
-        if (isVisuallyAtBottom && listState.layoutInfo.totalItemsCount > 0) {
+    LaunchedEffect(isVisuallyAtBottom, activeChat.messages.size) {
+        if (isVisuallyAtBottom && activeChat.messages.isNotEmpty()) {
             onReachedBottom()
         }
     }
@@ -315,25 +326,31 @@ fun ActiveChatMessageStream(
     val shouldShowActivityBubble = isRemoteTyping || isRemoteRecording
 
         LaunchedEffect(shouldShowActivityBubble) {
-        if (shouldShowActivityBubble && isPinnedToBottom) {
-            val total = listState.layoutInfo.totalItemsCount
-            if (total > 0) {
+        if (shouldShowActivityBubble && (isPinnedToBottom || isVisuallyAtBottom)) {
+            if (listState.layoutInfo.totalItemsCount > 0) {
                 try {
-                    listState.animateScrollToItem((total - 1).coerceAtLeast(0), Int.MAX_VALUE / 2)
+                    listState.animateScrollToItem(0)
                 } catch (_: Exception) {}
             }
         }
     }
 
-    // Floating Glass Date Indicator calculation
-    val currentVisibleDateHeader by remember(listState, activeChat.messages) {
+    val hasBottomActivitySlot = activeChat.messages.isNotEmpty() || shouldShowActivityBubble
+
+    // Floating Glass Date Indicator: inspect the visually topmost visible message in reverseLayout = true
+    val currentVisibleDateHeader by remember(listState, activeChat.messages, hasBottomActivitySlot) {
         derivedStateOf {
             if (activeChat.messages.isEmpty()) null
             else {
-                val offset = if (allMessages.size > visibleMessageCount) 1 else 0
-                val itemIdx = (listState.firstVisibleItemIndex - offset).coerceIn(0, (activeChat.messages.size - 1).coerceAtLeast(0))
-                val msg = activeChat.messages.getOrNull(itemIdx)
-                msg?.timestamp?.let { ChatAdapters.formatMessageDateHeader(it) }
+                val topVisibleMsgItem = listState.layoutInfo.visibleItemsInfo.lastOrNull { item ->
+                    item.key as? String !in ChatMessageListCoordinates.NON_MESSAGE_ITEM_KEYS
+                } ?: listState.layoutInfo.visibleItemsInfo.lastOrNull()
+                val chronIdx = ChatMessageListCoordinates.lazyIndexToChronologicalIndex(
+                    lazyIndex = topVisibleMsgItem?.index ?: 0,
+                    messageCount = activeChat.messages.size,
+                    hasBottomActivitySlot = hasBottomActivitySlot
+                )
+                activeChat.messages.getOrNull(chronIdx)?.timestamp?.let { ChatAdapters.formatMessageDateHeader(it) }
             }
         }
     }
@@ -351,54 +368,57 @@ fun ActiveChatMessageStream(
     Box(modifier = modifier) {
         LazyColumn(
             state = listState,
+            reverseLayout = true,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 14.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 10.dp)
+            contentPadding = PaddingValues(top = 10.dp, bottom = 8.dp)
         ) {
-            // Top Loading Indicator when paging in older messages
-            if (allMessages.size > visibleMessageCount) {
-                item(key = "top_history_loading") {
+            // Empty State (centered vertically in full viewport even with reverseLayout = true)
+            if (activeChat.messages.isEmpty() && !shouldShowActivityBubble) {
+                item(key = ChatMessageListCoordinates.EMPTY_PLACEHOLDER_KEY) {
+                    val chatGraphicState = rememberAppleGraphicAnimationState()
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
+                        modifier = Modifier.fillParentMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.iosBlue.copy(alpha = 0.6f)
+                        AppleEmptyStateView(
+                            graphic = {
+                                AppleChatGraphic(
+                                    modifier = Modifier.size(150.dp),
+                                    state = chatGraphicState,
+                                    enableClickToAnimate = true
+                                )
+                            },
+                            title = "Say Hello!",
+                            subtitle = "Send a message, photo, or voice note to begin chatting.",
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
                         )
                     }
                 }
             }
 
-            // Empty State
-            if (activeChat.messages.isEmpty()) {
-                item {
-                    val chatGraphicState = rememberAppleGraphicAnimationState()
-                    AppleEmptyStateView(
-                        graphic = {
-                            AppleChatGraphic(
-                                modifier = Modifier.size(150.dp),
-                                state = chatGraphicState,
-                                enableClickToAnimate = true
-                            )
-                        },
-                        title = "Say Hello!",
-                        subtitle = "Send a message, photo, or voice note to begin chatting.",
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
+            // Slot 0 (Visual Bottom directly above input bar): Live Remote Typing / Recording Activity Bubble
+            if (hasBottomActivitySlot) {
+                item(key = ChatMessageListCoordinates.TYPING_SLOT_KEY) {
+                    TypingActivityBubble(
+                        visible = shouldShowActivityBubble,
+                        isRecordingActive = isRecordingActive,
+                        otherTypingUsers = otherTypingUsers,
+                        activeChatType = activeChat.type,
+                        fallbackAvatar = activeChat.avatar,
+                        chatViewModel = chatViewModel
                     )
                 }
             }
 
-            // Messages List
+            // Messages List (newest at revIndex = 0 sitting flush above input bar -> oldest upward)
             itemsIndexed(
-                items = activeChat.messages,
+                items = reversedMessages,
                 key = { _, msg -> msg.id },
                 contentType = { _, msg -> msg.mediaType ?: "text" }
-            ) { index, msg ->
+            ) { revIndex, msg ->
+                val index = activeChat.messages.lastIndex - revIndex
                 val isOutgoing = msg.senderId == currentUser.id
                 val prevMsg = if (index > 0) activeChat.messages[index - 1] else null
                 val isConsecutive = prevMsg != null && prevMsg.senderId == msg.senderId && prevMsg.mediaType != "call" && (prevMsg.mediaType == msg.mediaType || (prevMsg.mediaType in listOf("text", null) && msg.mediaType in listOf("text", null)))
@@ -576,8 +596,12 @@ fun ActiveChatMessageStream(
                             coroutineScope.launch {
                                 val targetIdx = activeChat.messages.indexOfFirst { it.id == targetMsgId }
                                 if (targetIdx != -1) {
-                                    val offsetHeader = (if (allMessages.size > visibleMessageCount) 1 else 0)
-                                    listState.animateScrollToItem((targetIdx + offsetHeader).coerceAtLeast(0))
+                                    val lazyIdx = ChatMessageListCoordinates.chronologicalToLazyIndex(
+                                        chronIndex = targetIdx,
+                                        messageCount = activeChat.messages.size,
+                                        hasBottomActivitySlot = hasBottomActivitySlot
+                                    )
+                                    listState.animateScrollToItem(lazyIdx)
                                     quoteHighlightedMessageId = targetMsgId
                                     delay(1200L)
                                     quoteHighlightedMessageId = null
@@ -588,8 +612,12 @@ fun ActiveChatMessageStream(
                                         delay(80L)
                                         val newIdx = activeChat.messages.indexOfFirst { it.id == targetMsgId }
                                         if (newIdx != -1) {
-                                            val offsetHeader = (if (allMessages.size > visibleMessageCount) 1 else 0)
-                                            listState.animateScrollToItem((newIdx + offsetHeader).coerceAtLeast(0))
+                                            val lazyIdx = ChatMessageListCoordinates.chronologicalToLazyIndex(
+                                                chronIndex = newIdx,
+                                                messageCount = activeChat.messages.size,
+                                                hasBottomActivitySlot = hasBottomActivitySlot
+                                            )
+                                            listState.animateScrollToItem(lazyIdx)
                                             quoteHighlightedMessageId = targetMsgId
                                             delay(1200L)
                                             quoteHighlightedMessageId = null
@@ -615,337 +643,145 @@ fun ActiveChatMessageStream(
                 val unreadThresholdIndex = if (unreadMessageThreshold > 0) {
                     (activeChat.messages.size - unreadMessageThreshold).coerceAtLeast(0)
                 } else -1
+                val showDateHeader = index == 0 || (prevMsg != null && ChatAdapters.isDifferentDay(prevMsg.timestamp, msg.timestamp))
 
-                if (index == unreadThresholdIndex && unreadMessageThreshold > 0) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (index == unreadThresholdIndex && unreadMessageThreshold > 0) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
-                                .height(1.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            colors.iosBlue.copy(alpha = 0.55f),
-                                            Color.Transparent
+                                .padding(top = 10.dp, bottom = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp)
+                                    .height(1.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                colors.iosBlue.copy(alpha = 0.55f),
+                                                Color.Transparent
+                                            )
                                         )
                                     )
-                                )
-                        )
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .shadow(
+                                        elevation = 2.dp,
+                                        shape = RoundedCornerShape(12.dp),
+                                        ambientColor = Color.Black.copy(alpha = 0.08f),
+                                        spotColor = Color.Black.copy(alpha = 0.04f)
+                                    )
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (colors.isLight) Color(0xF4F0F6FF)
+                                        else Color(0xEE1A2538)
+                                    )
+                                    .border(
+                                        0.6.dp,
+                                        colors.iosBlue.copy(alpha = 0.45f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .background(colors.iosBlue, CircleShape)
+                                    )
+                                    Text(
+                                        text = "${unreadMessageThreshold} Unread Message${if (unreadMessageThreshold > 1) "s" else ""}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.iosBlue,
+                                        letterSpacing = 0.2.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (showDateHeader) {
+                        val dateHeaderStr = ChatAdapters.formatMessageDateHeader(msg.timestamp)
                         Box(
                             modifier = Modifier
-                                .shadow(
-                                    elevation = 2.dp,
-                                    shape = RoundedCornerShape(12.dp),
-                                    ambientColor = Color.Black.copy(alpha = 0.08f),
-                                    spotColor = Color.Black.copy(alpha = 0.04f)
-                                )
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (colors.isLight) Color(0xF4F0F6FF)
-                                    else Color(0xEE1A2538)
-                                )
-                                .border(
-                                    0.6.dp,
-                                    colors.iosBlue.copy(alpha = 0.45f),
-                                    RoundedCornerShape(12.dp)
-                                )
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .fillMaxWidth()
+                                .padding(top = if (index == 0) 4.dp else 14.dp, bottom = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp)
+                                    .height(0.6.dp)
+                                    .background(colors.borderSubtle.copy(alpha = 0.45f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .shadow(
+                                        elevation = 1.5.dp,
+                                        shape = RoundedCornerShape(14.dp),
+                                        ambientColor = Color.Black.copy(alpha = 0.06f),
+                                        spotColor = Color.Black.copy(alpha = 0.03f)
+                                    )
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (colors.isLight) Color(0xF6FFFFFF) else Color(0xEE17202D))
+                                    .border(0.5.dp, if (colors.isLight) Color(0x22000000) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 13.dp, vertical = 3.5.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .background(colors.iosBlue, CircleShape)
-                                )
                                 Text(
-                                    text = "${unreadMessageThreshold} Unread Message${if (unreadMessageThreshold > 1) "s" else ""}",
+                                    text = dateHeaderStr,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = colors.iosBlue,
+                                    color = colors.textMuted,
                                     letterSpacing = 0.2.sp
                                 )
                             }
                         }
                     }
-                }
 
-                val showDateHeader = index == 0 || (prevMsg != null && ChatAdapters.isDifferentDay(prevMsg.timestamp, msg.timestamp))
-                if (showDateHeader) {
-                    val dateHeaderStr = ChatAdapters.formatMessageDateHeader(msg.timestamp)
+                    MessageRow(
+                        message = msg,
+                        isOutgoing = isOutgoing,
+                        isConsecutive = isConsecutive,
+                        isNextSame = isNextSame,
+                        searchQuery = searchInsideQuery,
+                        senderAvatar = activeChat.avatar,
+                        showSenderName = (activeChat.type == "group") && !isOutgoing,
+                        senderDisplayName = msg.senderName,
+                        isSelectionMode = isMessageSelectionMode,
+                        isSelected = selectedMessageIds.contains(msg.id),
+                        isHighlighted = (effectiveHighlightedId == msg.id),
+                        config = bubbleConfig,
+                        currentUserId = currentUser.id,
+                        callbacks = rowCallbacks,
+                        modifier = Modifier.padding(vertical = if (isConsecutive) 1.5.dp else 4.dp)
+                    )
+                }
+            }
+
+            // Visual Top Loading Indicator (end of LazyColumn under reverseLayout = true)
+            if (allMessages.size > visibleMessageCount) {
+                item(key = ChatMessageListCoordinates.TOP_LOADING_KEY) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = if (index == 0) 4.dp else 14.dp, bottom = 8.dp),
+                            .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
-                                .height(0.6.dp)
-                                .background(colors.borderSubtle.copy(alpha = 0.45f))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.iosBlue.copy(alpha = 0.6f)
                         )
-                        Box(
-                            modifier = Modifier
-                                .shadow(
-                                    elevation = 1.5.dp,
-                                    shape = RoundedCornerShape(14.dp),
-                                    ambientColor = Color.Black.copy(alpha = 0.06f),
-                                    spotColor = Color.Black.copy(alpha = 0.03f)
-                                )
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (colors.isLight) Color(0xF6FFFFFF) else Color(0xEE17202D))
-                                .border(0.5.dp, if (colors.isLight) Color(0x22000000) else Color(0x22FFFFFF), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 13.dp, vertical = 3.5.dp)
-                        ) {
-                            Text(
-                                text = dateHeaderStr,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textMuted,
-                                letterSpacing = 0.2.sp
-                            )
-                        }
-                    }
-                }
-
-                MessageRow(
-                    message = msg,
-                    isOutgoing = isOutgoing,
-                    isConsecutive = isConsecutive,
-                    isNextSame = isNextSame,
-                    searchQuery = searchInsideQuery,
-                    senderAvatar = activeChat.avatar,
-                    showSenderName = (activeChat.type == "group") && !isOutgoing,
-                    senderDisplayName = msg.senderName,
-                    isSelectionMode = isMessageSelectionMode,
-                    isSelected = selectedMessageIds.contains(msg.id),
-                    isHighlighted = (effectiveHighlightedId == msg.id),
-                    config = bubbleConfig,
-                    currentUserId = currentUser.id,
-                    callbacks = rowCallbacks,
-                    modifier = Modifier.padding(vertical = if (isConsecutive) 1.5.dp else 4.dp)
-                )
-            }
-
-            item {
-                AnimatedVisibility(
-                    visible = shouldShowActivityBubble,
-                    enter = expandVertically(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    ) + fadeIn(tween(180)),
-                    exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
-                ) {
-                    val context = androidx.compose.ui.platform.LocalContext.current
-                    val isReducedMotion = remember(context) {
-                        try {
-                            android.provider.Settings.Global.getFloat(
-                                context.contentResolver,
-                                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-                                1f
-                            ) == 0f
-                        } catch (_: Exception) {
-                            false
-                        }
-                    }
-
-                    val otherActiveUids = otherTypingUsers.keys.toList()
-                    val isMultipleGroupTyping = activeChat.type == "group" && otherActiveUids.size > 1
-
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp)
-                    ) {
-                        if (isMultipleGroupTyping) {
-                            // Stacked overlapping avatars for multi-participant group activity (WhatsApp spec)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy((-8).dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                otherActiveUids.take(3).forEach { uid ->
-                                    val userProf = chatViewModel?.getUserProfile(uid)
-                                    val av = userProf?.avatarUrl?.ifBlank { activeChat.avatar } ?: activeChat.avatar
-                                    AsyncImage(
-                                        model = av,
-                                        contentDescription = "Avatar",
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .border(1.5.dp, colors.chatBg, CircleShape),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                }
-                            }
-                        } else {
-                            // Bubble only shows for remote activity, so always use the remote user avatar
-                            val singleAvatar = run {
-                                val singleUid = otherActiveUids.firstOrNull()
-                                if (singleUid != null) {
-                                    val userProf = chatViewModel?.getUserProfile(singleUid)
-                                    userProf?.avatarUrl?.ifBlank { activeChat.avatar } ?: activeChat.avatar
-                                } else {
-                                    activeChat.avatar
-                                }
-                            }
-                            AsyncImage(
-                                model = singleAvatar,
-                                contentDescription = "Avatar",
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp))
-                                .background(colors.bubbleGray)
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .semantics {
-                                    liveRegion = LiveRegionMode.Polite
-                                    contentDescription = if (isRecordingActive) "Recording audio" else "Typing"
-                                }
-                        ) {
-                            if (isRecordingActive) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (isReducedMotion) {
-                                        LucideMic(tint = colors.success, size = 14.dp)
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.height(13.dp)
-                                        ) {
-                                            repeat(4) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(2.5.dp)
-                                                        .height(7.dp)
-                                                        .background(colors.success, RoundedCornerShape(1.dp))
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        val infMic = rememberInfiniteTransition(label = "bubbleMicPulse")
-                                        val micAlpha by infMic.animateFloat(
-                                            initialValue = 0.45f,
-                                            targetValue = 1f,
-                                            animationSpec = infiniteRepeatable(
-                                                animation = tween(550, easing = LinearEasing),
-                                                repeatMode = RepeatMode.Reverse
-                                            ),
-                                            label = "micAlpha"
-                                        )
-                                        LucideMic(tint = colors.success.copy(alpha = micAlpha), size = 14.dp)
-
-                                        // Live animated 4-bar audio equalizer
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.height(13.dp)
-                                        ) {
-                                            val speeds = listOf(360, 480, 420, 540)
-                                            val delays = listOf(0, 110, 220, 140)
-                                            repeat(4) { bIdx ->
-                                                val infBar = rememberInfiniteTransition(label = "recBar$bIdx")
-                                                val barH by infBar.animateFloat(
-                                                    initialValue = 3f,
-                                                    targetValue = 12f,
-                                                    animationSpec = infiniteRepeatable(
-                                                        animation = tween(speeds[bIdx], delayMillis = delays[bIdx], easing = FastOutSlowInEasing),
-                                                        repeatMode = RepeatMode.Reverse
-                                                    ),
-                                                    label = "recBarH$bIdx"
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(2.5.dp)
-                                                        .height(barH.dp)
-                                                        .background(colors.success, RoundedCornerShape(1.dp))
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Text(
-                                        text = "Recording audio...",
-                                        fontSize = 13.sp,
-                                        color = colors.success,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            } else {
-                                if (isReducedMotion) {
-                                    // Static dots for reduced motion accessibility
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-                                    ) {
-                                        repeat(3) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.textMuted.copy(alpha = 0.8f))
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    val infiniteTransition = rememberInfiniteTransition(label = "typingDots")
-                                    val dy0 by infiniteTransition.animateFloat(0f, -4.5f, infiniteRepeatable(tween(450, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy0")
-                                    val dy1 by infiniteTransition.animateFloat(0f, -4.5f, infiniteRepeatable(tween(450, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy1")
-                                    val dy2 by infiniteTransition.animateFloat(0f, -4.5f, infiniteRepeatable(tween(450, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy2")
-
-                                    val alpha0 by infiniteTransition.animateFloat(0.45f, 1.0f, infiniteRepeatable(tween(450, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "alpha0")
-                                    val alpha1 by infiniteTransition.animateFloat(0.45f, 1.0f, infiniteRepeatable(tween(450, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "alpha1")
-                                    val alpha2 by infiniteTransition.animateFloat(0.45f, 1.0f, infiniteRepeatable(tween(450, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "alpha2")
-
-                                    val scale0 by infiniteTransition.animateFloat(0.85f, 1.15f, infiniteRepeatable(tween(450, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scale0")
-                                    val scale1 by infiniteTransition.animateFloat(0.85f, 1.15f, infiniteRepeatable(tween(450, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scale1")
-                                    val scale2 by infiniteTransition.animateFloat(0.85f, 1.15f, infiniteRepeatable(tween(450, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scale2")
-
-                                    val dots = listOf(Triple(dy0, alpha0, scale0), Triple(dy1, alpha1, scale1), Triple(dy2, alpha2, scale2))
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
-                                    ) {
-                                        dots.forEach { (dy, alpha, scale) ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .offset(y = dy.dp)
-                                                    .graphicsLayer {
-                                                        scaleX = scale
-                                                        scaleY = scale
-                                                        this.alpha = alpha
-                                                    }
-                                                    .clip(CircleShape)
-                                                    .background(colors.textMuted.copy(alpha = alpha))
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1048,13 +884,11 @@ fun ActiveChatMessageStream(
                             userScrolledAway = false
                             isPinnedToBottom = true
                             coroutineScope.launch {
-                                val total = listState.layoutInfo.totalItemsCount
-                                val targetIndex = (total - 1).coerceAtLeast(0)
                                 val firstVis = listState.firstVisibleItemIndex
-                                if (targetIndex - firstVis > 18) {
-                                    listState.scrollToItem((targetIndex - 8).coerceAtLeast(0))
+                                if (firstVis > 18) {
+                                    listState.scrollToItem(8)
                                 }
-                                listState.animateScrollToItem(targetIndex, Int.MAX_VALUE / 2)
+                                listState.animateScrollToItem(0)
                                 onReachedBottom()
                             }
                         },
@@ -1085,6 +919,226 @@ fun ActiveChatMessageStream(
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TypingActivityBubble(
+    visible: Boolean,
+    isRecordingActive: Boolean,
+    otherTypingUsers: Map<String, String>,
+    activeChatType: String,
+    fallbackAvatar: String,
+    chatViewModel: ChatViewModel?
+) {
+    val colors = LocalChatColors.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        ) + fadeIn(tween(180)),
+        exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+    ) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val isReducedMotion = remember(context) {
+            try {
+                android.provider.Settings.Global.getFloat(
+                    context.contentResolver,
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1f
+                ) == 0f
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        val otherActiveUids = otherTypingUsers.keys.toList()
+        val isMultipleGroupTyping = activeChatType == "group" && otherActiveUids.size > 1
+
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp)
+        ) {
+            if (isMultipleGroupTyping) {
+                val topAvatars = otherActiveUids.take(3)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy((-8).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (idx in topAvatars.indices) {
+                        val uid = topAvatars[idx]
+                        val userProf = chatViewModel?.getUserProfile(uid)
+                        val av = userProf?.avatarUrl?.ifBlank { fallbackAvatar } ?: fallbackAvatar
+                        AsyncImage(
+                            model = av,
+                            contentDescription = "Avatar",
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .border(1.5.dp, colors.chatBg, CircleShape),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                }
+            } else {
+                val singleAvatar = run {
+                    val singleUid = otherActiveUids.firstOrNull()
+                    if (singleUid != null) {
+                        val userProf = chatViewModel?.getUserProfile(singleUid)
+                        userProf?.avatarUrl?.ifBlank { fallbackAvatar } ?: fallbackAvatar
+                    } else {
+                        fallbackAvatar
+                    }
+                }
+                AsyncImage(
+                    model = singleAvatar,
+                    contentDescription = "Avatar",
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 4.dp))
+                    .background(colors.bubbleGray)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = if (isRecordingActive) "Recording audio" else "Typing"
+                    }
+            ) {
+                if (isRecordingActive) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isReducedMotion) {
+                            LucideMic(tint = colors.success, size = 14.dp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.height(13.dp)
+                            ) {
+                                repeat(4) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.5.dp)
+                                            .height(7.dp)
+                                            .background(colors.success, RoundedCornerShape(1.dp))
+                                    )
+                                }
+                            }
+                        } else {
+                            val infMic = rememberInfiniteTransition(label = "bubbleMicPulse")
+                            val micAlpha by infMic.animateFloat(
+                                initialValue = 0.45f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(550, easing = LinearEasing),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "micAlpha"
+                            )
+                            LucideMic(tint = colors.success.copy(alpha = micAlpha), size = 14.dp)
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.height(13.dp)
+                            ) {
+                                val speeds = listOf(360, 480, 420, 540)
+                                val delays = listOf(0, 110, 220, 140)
+                                repeat(4) { bIdx ->
+                                    val infBar = rememberInfiniteTransition(label = "recBar$bIdx")
+                                    val barH by infBar.animateFloat(
+                                        initialValue = 3f,
+                                        targetValue = 12f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(speeds[bIdx], delayMillis = delays[bIdx], easing = FastOutSlowInEasing),
+                                            repeatMode = RepeatMode.Reverse
+                                        ),
+                                        label = "recBarH$bIdx"
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.5.dp)
+                                            .height(barH.dp)
+                                            .background(colors.success, RoundedCornerShape(1.dp))
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Recording audio...",
+                            fontSize = 13.sp,
+                            color = colors.success,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                } else {
+                    if (isReducedMotion) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                        ) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.textMuted.copy(alpha = 0.8f))
+                                )
+                            }
+                        }
+                    } else {
+                        val infiniteTransition = rememberInfiniteTransition(label = "typingDots")
+                        val dy0 by infiniteTransition.animateFloat(0f, -4.5f, infiniteRepeatable(tween(450, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy0")
+                        val dy1 by infiniteTransition.animateFloat(0f, -4.5f, infiniteRepeatable(tween(450, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy1")
+                        val dy2 by infiniteTransition.animateFloat(0f, -4.5f, infiniteRepeatable(tween(450, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "dy2")
+
+                        val alpha0 by infiniteTransition.animateFloat(0.45f, 1.0f, infiniteRepeatable(tween(450, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "alpha0")
+                        val alpha1 by infiniteTransition.animateFloat(0.45f, 1.0f, infiniteRepeatable(tween(450, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "alpha1")
+                        val alpha2 by infiniteTransition.animateFloat(0.45f, 1.0f, infiniteRepeatable(tween(450, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "alpha2")
+
+                        val scale0 by infiniteTransition.animateFloat(0.85f, 1.15f, infiniteRepeatable(tween(450, delayMillis = 0, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scale0")
+                        val scale1 by infiniteTransition.animateFloat(0.85f, 1.15f, infiniteRepeatable(tween(450, delayMillis = 140, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scale1")
+                        val scale2 by infiniteTransition.animateFloat(0.85f, 1.15f, infiniteRepeatable(tween(450, delayMillis = 280, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "scale2")
+
+                        val dots = listOf(Triple(dy0, alpha0, scale0), Triple(dy1, alpha1, scale1), Triple(dy2, alpha2, scale2))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+                        ) {
+                            for (i in dots.indices) {
+                                val (dy, alpha, scale) = dots[i]
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .offset(y = dy.dp)
+                                        .graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                            this.alpha = alpha
+                                        }
+                                        .clip(CircleShape)
+                                        .background(colors.textMuted.copy(alpha = alpha))
+                                )
+                            }
+                        }
                     }
                 }
             }

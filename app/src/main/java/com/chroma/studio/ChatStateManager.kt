@@ -58,7 +58,9 @@ object ChatStateManager {
     private val eventDeduplicator = com.chroma.studio.chat.data.InAppEventDeduplicator(ttlMs = 120_000L)
 
     // 1. Current user ID
-    private val _currentUserId = MutableStateFlow<String?>(FirebaseAuth.getInstance().currentUser?.uid)
+    private val _currentUserId = MutableStateFlow<String?>(
+        runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull()
+    )
     val currentUserId: StateFlow<String?> = _currentUserId.asStateFlow()
 
     fun setCurrentUserId(userId: String?) {
@@ -103,6 +105,9 @@ object ChatStateManager {
             _isChatSurfaceVisible.value = visible
             Log.d(TAG, "Chat surface visible updated: $visible")
         }
+        if (visible && _isAppInForeground.value) {
+            dismissIslandForActiveChat()
+        }
     }
 
     fun setActiveRecipientId(recipientId: String?) {
@@ -113,6 +118,9 @@ object ChatStateManager {
     fun setActiveRoomId(roomId: String?) {
         _activeRoomId.value = roomId
         DynamicIslandManager.currentlyActiveRoomId = roomId
+        if (!roomId.isNullOrBlank() && _isAppInForeground.value && _isChatSurfaceVisible.value) {
+            dismissIslandForActiveChat()
+        }
         Log.d(TAG, "Active room ID updated: $roomId")
     }
 
@@ -120,7 +128,24 @@ object ChatStateManager {
         _activeRecipientId.value = recipientId
         _activeRoomId.value = roomId
         DynamicIslandManager.currentlyActiveRoomId = roomId
+        if ((!roomId.isNullOrBlank() || !recipientId.isNullOrBlank()) &&
+            _isAppInForeground.value &&
+            _isChatSurfaceVisible.value
+        ) {
+            dismissIslandForActiveChat()
+        }
         Log.d(TAG, "Active chat updated: recipientId=$recipientId, roomId=$roomId")
+    }
+
+    private fun dismissIslandForActiveChat() {
+        val roomId = _activeRoomId.value ?: DynamicIslandManager.currentlyActiveRoomId
+        val recipientId = _activeRecipientId.value
+        if (!roomId.isNullOrBlank() || !recipientId.isNullOrBlank()) {
+            DynamicIslandManager.dismissChatMessagesForRoom(
+                roomId = roomId.orEmpty(),
+                senderId = recipientId.orEmpty()
+            )
+        }
     }
 
     fun clearActiveChat() {
@@ -131,36 +156,70 @@ object ChatStateManager {
         Log.d(TAG, "Active chat cleared")
     }
 
+    fun doRoomIdsMatch(roomA: String?, roomB: String?, currentUid: String? = null): Boolean {
+        val uid = currentUid?.takeIf { it.isNotBlank() }
+            ?: _currentUserId.value
+            ?: runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty()
+        return com.chroma.studio.chat.data.ChatRoomSuppressionLogic.doRoomIdsMatch(
+            roomA = roomA,
+            roomB = roomB,
+            currentUid = uid
+        )
+    }
+
+    /**
+     * Pure helper deciding whether a visible foreground chat conversation surface is open
+     * either on the dedicated `chat/{roomId}` route or inside the Messages tab (`page == 3`).
+     */
+    fun isChatSurfaceActiveForRoute(
+        currentRoute: String?,
+        fullRoute: String?,
+        pagerPage: Int,
+        activeRoomId: String?,
+        isInsideChatTab: Boolean,
+        isHomeResumed: Boolean
+    ): Boolean = com.chroma.studio.chat.data.ChatRoomSuppressionLogic.isChatSurfaceActiveForRoute(
+        currentRoute = currentRoute,
+        fullRoute = fullRoute,
+        pagerPage = pagerPage,
+        activeRoomId = activeRoomId,
+        isInsideChatTab = isInsideChatTab,
+        isHomeResumed = isHomeResumed
+    )
+
     /**
      * Checks whether the user currently has this exact room open, foregrounded, and visible.
      * Normalizes DM room IDs so uidA_uidB / uidB_uidA / direct_uidB resolve identically.
      */
     fun isChatScreenVisible(roomId: String?): Boolean {
-        if (!_isAppInForeground.value || !_isChatSurfaceVisible.value) return false
-        val targetRoom = roomId?.takeIf { it.isNotBlank() } ?: return false
-        val activeRoom = (_activeRoomId.value ?: DynamicIslandManager.currentlyActiveRoomId)
-            ?.takeIf { it.isNotBlank() } ?: return false
-        if (activeRoom == targetRoom) return true
-
-        val uid = _currentUserId.value ?: FirebaseAuth.getInstance().currentUser?.uid ?: ""
-        if (uid.isBlank()) return false
-        val normActive = com.chroma.studio.data.OnlineStatusManager.normalizeRoomId(activeRoom, uid)
-        val normTarget = com.chroma.studio.data.OnlineStatusManager.normalizeRoomId(targetRoom, uid)
-        return normActive == normTarget
+        val uid = _currentUserId.value
+            ?: runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty()
+        return com.chroma.studio.chat.data.ChatRoomSuppressionLogic.shouldSuppressChatBanner(
+            isAppInForeground = _isAppInForeground.value,
+            isChatSurfaceVisible = _isChatSurfaceVisible.value,
+            activeRoomId = _activeRoomId.value ?: DynamicIslandManager.currentlyActiveRoomId,
+            activeRecipientId = _activeRecipientId.value,
+            targetRoomId = roomId,
+            targetSenderId = null,
+            currentUid = uid
+        )
     }
 
     /**
      * Determines whether the user is actively viewing this specific chat room or recipient.
      */
     fun isChatActive(recipientId: String?, roomId: String? = null): Boolean {
-        if (!_isAppInForeground.value || !_isChatSurfaceVisible.value) return false
-        val curRecip = _activeRecipientId.value
-        val curRoom = _activeRoomId.value ?: DynamicIslandManager.currentlyActiveRoomId
-
-        val matchesRecipient = !recipientId.isNullOrBlank() && (curRecip == recipientId || curRoom == recipientId)
-        val matchesRoom = isChatScreenVisible(roomId) || (!roomId.isNullOrBlank() && (curRoom == roomId || curRecip == roomId))
-
-        return matchesRecipient || matchesRoom
+        val uid = _currentUserId.value
+            ?: runCatching { FirebaseAuth.getInstance().currentUser?.uid }.getOrNull().orEmpty()
+        return com.chroma.studio.chat.data.ChatRoomSuppressionLogic.shouldSuppressChatBanner(
+            isAppInForeground = _isAppInForeground.value,
+            isChatSurfaceVisible = _isChatSurfaceVisible.value,
+            activeRoomId = _activeRoomId.value ?: DynamicIslandManager.currentlyActiveRoomId,
+            activeRecipientId = _activeRecipientId.value,
+            targetRoomId = roomId,
+            targetSenderId = recipientId,
+            currentUid = uid
+        )
     }
 
     /**
@@ -183,6 +242,12 @@ object ChatStateManager {
      * deduplicating repeat emissions for the same message within the TTL window.
      */
     fun emitInAppEvent(event: ChatInAppEvent) {
+        if (isChatScreenVisible(event.roomId) ||
+            isChatActive(recipientId = event.senderId, roomId = event.roomId)
+        ) {
+            Log.d(TAG, "Suppressed in-app event because active chat is already open: room=${event.roomId}, sender=${event.senderId}")
+            return
+        }
         val dedupKey = event.canonicalKey()
         if (!markAndCheckEventNotDuplicate(dedupKey)) {
             Log.d(TAG, "Dropped duplicate in-app event for key=$dedupKey")
@@ -194,6 +259,7 @@ object ChatStateManager {
         // Trigger the Dynamic Island in-app overlay HUD
         DynamicIslandManager.showChatMessage(
             roomId = event.roomId,
+            senderId = event.senderId,
             messageId = event.messageId,
             senderName = event.senderName,
             messageText = event.messageText,

@@ -143,28 +143,40 @@ fun GlobalFxPanel(vm: ChromaViewModel, modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
 
-            // ── AI PROMPT (kept as-is per request) ──────────────────────────
+            // ── AI PROMPT ──────────────────────────────────────────────────
             item {
                 val generateButtonLayers = remember(com.chroma.studio.ui.screens.GENERATE_BUTTON_BG_JSON) {
                     com.chroma.studio.data.WorkRepository(context).deserializeLayers(com.chroma.studio.ui.screens.GENERATE_BUTTON_BG_JSON)
                 }
-                
+                var isGeneratingPrompt by remember { mutableStateOf(false) }
+
                 Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(2.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(16.dp))) {
-                    com.chroma.studio.ui.components.CanvasPreview(layers = generateButtonLayers, shape = "full", borderColor = Color.Transparent, modifier = Modifier.fillMaxSize())
-                    Box(modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.3f), Color.Transparent)))) // Glossy overlay
-                    
+                    com.chroma.studio.ui.components.CanvasPreview(
+                        layers = generateButtonLayers,
+                        shape = "full",
+                        borderColor = Color.Transparent,
+                        fillContainer = true,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Box(modifier = Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.3f), Color.Transparent)))) // Glossy overlay
+
                     FxSectionCard(
                         title = "SMART PROMPT-TO-PALETTE",
                         icon = AiWaveSphereVector,
                         defaultExpanded = true,
                         backgroundColor = Color.Transparent
                     ) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedTextField(
                                 value = vm.promptText,
                                 onValueChange = { vm.updatePromptText(it) },
                                 placeholder = { Text("e.g., Cyberpunk sunset", color = colors.textMuted, fontSize = 12.sp) },
-                                modifier = Modifier.weight(1f).height(48.dp),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
                                 textStyle = TextStyle(fontSize = 12.sp, color = colors.textMain),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     unfocusedBorderColor = colors.glassBorder,
@@ -175,7 +187,9 @@ fun GlobalFxPanel(vm: ChromaViewModel, modifier: Modifier = Modifier) {
                                 shape = RoundedCornerShape(8.dp)
                             )
                             GlassButton(
+                                enabled = !isGeneratingPrompt,
                                 onClick = {
+                                    if (isGeneratingPrompt) return@GlassButton
                                     val usageManager = com.chroma.studio.data.UsageManager(context)
                                     if (!usageManager.canGenerate()) {
                                         android.widget.Toast.makeText(context, "Daily generation limit reached", android.widget.Toast.LENGTH_SHORT).show()
@@ -185,15 +199,19 @@ fun GlobalFxPanel(vm: ChromaViewModel, modifier: Modifier = Modifier) {
                                         android.widget.Toast.makeText(context, "Please login to generate", android.widget.Toast.LENGTH_SHORT).show()
                                         return@GlassButton
                                     }
+                                    isGeneratingPrompt = true
+                                    val promptInput = vm.promptText.ifBlank { "vibrant liquid glass aurora gradient" }
                                     scope.launch(Dispatchers.IO) {
                                         try {
-                                            val generated = com.chroma.studio.ai.AIGenerator.generateGradientLayers(vm.promptText)
+                                            val generated = com.chroma.studio.ai.AIGenerator.generateGradientLayers(promptInput)
                                             launch(Dispatchers.Main) {
                                                 vm.setLayersFromAI(generated)
                                                 usageManager.incrementGeneration()
+                                                isGeneratingPrompt = false
                                             }
                                         } catch (e: Exception) {
                                             launch(Dispatchers.Main) {
+                                                isGeneratingPrompt = false
                                                 android.widget.Toast.makeText(context, "Error: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
                                             }
                                         }
@@ -204,7 +222,15 @@ fun GlobalFxPanel(vm: ChromaViewModel, modifier: Modifier = Modifier) {
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary)
                             ) {
-                                FluentDiamondGemIcon(modifier = Modifier.size(24.dp), includeSoftShadow = true)
+                                if (isGeneratingPrompt) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.onPrimary
+                                    )
+                                } else {
+                                    FluentDiamondGemIcon(modifier = Modifier.size(24.dp), includeSoftShadow = true)
+                                }
                             }
                         }
                     }
@@ -216,10 +242,16 @@ fun GlobalFxPanel(vm: ChromaViewModel, modifier: Modifier = Modifier) {
                 val generateButtonLayers = remember(com.chroma.studio.ui.screens.GENERATE_BUTTON_BG_JSON) {
                     com.chroma.studio.data.WorkRepository(context).deserializeLayers(com.chroma.studio.ui.screens.GENERATE_BUTTON_BG_JSON)
                 }
-                
+
                 Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(2.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(16.dp))) {
-                    com.chroma.studio.ui.components.CanvasPreview(layers = generateButtonLayers, shape = "full", borderColor = Color.Transparent, modifier = Modifier.fillMaxSize())
-                    Box(modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.3f), Color.Transparent)))) // Glossy overlay
+                    com.chroma.studio.ui.components.CanvasPreview(
+                        layers = generateButtonLayers,
+                        shape = "full",
+                        borderColor = Color.Transparent,
+                        fillContainer = true,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Box(modifier = Modifier.matchParentSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.3f), Color.Transparent)))) // Glossy overlay
                     
                     FxSectionCard(
                         title = "EXTRACT FROM IMAGE", 

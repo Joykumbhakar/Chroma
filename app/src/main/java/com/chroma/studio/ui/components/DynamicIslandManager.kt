@@ -189,6 +189,31 @@ class DynamicIslandQueueCoordinator(
         }
     }
 
+    /**
+     * Removes any pending queued items matching [predicate] and dismisses the currently
+     * visible presentation if it matches, promoting the next non-matching item if any.
+     */
+    fun dismissMatching(predicate: (DynamicIslandEvent) -> Boolean) {
+        synchronized(lock) {
+            val iter = pendingQueue.iterator()
+            while (iter.hasNext()) {
+                if (predicate(iter.next().event)) {
+                    iter.remove()
+                }
+            }
+            val current = _currentPresentation.value
+            if (current != null && predicate(current.event)) {
+                userInteracting = false
+                _currentPresentation.value = if (!suppressed && pendingQueue.isNotEmpty()) {
+                    pendingQueue.removeFirst()
+                } else {
+                    null
+                }
+            }
+            syncPendingCountLocked()
+        }
+    }
+
     fun pendingCount(): Int = synchronized(lock) { pendingQueue.size }
 }
 
@@ -198,6 +223,7 @@ class DynamicIslandQueueCoordinator(
 sealed class DynamicIslandEvent {
     data class ChatMessage(
         val roomId: String,
+        val senderId: String = "",
         val messageId: String = "",
         val senderName: String,
         val messageText: String,
@@ -359,6 +385,21 @@ object DynamicIslandManager {
         coordinator.dismiss(expectedInstanceId)
     }
 
+    fun dismissChatMessagesForRoom(roomId: String, senderId: String = "") {
+        if (roomId.isBlank() && senderId.isBlank()) return
+        coordinator.dismissMatching { event ->
+            if (event !is DynamicIslandEvent.ChatMessage) return@dismissMatching false
+            val roomMatched = roomId.isNotBlank() &&
+                event.roomId.isNotBlank() &&
+                com.chroma.studio.ChatStateManager.doRoomIdsMatch(event.roomId, roomId)
+            val senderMatched = senderId.isNotBlank() && (
+                (event.senderId.isNotBlank() && event.senderId == senderId) ||
+                    (event.roomId.isNotBlank() && com.chroma.studio.ChatStateManager.doRoomIdsMatch(event.roomId, "direct_$senderId"))
+                )
+            roomMatched || senderMatched
+        }
+    }
+
     fun setUserInteracting(interacting: Boolean) {
         coordinator.setUserInteracting(interacting)
     }
@@ -371,6 +412,7 @@ object DynamicIslandManager {
         timeText: String = "now",
         isVerified: Boolean = false,
         messageId: String = "",
+        senderId: String = "",
         onReply: ((String) -> Unit)? = null,
         onMarkAsRead: (() -> Unit)? = null,
         onQuickReact: ((String) -> Unit)? = null,
@@ -378,9 +420,12 @@ object DynamicIslandManager {
         onClick: (() -> Unit)? = null
     ) {
         // Strict requirement: DO NOT show Dynamic Island if user is already visibly viewing this specific chat!
-        if (roomId.isNotBlank() &&
-            (com.chroma.studio.ChatStateManager.isChatScreenVisible(roomId) ||
-                (currentlyActiveRoomId == roomId && com.chroma.studio.ChatStateManager.isChatSurfaceVisible.value))
+        val isActiveRoomMatch = roomId.isNotBlank() &&
+            com.chroma.studio.ChatStateManager.isChatSurfaceVisible.value &&
+            com.chroma.studio.ChatStateManager.doRoomIdsMatch(currentlyActiveRoomId, roomId)
+        if ((roomId.isNotBlank() && com.chroma.studio.ChatStateManager.isChatScreenVisible(roomId)) ||
+            com.chroma.studio.ChatStateManager.isChatActive(recipientId = senderId, roomId = roomId) ||
+            isActiveRoomMatch
         ) {
             return
         }
@@ -401,6 +446,7 @@ object DynamicIslandManager {
         post(
             DynamicIslandEvent.ChatMessage(
                 roomId = roomId,
+                senderId = senderId,
                 messageId = messageId,
                 senderName = senderName,
                 messageText = messageText,
