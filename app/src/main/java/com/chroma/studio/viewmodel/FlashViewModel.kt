@@ -569,6 +569,7 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
         templateId: String? = null,
         templateTitle: String? = null,
         templateCreatorUsername: String? = null,
+        captionsJson: String = "",
         onSuccess: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -714,7 +715,8 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     musicTrack = resolvedMusic,
                     templateId = templateId,
                     templateTitle = templateTitle,
-                    templateCreatorUsername = templateCreatorUsername
+                    templateCreatorUsername = templateCreatorUsername,
+                    captionsJson = captionsJson
                 )
 
                 // Cleanup temporary working files only; never delete user's rendered editor output
@@ -740,7 +742,44 @@ class FlashViewModel(application: Application) : AndroidViewModel(application) {
                     throw e
                 }
                 Log.e("FlashViewModel", "publishFlash error", e)
-                val errMsg = e.message ?: "Upload failed: ${e.javaClass.simpleName}"
+                val rawErr = e.message ?: "Upload failed: ${e.javaClass.simpleName}"
+                val errMsg = if (
+                    com.chroma.studio.data.OfflinePublishQueueManager.isLikelyNetworkFailure(e) &&
+                    mediaUri.scheme == "file"
+                ) {
+                    com.chroma.studio.data.OfflinePublishQueueManager.enqueueFlashPublish(
+                        appContext,
+                        com.chroma.studio.data.PendingOfflineFlashPayload(
+                            mediaUriString = mediaUri.toString(),
+                            mediaType = mediaType.name,
+                            trimStartMs = trimStartMs,
+                            trimEndMs = trimEndMs,
+                            caption = caption,
+                            hashtags = hashtags,
+                            mentions = mentions,
+                            remixedFromPostId = remixedFromPostId,
+                            remixedFromAuthorId = remixedFromAuthorId,
+                            remixedFromAuthorUsername = remixedFromAuthorUsername,
+                            remixedFromVideoUrl = remixedFromVideoUrl,
+                            remixMode = remixMode,
+                            stitchTrimStartMs = stitchTrimStartMs,
+                            stitchTrimEndMs = stitchTrimEndMs,
+                            hideLikesCount = hideLikesCount,
+                            turnOffComments = turnOffComments,
+                            turnOffRemix = turnOffRemix,
+                            allowVisualRemix = allowVisualRemix,
+                            allowAudioRemix = allowAudioRemix,
+                            allowStitch = allowStitch,
+                            audienceVisibility = audienceVisibility,
+                            allowedViewerIds = allowedViewerIds,
+                            location = location,
+                            captionsJson = captionsJson
+                        )
+                    )
+                    "No connection — queued to auto-publish when back online"
+                } else {
+                    rawErr
+                }
                 _uploadError.value = errMsg
                 com.chroma.studio.data.FlashUploadManager.setFailed(errMsg)
                 withContext(Dispatchers.Main) { onError(errMsg) }

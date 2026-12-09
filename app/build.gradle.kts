@@ -10,6 +10,7 @@ plugins {
 
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
 }
 
 secrets {
@@ -27,8 +28,8 @@ android {
         applicationId = "com.chroma.studio"
         minSdk = 26 // Haze blur needs 26+ for best results (uses RenderEffect on 31+, fallback below)
         targetSdk = 34
-        versionCode = 55
-        versionName = "1.8.1"
+        versionCode = 56
+        versionName = "1.9.0"
 
         ndk {
             abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a", "x86_64"))
@@ -91,13 +92,36 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             val releaseSigning = signingConfigs.findByName("release")
             if (releaseSigning != null) {
                 signingConfig = releaseSigning
             } else if (file("${rootDir}/debug.keystore").exists()) {
                 signingConfig = signingConfigs.getByName("debugConfig")
             }
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_SELF_OTA", "true")
+            buildConfigField("boolean", "ENABLE_SYSTEM_APP_LOCKER", "true")
+            buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "false")
+            buildConfigField("String", "PUSH_DISPATCH_URL", "\"https://oscellion.vercel.app/api/push/dispatch\"")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_SELF_OTA", "false")
+            buildConfigField("boolean", "ENABLE_SYSTEM_APP_LOCKER", "false")
+            buildConfigField("boolean", "IS_PLAY_DISTRIBUTION", "true")
+            buildConfigField("String", "PUSH_DISPATCH_URL", "\"https://oscellion.vercel.app/api/push/dispatch\"")
         }
     }
 
@@ -176,6 +200,8 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-database")
     implementation("com.google.firebase:firebase-messaging")
+    implementation("com.google.firebase:firebase-crashlytics")
+    implementation("com.google.firebase:firebase-analytics")
     implementation("com.github.webrtc-sdk:android:104.5112.09")
     implementation("com.google.android.gms:play-services-auth:21.2.0")
     
@@ -214,8 +240,33 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
 
+    // MLKit Selfie Segmentation for Live Green-Screen Remix
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+
+    // WorkManager for offline resumable post/flash/story uploads
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+}
+
+val verifyNoEmbeddedServiceAccountKey by tasks.registering {
+    doLast {
+        val assetDirs = listOf(
+            file("src/main/assets"),
+            file("src/direct/assets"),
+            file("src/play/assets")
+        ).filter { it.exists() }
+        assetDirs.forEach { dir ->
+            dir.walkTopDown().filter { it.isFile && it.name.contains("serviceAccount", ignoreCase = true) }.forEach { bad ->
+                throw GradleException("Security violation: Embedded service account key found at ${bad.absolutePath}. Remove it before building.")
+            }
+        }
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(verifyNoEmbeddedServiceAccountKey)
 }

@@ -163,6 +163,8 @@ class DiscoverRepository {
                 if (post.creatorId == viewerUid) return@filter true
                 if (post.collaboratorIds.contains(viewerUid) || post.pendingCollaboratorIds.contains(viewerUid)) return@filter true
             }
+            if (SafetyBlockManager.isHiddenInFeed(post.creatorId, viewerUid)) return@filter false
+            if (post.authorIsPrivate && (viewerUid.isNullOrBlank() || !followingIds.contains(post.creatorId))) return@filter false
             when (post.audienceVisibility.trim().lowercase()) {
                 "only_friends" -> !viewerUid.isNullOrBlank() && post.allowedViewerIds.contains(viewerUid)
                 "followers" -> !viewerUid.isNullOrBlank() && (followingIds.contains(post.creatorId) || post.allowedViewerIds.contains(viewerUid))
@@ -3289,6 +3291,45 @@ class DiscoverRepository {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("DiscoverRepository", "Failed to toggle profile status like", e)
             false
+        }
+    }
+
+    private val sessionViewedWorkIds = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    suspend fun recordWorkView(workId: String) {
+        if (workId.isBlank()) return
+        val uid = auth.currentUser?.uid ?: return
+        if (!sessionViewedWorkIds.add(workId)) return
+        try {
+            val now = System.currentTimeMillis()
+            collection.document(workId).collection("views").document(uid).set(
+                mapOf("workId" to workId, "isFlash" to false, "viewedAt" to now)
+            ).await()
+            collection.document(workId).update("viewsCount", FieldValue.increment(1L)).await()
+        } catch (_: Exception) {}
+    }
+
+    /** Pins or unpins a Work or Flash on the creator's profile grid (enforces max 3 pinned items). */
+    suspend fun setPinnedToProfile(collectionName: String, docId: String, pinned: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (docId.isBlank()) return Result.failure(IllegalArgumentException("Missing post ID"))
+        return try {
+            if (pinned) {
+                val pinnedWorks = collection.whereEqualTo("creatorId", uid).whereEqualTo("isPinnedToProfile", true).get().await().size()
+                val pinnedFlashes = db.collection("flash_videos").whereEqualTo("creatorId", uid).whereEqualTo("isPinnedToProfile", true).get().await().size()
+                if (pinnedWorks + pinnedFlashes >= 3) {
+                    return Result.failure(IllegalStateException("You can pin up to 3 posts or flashes on your profile"))
+                }
+            }
+            db.collection(collectionName).document(docId).update(
+                mapOf(
+                    "isPinnedToProfile" to pinned,
+                    "pinnedAt" to if (pinned) System.currentTimeMillis() else 0L
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 }

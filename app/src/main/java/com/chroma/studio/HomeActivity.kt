@@ -131,6 +131,10 @@ private fun AuthenticatedRoute(
         val currentUser = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser ?: return
         com.chroma.studio.ChatStateManager.setCurrentUserId(currentUser.uid)
         com.chroma.studio.services.ChromaMessagingService.syncTokenForCurrentUser()
+        com.chroma.studio.data.SafetyBlockManager.startObserving(currentUser.uid)
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.chroma.studio.data.SupabaseChatRepository().ensurePublicKeySynced()
+        }
     }
 
     fun enterPictureInPicture(aspectRatioNumerator: Int = 9, aspectRatioDenominator: Int = 16) {
@@ -248,13 +252,41 @@ private fun AuthenticatedRoute(
                         }
                     } else if (!initialNotifType.isNullOrBlank() && !initialNotifType.equals("MESSAGE", ignoreCase = true)) {
                         try {
-                            when (initialNotifType.uppercase()) {
-                                "FOLLOW", "FOLLOW_REQUEST" -> {
+                            val tType = initialNotifType.uppercase()
+                            val cleanTarget = initialTargetId.orEmpty().trim()
+                            when {
+                                tType == "FOLLOW" || tType == "FOLLOW_REQUEST" -> {
                                     if (!initialSenderId.isNullOrBlank()) {
                                         navController.navigate("userProfile/$initialSenderId")
                                     } else {
                                         navController.navigate("notifications_feed")
                                     }
+                                }
+                                tType == "SYSTEM_DROP" -> {
+                                    if (com.chroma.studio.BuildConfig.ENABLE_SELF_OTA) {
+                                        com.chroma.studio.data.AppUpdateManager.openUpdateSheet(this@HomeActivity)
+                                    } else {
+                                        navController.navigate("notifications_feed")
+                                    }
+                                }
+                                cleanTarget.startsWith("flash:") || tType == "REMIX" -> {
+                                    val fid = cleanTarget.removePrefix("flash:")
+                                    if (fid.isNotBlank()) {
+                                        navController.navigate("flash_feed?videoId=${android.net.Uri.encode(fid)}")
+                                    } else {
+                                        navController.navigate("notifications_feed")
+                                    }
+                                }
+                                tType == "STORY_REPLY" || cleanTarget.startsWith("story:") -> {
+                                    if (!initialSenderId.isNullOrBlank()) {
+                                        navController.navigate("userProfile/$initialSenderId")
+                                    } else {
+                                        navController.navigate("notifications_feed")
+                                    }
+                                }
+                                cleanTarget.isNotBlank() && tType in listOf("LIKE", "COMMENT", "REPLY", "MENTION", "PROJECT_COLLAB") -> {
+                                    val pid = cleanTarget.removePrefix("work:").removePrefix("post:")
+                                    navController.navigate("post_detail/${android.net.Uri.encode(pid)}")
                                 }
                                 else -> navController.navigate("notifications_feed")
                             }
@@ -291,6 +323,7 @@ private fun AuthenticatedRoute(
                     com.chroma.studio.data.SavedAccountManager.clearAllAccounts(this@HomeActivity)
                     com.chroma.studio.data.DiscoverRepository.getInstance().clearProfileCache()
                     com.chroma.studio.data.mutation.OptimisticFollowManager.reset()
+                    com.chroma.studio.data.SafetyBlockManager.reset()
                     chatVm.resetForLogout()
                     storyVm.resetForLogout()
                     coroutineScope.launch {
@@ -309,6 +342,31 @@ private fun AuthenticatedRoute(
                         }
                     }
                 }
+                val handleSwitchAccount: () -> Unit = {
+                    // Preserve SavedAccountManager entries while signing out FirebaseAuth for account swap
+                    prefs.edit().putBoolean("is_first_launch", true).apply()
+                    com.chroma.studio.ui.components.OscellionLuxuryBrandController.resetForLogout(this@HomeActivity)
+                    com.chroma.studio.data.DiscoverRepository.getInstance().clearProfileCache()
+                    com.chroma.studio.data.mutation.OptimisticFollowManager.reset()
+                    com.chroma.studio.data.SafetyBlockManager.reset()
+                    chatVm.resetForLogout()
+                    storyVm.resetForLogout()
+                    coroutineScope.launch {
+                        pagerState.scrollToPage(0)
+                    }
+                    loadedTabs = setOf(0)
+                    navController.navigate("login") {
+                        popUpTo(0) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                    lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        try {
+                            com.google.firebase.auth.FirebaseAuth.getInstance().signOut()
+                        } catch (e: Exception) {
+                            android.util.Log.e("HomeActivity", "Error signing out for switch", e)
+                        }
+                    }
+                }
                 var isInsideChatTab by remember { mutableStateOf(false) }
                 var isHomeDrawerOpen by remember { mutableStateOf(false) }
                 var isDiscoverStoryViewerActive by remember { mutableStateOf(false) }
@@ -319,6 +377,7 @@ private fun AuthenticatedRoute(
                     "settings", "profile_identity", "security", "privacy",
                     "notifications", "notifications_settings", "call_audio_settings", "notifications_feed", "archives",
                     "activity_history", "trash", "appearance_settings", "switch_lab", "upgrade_to_pro",
+                    "creator_insights", "reports_appeals",
                     "backgrounds",
                     "flash_feed", "flash_picker", "flash_remix_camera", "flash_video_editor", "flash_photo_editor", "flash_post",
                     "create_post", "publish_work", "post_detail", "post_details", "creator_studio",
@@ -577,6 +636,14 @@ private fun AuthenticatedRoute(
                             }
                             action == "deeplink_notifications" -> {
                                 navController.navigate("notifications_feed")
+                            }
+                            action.startsWith("deeplink_tag:") -> {
+                                val tag = action.removePrefix("deeplink_tag:").trim()
+                                if (tag.isNotBlank()) navController.navigate("hashtag/${android.net.Uri.encode(tag)}")
+                            }
+                            action.startsWith("deeplink_audio:") -> {
+                                val trackId = action.removePrefix("deeplink_audio:").trim()
+                                if (trackId.isNotBlank()) navController.navigate("audio_detail/${android.net.Uri.encode(trackId)}")
                             }
                             action == "deeplink_app_update" -> {
                                 com.chroma.studio.data.AppUpdateManager.openUpdateSheet(this@HomeActivity)
@@ -2505,7 +2572,25 @@ private fun AuthenticatedRoute(
                             onNavigateToPost = { postId ->
                                 navController.navigate("post_detail/${android.net.Uri.encode(postId)}")
                             },
-                            onRequireLogin = { navController.navigate("login") }
+                            onRequireLogin = { navController.navigate("login") },
+                            onHashtagClick = { tag ->
+                                navController.navigate("hashtag/${android.net.Uri.encode(tag.removePrefix("#"))}")
+                            },
+                            onMentionClick = { username ->
+                                discoverVm.viewModelScope.launch {
+                                    val resolvedUid = runCatching {
+                                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                            .collection("usernames").document(username.lowercase()).get().await()
+                                            .getString("uid")
+                                    }.getOrNull()
+                                    if (!resolvedUid.isNullOrBlank()) {
+                                        navController.navigate("userProfile/$resolvedUid")
+                                    }
+                                }
+                            },
+                            onViewInsights = {
+                                navController.navigate("creator_insights")
+                            }
                         )
                     }
 
@@ -2678,6 +2763,10 @@ private fun AuthenticatedRoute(
                                 onNavigateToPrivacyTerms = { navController.navigate("privacy_terms") },
                                 onNavigateToSwitchLab = { navController.navigate("switch_lab") },
                                 onNavigateToUpgradeToPro = { navController.navigate("upgrade_to_pro") },
+                                onNavigateToCreatorInsights = { navController.navigate("creator_insights") },
+                                onNavigateToReportsAppeals = { navController.navigate("reports_appeals") },
+                                onSwitchAccountSelected = { handleSwitchAccount() },
+                                onAddAccountClick = { handleSwitchAccount() },
                                 onReplayAppTour = {
                                     navController.popBackStack("main", inclusive = false)
                                     coroutineScope.launch { pagerState.scrollToPage(0) }
@@ -2705,6 +2794,82 @@ private fun AuthenticatedRoute(
                     composable("switch_lab") {
                         com.chroma.studio.ui.components.SpringToggleShowcaseScreen(
                             onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable("creator_insights") {
+                        AuthenticatedRoute(navController, "Creator Insights") {
+                            com.chroma.studio.ui.screens.CreatorInsightsScreen(
+                                onBack = { navController.popBackStack() },
+                                onOpenFlash = { fid ->
+                                    navController.navigate("flash_feed?videoId=${android.net.Uri.encode(fid)}")
+                                },
+                                onOpenPost = { pid ->
+                                    navController.navigate("post_detail/${android.net.Uri.encode(pid)}")
+                                }
+                            )
+                        }
+                    }
+
+                    composable("reports_appeals") {
+                        AuthenticatedRoute(navController, "Safety & Reports") {
+                            com.chroma.studio.ui.screens.ReportsHistoryAndAppealsScreen(
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    composable(
+                        route = "hashtag/{tag}",
+                        arguments = listOf(androidx.navigation.navArgument("tag") { type = androidx.navigation.NavType.StringType })
+                    ) { backStackEntry ->
+                        val rawTag = android.net.Uri.decode(backStackEntry.arguments?.getString("tag").orEmpty())
+                        com.chroma.studio.ui.screens.HashtagFeedScreen(
+                            rawTag = rawTag,
+                            onBack = { navController.popBackStack() },
+                            onOpenFlash = { fid -> navController.navigate("flash_feed?videoId=${android.net.Uri.encode(fid)}") },
+                            onOpenPost = { pid -> navController.navigate("post_detail/${android.net.Uri.encode(pid)}") },
+                            onCreateWithTag = { tag ->
+                                flashInitialCaption = "#$tag "
+                                navController.navigate("create_post/flash")
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = "audio_detail/{trackId}",
+                        arguments = listOf(androidx.navigation.navArgument("trackId") { type = androidx.navigation.NavType.StringType })
+                    ) { backStackEntry ->
+                        val trackId = android.net.Uri.decode(backStackEntry.arguments?.getString("trackId").orEmpty())
+                        com.chroma.studio.ui.components.AudioDetailModal(
+                            trackId = trackId,
+                            onDismiss = { navController.popBackStack() },
+                            onUseAudio = { track ->
+                                com.chroma.studio.data.PendingMusicHandoff.set(
+                                    com.chroma.studio.data.AttachedMusicSelection(
+                                        trackId = track.id,
+                                        title = track.title,
+                                        artist = track.artist,
+                                        album = track.album,
+                                        coverUrl = track.coverUrl,
+                                        audioUrl = track.audioUrl,
+                                        startSec = track.bestPartStartSec,
+                                        durationSec = (track.bestPartEndSec - track.bestPartStartSec).coerceIn(5, maxOf(5, track.durationSec)),
+                                        totalTrackSec = track.durationSec,
+                                        showLyricsSticker = true
+                                    )
+                                )
+                                navController.popBackStack()
+                                navController.navigate("create_post/flash")
+                            },
+                            onFlashClick = { clicked ->
+                                navController.popBackStack()
+                                navController.navigate("flash_feed?videoId=${android.net.Uri.encode(clicked.id)}")
+                            },
+                            onPostClick = { clicked ->
+                                navController.popBackStack()
+                                navController.navigate("post_detail/${android.net.Uri.encode(clicked.id)}")
+                            }
                         )
                     }
 
@@ -2844,9 +3009,23 @@ private fun AuthenticatedRoute(
                                                         "privateAccount" to updatedProfile.isPrivateAccount,
                                                         "isPrivateAccount" to updatedProfile.isPrivateAccount,
                                                         "allowTagging" to updatedProfile.allowTagging,
-                                                        "showOnlineStatus" to updatedProfile.showOnlineStatus
+                                                        "showOnlineStatus" to updatedProfile.showOnlineStatus,
+                                                        "sendReadReceipts" to updatedProfile.sendReadReceipts,
+                                                        "showTypingIndicators" to updatedProfile.showTypingIndicators
                                                     )
                                                 )
+                                                // Propagate authorIsPrivate across user's recent works, flashes, and stories
+                                                try {
+                                                    val db = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                                                    listOf("community_works" to "creatorId", "flash_videos" to "creatorId", "stories" to "userId").forEach { (colName, field) ->
+                                                        val snap = db.collection(colName).whereEqualTo(field, updatedProfile.uid).limit(100).get().await()
+                                                        snap.documents.chunked(200).forEach { chunk ->
+                                                            val b = db.batch()
+                                                            chunk.forEach { doc -> b.update(doc.reference, "authorIsPrivate", updatedProfile.isPrivateAccount) }
+                                                            b.commit().await()
+                                                        }
+                                                    }
+                                                } catch (_: Exception) {}
                                                 if (res.isFailure) {
                                                     android.util.Log.e("HomeActivity", "Failed to update profile", res.exceptionOrNull())
                                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
@@ -2900,12 +3079,20 @@ private fun AuthenticatedRoute(
                                         profile = profile!!,
                                         onSave = { updatedProfile ->
                                             discoverVm.viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                val notifPrefs = getSharedPreferences("oscellion_notif_prefs", android.content.Context.MODE_PRIVATE)
                                                 val res = discoverVm.repository.updateUserFieldsSafe(
                                                     updatedProfile.uid,
                                                     mapOf(
                                                         "pushNotificationsEnabled" to updatedProfile.pushNotificationsEnabled,
                                                         "emailNotificationsEnabled" to updatedProfile.emailNotificationsEnabled,
-                                                        "quietModeEnabled" to updatedProfile.quietModeEnabled
+                                                        "quietModeEnabled" to updatedProfile.quietModeEnabled,
+                                                        "notifLikes" to notifPrefs.getBoolean("notif_likes", true),
+                                                        "notifComments" to notifPrefs.getBoolean("notif_comments", true),
+                                                        "notifFollows" to notifPrefs.getBoolean("notif_follows", true),
+                                                        "notifMentions" to notifPrefs.getBoolean("notif_mentions", true),
+                                                        "notifRemixes" to notifPrefs.getBoolean("notif_remixes", true),
+                                                        "notifDrops" to notifPrefs.getBoolean("notif_drops", true),
+                                                        "notifProjectCollab" to notifPrefs.getBoolean("notif_project_collab", true)
                                                     )
                                                 )
                                                 if (res.isFailure) {
@@ -4443,6 +4630,8 @@ private fun AuthenticatedRoute(
             "chat" -> (segments.firstOrNull() ?: queryId)?.let { "deeplink_chat:$it" }
             "join" -> (segments.firstOrNull() ?: queryId)?.let { "deeplink_join_group:$it" }
             "story" -> (segments.firstOrNull() ?: queryId)?.let { "deeplink_story:$it" }
+            "tag", "hashtag" -> (segments.firstOrNull() ?: queryId)?.let { "deeplink_tag:$it" }
+            "audio", "music" -> (segments.firstOrNull() ?: queryId)?.let { "deeplink_audio:$it" }
             "notifications" -> "deeplink_notifications"
             "update", "download" -> "deeplink_app_update"
             "home" -> "deeplink_home"
@@ -4463,6 +4652,8 @@ private fun AuthenticatedRoute(
                     "chat" -> (segments.getOrNull(1) ?: queryId)?.let { "deeplink_chat:$it" }
                     "join" -> (segments.getOrNull(1) ?: queryId)?.let { "deeplink_join_group:$it" }
                     "story" -> (segments.getOrNull(1) ?: queryId)?.let { "deeplink_story:$it" }
+                    "tag", "hashtag" -> (segments.getOrNull(1) ?: queryId)?.let { "deeplink_tag:$it" }
+                    "audio", "music" -> (segments.getOrNull(1) ?: queryId)?.let { "deeplink_audio:$it" }
                     "notifications" -> "deeplink_notifications"
                     "update", "download" -> "deeplink_app_update"
                     else -> "deeplink_home"

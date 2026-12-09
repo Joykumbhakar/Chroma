@@ -15,7 +15,10 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.OAEPParameterSpec
+import javax.crypto.spec.PSource
 import javax.crypto.spec.SecretKeySpec
+import java.security.spec.MGF1ParameterSpec
 
 object CryptoHelper {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -118,7 +121,54 @@ object CryptoHelper {
         }
     }
 
-    // Deterministic 256-bit room fallback key derived from Room ID
+    // Encrypt AES Key with RSA-OAEP SHA-256 (WebCrypto SPKI compatible)
+    fun encryptAESKeyWithRsaOaep(aesKey: ByteArray, publicKeyBase64: String): String {
+        return try {
+            val publicKey = getPublicKeyFromString(publicKeyBase64)
+            val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+            val oaepSpec = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT)
+            cipher.init(Cipher.ENCRYPT_MODE, publicKey, oaepSpec)
+            val encryptedBytes = cipher.doFinal(aesKey)
+            Base64.encodeToString(encryptedBytes, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.w(TAG, "encryptAESKeyWithRsaOaep failed: ${e.message}")
+            ""
+        }
+    }
+
+    /** Returns an 8-block readable public-key fingerprint for E2EE identity checks. */
+    fun getPublicKeyFingerprint(publicKeyBase64: String): String {
+        if (publicKeyBase64.isBlank()) return ""
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(Base64.decode(publicKeyBase64, Base64.NO_WRAP))
+            digest.take(16).joinToString("") { "%02X".format(it) }
+                .chunked(4)
+                .joinToString(" ")
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /** Computes a symmetric 60-digit Safety Number from two participants' public keys. */
+    fun computeSafetyNumber(pubKeyA: String, pubKeyB: String): String {
+        if (pubKeyA.isBlank() || pubKeyB.isBlank()) return ""
+        val sorted = listOf(pubKeyA.trim(), pubKeyB.trim()).sorted()
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((sorted[0] + "|" + sorted[1]).toByteArray(Charsets.UTF_8))
+        val digits = StringBuilder(60)
+        for (i in 0 until 12) {
+            val b0 = digest[i * 2 % digest.size].toInt() and 0xFF
+            val b1 = digest[(i * 2 + 1) % digest.size].toInt() and 0xFF
+            val b2 = digest[(i * 2 + 2) % digest.size].toInt() and 0xFF
+            val chunk = ((b0 shl 16) or (b1 shl 8) or b2) % 100000
+            digits.append(chunk.toString().padStart(5, '0'))
+        }
+        return digits.toString().chunked(5).joinToString(" ")
+    }
+
+    // Legacy v1 deterministic room fallback key (retained read-only for backward decryption of legacy v1 messages)
+    @Deprecated("Legacy v1 decrypt compatibility only; v2 E2EE uses per-participant public keys")
     fun deriveRoomKey(roomId: String): ByteArray {
         roomKeyCache[roomId]?.let { return it }
         val digest = MessageDigest.getInstance("SHA-256")

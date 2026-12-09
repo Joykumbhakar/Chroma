@@ -17,6 +17,7 @@ data class UserProfile(
     val bio: String = "",
     val avatarUrl: String = "",
     val publicKey: String = "",
+    val webPublicKey: String = "",
     val socialLinks: Map<String, String> = emptyMap(),
     val dob: Long? = null,
     val followersCount: Int = 0,
@@ -63,6 +64,14 @@ data class UserProfile(
     val contentTags: List<String> = emptyList(),
     val dataVisibility: Map<String, String> = emptyMap(),
     val onlyFriends: List<String> = emptyList(),
+    val mutedUserIds: List<String> = emptyList(),
+    val restrictedUserIds: List<String> = emptyList(),
+    val hiddenWords: List<String> = emptyList(),
+    val followedHashtags: List<String> = emptyList(),
+    val hideOffensiveComments: Boolean = false,
+    val sendReadReceipts: Boolean = true,
+    val showTypingIndicators: Boolean = true,
+    val twoFactorEnabled: Boolean = false,
     // Pinned Profile Song (synced in users/{uid}, validated by isValidMusicAttachment)
     val musicTrackId: String? = null,
     val musicTitle: String? = null,
@@ -210,7 +219,15 @@ data class DiscoverPost(
     val musicMixedInVideo: Boolean = false,
     val templateId: String? = null,
     val templateTitle: String? = null,
-    val templateCreatorUsername: String? = null
+    val templateCreatorUsername: String? = null,
+    val viewsCount: Long = 0L,
+    val totalWatchTimeMs: Long = 0L,
+    val completionsCount: Long = 0L,
+    val authorIsPrivate: Boolean = false,
+    @get:com.google.firebase.firestore.PropertyName("isPinnedToProfile")
+    @set:com.google.firebase.firestore.PropertyName("isPinnedToProfile")
+    var isPinnedToProfile: Boolean = false,
+    val pinnedAt: Long = 0L
 ) {
     @get:com.google.firebase.firestore.Exclude
     val effectiveCommentsCount: Int
@@ -399,6 +416,11 @@ data class ChatMessage(
     val musicDurationSec: Int = 15,
     val viewOnce: Boolean = false,
     val viewedOnceBy: Map<String, Long> = emptyMap(),
+    val expiresAt: Long? = null,
+    val e2eeVersion: Int = 1,
+    val locationLat: Double? = null,
+    val locationLng: Double? = null,
+    val locationLabel: String? = null,
     @get:com.google.firebase.firestore.Exclude
     val errorReason: String? = null
 )
@@ -655,7 +677,16 @@ data class FlashVideo(
     val musicMixedInVideo: Boolean = false,
     val templateId: String? = null,
     val templateTitle: String? = null,
-    val templateCreatorUsername: String? = null
+    val templateCreatorUsername: String? = null,
+    val viewsCount: Long = 0L,
+    val totalWatchTimeMs: Long = 0L,
+    val completionsCount: Long = 0L,
+    val authorIsPrivate: Boolean = false,
+    val captionsJson: String? = null,
+    @get:com.google.firebase.firestore.PropertyName("isPinnedToProfile")
+    @set:com.google.firebase.firestore.PropertyName("isPinnedToProfile")
+    var isPinnedToProfile: Boolean = false,
+    val pinnedAt: Long = 0L
 )
 
 /** Locally persisted draft before publishing a Flash. */
@@ -687,6 +718,7 @@ enum class FlashRemixMode(val key: String, val displayLabel: String) {
     SIDE_BY_SIDE("duet_side", "Side by Side"),
     TOP_BOTTOM("duet_top_bottom", "Top & Bottom"),
     PIP_REACT("pip_react", "Reaction"),
+    GREEN_SCREEN("green_screen", "Green Screen"),
     SEQUENCE_AFTER("sequence_after", "After Original"),
     STITCH("stitch", "Stitch"),
     AUDIO_ONLY("audio_only", "Use Audio");
@@ -695,7 +727,7 @@ enum class FlashRemixMode(val key: String, val displayLabel: String) {
         get() = this != AUDIO_ONLY
 
     val isSimultaneousSplitOrOverlay: Boolean
-        get() = this == SIDE_BY_SIDE || this == TOP_BOTTOM || this == PIP_REACT
+        get() = this == SIDE_BY_SIDE || this == TOP_BOTTOM || this == PIP_REACT || this == GREEN_SCREEN
 
     val isSequential: Boolean
         get() = this == SEQUENCE_AFTER || this == STITCH
@@ -768,6 +800,7 @@ object FlashRemixPolicy {
             FlashRemixMode.SIDE_BY_SIDE, FlashRemixMode.TOP_BOTTOM -> "Duet with @$handle"
             FlashRemixMode.STITCH -> "Stitched with @$handle"
             FlashRemixMode.PIP_REACT -> "Reacted to @$handle"
+            FlashRemixMode.GREEN_SCREEN -> "Green Screen @$handle"
             FlashRemixMode.SEQUENCE_AFTER -> "Remix after @$handle"
             else -> "Remixed from @$handle"
         }

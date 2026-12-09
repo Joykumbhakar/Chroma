@@ -2,9 +2,11 @@ package com.chroma.studio.chat.ui.components
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -48,6 +50,7 @@ import kotlinx.coroutines.launch
 
 const val MAX_MESSAGE_CHARACTERS = 4096
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatInputBar(
     inputText: String,
@@ -64,8 +67,10 @@ fun ChatInputBar(
     onStickerClick: () -> Unit = {},
     onFlashVideoClick: () -> Unit = {},
     onMusicClick: () -> Unit = {},
+    onLocationClick: () -> Unit = {},
     onVoiceClick: () -> Unit,
     onSendClick: () -> Unit,
+    onScheduleSendClick: (() -> Unit)? = null,
     onDictateClick: () -> Unit = {},
     isDictating: Boolean = false,
     dictationRms: Float = 0f,
@@ -284,6 +289,7 @@ fun ChatInputBar(
                                     ActionMenuOption.STICKER -> onStickerClick()
                                     ActionMenuOption.FLASH_VIDEO -> onFlashVideoClick()
                                     ActionMenuOption.MUSIC -> onMusicClick()
+                                    ActionMenuOption.LOCATION -> onLocationClick()
                                 }
                             }
                         )
@@ -753,7 +759,14 @@ fun ChatInputBar(
                                 if (hasSendContent) colors.iosBlue
                                 else (if (colors.isLight) Color(0xFFF2F2F7) else Color(0xFF2C2C2E))
                             )
-                            .clickable {
+                            .combinedClickable(
+                                onLongClick = {
+                                    if (hasSendContent && editingPreviewText == null && onScheduleSendClick != null) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onScheduleSendClick()
+                                    }
+                                },
+                                onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 if (hasSendContent) {
                                     sendBtnScope.launch {
@@ -792,7 +805,8 @@ fun ChatInputBar(
                                     }
                                     onVoiceClick()
                                 }
-                            },
+                            }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         AnimatedContent(

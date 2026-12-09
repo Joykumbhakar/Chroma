@@ -54,6 +54,7 @@ class ChatViewModel : ViewModel() {
 
     private val _recentChats = MutableStateFlow<List<ChatRoom>>(emptyList())
     val recentChats: StateFlow<List<ChatRoom>> = _recentChats.asStateFlow()
+    val archivedChats: StateFlow<List<ChatRoom>> = repository.archivedChatsFlow
 
     private val _serverMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val _localMessages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -443,6 +444,7 @@ class ChatViewModel : ViewModel() {
                         _userProfiles.value,
                         currentUid
                     )
+                    deliverDueScheduledMessages()
 
                     // Auto-mark incoming undelivered messages as delivered in realtime
                     launch(Dispatchers.IO) {
@@ -1300,6 +1302,121 @@ class ChatViewModel : ViewModel() {
                 flashVideoDurationMs = flashVideo.duration
             )
             handleSendResult(roomId, msgId, result)
+        }
+    }
+
+    fun sendLocationMessage(
+        roomId: String,
+        lat: Double,
+        lng: Double,
+        label: String
+    ) {
+        val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val cleanLabel = label.trim().ifBlank { "Shared Location" }
+        val msgId = java.util.UUID.randomUUID().toString()
+        val timestamp = System.currentTimeMillis()
+        val pendingMsg = ChatMessage(
+            id = msgId,
+            senderId = currentUserId,
+            text = cleanLabel,
+            timestamp = timestamp,
+            isPending = true,
+            messageType = "location",
+            locationLat = lat,
+            locationLng = lng,
+            locationLabel = cleanLabel
+        )
+        if (_activeRoomId.value == roomId) {
+            _localMessages.value = listOf(pendingMsg) + _localMessages.value
+        }
+        applyOptimisticRoomSend(
+            roomId = roomId,
+            msgId = msgId,
+            currentUserId = currentUserId,
+            previewText = "📍 $cleanLabel",
+            timestamp = timestamp
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try { pendingRoomCreations[roomId]?.await() } catch (_: Exception) {}
+            val result = repository.sendMessageDetailed(
+                roomId = roomId,
+                text = cleanLabel,
+                preGeneratedId = msgId,
+                messageType = "location",
+                locationLat = lat,
+                locationLng = lng,
+                locationLabel = cleanLabel
+            )
+            handleSendResult(roomId, msgId, result)
+        }
+    }
+
+    fun scheduleMessage(
+        roomId: String,
+        text: String,
+        scheduledForMs: Long,
+        onScheduled: () -> Unit = {}
+    ) {
+        val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val cleanText = text.trim()
+        if (roomId.isBlank() || cleanText.isBlank()) return
+        val targetMs = scheduledForMs.coerceAtLeast(System.currentTimeMillis() + 60_000L)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val docRef = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    .collection("users").document(currentUserId)
+                    .collection("scheduled_messages").document()
+                docRef.set(
+                    mapOf(
+                        "roomId" to roomId,
+                        "text" to cleanText,
+                        "scheduledForMs" to targetMs,
+                        "status" to "pending",
+                        "createdAt" to System.currentTimeMillis()
+                    )
+                ).await()
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onScheduled()
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                android.util.Log.w("ChatViewModel", "Failed to schedule message", e)
+            }
+        }
+    }
+
+    @Volatile
+    private var lastScheduleCheckMs: Long = 0L
+
+    fun deliverDueScheduledMessages() {
+        val uid = currentAuthUserId ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastScheduleCheckMs < 15_000L) return
+        lastScheduleCheckMs = now
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val snap = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                    .collection("users").document(uid)
+                    .collection("scheduled_messages")
+                    .whereEqualTo("status", "pending")
+                    .get().await()
+                for (doc in snap.documents) {
+                    val scheduledFor = doc.getLong("scheduledForMs") ?: continue
+                    if (scheduledFor > System.currentTimeMillis()) continue
+                    val roomId = doc.getString("roomId").orEmpty()
+                    val text = doc.getString("text").orEmpty()
+                    if (roomId.isBlank() || text.isBlank()) {
+                        doc.reference.update("status", "skipped")
+                        continue
+                    }
+                    val res = repository.sendMessageDetailed(roomId = roomId, text = text)
+                    if (res is com.chroma.studio.chat.data.SendMessageResult.Success) {
+                        doc.reference.update(
+                            mapOf("status" to "sent", "sentAt" to System.currentTimeMillis())
+                        )
+                    }
+                }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -2936,7 +3053,9 @@ class ChatViewModel : ViewModel() {
     }
 
     fun archiveChat(roomId: String, archive: Boolean = true) {
-        _recentChats.value = _recentChats.value.filter { it.id != roomId }
+        if (archive) {
+            _recentChats.value = _recentChats.value.filter { it.id != roomId }
+        }
         viewModelScope.launch {
             try {
                 repository.archiveChat(roomId, archive)

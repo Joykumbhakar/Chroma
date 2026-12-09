@@ -207,6 +207,7 @@ object ChatAdapters {
             isPoll -> "poll"
             msg.messageType.equals("music", ignoreCase = true) || msg.musicTrackId != null -> "music"
             msg.messageType.equals("flash_video", ignoreCase = true) || msg.flashVideoId != null -> "flash_video"
+            msg.messageType.equals("location", ignoreCase = true) || (msg.locationLat != null && msg.locationLng != null) -> "location"
             msg.messageType.equals("story_reply", ignoreCase = true) || msg.storyThumbnailUrl != null || msg.storyId != null -> "story_reply"
             msg.messageType.equals("sticker", ignoreCase = true) -> "sticker"
             msg.messageType.equals("audio", ignoreCase = true) || msg.messageType.equals("voice", ignoreCase = true) -> "voice"
@@ -277,7 +278,9 @@ object ChatAdapters {
             transcription = null,
             isTranscribing = false,
             pollData = parsedPoll,
-            locationTitle = null,
+            locationTitle = msg.locationLabel ?: if (mappedMediaType == "location") msg.text else null,
+            locationLat = msg.locationLat,
+            locationLng = msg.locationLng,
             callDuration = msg.callDuration,
             callType = msg.callType,
             time = timeStr,
@@ -467,7 +470,8 @@ object ChatAdapters {
             disappearingHours = room.disappearingHours,
             inviteCode = room.inviteCode,
             isPublicGroup = room.isPublicGroup,
-            editInfoAdminsOnly = room.editInfoAdminsOnly
+            editInfoAdminsOnly = room.editInfoAdminsOnly,
+            isArchived = room.archivedBy.contains(currentUid)
         )
     }
 

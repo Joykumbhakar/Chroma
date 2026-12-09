@@ -228,6 +228,7 @@ private fun ActionMenuOption.glassLabel(): String = when (this) {
     ActionMenuOption.STICKER -> "Sticker"
     ActionMenuOption.FLASH_VIDEO -> "Flash Video"
     ActionMenuOption.MUSIC -> "Music"
+    ActionMenuOption.LOCATION -> "Location"
 }
 
 private fun ActionMenuOption.glassGradient(): GlassGradient = when (this) {
@@ -238,6 +239,7 @@ private fun ActionMenuOption.glassGradient(): GlassGradient = when (this) {
     ActionMenuOption.STICKER -> GlassGradient.Orange
     ActionMenuOption.FLASH_VIDEO -> GlassGradient.Pink
     ActionMenuOption.MUSIC -> GlassGradient.Teal
+    ActionMenuOption.LOCATION -> GlassGradient.Blue
 }
 
 private fun ActionMenuOption.glassGlyph(): DrawScope.(Color) -> Unit = when (this) {
@@ -248,6 +250,7 @@ private fun ActionMenuOption.glassGlyph(): DrawScope.(Color) -> Unit = when (thi
     ActionMenuOption.STICKER -> { ink -> glyphSticker(ink) }
     ActionMenuOption.FLASH_VIDEO -> { ink -> glyphFlashVideo(ink) }
     ActionMenuOption.MUSIC -> { ink -> glyphMusic(ink) }
+    ActionMenuOption.LOCATION -> { ink -> glyphLocation(ink) }
 }
 
 // ── One tile ─────────────────────────────────────────────────────────────────
@@ -772,4 +775,19 @@ internal fun DrawScope.glyphMusic(ink: Color) = withGlyphShadow(ink) { c ->
     drawLine(c, Offset(10.4f * k, 17.5f * k), Offset(10.4f * k, 6.2f * k), st.width, StrokeCap.Round)
     drawLine(c, Offset(18.4f * k, 15.8f * k), Offset(18.4f * k, 4.5f * k), st.width, StrokeCap.Round)
     drawLine(c, Offset(10.4f * k, 6.2f * k), Offset(18.4f * k, 4.5f * k), st.width, StrokeCap.Round)
+}
+
+internal fun DrawScope.glyphLocation(ink: Color) = withGlyphShadow(ink) { c ->
+    val k = size.width / 24f
+    val st = glyphStroke(k)
+    val pin = Path().apply {
+        moveTo(12f * k, 21f * k)
+        cubicTo(12f * k, 21f * k, 6f * k, 14.5f * k, 6f * k, 10f * k)
+        cubicTo(6f * k, 6.6f * k, 8.7f * k, 4f * k, 12f * k, 4f * k)
+        cubicTo(15.3f * k, 4f * k, 18f * k, 6.6f * k, 18f * k, 10f * k)
+        cubicTo(18f * k, 14.5f * k, 12f * k, 21f * k, 12f * k, 21f * k)
+        close()
+    }
+    drawPath(pin, color = c, style = st)
+    drawCircle(color = c, radius = 2.1f * k, center = Offset(12f * k, 10f * k), style = st)
 }

@@ -83,6 +83,7 @@ import com.composables.icons.lucide.Music
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Scissors
+import com.composables.icons.lucide.Sparkles
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -150,6 +151,14 @@ fun FlashRemixEntrySheet(
                 subtitle = "Floating cam bubble",
                 icon = Lucide.Layers,
                 accentColor = Color(0xFFBF5AF2),
+                enabled = allowVisual
+            ),
+            RemixOptionCardModel(
+                mode = FlashRemixMode.GREEN_SCREEN,
+                title = "Green Screen",
+                subtitle = "Selfie over original",
+                icon = Lucide.Sparkles,
+                accentColor = Color(0xFF32D74B),
                 enabled = allowVisual
             ),
             RemixOptionCardModel(

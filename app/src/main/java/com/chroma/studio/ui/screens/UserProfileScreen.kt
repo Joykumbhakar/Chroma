@@ -45,6 +45,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -457,7 +458,10 @@ fun UserProfileScreen(
                 }
             }
         }
-        merged.values.sortedByDescending { it.timestamp }
+        merged.values.sortedWith(
+            compareByDescending<FlashVideo> { it.isPinnedToProfile }
+                .thenByDescending { if (it.isPinnedToProfile) it.pinnedAt else it.timestamp }
+        )
     }
     val flashDiscoverPosts = remember(flashPosts, works) {
         val worksById = works.associateBy { it.id }
@@ -465,18 +469,30 @@ fun UserProfileScreen(
             worksById[fv.id] ?: discoverVm.repository.mapFlashToDiscoverPost(fv, fv.id)
         }
     }
-    val remixWorks = remember(works) { works.filter { it.remixedFromPostId != null } }
+    val remixWorks = remember(works) {
+        works.filter { it.remixedFromPostId != null }
+            .sortedWith(
+                compareByDescending<DiscoverPost> { it.isPinnedToProfile }
+                    .thenByDescending { if (it.isPinnedToProfile) it.pinnedAt else it.timestamp }
+            )
+    }
     val allCombinedWorks = remember(works, flashDiscoverPosts) {
         (works + flashDiscoverPosts)
             .distinctBy { it.id }
             .filter { !it.isArchived && !it.isTakedown }
-            .sortedByDescending { it.timestamp }
+            .sortedWith(
+                compareByDescending<DiscoverPost> { it.isPinnedToProfile }
+                    .thenByDescending { if (it.isPinnedToProfile) it.pinnedAt else it.timestamp }
+            )
     }
     val photoAndArtPosts = remember(normalWorks, imagePosts) {
         (imagePosts + normalWorks)
             .distinctBy { it.id }
             .filter { !it.isArchived && !it.isTakedown }
-            .sortedByDescending { it.timestamp }
+            .sortedWith(
+                compareByDescending<DiscoverPost> { it.isPinnedToProfile }
+                    .thenByDescending { if (it.isPinnedToProfile) it.pinnedAt else it.timestamp }
+            )
     }
 
     LaunchedEffect(isWorksLoading, initialPostId, works, flashDiscoverPosts) {
@@ -757,16 +773,12 @@ fun UserProfileScreen(
                             shape = RoundedCornerShape(16.dp),
                             color = Color(0xFF0381FE),
                             modifier = Modifier.clickable {
-                                val uid = currentUserId ?: return@clickable
                                 isBlockedByViewer = false
                                 scope.launch {
-                                    try {
-                                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
-                                            .collection("users").document(uid)
-                                            .update("blockedUserIds", com.google.firebase.firestore.FieldValue.arrayRemove(userId))
-                                            .await()
+                                    val ok = com.chroma.studio.data.SafetyBlockManager.unblockUser(userId)
+                                    if (ok) {
                                         ToastManager.showToast("Unblocked @${profile?.username ?: "user"}")
-                                    } catch (e: Exception) {
+                                    } else {
                                         isBlockedByViewer = true
                                         ToastManager.showToast("Failed to unblock user")
                                     }
@@ -944,6 +956,26 @@ fun UserProfileScreen(
                                 work = work,
                                 isLiked = likedWorkIds.contains(work.id),
                                 repository = repository,
+                                onTogglePin = if (isCurrentUser) {
+                                    {
+                                        val nextPin = !work.isPinnedToProfile
+                                        val coll = if (isVideoPost(work) || work.postType == "video") "flash_videos" else "community_works"
+                                        scope.launch {
+                                            val res = discoverVm.repository.setPinnedToProfile(coll, work.id, nextPin)
+                                            if (res.isSuccess) {
+                                                works = works.map {
+                                                    if (it.id == work.id) it.copy(isPinnedToProfile = nextPin, pinnedAt = if (nextPin) System.currentTimeMillis() else 0L) else it
+                                                }
+                                                userFlashes = userFlashes.map {
+                                                    if (it.id == work.id) it.copy(isPinnedToProfile = nextPin, pinnedAt = if (nextPin) System.currentTimeMillis() else 0L) else it
+                                                }
+                                                ToastManager.showToast(if (nextPin) "Pinned to top of profile" else "Unpinned from profile")
+                                            } else {
+                                                ToastManager.showToast(res.exceptionOrNull()?.message ?: "Could not update pin")
+                                            }
+                                        }
+                                    }
+                                } else null,
                                 onClick = { selectedPostIndex = index }
                             )
                         }
@@ -976,6 +1008,22 @@ fun UserProfileScreen(
                                 work = work,
                                 isLiked = likedWorkIds.contains(work.id),
                                 repository = repository,
+                                onTogglePin = if (isCurrentUser) {
+                                    {
+                                        val nextPin = !work.isPinnedToProfile
+                                        scope.launch {
+                                            val res = discoverVm.repository.setPinnedToProfile("community_works", work.id, nextPin)
+                                            if (res.isSuccess) {
+                                                works = works.map {
+                                                    if (it.id == work.id) it.copy(isPinnedToProfile = nextPin, pinnedAt = if (nextPin) System.currentTimeMillis() else 0L) else it
+                                                }
+                                                ToastManager.showToast(if (nextPin) "Pinned to top of profile" else "Unpinned from profile")
+                                            } else {
+                                                ToastManager.showToast(res.exceptionOrNull()?.message ?: "Could not update pin")
+                                            }
+                                        }
+                                    }
+                                } else null,
                                 onClick = { selectedPostIndex = index }
                             )
                         }
@@ -1014,6 +1062,25 @@ fun UserProfileScreen(
                                 flash = flash,
                                 isOwner = isCurrentUser,
                                 onClick = { selectedPostIndex = index },
+                                onTogglePinClick = if (isCurrentUser) {
+                                    {
+                                        val nextPin = !flash.isPinnedToProfile
+                                        scope.launch {
+                                            val res = discoverVm.repository.setPinnedToProfile("flash_videos", flash.id, nextPin)
+                                            if (res.isSuccess) {
+                                                userFlashes = userFlashes.map {
+                                                    if (it.id == flash.id) it.copy(isPinnedToProfile = nextPin, pinnedAt = if (nextPin) System.currentTimeMillis() else 0L) else it
+                                                }
+                                                works = works.map {
+                                                    if (it.id == flash.id) it.copy(isPinnedToProfile = nextPin, pinnedAt = if (nextPin) System.currentTimeMillis() else 0L) else it
+                                                }
+                                                ToastManager.showToast(if (nextPin) "Pinned to top of profile" else "Unpinned from profile")
+                                            } else {
+                                                ToastManager.showToast(res.exceptionOrNull()?.message ?: "Could not update pin")
+                                            }
+                                        }
+                                    }
+                                } else null,
                                 onDeleteClick = { flashToDelete = flash }
                             )
                         }
@@ -2461,6 +2528,25 @@ private fun UserProfileModalsAndSheets(
                 )
                 HorizontalDivider(color = rowDivider, thickness = 0.75.dp)
 
+                val restrictedSet by com.chroma.studio.data.SafetyBlockManager.restrictedUserIds.collectAsState()
+                val isRestrictedUser = userId in restrictedSet
+                ProfileOptionSheetRow(
+                    title = if (isRestrictedUser) "Unrestrict Account" else "Restrict Account",
+                    icon = Lucide.ShieldAlert,
+                    iconTint = mutedIcon,
+                    textColor = rowText,
+                    onClick = {
+                        onDismissOtherUserOptions()
+                        scope.launch {
+                            val ok = com.chroma.studio.data.SafetyBlockManager.setUserRestricted(userId, !isRestrictedUser)
+                            if (ok) {
+                                ToastManager.showToast(if (!isRestrictedUser) "Account restricted" else "Restriction removed")
+                            }
+                        }
+                    }
+                )
+                HorizontalDivider(color = rowDivider, thickness = 0.75.dp)
+
                 ProfileOptionSheetRow(
                     title = "Report Account",
                     icon = Lucide.Flag,
@@ -2496,16 +2582,15 @@ private fun UserProfileModalsAndSheets(
                 onShowBlockConfirmDialog(false)
                 val uid = currentUserId ?: return@IosAlertDialog
                 scope.launch {
-                    try {
-                        FirebaseFirestore.getInstance().collection("users").document(uid)
-                            .update("blockedUserIds", FieldValue.arrayUnion(userId)).await()
+                    val ok = com.chroma.studio.data.SafetyBlockManager.blockUser(userId)
+                    if (ok) {
                         try {
                             com.chroma.studio.data.DiscoverRepository.getInstance().setFollow(uid, userId, false)
                             com.chroma.studio.data.mutation.OptimisticFollowManager.removeFollowing(userId, uid)
                         } catch (_: Exception) {}
                         ToastManager.showToast("@${profile?.username ?: ""} has been blocked")
                         onUserBlocked()
-                    } catch (e: Exception) {
+                    } else {
                         ToastManager.showToast("Failed to block user")
                     }
                 }
@@ -3297,6 +3382,7 @@ fun ProfileFlashCard(
     flash: FlashVideo,
     isOwner: Boolean,
     onClick: () -> Unit = {},
+    onTogglePinClick: (() -> Unit)? = null,
     onDeleteClick: () -> Unit
 ) {
     val colors = LocalOscellionColors.current
@@ -3349,16 +3435,44 @@ fun ProfileFlashCard(
             }
         }
 
-        if (flash.collaboratorIds.isNotEmpty()) {
-            Icon(
-                imageVector = Lucide.Users,
-                contentDescription = "Collaboration",
-                tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(13.dp)
-            )
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (flash.isPinnedToProfile) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xD90A84FF))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Lucide.Star,
+                        contentDescription = "Pinned",
+                        tint = Color.White,
+                        modifier = Modifier.size(9.dp)
+                    )
+                    Text(
+                        text = "Pinned",
+                        color = Color.White,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (flash.collaboratorIds.isNotEmpty()) {
+                Icon(
+                    imageVector = Lucide.Users,
+                    contentDescription = "Collaboration",
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
         }
 
         // Top Flash Duration Pill (⚡ 0:24) & Owner Menu
@@ -3424,6 +3538,16 @@ fun ProfileFlashCard(
                         minWidth = 176.dp,
                         maxWidth = 216.dp
                     ) {
+                        if (onTogglePinClick != null) {
+                            IosDropdownMenuItem(
+                                text = if (flash.isPinnedToProfile) "Unpin from Profile" else "Pin to Profile",
+                                icon = Lucide.Star,
+                                onClick = {
+                                    showMenu = false
+                                    onTogglePinClick()
+                                }
+                            )
+                        }
                         IosDropdownMenuItem(
                             text = "Delete Flash",
                             icon = Lucide.Trash2,
@@ -3504,6 +3628,7 @@ fun ProfileWorkCard(
     isLiked: Boolean,
     repository: WorkRepository,
     showSavedBadge: Boolean = false,
+    onTogglePin: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     var workspaceDoc by remember(work.jsonUrl) {
@@ -3527,7 +3652,10 @@ fun ProfileWorkCard(
             .aspectRatio(1f)
             .clip(RectangleShape)
             .background(Color(0xFFEEF3FB))
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onTogglePin
+            )
     ) {
         val previewImage = work.thumbnailUrl?.takeIf { it.isNotBlank() } ?: work.imageUrl?.takeIf { it.isNotBlank() }
         if (previewImage != null && (work.postType == "image" || isFlashTile || workspaceDoc?.layers.isNullOrEmpty())) {
@@ -3625,16 +3753,44 @@ fun ProfileWorkCard(
             }
         }
 
-        if (work.collaboratorIds.isNotEmpty()) {
-            Icon(
-                imageVector = Lucide.Users,
-                contentDescription = "Collaboration",
-                tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(13.dp)
-            )
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (work.isPinnedToProfile) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xD90A84FF))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Lucide.Star,
+                        contentDescription = "Pinned",
+                        tint = Color.White,
+                        modifier = Modifier.size(9.dp)
+                    )
+                    Text(
+                        text = "Pinned",
+                        color = Color.White,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (work.collaboratorIds.isNotEmpty()) {
+                Icon(
+                    imageVector = Lucide.Users,
+                    contentDescription = "Collaboration",
+                    tint = Color.White,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
         }
     }
 }

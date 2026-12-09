@@ -1,7 +1,9 @@
 package com.chroma.studio.ui.screens
 
 import android.content.Context
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -77,6 +79,13 @@ fun SecurityScreen(
     var isDeletingAccount by remember { mutableStateOf(false) }
 
     var showAppLockerScreen by remember { mutableStateOf(false) }
+    var twoFactorEnabled by remember { mutableStateOf(profile.twoFactorEnabled) }
+    var showTwoFactorSheet by remember { mutableStateOf(false) }
+    var totpSecret by remember { mutableStateOf(com.chroma.studio.security.TwoFactorSecurityManager.generateSecretBase32()) }
+    var totpCodeInput by remember { mutableStateOf("") }
+    var generatedBackupCodes by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isEnabling2FA by remember { mutableStateOf(false) }
+    var isRevokingOtherDevices by remember { mutableStateOf(false) }
     var appLockerCount by remember { mutableIntStateOf(com.chroma.studio.security.applock.AppLockerManager.getLockedCount(context)) }
     var appLockerMasterEnabled by remember { mutableStateOf(com.chroma.studio.security.applock.AppLockerManager.isEnabled(context)) }
     val colors = LocalOscellionColors.current
@@ -317,21 +326,49 @@ fun SecurityScreen(
                         )
                     }
 
+                    if (com.chroma.studio.BuildConfig.ENABLE_SYSTEM_APP_LOCKER) {
+                        AppleSettingDivider()
+
+                        AppleSettingNavRow(
+                            title = "Device App Locker",
+                            subtitle = if (appLockerMasterEnabled && appLockerCount > 0) {
+                                "$appLockerCount apps locked with Oscellion shield"
+                            } else {
+                                "Lock other apps on your device with PIN & Biometrics"
+                            },
+                            icon = Lucide.ShieldCheck,
+                            iconGradient = listOf(Color(0xFF10B981), Color(0xFF059669)),
+                            valueText = if (appLockerMasterEnabled) "$appLockerCount Locked" else "Configure",
+                            onClick = {
+                                SoundManager.playReaction()
+                                showAppLockerScreen = true
+                            }
+                        )
+                    }
+
                     AppleSettingDivider()
 
                     AppleSettingNavRow(
-                        title = "Device App Locker",
-                        subtitle = if (appLockerMasterEnabled && appLockerCount > 0) {
-                            "$appLockerCount apps locked with Oscellion shield"
-                        } else {
-                            "Lock other apps on your device with PIN & Biometrics"
-                        },
-                        icon = Lucide.ShieldCheck,
-                        iconGradient = listOf(Color(0xFF10B981), Color(0xFF059669)),
-                        valueText = if (appLockerMasterEnabled) "$appLockerCount Locked" else "Configure",
+                        title = "Two-Factor Authentication (2FA)",
+                        subtitle = if (twoFactorEnabled) "Enabled · Authenticator App & Backup Codes" else "Protect sign-ins with an authenticator app",
+                        icon = Lucide.KeyRound,
+                        iconGradient = listOf(Color(0xFF8B5CF6), Color(0xFF6366F1)),
+                        valueText = if (twoFactorEnabled) "On" else "Set Up",
                         onClick = {
-                            SoundManager.playReaction()
-                            showAppLockerScreen = true
+                            if (twoFactorEnabled) {
+                                scope.launch {
+                                    val ok = com.chroma.studio.security.TwoFactorSecurityManager.disableTotp()
+                                    if (ok) {
+                                        twoFactorEnabled = false
+                                        ToastManager.showToast("2FA disabled")
+                                    }
+                                }
+                            } else {
+                                totpSecret = com.chroma.studio.security.TwoFactorSecurityManager.generateSecretBase32()
+                                totpCodeInput = ""
+                                generatedBackupCodes = com.chroma.studio.security.TwoFactorSecurityManager.generateBackupCodes()
+                                showTwoFactorSheet = true
+                            }
                         }
                     )
 
@@ -461,6 +498,51 @@ fun SecurityScreen(
                                 }
                             }
                         }
+                    }
+                    if (trustedDevices.size > 1) {
+                        AppleSettingDivider()
+                        AppleSettingNavRow(
+                            title = if (isRevokingOtherDevices) "Signing out devices..." else "Sign Out All Other Devices",
+                            subtitle = "Revoke refresh tokens everywhere except this phone",
+                            icon = Lucide.LogOut,
+                            iconGradient = listOf(Color(0xFFEF4444), Color(0xFFDC2626)),
+                            valueText = "",
+                            showChevron = false,
+                            onClick = {
+                                if (isRevokingOtherDevices) return@AppleSettingNavRow
+                                isRevokingOtherDevices = true
+                                scope.launch(Dispatchers.IO) {
+                                    val ok = runCatching {
+                                        val token = FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token.orEmpty()
+                                        if (token.isBlank()) false else {
+                                            val conn = (java.net.URL("https://oscellion.vercel.app/api/auth/revoke-sessions").openConnection() as java.net.HttpURLConnection).apply {
+                                                requestMethod = "POST"
+                                                doOutput = true
+                                                setRequestProperty("Authorization", "Bearer $token")
+                                                setRequestProperty("Content-Type", "application/json")
+                                                connectTimeout = 8000
+                                                readTimeout = 8000
+                                            }
+                                            java.io.OutputStreamWriter(conn.outputStream).use {
+                                                it.write("""{"keepDeviceId":"$currentDeviceId"}""")
+                                            }
+                                            val code = conn.responseCode
+                                            conn.disconnect()
+                                            code in 200..299
+                                        }
+                                    }.getOrDefault(false)
+                                    withContext(Dispatchers.Main) {
+                                        isRevokingOtherDevices = false
+                                        if (ok) {
+                                            trustedDevices = trustedDevices.filter { it.deviceId == currentDeviceId }
+                                            ToastManager.showToast("Signed out all other devices")
+                                        } else {
+                                            ToastManager.showToast("Failed to revoke remote sessions")
+                                        }
+                                    }
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -596,6 +678,72 @@ fun SecurityScreen(
                 if (!biometricPasskeyEnabled) {
                     biometricPasskeyEnabled = true
                     com.chroma.studio.security.SecurityPinManager.setAppLockEnabled(context, true)
+                }
+            }
+        )
+    }
+
+    if (showTwoFactorSheet) {
+        val otpUri = remember(totpSecret, profile.username) {
+            com.chroma.studio.security.TwoFactorSecurityManager.buildOtpAuthUri(
+                accountLabel = profile.username.ifBlank { profile.email },
+                secretBase32 = totpSecret
+            )
+        }
+        val qrBitmap = remember(otpUri) {
+            com.chroma.studio.security.TwoFactorSecurityManager.renderQrBitmap(otpUri, 420)
+        }
+        IosAlertDialog(
+            title = "Set Up Authenticator 2FA",
+            message = "Scan this QR code in Google Authenticator or 1Password, save your backup codes, then enter the 6-digit code.",
+            confirmText = if (isEnabling2FA) "Verifying..." else "Verify & Enable",
+            confirmEnabled = !isEnabling2FA && totpCodeInput.length == 6,
+            onConfirm = {
+                if (!com.chroma.studio.security.TwoFactorSecurityManager.verifyTotpCode(totpSecret, totpCodeInput)) {
+                    ToastManager.showToast("Invalid 6-digit code. Try the current code.")
+                    return@IosAlertDialog
+                }
+                isEnabling2FA = true
+                scope.launch {
+                    val ok = com.chroma.studio.security.TwoFactorSecurityManager.enableTotp(totpSecret, generatedBackupCodes)
+                    isEnabling2FA = false
+                    if (ok) {
+                        twoFactorEnabled = true
+                        showTwoFactorSheet = false
+                        ToastManager.showToast("2FA Enabled! Keep your backup codes safe.")
+                    } else {
+                        ToastManager.showToast("Could not enable 2FA")
+                    }
+                }
+            },
+            dismissText = "Cancel",
+            onDismiss = { if (!isEnabling2FA) showTwoFactorSheet = false },
+            customContent = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    qrBitmap?.let { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "2FA QR Code",
+                            modifier = Modifier.size(150.dp).clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                    Text("Secret: $totpSecret", fontSize = 11.sp, color = colors.textMuted)
+                    Text(
+                        text = "Backup codes: ${generatedBackupCodes.take(4).joinToString(" · ")}",
+                        fontSize = 10.5.sp,
+                        color = colors.textMuted
+                    )
+                    OutlinedTextField(
+                        value = totpCodeInput,
+                        onValueChange = { v -> totpCodeInput = v.filter { it.isDigit() }.take(6) },
+                        placeholder = { Text("6-digit authenticator code") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         )

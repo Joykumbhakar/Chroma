@@ -1072,6 +1072,21 @@ fun IosCameraScreen(
                     }
                 }
             }
+            activeRmx != null && activeRmx.mode == com.chroma.studio.model.FlashRemixMode.GREEN_SCREEN -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    referenceVideoSurface(Modifier.fillMaxSize())
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 140.dp)
+                            .size(width = 210.dp, height = 340.dp)
+                            .clip(RoundedCornerShape(topStart = 110.dp, topEnd = 110.dp, bottomStart = 28.dp, bottomEnd = 28.dp))
+                            .border(1.5.dp, Color(0xFF32D74B).copy(alpha = 0.85f), RoundedCornerShape(topStart = 110.dp, topEnd = 110.dp, bottomStart = 28.dp, bottomEnd = 28.dp))
+                    ) {
+                        cameraViewfinderComposable(Modifier.fillMaxSize())
+                    }
+                }
+            }
             activeRmx != null && activeRmx.mode.isSequential -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     cameraViewfinderComposable(Modifier.fillMaxSize())
@@ -1600,7 +1615,8 @@ fun IosCameraScreen(
                                 listOf(
                                     com.chroma.studio.model.FlashRemixMode.SIDE_BY_SIDE to "Side",
                                     com.chroma.studio.model.FlashRemixMode.TOP_BOTTOM to "Stack",
-                                    com.chroma.studio.model.FlashRemixMode.PIP_REACT to "PiP"
+                                    com.chroma.studio.model.FlashRemixMode.PIP_REACT to "PiP",
+                                    com.chroma.studio.model.FlashRemixMode.GREEN_SCREEN to "Green"
                                 ).forEach { (modeItem, titleText) ->
                                     val selected = rmxHud.mode == modeItem
                                     Box(

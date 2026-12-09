@@ -59,10 +59,10 @@ class FlashRepository {
                 query = query.startAfter(lastTimestamp)
             }
             val snapshot = query.get().await()
-            val items = snapshot.toObjects(FlashVideo::class.java)
+            val fvList = snapshot.toObjects(FlashVideo::class.java)
             val viewerUid = auth.currentUser?.uid
             val followingIds = followingIdsOverride ?: getViewerFollowingIds(forceRefresh = false)
-            items.filter { fv ->
+            fvList.filter { fv ->
                 !fv.isArchived && !fv.isTakedown && isFlashVisibleToViewer(fv, viewerUid, followingIds)
             }
         } catch (e: Exception) {
@@ -81,6 +81,8 @@ class FlashRepository {
             if (fv.creatorId == viewerUid) return true
             if (fv.collaboratorIds.contains(viewerUid) || fv.pendingCollaboratorIds.contains(viewerUid)) return true
         }
+        if (SafetyBlockManager.isHiddenInFeed(fv.creatorId, viewerUid)) return false
+        if (fv.authorIsPrivate && (viewerUid.isNullOrBlank() || !followingIds.contains(fv.creatorId))) return false
         return when (fv.audienceVisibility.lowercase()) {
             "only_friends" -> !viewerUid.isNullOrBlank() && fv.allowedViewerIds.contains(viewerUid)
             "followers" -> !viewerUid.isNullOrBlank() && (followingIds.contains(fv.creatorId) || fv.allowedViewerIds.contains(viewerUid))
@@ -136,7 +138,10 @@ class FlashRepository {
                     Log.e("FlashRepository", "Snapshot error", error)
                     return@addSnapshotListener
                 }
-                val items = snapshot?.toObjects(FlashVideo::class.java)?.filter { !it.isArchived } ?: emptyList()
+                val viewerUid = auth.currentUser?.uid
+                val items = snapshot?.toObjects(FlashVideo::class.java)?.filter { fv ->
+                    !fv.isArchived && !fv.isTakedown && !SafetyBlockManager.isHiddenInFeed(fv.creatorId, viewerUid)
+                } ?: emptyList()
                 trySend(items)
             }
         awaitClose { listener.remove() }
@@ -171,7 +176,8 @@ class FlashRepository {
         musicTrack: com.chroma.studio.data.AttachedMusicSelection? = null,
         templateId: String? = null,
         templateTitle: String? = null,
-        templateCreatorUsername: String? = null
+        templateCreatorUsername: String? = null,
+        captionsJson: String = ""
     ): String {
         val user = auth.currentUser ?: throw Exception("User not authenticated")
         val userDoc = usersCollection.document(user.uid).get().await()
@@ -180,6 +186,7 @@ class FlashRepository {
         val avatarUrl = userDoc.getString("avatarUrl") ?: ""
         val verified = userDoc.getBoolean("verified") ?: false
         val verifiedTone = userDoc.getString("verifiedTone")
+        val authorIsPrivate = (userDoc.getBoolean("privateAccount") ?: userDoc.getBoolean("isPrivateAccount")) ?: false
         @Suppress("UNCHECKED_CAST")
         val userOnlyFriends = userDoc.get("onlyFriends") as? List<String> ?: emptyList()
         val cleanAudience = audienceVisibility.trim().lowercase().ifBlank { "public" }
@@ -192,6 +199,10 @@ class FlashRepository {
         val normalizedCollabs = com.chroma.studio.model.normalizeInvitedCollaborators(user.uid, collaborators)
         val pendingCollabIds = normalizedCollabs.map { it.uid }
 
+        val cleanCaptionsJson = captionsJson.trim().ifBlank {
+            val generated = com.chroma.studio.utils.AutoCaptionEngine.generateCuesFromText(caption, duration.coerceIn(1_000L, 60_000L))
+            com.chroma.studio.utils.AutoCaptionEngine.encodeCaptionsJson(generated)
+        }
         val docRef = collection.document()
         val flash = FlashVideo(
             id = docRef.id,
@@ -240,7 +251,9 @@ class FlashRepository {
             musicMixedInVideo = musicTrack?.mixedInVideo ?: false,
             templateId = templateId?.takeIf { it.isNotBlank() },
             templateTitle = templateTitle?.takeIf { it.isNotBlank() },
-            templateCreatorUsername = templateCreatorUsername?.takeIf { it.isNotBlank() }
+            templateCreatorUsername = templateCreatorUsername?.takeIf { it.isNotBlank() },
+            authorIsPrivate = authorIsPrivate,
+            captionsJson = cleanCaptionsJson
         )
         docRef.set(flash).await()
 
@@ -254,6 +267,7 @@ class FlashRepository {
                 authorAvatarUrl = avatarUrl,
                 authorVerified = verified,
                 authorVerifiedTone = verifiedTone,
+                authorIsPrivate = authorIsPrivate,
                 title = caption.ifBlank { "Flash Video" },
                 description = caption,
                 aspectRatio = "9:16",
@@ -340,6 +354,7 @@ class FlashRepository {
                             com.chroma.studio.model.FlashRemixMode.SIDE_BY_SIDE,
                             com.chroma.studio.model.FlashRemixMode.TOP_BOTTOM -> "dueted your Flash video"
                             com.chroma.studio.model.FlashRemixMode.STITCH -> "stitched your Flash video"
+                            com.chroma.studio.model.FlashRemixMode.GREEN_SCREEN -> "green-screen remixed your Flash video"
                             else -> "remixed your Flash video"
                         },
                         detailText = caption.ifBlank { "New Flash Remix" },
@@ -1289,5 +1304,43 @@ class FlashRepository {
             Log.e("FlashRepository", "Error archiving flash $videoId", e)
             false
         }
+    }
+
+    private val sessionViewedVideoIds = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * Records a deduplicated Flash view impression after continuous >= 2s watch dwell
+     * and increments aggregate watch-time & completion telemetry.
+     */
+    suspend fun recordFlashView(
+        videoId: String,
+        watchTimeMs: Long = 2_000L,
+        completed: Boolean = false
+    ) {
+        if (videoId.isBlank()) return
+        val uid = auth.currentUser?.uid ?: return
+        val firstSessionView = sessionViewedVideoIds.add(videoId)
+        try {
+            val viewRef = collection.document(videoId).collection("views").document(uid)
+            val updates = mutableMapOf<String, Any>(
+                "totalWatchTimeMs" to FieldValue.increment(watchTimeMs.coerceIn(500L, 120_000L))
+            )
+            if (firstSessionView) {
+                updates["viewsCount"] = FieldValue.increment(1L)
+                viewRef.set(
+                    mapOf(
+                        "workId" to videoId,
+                        "isFlash" to true,
+                        "viewedAt" to System.currentTimeMillis(),
+                        "watchTimeMs" to watchTimeMs,
+                        "completed" to completed
+                    )
+                ).await()
+            }
+            if (completed) {
+                updates["completionsCount"] = FieldValue.increment(1L)
+            }
+            collection.document(videoId).update(updates).await()
+        } catch (_: Exception) {}
     }
 }

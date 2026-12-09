@@ -1,32 +1,59 @@
 # Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Keep model classes for Gson and Firebase Firestore serialization/deserialization
+# Keep model & data classes for Gson, Kotlin Serialization, and Firebase Firestore serialization
 -keep class com.chroma.studio.model.** { *; }
 -keep class com.chroma.studio.data.CommunityWork { *; }
 -keep class com.chroma.studio.data.UserProfile { *; }
+-keep class com.chroma.studio.data.AppUpdateRelease { *; }
+-keep class com.chroma.studio.data.AppUpdateRelease$* { *; }
+-keep class com.chroma.studio.chat.data.** { *; }
+-keep class com.chroma.studio.sticker.** { *; }
 -keep class com.chroma.studio.webrtc.CallModel { *; }
 -keep class com.chroma.studio.webrtc.IceCandidateModel { *; }
 
-# Keep WebRTC JNI and classes
+# Keep @Serializable & Kotlinx Serialization companion serializers
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod, SourceFile, LineNumberTable
+-keepclassmembers class * {
+    @kotlinx.serialization.Serializable <fields>;
+    @kotlinx.serialization.Serializable <methods>;
+}
+-keepclassmembers class **$Companion {
+    *** serializer(...);
+}
+-keep,includedescriptorclasses class com.chroma.studio.**$$serializer { *; }
+
+# Ktor + Supabase
+-keep class io.ktor.** { *; }
+-dontwarn io.ktor.**
+-keep class io.github.jan.supabase.** { *; }
+-dontwarn io.github.jan.supabase.**
+
+# RxFFmpeg JNI native bridge
+-keep class io.microshow.rxffmpeg.** { *; }
+-dontwarn io.microshow.rxffmpeg.**
+
+# WebRTC JNI and native classes
 -keep class org.webrtc.** { *; }
 -dontwarn org.webrtc.**
 
-# Keep Compose attributes and related
--keepattributes *Annotation*
--keepattributes Signature
--keepattributes EnclosingMethod
+# Media3 / ExoPlayer
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
 
-# Keep line numbers for debugging
--keepattributes SourceFile,LineNumberTable
+# MLKit Selfie Segmentation
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+
+# WorkManager
+-keepclassmembers class * extends androidx.work.Worker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keepclassmembers class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# OkHttp / Gson / Coroutines
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+-dontwarn org.slf4j.**

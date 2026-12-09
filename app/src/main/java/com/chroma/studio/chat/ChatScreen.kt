@@ -82,6 +82,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 
 import coil.compose.AsyncImage
+import com.composables.icons.lucide.Clock
+import com.composables.icons.lucide.Lucide
 
 import com.chroma.studio.chat.data.*
 
@@ -399,6 +401,8 @@ private fun ChatScreenContent(
     var isStickerStudioOpen by remember { mutableStateOf(false) }
     var isFlashVideoPickerOpen by remember { mutableStateOf(false) }
     var isMusicPickerOpen by remember { mutableStateOf(false) }
+    var isLocationPickerOpen by remember { mutableStateOf(false) }
+    var isScheduleMessageDialogOpen by remember { mutableStateOf(false) }
     var editingChatPhotoUris by remember { mutableStateOf<List<Uri>?>(null) }
     var editingChatPhotoInitialIndex by remember { mutableIntStateOf(0) }
     var editingChatCaption by remember { mutableStateOf<String?>(null) }
@@ -444,6 +448,11 @@ private fun ChatScreenContent(
     val recentRooms = remember(allRecentRooms, currentUid) {
         if (currentUid.isBlank()) emptyList()
         else allRecentRooms.filter { currentUid in it.participants }
+    }
+    val allArchivedRooms by (chatViewModel?.archivedChats?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val archivedRooms = remember(allArchivedRooms, currentUid) {
+        if (currentUid.isBlank()) emptyList()
+        else allArchivedRooms.filter { currentUid in it.participants }
     }
 
     val isOtherOnline by (chatViewModel?.isOtherUserOnline?.collectAsState() ?: remember { mutableStateOf(false) })
@@ -651,28 +660,40 @@ private fun ChatScreenContent(
         outboxStatuses,
         currentUid
     ) {
-        recentRooms.map { room ->
-            val oUid = if (!room.isGroup) room.participants.firstOrNull { it != currentUid } else null
-            val oProfile = oUid?.let { userProfiles[it] }
-            val allowO = room.isGroup || (oProfile?.showOnlineStatus != false)
-            val presence = if (oUid != null) onlineUsersPresence[oUid] else null
-            val isOnline = allowO && !room.isGroup && (presence?.online == true)
-            val lastSeenTime = if (allowO) (presence?.lastOnline ?: oProfile?.lastSeen) else null
-            val normalizedId = com.chroma.studio.data.OnlineStatusManager.normalizeRoomId(room.id, currentUid, oUid)
-            val roomTyping = typingStatuses[room.id] ?: typingStatuses[normalizedId] ?: emptyMap()
-            ChatAdapters.toChatConversation(
-                room = room,
-                currentUid = currentUid,
-                userProfiles = userProfiles,
-                isOnline = isOnline,
-                lastSeenTime = lastSeenTime,
-                typingMap = roomTyping,
-                localOutboxStatus = outboxStatuses[room.id]
-            ).copy(
-                isMuted = mutedChatIds.contains(room.id),
-                isBlocked = !room.isGroup && oUid != null && blockedUserIds.contains(oUid)
-            )
-        }
+        mapRoomsToConversations(
+            rooms = recentRooms,
+            currentUid = currentUid,
+            userProfiles = userProfiles,
+            onlineUsersPresence = onlineUsersPresence,
+            typingStatuses = typingStatuses,
+            mutedChatIds = mutedChatIds,
+            blockedUserIds = blockedUserIds,
+            outboxStatuses = outboxStatuses,
+            forceArchived = false
+        )
+    }
+
+    val archivedConversations = remember(
+        archivedRooms,
+        userProfiles,
+        onlineUsersPresence,
+        typingStatuses,
+        mutedChatIds,
+        blockedUserIds,
+        outboxStatuses,
+        currentUid
+    ) {
+        mapRoomsToConversations(
+            rooms = archivedRooms,
+            currentUid = currentUid,
+            userProfiles = userProfiles,
+            onlineUsersPresence = onlineUsersPresence,
+            typingStatuses = typingStatuses,
+            mutedChatIds = mutedChatIds,
+            blockedUserIds = blockedUserIds,
+            outboxStatuses = outboxStatuses,
+            forceArchived = true
+        )
     }
 
     var chats by remember(baseConversationList, isInsideChat, activeChatBase) {
@@ -1087,6 +1108,8 @@ private fun ChatScreenContent(
 
     var showReportUserDialog by remember { mutableStateOf(false) }
 
+    var messagePendingReport by remember { mutableStateOf<ChatMessage?>(null) }
+
 
 
     // Island Notifications & Dynamic Island HUD System
@@ -1212,86 +1235,6 @@ private fun ChatScreenContent(
             subtitle = "Verify your identity to $actionLabel",
             onSuccess = onAuthorized
         )
-    }
-
-
-
-    fun getCurrentTimeFormatted(): String {
-
-        return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-
-    }
-
-
-
-    fun toggleOrUpdateReaction(msg: ChatMessage, emoji: String): ChatMessage {
-
-        val prevReaction = msg.userReaction
-
-        val currentReactions = msg.reactions.toMutableMap()
-
-
-
-        if (prevReaction == emoji) {
-
-            // Toggle off reaction if tapping the same one
-
-            val count = (currentReactions[emoji] ?: 1) - 1
-
-            if (count <= 0) {
-
-                currentReactions.remove(emoji)
-
-            } else {
-
-                currentReactions[emoji] = count
-
-            }
-
-            return msg.copy(
-
-                reactions = currentReactions.filterValues { it > 0 },
-
-                userReaction = null
-
-            )
-
-        } else {
-
-            // Remove previous user reaction if any
-
-            if (prevReaction != null) {
-
-                val prevCount = (currentReactions[prevReaction] ?: 1) - 1
-
-                if (prevCount <= 0) {
-
-                    currentReactions.remove(prevReaction)
-
-                } else {
-
-                    currentReactions[prevReaction] = prevCount
-
-                }
-
-            }
-
-            // Add/switch to new reaction
-
-            val newCount = (currentReactions[emoji] ?: 0) + 1
-
-            currentReactions[emoji] = newCount
-
-            return msg.copy(
-
-                reactions = currentReactions.filterValues { it > 0 },
-
-                userReaction = emoji
-
-            )
-
-        }
-
     }
 
 
@@ -1482,6 +1425,16 @@ private fun ChatScreenContent(
     }
 
 
+
+    var pendingPlayPhotoPickerUris by remember { mutableStateOf<List<Uri>?>(null) }
+
+    val playPhotoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            pendingPlayPhotoPickerUris = uris
+        }
+    }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(
 
@@ -1679,7 +1632,13 @@ private fun ChatScreenContent(
 
     fun launchGallery() {
 
-        if (PermissionHelper.hasMediaPermission(context)) {
+        if (PermissionHelper.usesSystemPhotoPicker()) {
+
+            playPhotoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            )
+
+        } else if (PermissionHelper.hasMediaPermission(context)) {
 
             isGalleryPickerOpen = true
 
@@ -1886,6 +1845,8 @@ private fun ChatScreenContent(
         isStickerStudioOpen ||
         isFlashVideoPickerOpen ||
         isMusicPickerOpen ||
+        isLocationPickerOpen ||
+        isScheduleMessageDialogOpen ||
         showStoryViewer ||
         editingChatPhotoUris != null ||
         isGalleryPickerOpen ||
@@ -2136,6 +2097,8 @@ private fun ChatScreenContent(
             isStickerPickerOpen -> isStickerPickerOpen = false
             isFlashVideoPickerOpen -> isFlashVideoPickerOpen = false
             isMusicPickerOpen -> isMusicPickerOpen = false
+            isLocationPickerOpen -> isLocationPickerOpen = false
+            isScheduleMessageDialogOpen -> isScheduleMessageDialogOpen = false
             showShareStoryAudienceSheet -> showShareStoryAudienceSheet = false
             editingStoryImageUri != null -> editingStoryImageUri = null
             showStoryGalleryPicker -> showStoryGalleryPicker = false
@@ -2210,458 +2173,62 @@ private fun ChatScreenContent(
 
         // 1. Root Screen: Standalone Apple iOS Conversations & Stories Screen
 
-                // 1. Root Screen: Samsung One UI Collapsing Header with Expanded Gradient
+        // 1. Root Screen: Samsung One UI Collapsing Header / Classic Conversations List
         if (effectiveRoomId == null) {
-            val chatUiPrefs = remember { context.getSharedPreferences("chat_ui_preferences", android.content.Context.MODE_PRIVATE) }
-            var useOneUiHeaderMode by remember {
-                mutableStateOf(chatUiPrefs.getBoolean("one_ui_header_mode", true))
-            }
-            var oneUiGradientStyle by remember {
-                val savedName = chatUiPrefs.getString("one_ui_gradient_style", OneUiGradientStyle.GALAXY_AI.name)
-                mutableStateOf(try { OneUiGradientStyle.valueOf(savedName ?: "GALAXY_AI") } catch (_: Exception) { OneUiGradientStyle.GALAXY_AI })
-            }
-
-            val handleLockMultipleChats: (List<String>) -> Unit = { chatIds ->
-                toggleLockForChats(
-                    chatIds = chatIds,
-                    singleChatName = if (chatIds.size == 1) chats.find { it.id == chatIds.first() }?.name else null
-                )
-            }
-
-            if (useOneUiHeaderMode) {
-                OneUiCollapsingConversationsScreen(
-                    title = "Messages",
-                    currentUser = currentUser,
-                    stories = stories,
-                    storyGroups = storyGroups,
-                    myStories = myStories,
-                    hasMyStory = myStories.isNotEmpty(),
-                    isUploadingStory = isUploadingStory,
-                    isUploadFailed = failedStoryUpload != null,
-                    onRetryUpload = { effectiveStoryVm.retryFailedUpload(context) },
-                    chats = chats,
-                    activeTab = activeTab,
-                    onTabSelected = { activeTab = it },
-                    searchQuery = sidebarSearchQuery,
-                    onSearchQueryChanged = { sidebarSearchQuery = it },
-                    gradientStyle = oneUiGradientStyle,
-                    onCycleGradientStyle = {
-                        val styles = OneUiGradientStyle.entries
-                        val next = styles[(styles.indexOf(oneUiGradientStyle) + 1) % styles.size]
-                        oneUiGradientStyle = next
-                        chatUiPrefs.edit().putString("one_ui_gradient_style", next.name).apply()
-                        SoundManager.playReaction()
-                    },
-                    onSwitchToClassicLayout = {
-                        useOneUiHeaderMode = false
-                        chatUiPrefs.edit().putBoolean("one_ui_header_mode", false).apply()
-                        showToast("Switched to Classic Messages layout")
-                    },
-                    onMyStoryClick = {
-                        if (myStories.isNotEmpty()) {
-                            storyViewerInitialIndex = -1
-                            showStoryViewer = true
-                        } else {
-                            showStoryCreationSheet = true
-                        }
-                    },
-                    onAddStoryClick = { showStoryCreationSheet = true },
-                    onStoryClick = { story ->
-                        val idx = storyGroups.indexOfFirst { it.userId == story.authorId }
-                        storyViewerInitialIndex = if (idx >= 0) idx else 0
-                        showStoryViewer = true
-                    },
-                    onStoryGroupClick = { groupIdx ->
-                        storyViewerInitialIndex = groupIdx
-                        showStoryViewer = true
-                    },
-                    onChatSelected = { chatId ->
-                        val openChatAction = {
-                            activeChatId = chatId
-                            chats = chats.map { if (it.id == chatId) it.copy(unreadCount = 0) else it }
-                            isInitialScrollDone = false
-                            isInsideChat = true
-                            chatViewModel?.openChat(chatId)
-                            val targetRoom = recentRooms.find { it.id == chatId }
-                            if (targetRoom != null && !targetRoom.isGroup) {
-                                val targetUid = targetRoom.participants.firstOrNull { it != currentUid }
-                                if (targetUid != null) {
-                                    chatViewModel?.observeUserOnlineStatus(targetUid)
-                                }
-                            }
-                        }
-                        openChatAction()
-                    },
-                    onNewMessageClick = { isNewMessageModalOpen = true },
-                    onCreateGroupClick = { isCreateGroupModalOpen = true },
-                    onOpenAppearanceSettings = {
-                        appearanceInitialSubScreen = AppearanceSubScreen.MAIN
-                        isAppearanceModalOpen = true
-                    },
-                    onUserProfileClick = {
-                        if (onNavigateToUserProfile != null) {
-                            onNavigateToUserProfile.invoke(currentUser.id)
-                        } else if (onNavigateToProfile != null) {
-                            onNavigateToProfile.invoke(currentUser.id)
-                        } else {
-                            isProfileSettingsOpen = true
-                        }
-                    },
-                    onStartCall = { chat, callType ->
-                        activeChatId = chat.id
-                        callActions.startCall(chat, callType.contains("Video", ignoreCase = true))
-                    },
-                    lockedChatIds = lockedChatIds,
-                    pinnedChatIds = pinnedChatIds,
-                    onPinChatToggle = { chat ->
-                        val isPinned = chat.id in pinnedChatIds
-                        pinnedChatIds = if (isPinned) pinnedChatIds - chat.id else pinnedChatIds + chat.id
-                        chatViewModel?.toggleFavorite(chat.id, !isPinned)
-                        showToast(if (isPinned) "Chat unpinned" else "Chat pinned to top")
-                    },
-                    onMuteChatToggle = { chat ->
-                        val nextMuted = !chat.isMuted
-                        chats = chats.map { if (it.id == chat.id) it.copy(isMuted = nextMuted) else it }
-                        chatViewModel?.muteChat(chat.id, nextMuted)
-                        showToast(if (nextMuted) "Notifications muted" else "Notifications unmuted")
-                    },
-                    onReadChatToggle = { chat ->
-                        val wasUnread = chat.unreadCount > 0
-                        chats = chats.map { if (it.id == chat.id) it.copy(unreadCount = if (wasUnread) 0 else 1) else it }
-                        if (wasUnread) {
-                            chatViewModel?.markMultipleAsRead(listOf(chat.id))
-                        } else {
-                            chatViewModel?.markMultipleAsUnread(listOf(chat.id))
-                        }
-                        showToast(if (wasUnread) "Marked as read" else "Marked as unread")
-                    },
-                    onLockChatToggle = { chat ->
-                        toggleLockForChats(listOf(chat.id), singleChatName = chat.name)
-                    },
-                    onLockMultipleChatsToggle = handleLockMultipleChats,
-                    onArchiveChat = { chat ->
-                        chats = chats.filter { it.id != chat.id }
-                        chatViewModel?.archiveChat(chat.id, true)
-                        showToast("Chat archived")
-                    },
-                    onClearChatHistory = { chat ->
-                        requireUnlockIfLocked(chat, "clear chat history") {
-                            chats = chats.map { if (it.id == chat.id) it.copy(messages = emptyList()) else it }
-                            chatViewModel?.clearChatHistory(chat.id)
-                            showToast("Chat history cleared")
-                        }
-                    },
-                    onExportChat = { chat ->
-                        requireUnlockIfLocked(chat, "export chat transcript") {
-                            try {
-                                val transcript = buildString {
-                                    appendLine("--- Oscellion Chat Transcript: ${chat.name} ---")
-                                    appendLine("Exported: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
-                                    appendLine()
-                                    chat.messages.forEach { m ->
-                                        appendLine("[${m.time}] ${m.senderName}: ${m.text}")
-                                    }
-                                }
-                                val sendIntent = android.content.Intent().apply {
-                                    action = android.content.Intent.ACTION_SEND
-                                    putExtra(android.content.Intent.EXTRA_TEXT, transcript)
-                                    type = "text/plain"
-                                }
-                                context.startActivity(android.content.Intent.createChooser(sendIntent, "Export chat with ${chat.name}"))
-                                showToast("Exporting transcript for ${chat.name}")
-                            } catch (e: Exception) {
-                                showToast("Exported transcript for ${chat.name}")
-                            }
-                        }
-                    },
-                    onDeleteChat = { chat ->
-                        requireUnlockIfLocked(chat, "delete locked chat") {
-                            persistLockedChats(lockedChatIds - chat.id)
-                            unlockedChatSessionIds = unlockedChatSessionIds - chat.id
-                            chats = chats.filter { it.id != chat.id }
-                            chatViewModel?.deleteChat(chat.id)
-                            showToast("Chat deleted")
-                        }
-                    }
-                )
-            } else {
-
-
-            ConversationsScreen(
-
+            ChatConversationsListHost(
                 currentUser = currentUser,
-
+                currentUid = currentUid,
                 stories = stories,
-
                 storyGroups = storyGroups,
-
-                hasMyStory = myStories.isNotEmpty(),
-
+                myStories = myStories,
                 isUploadingStory = isUploadingStory,
-
                 isUploadFailed = failedStoryUpload != null,
-
-                onRetryUpload = { effectiveStoryVm.retryFailedUpload(context) },
-
-                onMyStoryClick = {
-
-                    if (myStories.isNotEmpty()) {
-
-                        storyViewerInitialIndex = -1
-
-                        showStoryViewer = true
-
-                    } else {
-
-                        showStoryCreationSheet = true
-
-                    }
-
-                },
-
-                onStoryGroupClick = { groupIdx ->
-
-                    storyViewerInitialIndex = groupIdx
-
-                    showStoryViewer = true
-
-                },
-
+                effectiveStoryVm = effectiveStoryVm,
                 chats = chats,
-
+                archivedConversations = archivedConversations,
+                recentRooms = recentRooms,
                 activeTab = activeTab,
-
+                sidebarSearchQuery = sidebarSearchQuery,
+                lockedChatIds = lockedChatIds,
+                pinnedChatIds = pinnedChatIds,
+                unlockedChatSessionIds = unlockedChatSessionIds,
+                draftsByRoom = draftsByRoom,
+                chatViewModel = chatViewModel,
+                callActions = callActions,
+                onChatsChange = { chats = it },
+                onStoriesChange = { stories = it },
                 onTabSelected = { activeTab = it },
-
-                searchQuery = sidebarSearchQuery,
-
                 onSearchQueryChanged = { sidebarSearchQuery = it },
-
-                onChatSelected = { chatId ->
-                    val openChatAction = {
-                        activeChatId = chatId
-                        chats = chats.map { if (it.id == chatId) it.copy(unreadCount = 0) else it }
-                        isInitialScrollDone = false
-                        isInsideChat = true
-                        chatViewModel?.openChat(chatId)
-                        val targetRoom = recentRooms.find { it.id == chatId }
-                        if (targetRoom != null && !targetRoom.isGroup) {
-                            val otherUid = targetRoom.participants.firstOrNull { it != currentUid }
-                            if (otherUid != null) {
-                                chatViewModel?.observeUserOnlineStatus(otherUid)
-                            }
-                        }
-                    }
-
-                    openChatAction()
+                onPinnedChatIdsChange = { pinnedChatIds = it },
+                onUnlockedChatSessionIdsChange = { unlockedChatSessionIds = it },
+                onPersistLockedChats = { persistLockedChats(it) },
+                onToggleLockForChats = { chatIds, singleChatName -> toggleLockForChats(chatIds, singleChatName) },
+                onRequireUnlockIfLocked = { chat, actionLabel, onAuthorized -> requireUnlockIfLocked(chat, actionLabel, onAuthorized) },
+                onOpenRoom = { chatId ->
+                    activeChatId = chatId
+                    isInitialScrollDone = false
+                    isInsideChat = true
                 },
-
-            onStoryClick = { story ->
-
-                val idx = storyGroups.indexOfFirst { it.userId == story.authorId }
-
-                storyViewerInitialIndex = if (idx >= 0) idx else 0
-
-                showStoryViewer = true
-
-            },
-
-            onAddStoryClick = {
-
-                showStoryCreationSheet = true
-
-            },
-
-            onNewMessageClick = { isNewMessageModalOpen = true },
-
-            onOpenAppearanceSettings = {
-                appearanceInitialSubScreen = AppearanceSubScreen.MAIN
-                isAppearanceModalOpen = true
-            },
-
-            onUserProfileClick = {
-
-                if (onNavigateToUserProfile != null) {
-
-                    onNavigateToUserProfile.invoke(currentUser.id)
-
-                } else if (onNavigateToProfile != null) {
-
-                    onNavigateToProfile.invoke(currentUser.id)
-
-                } else {
-
-                    isProfileSettingsOpen = true
-
-                }
-
-            },
-
-            onStartCall = { chat, callType ->
-                activeChatId = chat.id
-                callActions.startCall(chat, callType.contains("Video", ignoreCase = true))
-            },
-
-            lockedChatIds = lockedChatIds,
-
-            pinnedChatIds = pinnedChatIds,
-
-            draftsByRoom = draftsByRoom,
-
-            onPinChatToggle = { chat ->
-
-                val isPinned = chat.id in pinnedChatIds
-
-                pinnedChatIds = if (isPinned) pinnedChatIds - chat.id else pinnedChatIds + chat.id
-
-                chatViewModel?.toggleFavorite(chat.id, !isPinned)
-
-                showToast(if (isPinned) "Chat unpinned" else "Chat pinned to top")
-
-            },
-
-            onMuteChatToggle = { chat ->
-
-                val nextMuted = !chat.isMuted
-
-                chats = chats.map { if (it.id == chat.id) it.copy(isMuted = nextMuted) else it }
-
-                chatViewModel?.muteChat(chat.id, nextMuted)
-
-                showToast(if (nextMuted) "Notifications muted" else "Notifications unmuted")
-
-            },
-
-            onReadChatToggle = { chat ->
-
-                val wasUnread = chat.unreadCount > 0
-
-                chats = chats.map { if (it.id == chat.id) it.copy(unreadCount = if (wasUnread) 0 else 1) else it }
-
-                if (wasUnread) {
-
-                    chatViewModel?.markMultipleAsRead(listOf(chat.id))
-
-                } else {
-
-                    chatViewModel?.markMultipleAsUnread(listOf(chat.id))
-
-                }
-
-                showToast(if (wasUnread) "Marked as read" else "Marked as unread")
-
-            },
-
-            onLockChatToggle = { chat ->
-                toggleLockForChats(listOf(chat.id), singleChatName = chat.name)
-            },
-
-            onLockMultipleChatsToggle = handleLockMultipleChats,
-
-            onArchiveChat = { chat ->
-
-                chats = chats.filter { it.id != chat.id }
-
-                chatViewModel?.archiveChat(chat.id, true)
-
-                showToast("Chat archived")
-
-            },
-
-            onClearChatHistory = { chat ->
-                requireUnlockIfLocked(chat, "clear chat history") {
-                    chats = chats.map { if (it.id == chat.id) it.copy(messages = emptyList()) else it }
-                    chatViewModel?.clearChatHistory(chat.id)
-                    showToast("Chat history cleared")
-                }
-            },
-
-            onExportChat = { chat ->
-                requireUnlockIfLocked(chat, "export chat transcript") {
-                    try {
-                        val transcript = buildString {
-                            appendLine("--- Oscellion Chat Transcript: ${chat.name} ---")
-                            appendLine("Exported: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
-                            appendLine()
-                            chat.messages.forEach { m ->
-                                appendLine("[${m.time}] ${m.senderName}: ${m.text}")
-                            }
-                        }
-                        val sendIntent = android.content.Intent().apply {
-                            action = android.content.Intent.ACTION_SEND
-                            putExtra(android.content.Intent.EXTRA_TEXT, transcript)
-                            type = "text/plain"
-                        }
-                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Export chat with ${chat.name}"))
-                        showToast("Exporting transcript for ${chat.name}")
-                    } catch (e: Exception) {
-                        showToast("Exported transcript for ${chat.name}")
-                    }
-                }
-            },
-
-            onDeleteChat = { chat ->
-                requireUnlockIfLocked(chat, "delete locked chat") {
-                    persistLockedChats(lockedChatIds - chat.id)
-                    unlockedChatSessionIds = unlockedChatSessionIds - chat.id
-                    chats = chats.filter { it.id != chat.id }
-                    chatViewModel?.deleteChat(chat.id)
-                    showToast("Chat deleted")
-                }
-            },
-
-            onViewStoryAnalytics = { story ->
-
-                storyForAnalytics = story
-
-                isStoryAnalyticsOpen = true
-
-            },
-
-            onDeleteStory = { story ->
-
-                stories = stories.filter { it.id != story.id }
-
-                effectiveStoryVm.deleteStory(story.id)
-
-                showToast("Story deleted")
-
-            },
-
-            onMuteStory = { story ->
-
-                showToast("Muted stories from ${story.authorName}")
-
-            },
-
-            onShareStory = { story: Story ->
-
-                try {
-
-                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-
-                    val clip = android.content.ClipData.newPlainText("Story Link", "https://oscellion.vercel.app/story/${story.id}")
-
-                    clipboard?.setPrimaryClip(clip)
-
-                    showToast("Story link copied to clipboard")
-
-                } catch (_: Exception) {
-
-                    showToast("Story link copied")
-
-                }
-
-            },
-
-            onSwitchToOneUiLayout = {
-                useOneUiHeaderMode = true
-                chatUiPrefs.edit().putBoolean("one_ui_header_mode", true).apply()
-                showToast("Switched to Samsung One UI Header")
-            }
-        )
-
-            }
+                onOpenStoryViewer = { idx ->
+                    storyViewerInitialIndex = idx
+                    showStoryViewer = true
+                },
+                onOpenStoryCreation = { showStoryCreationSheet = true },
+                onOpenStoryAnalytics = { st ->
+                    storyForAnalytics = st
+                    isStoryAnalyticsOpen = true
+                },
+                onOpenNewMessage = { isNewMessageModalOpen = true },
+                onOpenCreateGroup = { isCreateGroupModalOpen = true },
+                onOpenAppearanceMain = {
+                    appearanceInitialSubScreen = AppearanceSubScreen.MAIN
+                    isAppearanceModalOpen = true
+                },
+                onNavigateToUserProfile = onNavigateToUserProfile,
+                onNavigateToProfile = onNavigateToProfile,
+                onOpenProfileSettings = { isProfileSettingsOpen = true },
+                onToast = { showToast(it) }
+            )
         }
 
         // 1.5 Fullscreen Apple iOS Profile & Settings Screen (Native iOS Slide Transition)
@@ -3660,10 +3227,17 @@ private fun ChatScreenContent(
                                     onStickerClick = { isStickerPickerOpen = true },
                                     onFlashVideoClick = { isFlashVideoPickerOpen = true },
                                     onMusicClick = { isMusicPickerOpen = true },
+                                    onLocationClick = { isLocationPickerOpen = true },
 
                                     onVoiceClick = { startVoiceRecording() },
 
                                     onSendClick = { handleSendMessage() },
+
+                                    onScheduleSendClick = {
+                                        if (inputText.trim().isNotEmpty()) {
+                                            isScheduleMessageDialogOpen = true
+                                        }
+                                    },
 
                                     onDictateClick = { toggleDictation() },
 
@@ -3758,279 +3332,25 @@ private fun ChatScreenContent(
 
 
         // Fullscreen iOS Contact Info View
-
-        AnimatedVisibility(
-
+        ChatContactDrawerOverlayHost(
             visible = isContactDrawerOpen,
-
-            enter = slideInHorizontally(
-
-                initialOffsetX = { it },
-
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
-
-            ) + fadeIn(animationSpec = tween(220)),
-
-            exit = slideOutHorizontally(
-
-                targetOffsetX = { it },
-
-                animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
-
-            ) + fadeOut(animationSpec = tween(180)),
-
-            modifier = Modifier.fillMaxSize()
-
-        ) {
-
-            ContactInfoDrawer(
-
-                chat = activeChat,
-
-                onClose = { isContactDrawerOpen = false },
-
-                onAudioCall = {
-                    isContactDrawerOpen = false
-                    callActions.startAudioCall(activeChat)
-                },
-                onVideoCall = {
-                    isContactDrawerOpen = false
-                    callActions.startVideoCall(activeChat)
-                },
-
-                onSearchMessages = {
-
-                    isContactDrawerOpen = false
-
-                    isSearchInsideOpen = true
-
-                },
-
-                onMailClick = {
-
-                    showToast("Mail composer opened for ${activeChat.name}")
-
-                },
-
-                onSendMessage = {
-
-                    isContactDrawerOpen = false
-
-                },
-
-                onShareProfile = {
-
-                    showToast("Profile link copied for ${activeChat.name}")
-
-                },
-
-                onAddToFavorites = {
-
-                    chatViewModel?.toggleFavorite(activeChatId, true)
-
-                    showToast("Added ${activeChat.name} to Favorites")
-
-                },
-
-                onMuteNotifications = {
-
-                    val nextMuted = !activeChat.isMuted
-
-                    chats = chats.map { if (it.id == activeChatId) it.copy(isMuted = nextMuted) else it }
-
-                    chatViewModel?.muteChat(activeChatId, nextMuted)
-
-                    showToast(if (nextMuted) "Notifications muted" else "Notifications unmuted")
-
-                },
-
-                isChatLocked = activeChatId in lockedChatIds,
-
-                onToggleLockChat = {
-                    val wasLocked = activeChatId in lockedChatIds
-                    toggleLockForChats(listOf(activeChatId), singleChatName = activeChat.name)
-                    if (!wasLocked) {
-                        isContactDrawerOpen = false
-                    }
-                },
-
-                onReportUser = {
-
-                    showReportUserDialog = true
-
-                },
-
-                onBlockUser = {
-
-                    showBlockUserDialog = true
-
-                },
-
-                onUpdateGroupAvatar = { newIcon ->
-
-                    chats = chats.map { if (it.id == activeChatId) it.copy(avatar = newIcon) else it }
-
-                    chatViewModel?.updateGroupImage(activeChatId, newIcon)
-
-                    showToast("Group icon updated successfully")
-
-                },
-
-                onUpdateGroupBanner = { newBanner ->
-
-                    chats = chats.map { if (it.id == activeChatId) it.copy(banner = newBanner) else it }
-
-                    chatViewModel?.updateGroupImage(activeChatId, newBanner)
-
-                    showToast("Group cover updated successfully")
-
-                },
-
-                onUpdateGroupName = { newName ->
-
-                    chats = chats.map { if (it.id == activeChatId) it.copy(name = newName) else it }
-
-                    chatViewModel?.updateGroupName(activeChatId, newName)
-
-                    showToast("Group subject updated to $newName")
-
-                },
-
-                onUpdateGroupBio = { newBio ->
-
-                    chats = chats.map { if (it.id == activeChatId) it.copy(bio = newBio) else it }
-
-                    chatViewModel?.updateGroupDescription(activeChatId, newBio)
-
-                    showToast("Group description updated")
-
-                },
-
-                onAddGroupMembers = { newMembers ->
-
-                    chats = chats.map { if (it.id == activeChatId) it.copy(members = (it.members ?: emptyList()) + newMembers) else it }
-
-                    val memberIds = newMembers.map { it.id }
-
-                    chatViewModel?.addParticipants(activeChatId, memberIds)
-
-                    showToast("Added ${newMembers.size} participants")
-
-                },
-
-                onToggleMemberAdmin = { member ->
-
-                    val isAdmin = member.role.contains("Admin", ignoreCase = true)
-
-                    chats = chats.map { c ->
-
-                        if (c.id == activeChatId) {
-
-                            c.copy(
-
-                                members = c.members?.map { m ->
-
-                                    if (m.name == member.name) {
-
-                                        val newRole = if (isAdmin) "Member" else "Group Admin"
-
-                                        m.copy(role = newRole)
-
-                                    } else m
-
-                                }
-
-                            )
-
-                        } else c
-
-                    }
-
-                    if (isAdmin) {
-
-                        chatViewModel?.demoteAdmin(activeChatId, member.id)
-
-                    } else {
-
-                        chatViewModel?.makeAdmin(activeChatId, member.id)
-
-                    }
-
-                    showToast("Updated permissions for ${member.name}")
-
-                },
-
-                onRemoveGroupMember = { member ->
-
-                    chats = chats.map { c ->
-
-                        if (c.id == activeChatId) {
-
-                            c.copy(members = c.members?.filter { it.name != member.name })
-
-                        } else c
-
-                    }
-
-                    chatViewModel?.removeParticipant(activeChatId, member.id)
-
-                    showToast("Removed ${member.name} from group")
-
-                },
-
-                onDirectMessageMember = { member ->
-
-                    val existingDirect = chats.firstOrNull { it.name.equals(member.name, ignoreCase = true) && it.type != "group" }
-
-                    if (existingDirect != null) {
-
-                        activeChatId = existingDirect.id
-
-                        isContactDrawerOpen = false
-
-                        showToast("Opened chat with ${member.name}")
-
-                    } else {
-
-                        chatViewModel?.startChat(member.id) { roomId ->
-
-                            activeChatId = roomId
-
-                            chatViewModel.openChat(roomId)
-
-                            isContactDrawerOpen = false
-
-                            showToast("Opened chat with ${member.name}")
-
-                        }
-
-                    }
-
-                },
-
-                onLeaveGroup = {
-
-                    chats = chats.filter { it.id != activeChatId }
-
-                    chatViewModel?.leaveGroup(activeChatId)
-
-                    chatViewModel?.closeChat()
-
-                    isContactDrawerOpen = false
-
-                    isInsideChat = false
-
-                    showToast("You left the group")
-
-                },
-
-                onImageClick = { previewLightboxImage = it },
-
-                modifier = Modifier.fillMaxSize()
-
-            )
-
-        }
+            activeChat = activeChat,
+            activeChatId = activeChatId,
+            chats = chats,
+            lockedChatIds = lockedChatIds,
+            chatViewModel = chatViewModel,
+            callActions = callActions,
+            onDismiss = { isContactDrawerOpen = false },
+            onChatsChange = { chats = it },
+            onActiveChatIdChange = { activeChatId = it },
+            onExitChat = { isInsideChat = false },
+            onOpenSearchInside = { isSearchInsideOpen = true },
+            onToggleLockChat = { toggleLockForChats(listOf(activeChatId), activeChat.name) },
+            onReportUser = { showReportUserDialog = true },
+            onBlockUser = { showBlockUserDialog = true },
+            onImageClick = { previewLightboxImage = it },
+            onToast = { showToast(it) }
+        )
 
 
 
@@ -4161,103 +3481,27 @@ private fun ChatScreenContent(
 
 
 
-        // 1.6 Fullscreen Apple iOS Appearance & Styles Screen (Instant / Snappy Transition, Top Z-Index)
-
-        AnimatedVisibility(
-
+        // 1.6 Fullscreen Apple iOS Appearance & Styles Screen
+        ChatAppearanceOverlayHost(
             visible = isAppearanceModalOpen,
-
-            enter = slideInHorizontally(
-
-                initialOffsetX = { it },
-
-                animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMedium)
-
-            ) + fadeIn(animationSpec = tween(140)),
-
-            exit = slideOutHorizontally(
-
-                targetOffsetX = { it },
-
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium)
-
-            ) + fadeOut(animationSpec = tween(120)),
-
-            modifier = Modifier.fillMaxSize().zIndex(15f)
-
-        ) {
-
-            AppearanceSettingsScreen(
-
-                currentBubbleStyle = currentBubbleStyle,
-
-                currentGlobeStyle = currentGlobeStyle,
-
-                accentColor = accentColor,
-
-                currentCustomCorners = currentCustomCorners,
-
-                onUpdateCustomCorners = {
-
-                    currentCustomCorners = it
-
-                    settingsManager.customCorners = it
-
-                },
-
-                currentAnimationStyle = currentAnimationStyle,
-
-                onSelectAnimationStyle = { anim ->
-
-                    currentAnimationStyle = anim
-
-                    settingsManager.animationStyle = anim
-
-                    SoundManager.playReaction()
-
-                    showToast("Animation set to ${anim.title}")
-
-                },
-
-                onSelectBubbleStyle = { style ->
-
-                    currentBubbleStyle = style
-
-                    settingsManager.bubbleStyle = style
-
-                    SoundManager.playReaction()
-
-                    showToast("Bubble style set to ${style.title}")
-
-                },
-
-                onSelectGlobeStyle = { gStyle ->
-
-                    currentGlobeStyle = gStyle
-
-                    settingsManager.globeStyle = gStyle
-
-                    SoundManager.playReaction()
-
-                    showToast("Voice Globe set to ${gStyle.title}")
-
-                },
-
-                onToggleAppearance = onAppearanceToggle,
-
-                onAccentCycle = onAccentCycle,
-
-                onSelectAccent = onSelectAccent,
-
-                onOpenWallpaperPicker = { isWallpaperPickerOpen = true },
-
-                onClose = { isAppearanceModalOpen = false },
-
-                initialSubScreen = appearanceInitialSubScreen
-
-            )
-
-        }
+            currentBubbleStyle = currentBubbleStyle,
+            onBubbleStyleChange = { currentBubbleStyle = it },
+            currentGlobeStyle = currentGlobeStyle,
+            onGlobeStyleChange = { currentGlobeStyle = it },
+            accentColor = accentColor,
+            currentCustomCorners = currentCustomCorners,
+            onCustomCornersChange = { currentCustomCorners = it },
+            currentAnimationStyle = currentAnimationStyle,
+            onAnimationStyleChange = { currentAnimationStyle = it },
+            settingsManager = settingsManager,
+            onAppearanceToggle = onAppearanceToggle,
+            onAccentCycle = onAccentCycle,
+            onSelectAccent = onSelectAccent,
+            onOpenWallpaperPicker = { isWallpaperPickerOpen = true },
+            onClose = { isAppearanceModalOpen = false },
+            initialSubScreen = appearanceInitialSubScreen,
+            onToast = { showToast(it) }
+        )
 
 
 
@@ -4370,124 +3614,27 @@ private fun ChatScreenContent(
 
 
 
-        // Poll Creator Dialog
-
-        AnimatedVisibility(
-
-            visible = isPollCreatorOpen,
-
-            enter = fadeIn(animationSpec = tween(180)) + scaleIn(initialScale = 0.9f, animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)),
-
-            exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.9f, animationSpec = tween(140))
-
-        ) {
-
-            PollCreatorModal(
-
-                onDismiss = { isPollCreatorOpen = false },
-
-                onPostPoll = { question, options, isAnon, allowMult ->
-
-                    val replyQuoteSnapshot = activeReplyQuote
-
-                    val pollMsg = ChatMessage(
-
-                        id = "m_${System.currentTimeMillis()}",
-
-                        senderId = currentUser.id,
-
-                        senderName = currentUser.name,
-
-                        mediaType = "poll",
-
-                        pollData = PollData(
-
-                            question = question,
-
-                            options = options.map { PollOption(text = it, votes = 0) },
-
-                            isAnonymous = isAnon,
-
-                            allowMultipleAnswers = allowMult,
-
-                            creatorName = currentUser.name
-
-                        ),
-
-                        text = "",
-
-                        time = getCurrentTimeFormatted(),
-
-                        status = "sent",
-
-                        replyTo = replyQuoteSnapshot
-
-                    )
-
-                    chats = chats.map { if (it.id == activeChatId) it.copy(messages = it.messages + pollMsg) else it }
-
-                    if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-
-                        val metaFlags = "anon=$isAnon;mult=$allowMult;closed=false"
-                        val pollPayload = "[POLL]:$question|||${options.joinToString(";;;")}|||$metaFlags"
-
-                        chatViewModel.sendMessage(pollPayload, replyToMessageId = replyQuoteSnapshot?.messageId)
-
-                    }
-
-                    activeReplyQuote = null
-
-                    SoundManager.playSend()
-
-                    showToast("Interactive poll posted ✨")
-
-                }
-
-            )
-
-        }
-
-
-
-        // Fullscreen Image Lightbox
-
-        AnimatedVisibility(
-
-            visible = previewLightboxImage != null || previewLightboxList.isNotEmpty(),
-
-            enter = scaleIn(initialScale = 0.88f, animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(animationSpec = tween(200)),
-
-            exit = scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(animationSpec = tween(160))
-
-        ) {
-
-            val list = if (previewLightboxList.isNotEmpty()) previewLightboxList else listOfNotNull(previewLightboxImage)
-
-            LightboxModal(
-
-                imageUrl = previewLightboxImage,
-
-                imageUrls = list,
-
-                initialIndex = previewLightboxIndex,
-
-                senderName = activeChat.name,
-
-                subtitle = "Yesterday",
-
-                onClose = {
-
-                    previewLightboxImage = null
-
-                    previewLightboxList = emptyList()
-
-                    previewLightboxIndex = 0
-
-                }
-
-            )
-
-        }
+        ChatPollAndLightboxOverlayHost(
+            isPollCreatorOpen = isPollCreatorOpen,
+            onDismissPollCreator = { isPollCreatorOpen = false },
+            previewLightboxImage = previewLightboxImage,
+            previewLightboxList = previewLightboxList,
+            previewLightboxIndex = previewLightboxIndex,
+            onDismissLightbox = {
+                previewLightboxImage = null
+                previewLightboxList = emptyList()
+                previewLightboxIndex = 0
+            },
+            activeChat = activeChat,
+            activeChatId = activeChatId,
+            currentUser = currentUser,
+            activeReplyQuote = activeReplyQuote,
+            onClearReplyQuote = { activeReplyQuote = null },
+            chats = chats,
+            onChatsChange = { chats = it },
+            chatViewModel = chatViewModel,
+            onToast = { showToast(it) }
+        )
 
         activeViewOnceMessage?.let { voMsg ->
             ViewOnceMediaViewerModal(
@@ -4519,132 +3666,30 @@ private fun ChatScreenContent(
 
 
 
-        // Delete Message Confirmation Modal
-        if (messagePendingDelete != null) {
-            val msg = messagePendingDelete!!
-            val isOutgoing = msg.senderId == currentUser.id || msg.senderId == currentUid
-            DeleteMessageModal(
-                isOutgoing = isOutgoing,
-                onDeleteForMe = {
-                    val targetMsgId = msg.id
-                    chats = chats.map { c ->
-                        if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id != targetMsgId }) else c
-                    }
-                    if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                        chatViewModel.deleteMessageForMe(targetMsgId, activeChatId)
-                    }
-                    messagePendingDelete = null
-                    showToast("Message deleted for me")
-                },
-                onDeleteForAll = {
-                    val targetMsgId = msg.id
-                    chats = chats.map { c ->
-                        if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id != targetMsgId }) else c
-                    }
-                    if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                        chatViewModel.deleteMessage(targetMsgId, activeChatId)
-                    }
-                    messagePendingDelete = null
-                    showToast("Message deleted for everyone")
-                },
-                onDismiss = { messagePendingDelete = null }
-            )
-        }
-
-        // Delete Multiple Selected Messages Confirmation Dialog (Apple HIG Style)
-        if (showDeleteSelectedMessagesConfirm) {
-            val count = selectedMessageIds.size
-            IosAlertDialog(
-                title = "Delete ${if (count == 1) "Message" else "$count Messages"}?",
-                message = "Are you sure you want to delete the selected ${if (count == 1) "message" else "messages"}?",
-                actions = listOf(
-                    IosAlertAction(
-                        title = "Cancel",
-                        isCancel = true,
-                        onClick = { showDeleteSelectedMessagesConfirm = false }
-                    ),
-                    IosAlertAction(
-                        title = "Delete",
-                        isDestructive = true,
-                        onClick = {
-                            showDeleteSelectedMessagesConfirm = false
-                            val idsToDelete = selectedMessageIds.toList()
-                            chats = chats.map { c ->
-                                if (c.id == activeChatId) {
-                                    c.copy(messages = c.messages.filter { it.id !in idsToDelete })
-                                } else c
-                            }
-                            if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                                val msgById = allMessages.associateBy { it.id }
-                                idsToDelete.forEach { id ->
-                                    val msg = msgById[id]
-                                    if (msg == null || msg.senderId == currentUser.id) {
-                                        chatViewModel.deleteMessage(id, activeChatId)
-                                    } else {
-                                        chatViewModel.deleteMessageForMe(id, activeChatId)
-                                    }
-                                }
-                            }
-                            showToast(if (idsToDelete.size == 1) "Message deleted" else "${idsToDelete.size} messages deleted")
-                            selectedMessageIds.clear()
-                        }
-                    )
-                ),
-                onDismiss = { showDeleteSelectedMessagesConfirm = false }
-            )
-        }
-
-
-
-        // Flagship Wallpaper Gallery Modal (Live Preview, Real-time Dimming, Category Filters, Custom Photos)
-
-        AnimatedVisibility(
-
-            visible = isWallpaperPickerOpen,
-
-            enter = slideInVertically(initialOffsetY = { it }, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-
-            exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut()
-
-        ) {
-
-            com.chroma.studio.chat.ui.components.ChatWallpaperGalleryModal(
-
-                currentWallpaper = currentWallpaper,
-
-                currentDimmingAlpha = currentWallpaperDimming,
-
-                currentCustomUri = currentCustomWallpaperUri,
-
-                settingsManager = settingsManager,
-
-                onSelectWallpaper = { wp, dim, customUri ->
-
-                    currentWallpaper = wp
-
-                    currentWallpaperDimming = dim
-
-                    currentCustomWallpaperUri = customUri
-
-                    settingsManager.wallpaperType = wp
-
-                    settingsManager.wallpaperDimming = dim
-
-                    settingsManager.customWallpaperUri = customUri
-
-                    isWallpaperPickerOpen = false
-
-                    SoundManager.playSend()
-
-                    showToast("Wallpaper set to ${wp.title}")
-
-                },
-
-                onClose = { isWallpaperPickerOpen = false }
-
-            )
-
-        }
+        ChatDeleteAndWallpaperOverlaysHost(
+            messagePendingDelete = messagePendingDelete,
+            onDismissDeleteMessage = { messagePendingDelete = null },
+            showDeleteSelectedMessagesConfirm = showDeleteSelectedMessagesConfirm,
+            onDismissDeleteSelected = { showDeleteSelectedMessagesConfirm = false },
+            selectedMessageIds = selectedMessageIds,
+            isWallpaperPickerOpen = isWallpaperPickerOpen,
+            onDismissWallpaper = { isWallpaperPickerOpen = false },
+            currentUser = currentUser,
+            currentUid = currentUid,
+            activeChatId = activeChatId,
+            chats = chats,
+            onChatsChange = { chats = it },
+            allMessages = allMessages,
+            chatViewModel = chatViewModel,
+            currentWallpaper = currentWallpaper,
+            onWallpaperChange = { currentWallpaper = it },
+            currentWallpaperDimming = currentWallpaperDimming,
+            onWallpaperDimmingChange = { currentWallpaperDimming = it },
+            currentCustomWallpaperUri = currentCustomWallpaperUri,
+            onCustomWallpaperUriChange = { currentCustomWallpaperUri = it },
+            settingsManager = settingsManager,
+            onToast = { showToast(it) }
+        )
 
 
 
@@ -4789,55 +3834,61 @@ private fun ChatScreenContent(
             )
         }
 
-        if (isStickerPickerOpen) {
-            StickerPickerSheet(
-                isOpen = isStickerPickerOpen,
-                onDismiss = { isStickerPickerOpen = false },
-                onStickerSelected = { sticker ->
-                    sendStickerMessage(sticker)
-                },
-                onCreateCustomSticker = {
-                    isStickerStudioOpen = true
+        ChatAttachmentAndScheduleModals(
+            isStickerPickerOpen = isStickerPickerOpen,
+            onDismissStickerPicker = { isStickerPickerOpen = false },
+            onOpenStickerStudio = { isStickerStudioOpen = true },
+            isStickerStudioOpen = isStickerStudioOpen,
+            onDismissStickerStudio = { isStickerStudioOpen = false },
+            onStickerSelected = { sendStickerMessage(it) },
+            isFlashVideoPickerOpen = isFlashVideoPickerOpen,
+            onDismissFlashVideoPicker = { isFlashVideoPickerOpen = false },
+            onFlashVideoSelected = { selectedFlash ->
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.sendFlashVideo(activeChatId, selectedFlash)
                 }
-            )
-        }
-
-        if (isStickerStudioOpen) {
-            StickerStudioModal(
-                isOpen = isStickerStudioOpen,
-                onDismiss = { isStickerStudioOpen = false },
-                onStickerCreated = { sticker ->
-                    sendStickerMessage(sticker)
+            },
+            isMusicPickerOpen = isMusicPickerOpen,
+            onDismissMusicPicker = { isMusicPickerOpen = false },
+            onMusicSelected = { selection ->
+                isMusicPickerOpen = false
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.sendMusicTrack(activeChatId, selection)
+                } else {
+                    showToast("Shared ${selection.title} · ${selection.artist}")
                 }
-            )
-        }
-
-        if (isFlashVideoPickerOpen) {
-            FlashVideoPickerSheet(
-                onDismissRequest = { isFlashVideoPickerOpen = false },
-                onFlashVideoSelected = { selectedFlash ->
-                    if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                        chatViewModel.sendFlashVideo(activeChatId, selectedFlash)
+            },
+            isLocationPickerOpen = isLocationPickerOpen,
+            onDismissLocationPicker = { isLocationPickerOpen = false },
+            activeChatId = activeChatId,
+            onSendLocation = { lat, lng, finalLabel ->
+                isLocationPickerOpen = false
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.sendLocationMessage(
+                        roomId = activeChatId,
+                        lat = lat,
+                        lng = lng,
+                        label = finalLabel
+                    )
+                } else {
+                    showToast("Shared pin: $finalLabel")
+                }
+            },
+            isScheduleMessageDialogOpen = isScheduleMessageDialogOpen,
+            onDismissScheduleDialog = { isScheduleMessageDialogOpen = false },
+            draftPreview = inputText.trim(),
+            onScheduleConfirmed = { sendAt, formattedTime ->
+                val textToSchedule = inputText.trim()
+                isScheduleMessageDialogOpen = false
+                if (textToSchedule.isNotBlank() && chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    inputText = ""
+                    chatViewModel.saveDraft(activeChatId, "")
+                    chatViewModel.scheduleMessage(activeChatId, textToSchedule, sendAt) {
+                        showToast("Scheduled for $formattedTime")
                     }
                 }
-            )
-        }
-
-        if (isMusicPickerOpen) {
-            com.chroma.studio.ui.components.StoryMusicPickerModal(
-                isOpen = true,
-                headerTitle = "Share Music",
-                onDismiss = { isMusicPickerOpen = false },
-                onClipConfirmed = { selection ->
-                    isMusicPickerOpen = false
-                    if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                        chatViewModel.sendMusicTrack(activeChatId, selection)
-                    } else {
-                        showToast("Shared ${selection.title} · ${selection.artist}")
-                    }
-                }
-            )
-        }
+            }
+        )
 
         if (showOnlyFriendsManagementSheet) {
             OnlyFriendsManagementSheet(
@@ -4974,6 +4025,12 @@ private fun ChatScreenContent(
             activeReplyQuote = null
             sendAsViewOnce = false
             isGalleryPickerOpen = false
+        }
+
+        LaunchedEffect(pendingPlayPhotoPickerUris) {
+            val uris = pendingPlayPhotoPickerUris ?: return@LaunchedEffect
+            pendingPlayPhotoPickerUris = null
+            dispatchChatMedia(uris, "", sendAsViewOnce)
         }
 
         // Custom In-App Gallery Picker Modal
@@ -5144,261 +4201,27 @@ private fun ChatScreenContent(
 
 
 
-        // Direct 1-on-1 User Chat Selection Modal (New Message)
-
-        if (isNewMessageModalOpen) {
-
-            val contactCandidates = remember(userProfiles, currentUid) {
-
-                userProfiles.values
-
-                    .filter { it.uid.isNotBlank() && it.uid != currentUid }
-
-                    .map { prof ->
-
-                        com.chroma.studio.chat.ui.components.GroupContact(
-
-                            id = prof.uid,
-
-                            name = prof.displayName.ifBlank { prof.username.ifBlank { "User" } },
-
-                            role = if (prof.bio.isNotBlank()) prof.bio else "@${prof.username}",
-
-                            avatar = prof.avatarUrl,
-
-                            status = if (prof.online) "Online" else "Active on Oscellion",
-
-                            isVerified = prof.verified,
-
-                            verifiedTone = prof.verifiedTone
-
-                        )
-
-                    }
-
-            }
-
-            com.chroma.studio.chat.ui.components.NewDirectChatModal(
-
-                currentUser = currentUser,
-
-                availableContacts = contactCandidates,
-
-                onDismiss = { isNewMessageModalOpen = false },
-
-                onSelectUser = { targetUserId ->
-
-                    isNewMessageModalOpen = false
-
-                    if (chatViewModel != null) {
-
-                        chatViewModel.startChat(targetUserId) { roomId ->
-
-                            activeChatId = roomId
-
-                            chatViewModel.openChat(roomId)
-
-                            isInsideChat = true
-
-                        }
-
-                    } else {
-
-                        activeChatId = "direct_$targetUserId"
-
-                        isInsideChat = true
-
-                    }
-
-                },
-
-                onOpenCreateGroup = {
-
-                    isNewMessageModalOpen = false
-
-                    isCreateGroupModalOpen = true
-
-                }
-
-            )
-
-        }
-
-
-
-        // Apple iOS Multi-Step Group Creation Modal
-
-        if (isCreateGroupModalOpen) {
-
-            val contactCandidates = remember(userProfiles, currentUid) {
-
-                userProfiles.values
-
-                    .filter { it.uid.isNotBlank() && it.uid != currentUid }
-
-                    .map { prof ->
-
-                        com.chroma.studio.chat.ui.components.GroupContact(
-
-                            id = prof.uid,
-
-                            name = prof.displayName.ifBlank { prof.username.ifBlank { "User" } },
-
-                            role = if (prof.bio.isNotBlank()) prof.bio else "@${prof.username}",
-
-                            avatar = prof.avatarUrl,
-
-                            status = if (prof.online) "Online" else "Active on Oscellion",
-
-                            isVerified = prof.verified,
-
-                            verifiedTone = prof.verifiedTone
-
-                        )
-
-                    }
-
-            }
-
-            CreateGroupModal(
-
-                currentUser = currentUser,
-
-                availableContacts = contactCandidates,
-
-                onDismiss = { isCreateGroupModalOpen = false },
-
-                onDirectMessage = { contact ->
-
-                    isCreateGroupModalOpen = false
-
-                    if (chatViewModel != null) {
-
-                        chatViewModel.startChat(contact.id) { roomId ->
-
-                            activeChatId = roomId
-
-                            chatViewModel.openChat(roomId)
-
-                            isInsideChat = true
-
-                        }
-
-                    }
-
-                },
-
-                onCreateGroup = { config ->
-
-                    val newGroupId = "group_${System.currentTimeMillis()}"
-
-                    val currentTime = getCurrentTimeFormatted()
-
-                    val groupName = config.groupName
-                    val groupAvatar = config.groupAvatar
-                    val members = config.members
-                    val groupDescription = config.groupDescription
-                    val onlyAdminsCanPost = config.onlyAdminsCanPost
-                    val welcomeText = config.welcomeMessage.trim().takeIf { it.isNotBlank() }?.let { "👋 Welcome to $groupName! $it" }
-                        ?: "👋 Welcome to $groupName! Group created"
-                    val allAdminIds = (listOf(currentUser.id) + config.coAdminIds).distinct()
-
-                    val newGroupChat = ChatConversation(
-
-                        id = newGroupId,
-
-                        name = groupName,
-
-                        type = "group",
-
-                        avatar = groupAvatar,
-
-                        online = true,
-
-                        statusText = "${members.size} members",
-
-                        phone = "Group Chat",
-
-                        bio = groupDescription.ifBlank { "Group created" },
-
-                        unreadCount = 0,
-
-                        pinnedMessage = null,
-
-                        isMuted = false,
-
-                        isBlocked = false,
-
-                        members = members,
-
-                        participantUids = members.map { it.id },
-
-                        admins = allAdminIds,
-
-                        onlyAdminsCanPost = onlyAdminsCanPost,
-
-                        disappearingHours = config.disappearingHours,
-
-                        inviteCode = config.inviteCode,
-
-                        isPublicGroup = config.isPublicGroup,
-
-                        editInfoAdminsOnly = config.editInfoAdminsOnly,
-
-                        messages = listOf(
-
-                            ChatMessage(
-
-                                id = "msg_init_${System.currentTimeMillis()}",
-
-                                senderId = currentUser.id,
-
-                                senderName = currentUser.name,
-
-                                text = welcomeText,
-
-                                time = currentTime,
-
-                                status = "read"
-
-                            )
-
-                        )
-
-                    )
-
-                    chats = listOf(newGroupChat) + chats
-
-                    isCreateGroupModalOpen = false
-
-                    SoundManager.playSend()
-
-                    showToast("Group \"$groupName\" created")
-
-                    if (chatViewModel != null) {
-
-                        chatViewModel.createGroupFromConfig(
-                            context = context,
-                            config = config,
-                            preGeneratedRoomId = newGroupId
-                        ) { generatedRoomId ->
-                            activeChatId = generatedRoomId
-                            isInsideChat = true
-                        }
-
-                    } else {
-
-                        activeChatId = newGroupId
-
-                        isInsideChat = true
-
-                    }
-
-                }
-
-            )
-
-        }
+        ChatNewChatAndGroupOverlayHost(
+            isNewMessageModalOpen = isNewMessageModalOpen,
+            onDismissNewMessage = { isNewMessageModalOpen = false },
+            isCreateGroupModalOpen = isCreateGroupModalOpen,
+            onDismissCreateGroup = { isCreateGroupModalOpen = false },
+            onOpenCreateGroup = {
+                isNewMessageModalOpen = false
+                isCreateGroupModalOpen = true
+            },
+            userProfiles = userProfiles,
+            currentUid = currentUid,
+            currentUser = currentUser,
+            chats = chats,
+            onChatsChange = { chats = it },
+            chatViewModel = chatViewModel,
+            onOpenRoom = { roomId ->
+                activeChatId = roomId
+                isInsideChat = true
+            },
+            onToast = { showToast(it) }
+        )
 
 
 
@@ -5681,529 +4504,142 @@ private fun ChatScreenContent(
 
         }
 
+        messagePendingReport?.let { targetMsg ->
+            ChatMessageReportDialog(
+                targetMsg = targetMsg,
+                activeChatId = activeChatId,
+                onDismiss = { messagePendingReport = null },
+                onToast = { showToast(it) }
+            )
+        }
+
 
 
         // Apple iOS Message Long-Press Context Menu
 
-        selectedMessageForContextMenu?.let { msg ->
-
-            val isOutgoing = msg.senderId == currentUser.id
-
-            val isPinned = activeChat.pinnedMessage == (msg.text ?: msg.fileName ?: "Attachment")
-
-            val isStarred = msg.id in starredMessageIds
-
-
-
-            IosMessageContextMenuModal(
-
-                message = msg,
-
-                isOutgoing = isOutgoing,
-
-                isPinned = isPinned,
-
-                isStarred = isStarred,
-
-                onDismiss = { selectedMessageForContextMenu = null },
-
-                onSelect = {
-
-                    selectedMessageIds.add(msg.id)
-
-                    selectedMessageForContextMenu = null
-
-                },
-
-                onReaction = { emoji ->
-
-                    chats = chats.map { c ->
-
-                        if (c.id == activeChatId) {
-
-                            c.copy(
-
-                                messages = c.messages.map { m ->
-
-                                    if (m.id == msg.id) toggleOrUpdateReaction(m, emoji) else m
-
-                                }
-
-                            )
-
-                        } else c
-
-                    }
-
-                    if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-
-                        chatViewModel.toggleReaction(msg.id, emoji)
-
-                    }
-
-                    SoundManager.playReaction()
-
-                    showToast("Reacted $emoji")
-
-                },
-
-                onReply = {
-
-                    val replySnippet = when {
-
-                        msg.isViewOnceMedia() -> if (msg.mediaType == "video") "1 Video" else "1 Photo"
-
-                        msg.mediaType == "voice" -> "🎤 Voice message"
-
-                        msg.mediaType == "image" || msg.mediaType == "image_stack" -> "📷 Photo"
-
-                        msg.mediaType == "video" -> "🎥 Video"
-
-                        msg.mediaType == "file" || msg.mediaType == "file_stack" -> "📄 ${msg.fileName ?: "Document"}"
-
-                        msg.mediaType == "poll" -> "📊 ${msg.pollData?.question ?: "Poll"}"
-
-                        !msg.text.isNullOrBlank() -> com.chroma.studio.data.ChatFontStyle.stripInlineFontMarkup(msg.text)
-
-                        else -> "Attachment"
-
-                    }
-
-                    activeReplyQuote = ReplyQuote(
-
-                        author = msg.senderName,
-
-                        text = replySnippet,
-
-                        messageId = msg.id,
-
-                        mediaType = msg.mediaType
-
-                    )
-
-                    // Reply banner shown in input bar, suppress toast
-
-                },
-
-                onCopy = {
-
-                    clipboardManager.setText(
-                        AnnotatedString(
-                            msg.text?.let { com.chroma.studio.data.ChatFontStyle.stripInlineFontMarkup(it) }
-                                ?: msg.mediaUrl
-                                ?: "Voice Message"
-                        )
-                    )
-
-                    showToast("Copied to clipboard")
-
-                },
-
-                onEdit = {
-
-                    editingMessageId = msg.id
-                    editingOriginalText = msg.text ?: ""
-
-                    inputText = msg.text ?: ""
-
-                    activeReplyQuote = null
-
-                },
-
-                onPin = {
-                    val newPinText = if (isPinned) null else (msg.text ?: msg.fileName ?: "Attachment")
-                    chats = chats.map { if (it.id == activeChatId) it.copy(pinnedMessage = newPinText, pinnedMessageId = if (isPinned) null else msg.id) else it }
-                    if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                        if (isPinned) {
-                            chatViewModel.unpinMessage(activeChatId)
-                        } else {
-                            chatViewModel.pinMessage(activeChatId, msg.id, newPinText ?: "")
-                        }
-                    }
-                    showToast(if (isPinned) "Message unpinned" else "Message pinned to top")
-                },
-
-                onForward = {
-
-                    messageToForward = msg
-
-                },
-
-                onStar = {
-
-                    starredMessageIds = if (isStarred) starredMessageIds - msg.id else starredMessageIds + msg.id
-
-                    showToast(if (isStarred) "Removed from Starred" else "Message Starred")
-
-                },
-
-                onTranscribe = {
-                    val audioUrl = msg.mediaUrl ?: msg.localUri
-                    if (!audioUrl.isNullOrBlank()) {
-                        showToast("Transcribing voice note...")
-                        coroutineScope.launch {
-                            val transcription = com.chroma.studio.ai.AIGenerator.transcribeAudio(context, audioUrl)
-                            chats = chats.map { c ->
-                                if (c.id == activeChatId) {
-                                    c.copy(
-                                        messages = c.messages.map { m ->
-                                            if (m.id == msg.id) {
-                                                m.copy(transcription = transcription)
-                                            } else m
-                                        }
-                                    )
-                                } else c
+        ChatContextAndSharedGalleryHost(
+            selectedMessageForContextMenu = selectedMessageForContextMenu,
+            onDismissContextMenu = { selectedMessageForContextMenu = null },
+            isSharedGalleryOpen = isSharedGalleryOpen,
+            onDismissSharedGallery = { isSharedGalleryOpen = false },
+            activeChat = activeChat,
+            activeChatId = activeChatId,
+            currentUser = currentUser,
+            starredMessageIds = starredMessageIds,
+            onStarredIdsChange = { starredMessageIds = it },
+            chats = chats,
+            onChatsChange = { chats = it },
+            selectedMessageIds = selectedMessageIds,
+            chatViewModel = chatViewModel,
+            onSelectForReply = { activeReplyQuote = it },
+            onStartEdit = { msg ->
+                editingMessageId = msg.id
+                editingOriginalText = msg.text ?: ""
+                inputText = msg.text ?: ""
+                activeReplyQuote = null
+            },
+            onForwardMsg = { messageToForward = it },
+            onInfoMsg = { selectedMessageForInfo = it },
+            onEmojiPickerMsg = { msg ->
+                messageForEmojiPicker = msg
+                isEmojiReactionPickerOpen = true
+            },
+            onReportMsg = { messagePendingReport = it },
+            onDeleteMsg = {
+                selectedMessageForContextMenu = null
+                messagePendingDelete = it
+            },
+            onSwitchToDirectRoom = { activeChatId = it },
+            onToast = { showToast(it) }
+        )
+
+
+
+        ChatForwardReactionAndPollModals(
+            isEmojiReactionPickerOpen = isEmojiReactionPickerOpen,
+            messageForEmojiPicker = messageForEmojiPicker,
+            onDismissEmojiPicker = {
+                isEmojiReactionPickerOpen = false
+                messageForEmojiPicker = null
+            },
+            onEmojiReactionSelected = { targetMsg, emoji ->
+                chats = chats.map { c ->
+                    if (c.id == activeChatId) {
+                        c.copy(
+                            messages = c.messages.map { m ->
+                                if (m.id == targetMsg.id) toggleOrUpdateReaction(m, emoji) else m
                             }
-                            showToast("Audio transcribed")
-                        }
-                    } else {
-                        showToast("No audio file available to transcribe")
-                    }
-                },
-
-                onSaveMedia = {
-                    val mediaUrl = msg.mediaUrl ?: msg.localUri
-                    if (!mediaUrl.isNullOrBlank()) {
-                        coroutineScope.launch {
-                            com.chroma.studio.chat.media.MediaStoreHelper.saveMediaToGallery(context, mediaUrl)
-                        }
-                    } else {
-                        showToast("No media file available to save")
-                    }
-                },
-
-                onInfo = {
-
-                    selectedMessageForInfo = msg
-
-                },
-
-                onOpenEmojiPicker = {
-
-                    messageForEmojiPicker = msg
-
-                    isEmojiReactionPickerOpen = true
-
-                },
-
-                onDelete = {
-
-                    selectedMessageForContextMenu = null
-
-                    messagePendingDelete = msg
-
-                }
-
-            )
-
-        }
-
-
-
-        // Apple iOS Full Emoji Reaction Picker Modal
-
-        if (isEmojiReactionPickerOpen && messageForEmojiPicker != null) {
-
-            EmojiReactionPickerModal(
-
-                onDismiss = {
-
-                    isEmojiReactionPickerOpen = false
-
-                    messageForEmojiPicker = null
-
-                },
-
-                onSelectEmoji = { emoji ->
-
-                    val targetMsg = messageForEmojiPicker
-
-                    if (targetMsg != null) {
-
-                        chats = chats.map { c ->
-
-                            if (c.id == activeChatId) {
-
-                                c.copy(
-
-                                    messages = c.messages.map { m ->
-
-                                        if (m.id == targetMsg.id) toggleOrUpdateReaction(m, emoji) else m
-
-                                    }
-
-                                )
-
-                            } else c
-
-                        }
-
-                        if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-
-                            chatViewModel.toggleReaction(targetMsg.id, emoji)
-
-                        }
-
-                        SoundManager.playReaction()
-
-                        showToast("Reacted $emoji")
-
-                    }
-
-                    isEmojiReactionPickerOpen = false
-
-                    messageForEmojiPicker = null
-
-                }
-
-            )
-
-        }
-
-
-
-        // Apple iOS Message Info Details Sheet
-
-        selectedMessageForInfo?.let { msg ->
-
-            IosMessageInfoModal(
-
-                message = msg,
-
-                isOutgoing = msg.senderId == currentUser.id,
-
-                chat = activeChat,
-
-                userProfiles = userProfiles,
-
-                currentUid = currentUid,
-
-                onDismiss = { selectedMessageForInfo = null }
-
-            )
-
-        }
-
-
-
-        // Apple iOS Forward Message Contact Picker Sheet
-
-        messageToForward?.let { msg ->
-
-            IosForwardMessageModal(
-
-                chats = chats,
-
-                onDismiss = { messageToForward = null },
-
-                onSelectChat = { targetChat ->
-
-                    val newFwdMsg = msg.copy(
-
-                        id = "fwd_${System.currentTimeMillis()}",
-
-                        senderId = currentUser.id,
-
-                        senderName = currentUser.name,
-
-                        time = getCurrentTimeFormatted(),
-
-                        status = "sent"
-
-                    )
-
-                    chats = chats.map { c ->
-
-                        if (c.id == targetChat.id) {
-
-                            c.copy(messages = c.messages + newFwdMsg)
-
-                        } else c
-
-                    }
-
-                    if (chatViewModel != null && !targetChat.id.startsWith("mock_")) {
-
-                        chatViewModel.forwardMessage(
-
-                            message = com.chroma.studio.model.ChatMessage(
-                                text = msg.text ?: "",
-                                senderId = currentUser.id,
-                                imageUrl = msg.mediaUrl,
-                                mediaUrl = msg.mediaUrl,
-                                mediaType = msg.mediaType,
-                                isForwarded = true
-
-                            ),
-
-                            targetRoomId = targetChat.id
-
                         )
-
-                    }
-
-                    showToast("Forwarded to ${targetChat.name}")
-
+                    } else c
                 }
-
-            )
-
-        }
-
-
-
-        // Apple iOS Poll Details Sheet (View Votes Breakdown)
-
-        activePollForDetails?.let { poll ->
-
-            IosPollDetailsModal(
-
-                poll = poll,
-
-                currentUser = currentUser,
-
-                onClosePoll = if (!poll.isClosed) {
-                    {
-                        activePollForDetails = poll.copy(isClosed = true)
-                        if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                            chatViewModel.closePoll(poll.id)
-                        }
-                        chats = chats.map { c ->
-                            if (c.id == activeChatId) {
-                                c.copy(
-                                    messages = c.messages.map { m ->
-                                        if (m.id == poll.id && m.pollData != null) {
-                                            m.copy(pollData = m.pollData.copy(isClosed = true))
-                                        } else m
-                                    }
-                                )
-                            } else c
-                        }
-                        showToast("Poll closed. Voting ended.")
-                    }
-                } else null,
-
-                onDismiss = { activePollForDetails = null }
-
-            )
-
-        }
-
-
-
-        // Dedicated Custom Shared Gallery Modal (Media, Links, Docs, Audio)
-
-        if (isSharedGalleryOpen) {
-
-            CustomSharedGalleryModal(
-
-                chat = activeChat,
-
-                allChats = chats,
-
-                initialTab = 0,
-
-                onClose = { isSharedGalleryOpen = false },
-
-                onReplyPrivately = { senderName, mediaItem ->
-
-                    isSharedGalleryOpen = false
-
-                    val matchingDirect = chats.firstOrNull { it.name.equals(senderName, ignoreCase = true) && it.type != "group" }
-
-                    if (matchingDirect != null) {
-
-                        activeChatId = matchingDirect.id
-
-                        showToast("Opened chat with $senderName")
-
-                    } else {
-
-                        showToast("Direct message started with $senderName")
-
-                    }
-
-                },
-
-                onForwardItems = { targetId, items ->
-
-                    isSharedGalleryOpen = false
-
-                    items.forEach { itm ->
-
-                        val fwdMsg = ChatMessage(
-
-                            id = "fwd_${System.currentTimeMillis()}_${itm.id}",
-
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.toggleReaction(targetMsg.id, emoji)
+                }
+                SoundManager.playReaction()
+                showToast("Reacted $emoji")
+                isEmojiReactionPickerOpen = false
+                messageForEmojiPicker = null
+            },
+            selectedMessageForInfo = selectedMessageForInfo,
+            onDismissMessageInfo = { selectedMessageForInfo = null },
+            activeChat = activeChat,
+            userProfiles = userProfiles,
+            currentUid = currentUid,
+            currentUser = currentUser,
+            messageToForward = messageToForward,
+            onDismissForward = { messageToForward = null },
+            allChats = chats,
+            onForwardToChat = { msg, targetChat ->
+                val newFwdMsg = msg.copy(
+                    id = "fwd_${System.currentTimeMillis()}",
+                    senderId = currentUser.id,
+                    senderName = currentUser.name,
+                    time = getCurrentTimeFormatted(),
+                    status = "sent"
+                )
+                chats = chats.map { c ->
+                    if (c.id == targetChat.id) c.copy(messages = c.messages + newFwdMsg) else c
+                }
+                if (chatViewModel != null && !targetChat.id.startsWith("mock_")) {
+                    chatViewModel.forwardMessage(
+                        message = com.chroma.studio.model.ChatMessage(
+                            text = msg.text ?: "",
                             senderId = currentUser.id,
-
-                            senderName = currentUser.name,
-
-                            text = if (itm.type == SharedMediaType.LINK) itm.url else "[Forwarded: ${itm.title}]",
-
-                            mediaUrl = if (itm.type == SharedMediaType.PHOTO || itm.type == SharedMediaType.VIDEO) itm.url else null,
-
-                            mediaType = when (itm.type) {
-
-                                SharedMediaType.PHOTO -> "image"
-
-                                SharedMediaType.VIDEO -> "video"
-
-                                SharedMediaType.DOCUMENT -> "document"
-
-                                SharedMediaType.AUDIO -> "audio"
-
-                                SharedMediaType.LINK -> null
-
-                            },
-
-                            time = getCurrentTimeFormatted(),
-
-                            status = "pending"
-
+                            imageUrl = msg.mediaUrl,
+                            mediaUrl = msg.mediaUrl,
+                            mediaType = msg.mediaType,
+                            isForwarded = true
+                        ),
+                        targetRoomId = targetChat.id
+                    )
+                }
+                showToast("Forwarded to ${targetChat.name}")
+            },
+            activePollForDetails = activePollForDetails,
+            onDismissPollDetails = { activePollForDetails = null },
+            onClosePoll = { poll ->
+                activePollForDetails = poll.copy(isClosed = true)
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.closePoll(poll.id)
+                }
+                chats = chats.map { c ->
+                    if (c.id == activeChatId) {
+                        c.copy(
+                            messages = c.messages.map { m ->
+                                if (m.id == poll.id && m.pollData != null) {
+                                    m.copy(pollData = m.pollData.copy(isClosed = true))
+                                } else m
+                            }
                         )
+                    } else c
+                }
+                showToast("Poll closed. Voting ended.")
+            }
+        )
 
-                        chats = chats.map { c ->
 
-                            if (c.id == targetId) c.copy(messages = c.messages + fwdMsg) else c
 
-                        }
-
-                        if (chatViewModel != null && !targetId.startsWith("mock_")) {
-
-                            chatViewModel.forwardMessage(
-
-                                message = com.chroma.studio.model.ChatMessage(
-
-                                    text = fwdMsg.text ?: "",
-
-                                    senderId = currentUser.id,
-
-                                    imageUrl = fwdMsg.mediaUrl,
-
-                                    mediaUrl = fwdMsg.mediaUrl,
-
-                                    mediaType = fwdMsg.mediaType
-
-                                ),
-
-                                targetRoomId = targetId
-
-                            )
-
-                        }
-
-                    }
-
-                    showToast("Forwarded ${items.size} item(s)")
-
-                },
-
-                onToast = { showToast(it) }
-
-            )
-
-        }
+        // Shared gallery now rendered inside ChatContextAndSharedGalleryHost
 
 
 
@@ -6409,6 +4845,1402 @@ private fun isStackableMedia(msg: ChatMessage): Boolean {
 
         (msg.mediaType == null && (!msg.mediaUrl.isNullOrBlank() || !msg.localUri.isNullOrBlank() || msg.mediaUrls.isNotEmpty()))
 
+}
+
+private fun mapRoomsToConversations(
+    rooms: List<com.chroma.studio.model.ChatRoom>,
+    currentUid: String,
+    userProfiles: Map<String, com.chroma.studio.model.UserProfile>,
+    onlineUsersPresence: Map<String, com.chroma.studio.data.UserPresence>,
+    typingStatuses: Map<String, Map<String, String>>,
+    mutedChatIds: Set<String>,
+    blockedUserIds: Set<String>,
+    outboxStatuses: Map<String, com.chroma.studio.chat.data.OutboxRoomStatus>,
+    forceArchived: Boolean
+): List<ChatConversation> {
+    return rooms.map { room ->
+        val oUid = if (!room.isGroup) room.participants.firstOrNull { it != currentUid } else null
+        val oProfile = oUid?.let { userProfiles[it] }
+        val allowO = room.isGroup || (oProfile?.showOnlineStatus != false)
+        val presence = if (oUid != null) onlineUsersPresence[oUid] else null
+        val isOnline = allowO && !room.isGroup && (presence?.online == true)
+        val lastSeenTime = if (allowO) (presence?.lastOnline ?: oProfile?.lastSeen) else null
+        val normalizedId = com.chroma.studio.data.OnlineStatusManager.normalizeRoomId(room.id, currentUid, oUid)
+        val roomTyping = typingStatuses[room.id] ?: typingStatuses[normalizedId] ?: emptyMap()
+        ChatAdapters.toChatConversation(
+            room = room,
+            currentUid = currentUid,
+            userProfiles = userProfiles,
+            isOnline = isOnline,
+            lastSeenTime = lastSeenTime,
+            typingMap = roomTyping,
+            localOutboxStatus = outboxStatuses[room.id]
+        ).copy(
+            isMuted = mutedChatIds.contains(room.id),
+            isBlocked = !room.isGroup && oUid != null && blockedUserIds.contains(oUid),
+            isArchived = if (forceArchived) true else room.archivedBy.contains(currentUid)
+        )
+    }
+}
+
+@Composable
+private fun ChatLocationPickerDialog(
+    activeChatId: String,
+    onDismiss: () -> Unit,
+    onSendLocation: (Double, Double, String) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val colors = LocalChatColors.current
+    val locManager = context.getSystemService(android.content.Context.LOCATION_SERVICE) as? android.location.LocationManager
+    val hasLocPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+        context, android.Manifest.permission.ACCESS_FINE_LOCATION
+    ) == android.content.pm.PackageManager.PERMISSION_GRANTED ||
+        androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val lastGps = if (hasLocPerm && locManager != null) {
+        runCatching {
+            locManager.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+                ?: locManager.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+        }.getOrNull()
+    } else null
+
+    var customLabel by remember(activeChatId) { mutableStateOf(if (lastGps != null) "Current Location" else "") }
+    val resolvedLat = remember(activeChatId, lastGps) { lastGps?.latitude ?: 37.7749 }
+    val resolvedLng = remember(activeChatId, lastGps) { lastGps?.longitude ?: -122.4194 }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LucideMapPin(tint = colors.iosBlue, size = 20.dp)
+                Text("Share Location", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (lastGps != null) {
+                        String.format(java.util.Locale.US, "GPS Ready: %.4f, %.4f", resolvedLat, resolvedLng)
+                    } else {
+                        "Enter a place, landmark, or address to drop a Maps pin in chat:"
+                    },
+                    fontSize = 13.sp,
+                    color = colors.textMuted
+                )
+                OutlinedTextField(
+                    value = customLabel,
+                    onValueChange = { customLabel = it },
+                    singleLine = true,
+                    label = { Text("Place or label") },
+                    placeholder = { Text("e.g., Central Park, New York") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSendLocation(resolvedLat, resolvedLng, customLabel.trim().ifBlank { "Shared Location" }) }) {
+                Text("Send Pin")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun ChatScheduleMessageDialog(
+    draftPreview: String,
+    onDismiss: () -> Unit,
+    onSchedule: (Long, String) -> Unit
+) {
+    val colors = LocalChatColors.current
+    val nowMs = remember { System.currentTimeMillis() }
+    val presets = remember(nowMs) {
+        listOf(
+            "In 15 minutes" to (nowMs + 15L * 60_000L),
+            "In 1 hour" to (nowMs + 60L * 60_000L),
+            "In 3 hours" to (nowMs + 3L * 60L * 60_000L),
+            "Tomorrow (24h)" to (nowMs + 24L * 60L * 60_000L)
+        )
+    }
+    var selectedPresetIdx by remember { mutableIntStateOf(0) }
+    val timeFmt = remember { java.text.SimpleDateFormat("EEE, h:mm a", java.util.Locale.getDefault()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Lucide.Clock,
+                    contentDescription = null,
+                    tint = colors.iosBlue,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text("Schedule Message", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Send \"${draftPreview.take(60)}\" at:",
+                    fontSize = 13.sp,
+                    color = colors.textMuted
+                )
+                presets.forEachIndexed { idx, (label, ts) ->
+                    val selected = selectedPresetIdx == idx
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) colors.iosBlue.copy(alpha = 0.14f) else colors.cardBg)
+                            .clickable { selectedPresetIdx = idx }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
+                        Text(timeFmt.format(java.util.Date(ts)), fontSize = 12.sp, color = colors.iosBlue)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val sendAt = presets[selectedPresetIdx].second
+                    onSchedule(sendAt, timeFmt.format(java.util.Date(sendAt)))
+                }
+            ) {
+                Text("Schedule")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+private fun getCurrentTimeFormatted(): String {
+    return SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+}
+
+private fun toggleOrUpdateReaction(msg: ChatMessage, emoji: String): ChatMessage {
+    val prevReaction = msg.userReaction
+    val currentReactions = msg.reactions.toMutableMap()
+    if (prevReaction == emoji) {
+        val count = (currentReactions[emoji] ?: 1) - 1
+        if (count <= 0) currentReactions.remove(emoji) else currentReactions[emoji] = count
+        return msg.copy(reactions = currentReactions.filterValues { it > 0 }, userReaction = null)
+    } else {
+        if (prevReaction != null) {
+            val prevCount = (currentReactions[prevReaction] ?: 1) - 1
+            if (prevCount <= 0) currentReactions.remove(prevReaction) else currentReactions[prevReaction] = prevCount
+        }
+        val newCount = (currentReactions[emoji] ?: 0) + 1
+        currentReactions[emoji] = newCount
+        return msg.copy(reactions = currentReactions.filterValues { it > 0 }, userReaction = emoji)
+    }
+}
+
+@Composable
+private fun ChatAttachmentAndScheduleModals(
+    isStickerPickerOpen: Boolean,
+    onDismissStickerPicker: () -> Unit,
+    onOpenStickerStudio: () -> Unit,
+    isStickerStudioOpen: Boolean,
+    onDismissStickerStudio: () -> Unit,
+    onStickerSelected: (StickerItem) -> Unit,
+    isFlashVideoPickerOpen: Boolean,
+    onDismissFlashVideoPicker: () -> Unit,
+    onFlashVideoSelected: (com.chroma.studio.model.FlashVideo) -> Unit,
+    isMusicPickerOpen: Boolean,
+    onDismissMusicPicker: () -> Unit,
+    onMusicSelected: (com.chroma.studio.data.AttachedMusicSelection) -> Unit,
+    isLocationPickerOpen: Boolean,
+    onDismissLocationPicker: () -> Unit,
+    activeChatId: String,
+    onSendLocation: (Double, Double, String) -> Unit,
+    isScheduleMessageDialogOpen: Boolean,
+    onDismissScheduleDialog: () -> Unit,
+    draftPreview: String,
+    onScheduleConfirmed: (Long, String) -> Unit
+) {
+    if (isStickerPickerOpen) {
+        StickerPickerSheet(
+            isOpen = true,
+            onDismiss = onDismissStickerPicker,
+            onStickerSelected = onStickerSelected,
+            onCreateCustomSticker = onOpenStickerStudio
+        )
+    }
+    if (isStickerStudioOpen) {
+        StickerStudioModal(
+            isOpen = true,
+            onDismiss = onDismissStickerStudio,
+            onStickerCreated = onStickerSelected
+        )
+    }
+    if (isFlashVideoPickerOpen) {
+        FlashVideoPickerSheet(
+            onDismissRequest = onDismissFlashVideoPicker,
+            onFlashVideoSelected = onFlashVideoSelected
+        )
+    }
+    if (isMusicPickerOpen) {
+        com.chroma.studio.ui.components.StoryMusicPickerModal(
+            isOpen = true,
+            headerTitle = "Share Music",
+            onDismiss = onDismissMusicPicker,
+            onClipConfirmed = onMusicSelected
+        )
+    }
+    if (isLocationPickerOpen) {
+        ChatLocationPickerDialog(
+            activeChatId = activeChatId,
+            onDismiss = onDismissLocationPicker,
+            onSendLocation = onSendLocation
+        )
+    }
+    if (isScheduleMessageDialogOpen) {
+        ChatScheduleMessageDialog(
+            draftPreview = draftPreview,
+            onDismiss = onDismissScheduleDialog,
+            onSchedule = onScheduleConfirmed
+        )
+    }
+}
+
+@Composable
+private fun ChatForwardReactionAndPollModals(
+    isEmojiReactionPickerOpen: Boolean,
+    messageForEmojiPicker: ChatMessage?,
+    onDismissEmojiPicker: () -> Unit,
+    onEmojiReactionSelected: (ChatMessage, String) -> Unit,
+    selectedMessageForInfo: ChatMessage?,
+    onDismissMessageInfo: () -> Unit,
+    activeChat: ChatConversation,
+    userProfiles: Map<String, com.chroma.studio.model.UserProfile>,
+    currentUid: String,
+    currentUser: User,
+    messageToForward: ChatMessage?,
+    onDismissForward: () -> Unit,
+    allChats: List<ChatConversation>,
+    onForwardToChat: (ChatMessage, ChatConversation) -> Unit,
+    activePollForDetails: PollData?,
+    onDismissPollDetails: () -> Unit,
+    onClosePoll: (PollData) -> Unit
+) {
+    if (isEmojiReactionPickerOpen && messageForEmojiPicker != null) {
+        EmojiReactionPickerModal(
+            onDismiss = onDismissEmojiPicker,
+            onSelectEmoji = { emoji -> onEmojiReactionSelected(messageForEmojiPicker, emoji) }
+        )
+    }
+    selectedMessageForInfo?.let { msg ->
+        IosMessageInfoModal(
+            message = msg,
+            isOutgoing = msg.senderId == currentUser.id,
+            chat = activeChat,
+            userProfiles = userProfiles,
+            currentUid = currentUid,
+            onDismiss = onDismissMessageInfo
+        )
+    }
+    messageToForward?.let { msg ->
+        IosForwardMessageModal(
+            chats = allChats,
+            onDismiss = onDismissForward,
+            onSelectChat = { targetChat -> onForwardToChat(msg, targetChat) }
+        )
+    }
+    activePollForDetails?.let { poll ->
+        IosPollDetailsModal(
+            poll = poll,
+            currentUser = currentUser,
+            onClosePoll = if (!poll.isClosed) {
+                { onClosePoll(poll) }
+            } else null,
+            onDismiss = onDismissPollDetails
+        )
+    }
+}
+
+@Composable
+private fun ChatContactDrawerOverlayHost(
+    visible: Boolean,
+    activeChat: ChatConversation,
+    activeChatId: String,
+    chats: List<ChatConversation>,
+    lockedChatIds: Set<String>,
+    chatViewModel: com.chroma.studio.viewmodel.ChatViewModel?,
+    callActions: com.chroma.studio.chat.ui.components.ChatCallActions,
+    onDismiss: () -> Unit,
+    onChatsChange: (List<ChatConversation>) -> Unit,
+    onActiveChatIdChange: (String) -> Unit,
+    onExitChat: () -> Unit,
+    onOpenSearchInside: () -> Unit,
+    onToggleLockChat: () -> Unit,
+    onReportUser: () -> Unit,
+    onBlockUser: () -> Unit,
+    onImageClick: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(
+            initialOffsetX = { it },
+            animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
+        ) + fadeIn(animationSpec = tween(220)),
+        exit = slideOutHorizontally(
+            targetOffsetX = { it },
+            animationSpec = spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)
+        ) + fadeOut(animationSpec = tween(180)),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        ContactInfoDrawer(
+            chat = activeChat,
+            onClose = onDismiss,
+            onAudioCall = {
+                onDismiss()
+                callActions.startAudioCall(activeChat)
+            },
+            onVideoCall = {
+                onDismiss()
+                callActions.startVideoCall(activeChat)
+            },
+            onSearchMessages = {
+                onDismiss()
+                onOpenSearchInside()
+            },
+            onMailClick = { onToast("Mail composer opened for ${activeChat.name}") },
+            onSendMessage = onDismiss,
+            onShareProfile = { onToast("Profile link copied for ${activeChat.name}") },
+            onAddToFavorites = {
+                chatViewModel?.toggleFavorite(activeChatId, true)
+                onToast("Added ${activeChat.name} to Favorites")
+            },
+            onMuteNotifications = {
+                val nextMuted = !activeChat.isMuted
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(isMuted = nextMuted) else it })
+                chatViewModel?.muteChat(activeChatId, nextMuted)
+                onToast(if (nextMuted) "Notifications muted" else "Notifications unmuted")
+            },
+            isChatLocked = activeChatId in lockedChatIds,
+            onToggleLockChat = {
+                val wasLocked = activeChatId in lockedChatIds
+                onToggleLockChat()
+                if (!wasLocked) onDismiss()
+            },
+            onReportUser = onReportUser,
+            onBlockUser = onBlockUser,
+            onUpdateGroupAvatar = { newIcon ->
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(avatar = newIcon) else it })
+                chatViewModel?.updateGroupImage(activeChatId, newIcon)
+                onToast("Group icon updated successfully")
+            },
+            onUpdateGroupBanner = { newBanner ->
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(banner = newBanner) else it })
+                chatViewModel?.updateGroupImage(activeChatId, newBanner)
+                onToast("Group cover updated successfully")
+            },
+            onUpdateGroupName = { newName ->
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(name = newName) else it })
+                chatViewModel?.updateGroupName(activeChatId, newName)
+                onToast("Group subject updated to $newName")
+            },
+            onUpdateGroupBio = { newBio ->
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(bio = newBio) else it })
+                chatViewModel?.updateGroupDescription(activeChatId, newBio)
+                onToast("Group description updated")
+            },
+            onAddGroupMembers = { newMembers ->
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(members = (it.members ?: emptyList()) + newMembers) else it })
+                chatViewModel?.addParticipants(activeChatId, newMembers.map { it.id })
+                onToast("Added ${newMembers.size} participants")
+            },
+            onToggleMemberAdmin = { member ->
+                val isAdmin = member.role.contains("Admin", ignoreCase = true)
+                onChatsChange(
+                    chats.map { c ->
+                        if (c.id == activeChatId) {
+                            c.copy(
+                                members = c.members?.map { m ->
+                                    if (m.name == member.name) m.copy(role = if (isAdmin) "Member" else "Group Admin") else m
+                                }
+                            )
+                        } else c
+                    }
+                )
+                if (isAdmin) chatViewModel?.demoteAdmin(activeChatId, member.id)
+                else chatViewModel?.makeAdmin(activeChatId, member.id)
+                onToast("Updated permissions for ${member.name}")
+            },
+            onRemoveGroupMember = { member ->
+                onChatsChange(
+                    chats.map { c ->
+                        if (c.id == activeChatId) c.copy(members = c.members?.filter { it.name != member.name }) else c
+                    }
+                )
+                chatViewModel?.removeParticipant(activeChatId, member.id)
+                onToast("Removed ${member.name} from group")
+            },
+            onDirectMessageMember = { member ->
+                val existingDirect = chats.firstOrNull { it.name.equals(member.name, ignoreCase = true) && it.type != "group" }
+                if (existingDirect != null) {
+                    onActiveChatIdChange(existingDirect.id)
+                    onDismiss()
+                    onToast("Opened chat with ${member.name}")
+                } else {
+                    chatViewModel?.startChat(member.id) { roomId ->
+                        onActiveChatIdChange(roomId)
+                        chatViewModel.openChat(roomId)
+                        onDismiss()
+                        onToast("Opened chat with ${member.name}")
+                    }
+                }
+            },
+            onLeaveGroup = {
+                onChatsChange(chats.filter { it.id != activeChatId })
+                chatViewModel?.leaveGroup(activeChatId)
+                chatViewModel?.closeChat()
+                onDismiss()
+                onExitChat()
+                onToast("You left the group")
+            },
+            onImageClick = onImageClick,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+private fun ChatAppearanceOverlayHost(
+    visible: Boolean,
+    currentBubbleStyle: BubbleStyleType,
+    onBubbleStyleChange: (BubbleStyleType) -> Unit,
+    currentGlobeStyle: VoiceGlobeStyleType,
+    onGlobeStyleChange: (VoiceGlobeStyleType) -> Unit,
+    accentColor: AccentColorType,
+    currentCustomCorners: CustomCornerConfig,
+    onCustomCornersChange: (CustomCornerConfig) -> Unit,
+    currentAnimationStyle: BubbleAnimationStyle,
+    onAnimationStyleChange: (BubbleAnimationStyle) -> Unit,
+    settingsManager: SettingsManager,
+    onAppearanceToggle: () -> Unit,
+    onAccentCycle: () -> Unit,
+    onSelectAccent: (AccentColorType) -> Unit,
+    onOpenWallpaperPicker: () -> Unit,
+    onClose: () -> Unit,
+    initialSubScreen: AppearanceSubScreen,
+    onToast: (String) -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(
+            initialOffsetX = { it },
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = Spring.StiffnessMedium)
+        ) + fadeIn(animationSpec = tween(140)),
+        exit = slideOutHorizontally(
+            targetOffsetX = { it },
+            animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium)
+        ) + fadeOut(animationSpec = tween(120)),
+        modifier = Modifier.fillMaxSize().zIndex(15f)
+    ) {
+        AppearanceSettingsScreen(
+            currentBubbleStyle = currentBubbleStyle,
+            currentGlobeStyle = currentGlobeStyle,
+            accentColor = accentColor,
+            currentCustomCorners = currentCustomCorners,
+            onUpdateCustomCorners = {
+                onCustomCornersChange(it)
+                settingsManager.customCorners = it
+            },
+            currentAnimationStyle = currentAnimationStyle,
+            onSelectAnimationStyle = { anim ->
+                onAnimationStyleChange(anim)
+                settingsManager.animationStyle = anim
+                SoundManager.playReaction()
+                onToast("Animation set to ${anim.title}")
+            },
+            onSelectBubbleStyle = { style ->
+                onBubbleStyleChange(style)
+                settingsManager.bubbleStyle = style
+                SoundManager.playReaction()
+                onToast("Bubble style set to ${style.title}")
+            },
+            onSelectGlobeStyle = { gStyle ->
+                onGlobeStyleChange(gStyle)
+                settingsManager.globeStyle = gStyle
+                SoundManager.playReaction()
+                onToast("Voice Globe set to ${gStyle.title}")
+            },
+            onToggleAppearance = onAppearanceToggle,
+            onAccentCycle = onAccentCycle,
+            onSelectAccent = onSelectAccent,
+            onOpenWallpaperPicker = onOpenWallpaperPicker,
+            onClose = onClose,
+            initialSubScreen = initialSubScreen
+        )
+    }
+}
+
+@Composable
+private fun ChatDeleteAndWallpaperOverlaysHost(
+    messagePendingDelete: ChatMessage?,
+    onDismissDeleteMessage: () -> Unit,
+    showDeleteSelectedMessagesConfirm: Boolean,
+    onDismissDeleteSelected: () -> Unit,
+    selectedMessageIds: MutableList<String>,
+    isWallpaperPickerOpen: Boolean,
+    onDismissWallpaper: () -> Unit,
+    currentUser: User,
+    currentUid: String,
+    activeChatId: String,
+    chats: List<ChatConversation>,
+    onChatsChange: (List<ChatConversation>) -> Unit,
+    allMessages: List<ChatMessage>,
+    chatViewModel: com.chroma.studio.viewmodel.ChatViewModel?,
+    currentWallpaper: WallpaperType,
+    onWallpaperChange: (WallpaperType) -> Unit,
+    currentWallpaperDimming: Float,
+    onWallpaperDimmingChange: (Float) -> Unit,
+    currentCustomWallpaperUri: String?,
+    onCustomWallpaperUriChange: (String?) -> Unit,
+    settingsManager: SettingsManager,
+    onToast: (String) -> Unit
+) {
+    if (messagePendingDelete != null) {
+        val isOutgoing = messagePendingDelete.senderId == currentUser.id || messagePendingDelete.senderId == currentUid
+        DeleteMessageModal(
+            isOutgoing = isOutgoing,
+            onDeleteForMe = {
+                val targetMsgId = messagePendingDelete.id
+                onChatsChange(chats.map { c -> if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id != targetMsgId }) else c })
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.deleteMessageForMe(targetMsgId, activeChatId)
+                }
+                onDismissDeleteMessage()
+                onToast("Message deleted for me")
+            },
+            onDeleteForAll = {
+                val targetMsgId = messagePendingDelete.id
+                onChatsChange(chats.map { c -> if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id != targetMsgId }) else c })
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.deleteMessage(targetMsgId, activeChatId)
+                }
+                onDismissDeleteMessage()
+                onToast("Message deleted for everyone")
+            },
+            onDismiss = onDismissDeleteMessage
+        )
+    }
+    if (showDeleteSelectedMessagesConfirm) {
+        val count = selectedMessageIds.size
+        IosAlertDialog(
+            title = "Delete ${if (count == 1) "Message" else "$count Messages"}?",
+            message = "Are you sure you want to delete the selected ${if (count == 1) "message" else "messages"}?",
+            actions = listOf(
+                IosAlertAction(title = "Cancel", isCancel = true, onClick = onDismissDeleteSelected),
+                IosAlertAction(
+                    title = "Delete",
+                    isDestructive = true,
+                    onClick = {
+                        onDismissDeleteSelected()
+                        val idsToDelete = selectedMessageIds.toList()
+                        onChatsChange(chats.map { c -> if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id !in idsToDelete }) else c })
+                        if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                            val msgById = allMessages.associateBy { it.id }
+                            idsToDelete.forEach { id ->
+                                val msg = msgById[id]
+                                if (msg == null || msg.senderId == currentUser.id) {
+                                    chatViewModel.deleteMessage(id, activeChatId)
+                                } else {
+                                    chatViewModel.deleteMessageForMe(id, activeChatId)
+                                }
+                            }
+                        }
+                        onToast(if (idsToDelete.size == 1) "Message deleted" else "${idsToDelete.size} messages deleted")
+                        selectedMessageIds.clear()
+                    }
+                )
+            ),
+            onDismiss = onDismissDeleteSelected
+        )
+    }
+    AnimatedVisibility(
+        visible = isWallpaperPickerOpen,
+        enter = slideInVertically(initialOffsetY = { it }, animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut()
+    ) {
+        com.chroma.studio.chat.ui.components.ChatWallpaperGalleryModal(
+            currentWallpaper = currentWallpaper,
+            currentDimmingAlpha = currentWallpaperDimming,
+            currentCustomUri = currentCustomWallpaperUri,
+            settingsManager = settingsManager,
+            onSelectWallpaper = { wp, dim, customUri ->
+                onWallpaperChange(wp)
+                onWallpaperDimmingChange(dim)
+                onCustomWallpaperUriChange(customUri)
+                settingsManager.wallpaperType = wp
+                settingsManager.wallpaperDimming = dim
+                settingsManager.customWallpaperUri = customUri
+                onDismissWallpaper()
+                SoundManager.playSend()
+                onToast("Wallpaper set to ${wp.title}")
+            },
+            onClose = onDismissWallpaper
+        )
+    }
+}
+
+@Composable
+private fun ChatPollAndLightboxOverlayHost(
+    isPollCreatorOpen: Boolean,
+    onDismissPollCreator: () -> Unit,
+    previewLightboxImage: String?,
+    previewLightboxList: List<String>,
+    previewLightboxIndex: Int,
+    onDismissLightbox: () -> Unit,
+    activeChat: ChatConversation,
+    activeChatId: String,
+    currentUser: User,
+    activeReplyQuote: ReplyQuote?,
+    onClearReplyQuote: () -> Unit,
+    chats: List<ChatConversation>,
+    onChatsChange: (List<ChatConversation>) -> Unit,
+    chatViewModel: com.chroma.studio.viewmodel.ChatViewModel?,
+    onToast: (String) -> Unit
+) {
+    AnimatedVisibility(
+        visible = isPollCreatorOpen,
+        enter = fadeIn(animationSpec = tween(180)) + scaleIn(initialScale = 0.9f, animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)),
+        exit = fadeOut(animationSpec = tween(140)) + scaleOut(targetScale = 0.9f, animationSpec = tween(140))
+    ) {
+        PollCreatorModal(
+            onDismiss = onDismissPollCreator,
+            onPostPoll = { question, options, isAnon, allowMult ->
+                val replyQuoteSnapshot = activeReplyQuote
+                val pollMsg = ChatMessage(
+                    id = "m_${System.currentTimeMillis()}",
+                    senderId = currentUser.id,
+                    senderName = currentUser.name,
+                    mediaType = "poll",
+                    pollData = PollData(
+                        question = question,
+                        options = options.map { PollOption(text = it, votes = 0) },
+                        isAnonymous = isAnon,
+                        allowMultipleAnswers = allowMult,
+                        creatorName = currentUser.name
+                    ),
+                    text = "",
+                    time = getCurrentTimeFormatted(),
+                    status = "sent",
+                    replyTo = replyQuoteSnapshot
+                )
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(messages = it.messages + pollMsg) else it })
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    val metaFlags = "anon=$isAnon;mult=$allowMult;closed=false"
+                    val pollPayload = "[POLL]:$question|||${options.joinToString(";;;")}|||$metaFlags"
+                    chatViewModel.sendMessage(pollPayload, replyToMessageId = replyQuoteSnapshot?.messageId)
+                }
+                onClearReplyQuote()
+                SoundManager.playSend()
+                onToast("Interactive poll posted ✨")
+            }
+        )
+    }
+
+    AnimatedVisibility(
+        visible = previewLightboxImage != null || previewLightboxList.isNotEmpty(),
+        enter = scaleIn(initialScale = 0.88f, animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(animationSpec = tween(200)),
+        exit = scaleOut(targetScale = 0.88f, animationSpec = tween(160)) + fadeOut(animationSpec = tween(160))
+    ) {
+        val list = if (previewLightboxList.isNotEmpty()) previewLightboxList else listOfNotNull(previewLightboxImage)
+        LightboxModal(
+            imageUrl = previewLightboxImage,
+            imageUrls = list,
+            initialIndex = previewLightboxIndex,
+            senderName = activeChat.name,
+            subtitle = "Yesterday",
+            onClose = onDismissLightbox
+        )
+    }
+}
+
+@Composable
+private fun ChatNewChatAndGroupOverlayHost(
+    isNewMessageModalOpen: Boolean,
+    onDismissNewMessage: () -> Unit,
+    isCreateGroupModalOpen: Boolean,
+    onDismissCreateGroup: () -> Unit,
+    onOpenCreateGroup: () -> Unit,
+    userProfiles: Map<String, com.chroma.studio.model.UserProfile>,
+    currentUid: String,
+    currentUser: User,
+    chats: List<ChatConversation>,
+    onChatsChange: (List<ChatConversation>) -> Unit,
+    chatViewModel: com.chroma.studio.viewmodel.ChatViewModel?,
+    onOpenRoom: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (isNewMessageModalOpen) {
+        val contactCandidates = remember(userProfiles, currentUid) {
+            userProfiles.values
+                .filter { it.uid.isNotBlank() && it.uid != currentUid }
+                .map { prof ->
+                    com.chroma.studio.chat.ui.components.GroupContact(
+                        id = prof.uid,
+                        name = prof.displayName.ifBlank { prof.username.ifBlank { "User" } },
+                        role = if (prof.bio.isNotBlank()) prof.bio else "@${prof.username}",
+                        avatar = prof.avatarUrl,
+                        status = if (prof.online) "Online" else "Active on Oscellion",
+                        isVerified = prof.verified,
+                        verifiedTone = prof.verifiedTone
+                    )
+                }
+        }
+        com.chroma.studio.chat.ui.components.NewDirectChatModal(
+            currentUser = currentUser,
+            availableContacts = contactCandidates,
+            onDismiss = onDismissNewMessage,
+            onSelectUser = { targetUserId ->
+                onDismissNewMessage()
+                if (chatViewModel != null) {
+                    chatViewModel.startChat(targetUserId) { roomId ->
+                        chatViewModel.openChat(roomId)
+                        onOpenRoom(roomId)
+                    }
+                } else {
+                    onOpenRoom("direct_$targetUserId")
+                }
+            },
+            onOpenCreateGroup = onOpenCreateGroup
+        )
+    }
+
+    if (isCreateGroupModalOpen) {
+        val contactCandidates = remember(userProfiles, currentUid) {
+            userProfiles.values
+                .filter { it.uid.isNotBlank() && it.uid != currentUid }
+                .map { prof ->
+                    com.chroma.studio.chat.ui.components.GroupContact(
+                        id = prof.uid,
+                        name = prof.displayName.ifBlank { prof.username.ifBlank { "User" } },
+                        role = if (prof.bio.isNotBlank()) prof.bio else "@${prof.username}",
+                        avatar = prof.avatarUrl,
+                        status = if (prof.online) "Online" else "Active on Oscellion",
+                        isVerified = prof.verified,
+                        verifiedTone = prof.verifiedTone
+                    )
+                }
+        }
+        CreateGroupModal(
+            currentUser = currentUser,
+            availableContacts = contactCandidates,
+            onDismiss = onDismissCreateGroup,
+            onDirectMessage = { contact ->
+                onDismissCreateGroup()
+                if (chatViewModel != null) {
+                    chatViewModel.startChat(contact.id) { roomId ->
+                        chatViewModel.openChat(roomId)
+                        onOpenRoom(roomId)
+                    }
+                }
+            },
+            onCreateGroup = { config ->
+                val newGroupId = "group_${System.currentTimeMillis()}"
+                val currentTime = getCurrentTimeFormatted()
+                val groupName = config.groupName
+                val welcomeText = config.welcomeMessage.trim().takeIf { it.isNotBlank() }?.let { "👋 Welcome to $groupName! $it" }
+                    ?: "👋 Welcome to $groupName! Group created"
+                val allAdminIds = (listOf(currentUser.id) + config.coAdminIds).distinct()
+                val newGroupChat = ChatConversation(
+                    id = newGroupId,
+                    name = groupName,
+                    type = "group",
+                    avatar = config.groupAvatar,
+                    online = true,
+                    statusText = "${config.members.size} members",
+                    phone = "Group Chat",
+                    bio = config.groupDescription.ifBlank { "Group created" },
+                    unreadCount = 0,
+                    pinnedMessage = null,
+                    isMuted = false,
+                    isBlocked = false,
+                    members = config.members,
+                    participantUids = config.members.map { it.id },
+                    admins = allAdminIds,
+                    onlyAdminsCanPost = config.onlyAdminsCanPost,
+                    disappearingHours = config.disappearingHours,
+                    inviteCode = config.inviteCode,
+                    isPublicGroup = config.isPublicGroup,
+                    editInfoAdminsOnly = config.editInfoAdminsOnly,
+                    messages = listOf(
+                        ChatMessage(
+                            id = "msg_init_${System.currentTimeMillis()}",
+                            senderId = currentUser.id,
+                            senderName = currentUser.name,
+                            text = welcomeText,
+                            time = currentTime,
+                            status = "read"
+                        )
+                    )
+                )
+                onChatsChange(listOf(newGroupChat) + chats)
+                onDismissCreateGroup()
+                SoundManager.playSend()
+                onToast("Group \"$groupName\" created")
+                if (chatViewModel != null) {
+                    chatViewModel.createGroupFromConfig(
+                        context = context,
+                        config = config,
+                        preGeneratedRoomId = newGroupId
+                    ) { generatedRoomId ->
+                        onOpenRoom(generatedRoomId)
+                    }
+                } else {
+                    onOpenRoom(newGroupId)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChatConversationsListHost(
+    currentUser: User,
+    currentUid: String,
+    stories: List<Story>,
+    storyGroups: List<com.chroma.studio.model.UserStoryGroup>,
+    myStories: List<com.chroma.studio.model.Story>,
+    isUploadingStory: Boolean,
+    isUploadFailed: Boolean,
+    effectiveStoryVm: com.chroma.studio.viewmodel.StoryViewModel,
+    chats: List<ChatConversation>,
+    archivedConversations: List<ChatConversation>,
+    recentRooms: List<com.chroma.studio.model.ChatRoom>,
+    activeTab: String,
+    sidebarSearchQuery: String,
+    lockedChatIds: Set<String>,
+    pinnedChatIds: Set<String>,
+    unlockedChatSessionIds: Set<String>,
+    draftsByRoom: Map<String, String>,
+    chatViewModel: com.chroma.studio.viewmodel.ChatViewModel?,
+    callActions: com.chroma.studio.chat.ui.components.ChatCallActions,
+    onChatsChange: (List<ChatConversation>) -> Unit,
+    onStoriesChange: (List<Story>) -> Unit,
+    onTabSelected: (String) -> Unit,
+    onSearchQueryChanged: (String) -> Unit,
+    onPinnedChatIdsChange: (Set<String>) -> Unit,
+    onUnlockedChatSessionIdsChange: (Set<String>) -> Unit,
+    onPersistLockedChats: (Set<String>) -> Unit,
+    onToggleLockForChats: (List<String>, String?) -> Unit,
+    onRequireUnlockIfLocked: (ChatConversation, String, () -> Unit) -> Unit,
+    onOpenRoom: (String) -> Unit,
+    onOpenStoryViewer: (Int) -> Unit,
+    onOpenStoryCreation: () -> Unit,
+    onOpenStoryAnalytics: (Story) -> Unit,
+    onOpenNewMessage: () -> Unit,
+    onOpenCreateGroup: () -> Unit,
+    onOpenAppearanceMain: () -> Unit,
+    onNavigateToUserProfile: ((String) -> Unit)?,
+    onNavigateToProfile: ((String) -> Unit)?,
+    onOpenProfileSettings: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val chatUiPrefs = remember { context.getSharedPreferences("chat_ui_preferences", android.content.Context.MODE_PRIVATE) }
+    var useOneUiHeaderMode by remember {
+        mutableStateOf(chatUiPrefs.getBoolean("one_ui_header_mode", true))
+    }
+    var oneUiGradientStyle by remember {
+        val savedName = chatUiPrefs.getString("one_ui_gradient_style", OneUiGradientStyle.GALAXY_AI.name)
+        mutableStateOf(try { OneUiGradientStyle.valueOf(savedName ?: "GALAXY_AI") } catch (_: Exception) { OneUiGradientStyle.GALAXY_AI })
+    }
+    val handleLockMultipleChats: (List<String>) -> Unit = { chatIds ->
+        onToggleLockForChats(
+            chatIds,
+            if (chatIds.size == 1) chats.find { it.id == chatIds.first() }?.name else null
+        )
+    }
+
+    val commonOpenChat: (String) -> Unit = { chatId ->
+        onChatsChange(chats.map { if (it.id == chatId) it.copy(unreadCount = 0) else it })
+        onOpenRoom(chatId)
+        chatViewModel?.openChat(chatId)
+        val targetRoom = recentRooms.find { it.id == chatId }
+        if (targetRoom != null && !targetRoom.isGroup) {
+            val targetUid = targetRoom.participants.firstOrNull { it != currentUid }
+            if (targetUid != null) chatViewModel?.observeUserOnlineStatus(targetUid)
+        }
+    }
+    val commonArchiveChat: (ChatConversation) -> Unit = { chat ->
+        val nextArchived = !chat.isArchived
+        if (nextArchived) onChatsChange(chats.filter { it.id != chat.id })
+        chatViewModel?.archiveChat(chat.id, nextArchived)
+        onToast(if (nextArchived) "Chat archived" else "Chat moved back to Inbox")
+    }
+
+    if (useOneUiHeaderMode) {
+        OneUiCollapsingConversationsScreen(
+            title = "Messages",
+            currentUser = currentUser,
+            stories = stories,
+            storyGroups = storyGroups,
+            myStories = myStories,
+            hasMyStory = myStories.isNotEmpty(),
+            isUploadingStory = isUploadingStory,
+            isUploadFailed = isUploadFailed,
+            onRetryUpload = { effectiveStoryVm.retryFailedUpload(context) },
+            chats = chats,
+            activeTab = activeTab,
+            onTabSelected = onTabSelected,
+            searchQuery = sidebarSearchQuery,
+            onSearchQueryChanged = onSearchQueryChanged,
+            gradientStyle = oneUiGradientStyle,
+            onCycleGradientStyle = {
+                val styles = OneUiGradientStyle.entries
+                val next = styles[(styles.indexOf(oneUiGradientStyle) + 1) % styles.size]
+                oneUiGradientStyle = next
+                chatUiPrefs.edit().putString("one_ui_gradient_style", next.name).apply()
+                SoundManager.playReaction()
+            },
+            onSwitchToClassicLayout = {
+                useOneUiHeaderMode = false
+                chatUiPrefs.edit().putBoolean("one_ui_header_mode", false).apply()
+                onToast("Switched to Classic Messages layout")
+            },
+            onMyStoryClick = { if (myStories.isNotEmpty()) onOpenStoryViewer(-1) else onOpenStoryCreation() },
+            onAddStoryClick = onOpenStoryCreation,
+            onStoryClick = { story ->
+                val idx = storyGroups.indexOfFirst { it.userId == story.authorId }
+                onOpenStoryViewer(if (idx >= 0) idx else 0)
+            },
+            onStoryGroupClick = onOpenStoryViewer,
+            onChatSelected = commonOpenChat,
+            onNewMessageClick = onOpenNewMessage,
+            onCreateGroupClick = onOpenCreateGroup,
+            onOpenAppearanceSettings = onOpenAppearanceMain,
+            onUserProfileClick = {
+                when {
+                    onNavigateToUserProfile != null -> onNavigateToUserProfile.invoke(currentUser.id)
+                    onNavigateToProfile != null -> onNavigateToProfile.invoke(currentUser.id)
+                    else -> onOpenProfileSettings()
+                }
+            },
+            onStartCall = { chat, callType ->
+                onOpenRoom(chat.id)
+                callActions.startCall(chat, callType.contains("Video", ignoreCase = true))
+            },
+            lockedChatIds = lockedChatIds,
+            pinnedChatIds = pinnedChatIds,
+            onPinChatToggle = { chat ->
+                val isPinned = chat.id in pinnedChatIds
+                onPinnedChatIdsChange(if (isPinned) pinnedChatIds - chat.id else pinnedChatIds + chat.id)
+                chatViewModel?.toggleFavorite(chat.id, !isPinned)
+                onToast(if (isPinned) "Chat unpinned" else "Chat pinned to top")
+            },
+            onMuteChatToggle = { chat ->
+                val nextMuted = !chat.isMuted
+                onChatsChange(chats.map { if (it.id == chat.id) it.copy(isMuted = nextMuted) else it })
+                chatViewModel?.muteChat(chat.id, nextMuted)
+                onToast(if (nextMuted) "Notifications muted" else "Notifications unmuted")
+            },
+            onReadChatToggle = { chat ->
+                val wasUnread = chat.unreadCount > 0
+                onChatsChange(chats.map { if (it.id == chat.id) it.copy(unreadCount = if (wasUnread) 0 else 1) else it })
+                if (wasUnread) chatViewModel?.markMultipleAsRead(listOf(chat.id)) else chatViewModel?.markMultipleAsUnread(listOf(chat.id))
+                onToast(if (wasUnread) "Marked as read" else "Marked as unread")
+            },
+            onLockChatToggle = { chat -> onToggleLockForChats(listOf(chat.id), chat.name) },
+            onLockMultipleChatsToggle = handleLockMultipleChats,
+            onArchiveChat = commonArchiveChat,
+            archivedChats = archivedConversations,
+            onClearChatHistory = { chat ->
+                onRequireUnlockIfLocked(chat, "clear chat history") {
+                    onChatsChange(chats.map { if (it.id == chat.id) it.copy(messages = emptyList()) else it })
+                    chatViewModel?.clearChatHistory(chat.id)
+                    onToast("Chat history cleared")
+                }
+            },
+            onExportChat = { chat ->
+                onRequireUnlockIfLocked(chat, "export chat transcript") {
+                    runCatching {
+                        val transcript = buildString {
+                            appendLine("--- Oscellion Chat Transcript: ${chat.name} ---")
+                            appendLine("Exported: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
+                            appendLine()
+                            chat.messages.forEach { m -> appendLine("[${m.time}] ${m.senderName}: ${m.text}") }
+                        }
+                        val sendIntent = android.content.Intent().apply {
+                            action = android.content.Intent.ACTION_SEND
+                            putExtra(android.content.Intent.EXTRA_TEXT, transcript)
+                            type = "text/plain"
+                        }
+                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Export chat with ${chat.name}"))
+                        onToast("Exporting transcript for ${chat.name}")
+                    }.onFailure { onToast("Exported transcript for ${chat.name}") }
+                }
+            },
+            onDeleteChat = { chat ->
+                onRequireUnlockIfLocked(chat, "delete locked chat") {
+                    onPersistLockedChats(lockedChatIds - chat.id)
+                    onUnlockedChatSessionIdsChange(unlockedChatSessionIds - chat.id)
+                    onChatsChange(chats.filter { it.id != chat.id })
+                    chatViewModel?.deleteChat(chat.id)
+                    onToast("Chat deleted")
+                }
+            }
+        )
+    } else {
+        ConversationsScreen(
+            currentUser = currentUser,
+            stories = stories,
+            storyGroups = storyGroups,
+            hasMyStory = myStories.isNotEmpty(),
+            isUploadingStory = isUploadingStory,
+            isUploadFailed = isUploadFailed,
+            onRetryUpload = { effectiveStoryVm.retryFailedUpload(context) },
+            onMyStoryClick = { if (myStories.isNotEmpty()) onOpenStoryViewer(-1) else onOpenStoryCreation() },
+            onStoryGroupClick = onOpenStoryViewer,
+            chats = chats,
+            activeTab = activeTab,
+            onTabSelected = onTabSelected,
+            searchQuery = sidebarSearchQuery,
+            onSearchQueryChanged = onSearchQueryChanged,
+            onChatSelected = commonOpenChat,
+            onStoryClick = { story ->
+                val idx = storyGroups.indexOfFirst { it.userId == story.authorId }
+                onOpenStoryViewer(if (idx >= 0) idx else 0)
+            },
+            onAddStoryClick = onOpenStoryCreation,
+            onNewMessageClick = onOpenNewMessage,
+            onOpenAppearanceSettings = onOpenAppearanceMain,
+            onUserProfileClick = {
+                when {
+                    onNavigateToUserProfile != null -> onNavigateToUserProfile.invoke(currentUser.id)
+                    onNavigateToProfile != null -> onNavigateToProfile.invoke(currentUser.id)
+                    else -> onOpenProfileSettings()
+                }
+            },
+            onStartCall = { chat, callType ->
+                onOpenRoom(chat.id)
+                callActions.startCall(chat, callType.contains("Video", ignoreCase = true))
+            },
+            lockedChatIds = lockedChatIds,
+            pinnedChatIds = pinnedChatIds,
+            draftsByRoom = draftsByRoom,
+            onPinChatToggle = { chat ->
+                val isPinned = chat.id in pinnedChatIds
+                onPinnedChatIdsChange(if (isPinned) pinnedChatIds - chat.id else pinnedChatIds + chat.id)
+                chatViewModel?.toggleFavorite(chat.id, !isPinned)
+                onToast(if (isPinned) "Chat unpinned" else "Chat pinned to top")
+            },
+            onMuteChatToggle = { chat ->
+                val nextMuted = !chat.isMuted
+                onChatsChange(chats.map { if (it.id == chat.id) it.copy(isMuted = nextMuted) else it })
+                chatViewModel?.muteChat(chat.id, nextMuted)
+                onToast(if (nextMuted) "Notifications muted" else "Notifications unmuted")
+            },
+            onReadChatToggle = { chat ->
+                val wasUnread = chat.unreadCount > 0
+                onChatsChange(chats.map { if (it.id == chat.id) it.copy(unreadCount = if (wasUnread) 0 else 1) else it })
+                if (wasUnread) chatViewModel?.markMultipleAsRead(listOf(chat.id)) else chatViewModel?.markMultipleAsUnread(listOf(chat.id))
+                onToast(if (wasUnread) "Marked as read" else "Marked as unread")
+            },
+            onLockChatToggle = { chat -> onToggleLockForChats(listOf(chat.id), chat.name) },
+            onLockMultipleChatsToggle = handleLockMultipleChats,
+            onArchiveChat = commonArchiveChat,
+            archivedChats = archivedConversations,
+            onClearChatHistory = { chat ->
+                onRequireUnlockIfLocked(chat, "clear chat history") {
+                    onChatsChange(chats.map { if (it.id == chat.id) it.copy(messages = emptyList()) else it })
+                    chatViewModel?.clearChatHistory(chat.id)
+                    onToast("Chat history cleared")
+                }
+            },
+            onExportChat = { chat ->
+                onRequireUnlockIfLocked(chat, "export chat transcript") {
+                    runCatching {
+                        val transcript = buildString {
+                            appendLine("--- Oscellion Chat Transcript: ${chat.name} ---")
+                            appendLine("Exported: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}")
+                            appendLine()
+                            chat.messages.forEach { m -> appendLine("[${m.time}] ${m.senderName}: ${m.text}") }
+                        }
+                        val sendIntent = android.content.Intent().apply {
+                            action = android.content.Intent.ACTION_SEND
+                            putExtra(android.content.Intent.EXTRA_TEXT, transcript)
+                            type = "text/plain"
+                        }
+                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Export chat with ${chat.name}"))
+                        onToast("Exporting transcript for ${chat.name}")
+                    }.onFailure { onToast("Exported transcript for ${chat.name}") }
+                }
+            },
+            onDeleteChat = { chat ->
+                onRequireUnlockIfLocked(chat, "delete locked chat") {
+                    onPersistLockedChats(lockedChatIds - chat.id)
+                    onUnlockedChatSessionIdsChange(unlockedChatSessionIds - chat.id)
+                    onChatsChange(chats.filter { it.id != chat.id })
+                    chatViewModel?.deleteChat(chat.id)
+                    onToast("Chat deleted")
+                }
+            },
+            onViewStoryAnalytics = onOpenStoryAnalytics,
+            onDeleteStory = { story ->
+                onStoriesChange(stories.filter { it.id != story.id })
+                effectiveStoryVm.deleteStory(story.id)
+                onToast("Story deleted")
+            },
+            onMuteStory = { story -> onToast("Muted stories from ${story.authorName}") },
+            onShareStory = { story: Story ->
+                runCatching {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    val clip = android.content.ClipData.newPlainText("Story Link", "https://oscellion.vercel.app/story/${story.id}")
+                    clipboard?.setPrimaryClip(clip)
+                    onToast("Story link copied to clipboard")
+                }.onFailure { onToast("Story link copied") }
+            },
+            onSwitchToOneUiLayout = {
+                useOneUiHeaderMode = true
+                chatUiPrefs.edit().putBoolean("one_ui_header_mode", true).apply()
+                onToast("Switched to Samsung One UI Header")
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChatContextAndSharedGalleryHost(
+    selectedMessageForContextMenu: ChatMessage?,
+    onDismissContextMenu: () -> Unit,
+    isSharedGalleryOpen: Boolean,
+    onDismissSharedGallery: () -> Unit,
+    activeChat: ChatConversation,
+    activeChatId: String,
+    currentUser: User,
+    starredMessageIds: Set<String>,
+    onStarredIdsChange: (Set<String>) -> Unit,
+    chats: List<ChatConversation>,
+    onChatsChange: (List<ChatConversation>) -> Unit,
+    selectedMessageIds: MutableList<String>,
+    chatViewModel: com.chroma.studio.viewmodel.ChatViewModel?,
+    onSelectForReply: (ReplyQuote) -> Unit,
+    onStartEdit: (ChatMessage) -> Unit,
+    onForwardMsg: (ChatMessage) -> Unit,
+    onInfoMsg: (ChatMessage) -> Unit,
+    onEmojiPickerMsg: (ChatMessage) -> Unit,
+    onReportMsg: (ChatMessage) -> Unit,
+    onDeleteMsg: (ChatMessage) -> Unit,
+    onSwitchToDirectRoom: (String) -> Unit,
+    onToast: (String) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val coroutineScope = rememberCoroutineScope()
+
+    selectedMessageForContextMenu?.let { msg ->
+        val isOutgoing = msg.senderId == currentUser.id
+        val isPinned = activeChat.pinnedMessage == (msg.text ?: msg.fileName ?: "Attachment")
+        val isStarred = msg.id in starredMessageIds
+        IosMessageContextMenuModal(
+            message = msg,
+            isOutgoing = isOutgoing,
+            isPinned = isPinned,
+            isStarred = isStarred,
+            onDismiss = onDismissContextMenu,
+            onSelect = {
+                selectedMessageIds.add(msg.id)
+                onDismissContextMenu()
+            },
+            onReaction = { emoji ->
+                onChatsChange(
+                    chats.map { c ->
+                        if (c.id == activeChatId) c.copy(messages = c.messages.map { m -> if (m.id == msg.id) toggleOrUpdateReaction(m, emoji) else m })
+                        else c
+                    }
+                )
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) chatViewModel.toggleReaction(msg.id, emoji)
+                SoundManager.playReaction()
+                onToast("Reacted $emoji")
+            },
+            onReply = {
+                val replySnippet = when {
+                    msg.isViewOnceMedia() -> if (msg.mediaType == "video") "1 Video" else "1 Photo"
+                    msg.mediaType == "voice" -> "🎤 Voice message"
+                    msg.mediaType == "image" || msg.mediaType == "image_stack" -> "📷 Photo"
+                    msg.mediaType == "video" -> "🎥 Video"
+                    msg.mediaType == "file" || msg.mediaType == "file_stack" -> "📄 ${msg.fileName ?: "Document"}"
+                    msg.mediaType == "poll" -> "📊 ${msg.pollData?.question ?: "Poll"}"
+                    !msg.text.isNullOrBlank() -> com.chroma.studio.data.ChatFontStyle.stripInlineFontMarkup(msg.text)
+                    else -> "Attachment"
+                }
+                onSelectForReply(
+                    ReplyQuote(author = msg.senderName, text = replySnippet, messageId = msg.id, mediaType = msg.mediaType)
+                )
+            },
+            onCopy = {
+                clipboardManager.setText(
+                    AnnotatedString(
+                        msg.text?.let { com.chroma.studio.data.ChatFontStyle.stripInlineFontMarkup(it) } ?: msg.mediaUrl ?: "Voice Message"
+                    )
+                )
+                onToast("Copied to clipboard")
+            },
+            onEdit = { onStartEdit(msg) },
+            onPin = {
+                val newPinText = if (isPinned) null else (msg.text ?: msg.fileName ?: "Attachment")
+                onChatsChange(chats.map { if (it.id == activeChatId) it.copy(pinnedMessage = newPinText, pinnedMessageId = if (isPinned) null else msg.id) else it })
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    if (isPinned) chatViewModel.unpinMessage(activeChatId) else chatViewModel.pinMessage(activeChatId, msg.id, newPinText ?: "")
+                }
+                onToast(if (isPinned) "Message unpinned" else "Message pinned to top")
+            },
+            onForward = { onForwardMsg(msg) },
+            onStar = {
+                onStarredIdsChange(if (isStarred) starredMessageIds - msg.id else starredMessageIds + msg.id)
+                onToast(if (isStarred) "Removed from Starred" else "Message Starred")
+            },
+            onTranscribe = {
+                val audioUrl = msg.mediaUrl ?: msg.localUri
+                if (!audioUrl.isNullOrBlank()) {
+                    onToast("Transcribing voice note...")
+                    coroutineScope.launch {
+                        val transcription = com.chroma.studio.ai.AIGenerator.transcribeAudio(context, audioUrl)
+                        onChatsChange(
+                            chats.map { c ->
+                                if (c.id == activeChatId) c.copy(messages = c.messages.map { m -> if (m.id == msg.id) m.copy(transcription = transcription) else m })
+                                else c
+                            }
+                        )
+                        onToast("Audio transcribed")
+                    }
+                } else onToast("No audio file available to transcribe")
+            },
+            onSaveMedia = {
+                val mediaUrl = msg.mediaUrl ?: msg.localUri
+                if (!mediaUrl.isNullOrBlank()) coroutineScope.launch { com.chroma.studio.chat.media.MediaStoreHelper.saveMediaToGallery(context, mediaUrl) }
+                else onToast("No media file available to save")
+            },
+            onInfo = { onInfoMsg(msg) },
+            onOpenEmojiPicker = { onEmojiPickerMsg(msg) },
+            onReport = if (!isOutgoing) ({ onReportMsg(msg) }) else null,
+            onDelete = { onDeleteMsg(msg) }
+        )
+    }
+
+    if (isSharedGalleryOpen) {
+        CustomSharedGalleryModal(
+            chat = activeChat,
+            allChats = chats,
+            initialTab = 0,
+            onClose = onDismissSharedGallery,
+            onReplyPrivately = { senderName, _ ->
+                onDismissSharedGallery()
+                val matchingDirect = chats.firstOrNull { it.name.equals(senderName, ignoreCase = true) && it.type != "group" }
+                if (matchingDirect != null) {
+                    onSwitchToDirectRoom(matchingDirect.id)
+                    onToast("Opened chat with $senderName")
+                } else onToast("Direct message started with $senderName")
+            },
+            onForwardItems = { targetId, items ->
+                onDismissSharedGallery()
+                items.forEach { itm ->
+                    val fwdMsg = ChatMessage(
+                        id = "fwd_${System.currentTimeMillis()}_${itm.id}",
+                        senderId = currentUser.id,
+                        senderName = currentUser.name,
+                        text = if (itm.type == SharedMediaType.LINK) itm.url else "[Forwarded: ${itm.title}]",
+                        mediaUrl = if (itm.type == SharedMediaType.PHOTO || itm.type == SharedMediaType.VIDEO) itm.url else null,
+                        mediaType = when (itm.type) {
+                            SharedMediaType.PHOTO -> "image"
+                            SharedMediaType.VIDEO -> "video"
+                            SharedMediaType.DOCUMENT -> "document"
+                            SharedMediaType.AUDIO -> "audio"
+                            SharedMediaType.LINK -> null
+                        },
+                        time = getCurrentTimeFormatted(),
+                        status = "pending"
+                    )
+                    onChatsChange(chats.map { c -> if (c.id == targetId) c.copy(messages = c.messages + fwdMsg) else c })
+                    if (chatViewModel != null && !targetId.startsWith("mock_")) {
+                        chatViewModel.forwardMessage(
+                            message = com.chroma.studio.model.ChatMessage(
+                                text = fwdMsg.text ?: "",
+                                senderId = currentUser.id,
+                                imageUrl = fwdMsg.mediaUrl,
+                                mediaUrl = fwdMsg.mediaUrl,
+                                mediaType = fwdMsg.mediaType
+                            ),
+                            targetRoomId = targetId
+                        )
+                    }
+                }
+                onToast("Forwarded ${items.size} item(s)")
+            },
+            onToast = onToast
+        )
+    }
+}
+
+@Composable
+private fun ChatMessageReportDialog(
+    targetMsg: ChatMessage,
+    activeChatId: String,
+    onDismiss: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    IosAlertDialog(
+        title = "Report This Message?",
+        message = "A copy of this message will be sent to Oscellion Trust & Safety for moderation review.",
+        actions = listOf(
+            IosAlertAction(
+                title = "Cancel",
+                isCancel = true,
+                onClick = onDismiss
+            ),
+            IosAlertAction(
+                title = "Report Message",
+                isDestructive = true,
+                onClick = {
+                    val reporterUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                    onDismiss()
+                    if (!reporterUid.isNullOrBlank()) {
+                        val preview = targetMsg.text?.take(300) ?: targetMsg.fileName ?: targetMsg.mediaType ?: "Attachment"
+                        val payload = hashMapOf<String, Any>(
+                            "reporterId" to reporterUid,
+                            "targetId" to targetMsg.id,
+                            "targetType" to "chat_message",
+                            "targetAuthorId" to targetMsg.senderId,
+                            "reportedUserId" to targetMsg.senderId,
+                            "roomId" to activeChatId,
+                            "type" to "chat_message",
+                            "reason" to "Inappropriate or harmful chat message",
+                            "snippetMessages" to listOf("[${targetMsg.senderName} · ${targetMsg.time}]: $preview"),
+                            "status" to "pending",
+                            "timestamp" to System.currentTimeMillis()
+                        )
+                        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                            .collection("reports")
+                            .add(payload)
+                            .addOnSuccessListener { onToast("Message reported for review") }
+                            .addOnFailureListener { onToast("Could not submit report") }
+                    }
+                }
+            )
+        ),
+        onDismiss = onDismiss
+    )
 }
 
 

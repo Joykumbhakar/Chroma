@@ -94,6 +94,7 @@ import com.chroma.studio.ui.components.LiquidGlassSecondaryButton
 import com.composables.icons.lucide.Lucide
 
 import com.composables.icons.lucide.ChartColumn
+import com.composables.icons.lucide.Flag
 
 /**
 
@@ -1326,6 +1327,7 @@ fun IosMessageContextMenuModal(
     onInfo: () -> Unit = {},
 
     onOpenEmojiPicker: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
     onDelete: () -> Unit
 
 ) {
@@ -1652,6 +1654,22 @@ fun IosMessageContextMenuModal(
                             onClick = { onSelect(); onDismiss() }
                         )
 
+                        // Report individual incoming message
+                        if (!isOutgoing && onReport != null) {
+                            ContextMenuItemRow(
+                                title = "Report Message",
+                                icon = {
+                                    androidx.compose.material3.Icon(
+                                        imageVector = com.composables.icons.lucide.Lucide.Flag,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFF9500),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = { onReport(); onDismiss() }
+                            )
+                        }
+
                         // Delete
 
                         ContextMenuItemRow(
@@ -1962,13 +1980,18 @@ fun IosConversationContextMenuModal(
                             )
                         }
 
-                        // Archive
+                        // Archive / Unarchive
 
                         ContextMenuItemRow(
 
-                            title = "Archive Conversation",
+                            title = if (chat.isArchived) "Unarchive Conversation" else "Archive Conversation",
 
-                            icon = { LucideArchive(tint = colors.textDark, size = 18.dp) },
+                            icon = {
+                                LucideArchive(
+                                    tint = if (chat.isArchived) colors.iosBlue else colors.textDark,
+                                    size = 18.dp
+                                )
+                            },
 
                             onClick = { onArchive(); onDismiss() }
 

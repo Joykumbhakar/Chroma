@@ -18,6 +18,7 @@ import com.chroma.studio.utils.DevicePerformanceManager
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -125,6 +126,9 @@ class ChromaApp : Application(), ImageLoaderFactory {
 
         if (!BuildConfig.DEBUG) {
             try {
+                FirebaseCrashlytics.getInstance().isCrashlyticsCollectionEnabled = true
+            } catch (_: Exception) {}
+            try {
                 // Initialize Firebase App Check for secure Gemini/Vertex AI access in production releases
                 val appCheck = FirebaseAppCheck.getInstance()
                 appCheck.installAppCheckProviderFactory(
@@ -147,6 +151,14 @@ class ChromaApp : Application(), ImageLoaderFactory {
             com.google.firebase.firestore.FirebaseFirestore.getInstance().firestoreSettings = firestoreSettings
         } catch (e: Exception) {
             Log.w("ChromaApp", "Firestore settings error: ${e.message}")
+        }
+
+        appInitScope.launch {
+            try {
+                if (com.chroma.studio.data.OfflinePublishQueueManager.loadQueue(this@ChromaApp).isNotEmpty()) {
+                    com.chroma.studio.data.OfflinePublishQueueManager.scheduleWorker(this@ChromaApp)
+                }
+            } catch (_: Throwable) {}
         }
 
         try {

@@ -109,6 +109,70 @@ object FcpRemixFilterGraphBuilder {
                 return RemixStageResult(sb.toString(), "[v_remix]", "[a_remix]")
             }
 
+            FlashRemixMode.GREEN_SCREEN -> {
+                val cutoutScale = 0.62f
+                val fgW = roundEven((safeW * cutoutScale).roundToInt())
+                val fgH = roundEven((safeH * cutoutScale).roundToInt())
+                val posX = ((safeW - fgW) / 2).coerceAtLeast(0)
+                val posY = (safeH - fgH).coerceAtLeast(0)
+
+                sb.append(
+                    buildScaleAndFrameFilter(
+                        inputLabel = "[$remixInputIndex:v]",
+                        trimClause = String.format(Locale.US, "trim=start=0:end=%.3f,setpts=PTS-STARTPTS,", safeCreatorDur),
+                        targetW = safeW,
+                        targetH = safeH,
+                        targetFps = targetFps,
+                        fitInsteadOfCrop = config.fitInsteadOfCrop,
+                        outputLabel = "[v_gs_bg]"
+                    )
+                )
+                sb.append(
+                    buildScaleAndFrameFilter(
+                        inputLabel = creatorVideoStream,
+                        trimClause = String.format(Locale.US, "trim=start=0:end=%.3f,setpts=PTS-STARTPTS,", safeCreatorDur),
+                        targetW = fgW,
+                        targetH = fgH,
+                        targetFps = targetFps,
+                        fitInsteadOfCrop = false,
+                        outputLabel = "[v_gs_fg_raw]"
+                    )
+                )
+
+                val fgReady = if (!compatibilityMode && maskInputIndex != null) {
+                    sb.append(
+                        "[v_gs_fg_raw]format=yuva420p[v_gs_fg_alpha];" +
+                            "[$maskInputIndex:v]scale=$fgW:$fgH,format=gray[v_gs_mask];" +
+                            "[v_gs_fg_alpha][v_gs_mask]alphamerge[v_gs_fg];"
+                    )
+                    "[v_gs_fg]"
+                } else {
+                    "[v_gs_fg_raw]"
+                }
+
+                sb.append(
+                    String.format(
+                        Locale.US,
+                        "[v_gs_bg]${fgReady}overlay=x=%d:y=%d:eof_action=repeat:shortest=1,format=yuv420p[v_remix];",
+                        posX,
+                        posY
+                    )
+                )
+
+                appendSimultaneousAudioMix(
+                    sb = sb,
+                    remixInputIndex = remixInputIndex,
+                    creatorAudioStream = creatorAudioStream,
+                    durationSec = safeCreatorDur,
+                    sourceHasAudio = sourceHasAudio,
+                    creatorHasAudio = creatorHasAudio,
+                    origVol = origVol,
+                    micVol = micVol,
+                    outAudioLabel = "[a_remix]"
+                )
+                return RemixStageResult(sb.toString(), "[v_remix]", "[a_remix]")
+            }
+
             FlashRemixMode.PIP_REACT -> {
                 val bubbleScale = config.pipScale.coerceIn(0.18f, 0.48f)
                 val pipW = roundEven((safeW * bubbleScale).roundToInt())
@@ -339,5 +403,28 @@ object FcpRemixFilterGraphBuilder {
 
         // FFmpeg 4.0-compatible mix (no `normalize=0`); gain-compensated cleanly via volume=2.0
         sb.append("[a_rmx_orig][a_rmx_creator]amix=inputs=2:duration=first:dropout_transition=2,volume=2.0$outAudioLabel;")
+    }
+
+    /** Formats canonical attribution text stamped onto externally saved Flash videos. */
+    fun attributionWatermarkText(username: String): String {
+        val handle = username.trim().removePrefix("@").ifBlank { "oscellion" }
+        return "Oscellion • @$handle"
+    }
+
+    /**
+     * Builds an FFmpeg 4.0-compatible PNG overlay filter graph fragment pinning a creator
+     * watermark badge at top-left/bottom-right depending on [isBottomRight].
+     */
+    fun buildWatermarkOverlayFilter(
+        videoStream: String = "[0:v]",
+        watermarkInputIndex: Int = 1,
+        marginPx: Int = 24,
+        isBottomRight: Boolean = true,
+        outputLabel: String = "[v_watermarked]"
+    ): String {
+        val safeMargin = marginPx.coerceIn(8, 120)
+        val xExpr = if (isBottomRight) "main_w-overlay_w-$safeMargin" else "$safeMargin"
+        val yExpr = if (isBottomRight) "main_h-overlay_h-$safeMargin" else "$safeMargin"
+        return "${videoStream}[${watermarkInputIndex}:v]overlay=x=$xExpr:y=$yExpr:format=auto,format=yuv420p$outputLabel"
     }
 }

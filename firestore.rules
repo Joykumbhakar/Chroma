@@ -23,6 +23,11 @@ rules_version = '2';
 //   - Template attribution fields (optional):
 //       templateId (string|null <= 128), templateTitle (string|null <= 120),
 //       templateCreatorUsername (string|null <= 64)
+//   - Profile pin / privacy / caption / watch analytics fields (optional):
+//       authorIsPrivate (bool), isPinnedToProfile (bool), pinnedAt (timestamp|number),
+//       captionsJson (string <= 65536), totalWatchTimeMs (int >= 0), completionsCount (int >= 0),
+//       allowedViewerIds (list <= 500)
+//   - Subcollections: likes/{userId}, views/{userId}, comments/{commentId}
 //   - Admin-managed curation/takedown fields (false/null on create, immutable on client update):
 //       isTrending, trendingExcluded, trendingOrder, isFeatured, isTakedown
 //
@@ -35,6 +40,7 @@ rules_version = '2';
 //   - backgroundColor: string (optional, <= 200)
 //   - audienceType: string (optional: 'public' | 'followers' | 'friends' | 'only_friends' | 'custom')
 //   - customAudienceIds: list<string> (optional, <= 500)
+//   - authorIsPrivate: bool (optional), allowedViewerIds: list<string> (optional, <= 500)
 //   - timestamp, expiresAt: timestamp|number (optional)
 //   - views, likes, shares, viewsCount, likesCount: int (0 on create; non-owners may update engagement & +1 shares)
 //   - viewedBy, likedBy: list<string> (optional, <= 10000; empty on create)
@@ -64,10 +70,12 @@ rules_version = '2';
 //     Supports E2EE (iv, encryptedAesKeys), file attachments (fileName, fileSizeBytes, fileExtension,
 //     fileSize, mediaUrl, mediaType), music attachments (musicTrackId..musicShowLyrics), story replies,
 //     flash shares, polls (pollVotes, pollData, isPollClosed), receipts (readBy, deliveredTo), deletedFor,
-//     and View Once messages (viewOnce optional bool, viewedOnceBy optional map of uid -> open timestamp)
+//     and View Once messages (viewOnce optional bool, viewedOnceBy optional map of uid -> open timestamp),
+//     disappearing/E2EE version (expiresAt, e2eeVersion 1..10), and location sharing (locationLat, locationLng, locationLabel)
 //
 // Collection: user_chat_prefs/{prefId}
-//   - Per-user web prefs ({uid}): readable & writable strictly by owner (userId == request.auth.uid)
+//   - Per-user web prefs ({uid}): readable & writable strictly by owner (userId == request.auth.uid);
+//     includes archivedChatIds (list <= 200), sendReadReceipts (bool), showTypingIndicators (bool)
 //   - Per-room mute prefs ({uid}_{roomId}, keys only ['muted','roomId','userId']):
 //       readable by owner or chat room co-participants (for push suppression)
 //
@@ -76,6 +84,10 @@ rules_version = '2';
 //       verified, isPro (bool), verifiedTone (string|null), proActivatedAt (number),
 //       proPlanTier (string), role (creator roles only), isBanned, banReason, bannedAt, suspendedUntil
 //   - users/{userId}/trusted_devices/{deviceId}: owner-only read/create/update/delete
+//   - users/{userId}/scheduled_messages/{msgId}: owner-only read/create/update/delete
+//   - users/{userId}/security/{docId}: owner-only read/create/update/delete (max 50 keys)
+//   - users/{userId}/moderation_notices/{noticeId}: owner read-only (Admin SDK writes)
+//   - users/{userId}/blocked_by/{blockerUid}: owner read; blocker create/delete
 //   - users/{userId}/notifications/{notifId}: readable by owner; creatable by actor (actorUid == request.auth.uid)
 //       or by inbox owner (e.g. undo restore) with schema validation
 //
@@ -84,10 +96,12 @@ rules_version = '2';
 //   - status: 'submitted' on create; 'payment_sent' -> 'payment_submitted' on client update
 //   - Admin-only fields disallowed on create and immutable on client update
 //
-// Collection: app_config/{configId}, reports/{reportId}, comment_reports/{reportId}, calls/{callId}, usernames/{username}
+// Collection: app_config/{configId}, reports/{reportId}, comment_reports/{reportId}, moderation_appeals/{appealId}, calls/{callId}, usernames/{username}
 //   - app_config/trending & app_config/webrtc: get-only by authenticated users (server-managed; other app_config docs denied)
 //   - app_config/app_release: get-only for APK release checks; list/write denied
-//   - reports & comment_reports: write-only (create) by authenticated reporters (reporterId == request.auth.uid)
+//   - reports: reporter-scoped read; create by authenticated reporters (reporterId == request.auth.uid)
+//   - comment_reports: write-only (create) by authenticated reporters (reporterId == request.auth.uid)
+//   - moderation_appeals: appellant-scoped read; create by appellant with status == 'pending'
 //   - calls: caller/callee scoped WebRTC signaling + callerCandidates/calleeCandidates
 //
 // ===============================================================
@@ -271,6 +285,15 @@ service cloud.firestore {
       );
     }
 
+    function isApprovedPrivateViewer(data) {
+      let authorId = 'creatorId' in data ? data.creatorId : data.get('userId', '');
+      return (authorId is string && authorId == request.auth.uid) ||
+             data.get('authorIsPrivate', false) != true ||
+             ('allowedViewerIds' in data && data.allowedViewerIds is list && request.auth.uid in data.allowedViewerIds) ||
+             (authorId is string && authorId.size() > 0 && !authorId.matches('.*/.*') &&
+              exists(/databases/$(database)/documents/users/$(authorId)/followers/$(request.auth.uid)));
+    }
+
     function isOwnMapKeyUpdate(field) {
       return !(field in request.resource.data.diff(resource.data).affectedKeys()) ||
              (field in request.resource.data &&
@@ -389,11 +412,24 @@ service cloud.firestore {
              isValidOptionalBool(data, 'privateAccount') &&
              isValidOptionalBool(data, 'isPrivateAccount') &&
              isValidOptionalBool(data, 'allowTagging') &&
-             isValidOptionalBool(data, 'isOnboarded');
+             isValidOptionalBool(data, 'isOnboarded') &&
+             isValidOptionalBool(data, 'hideOffensiveComments') &&
+             isValidOptionalBool(data, 'sendReadReceipts') &&
+             isValidOptionalBool(data, 'showTypingIndicators') &&
+             isValidOptionalBool(data, 'twoFactorEnabled') &&
+             isValidOptionalBool(data, 'notifLikes') &&
+             isValidOptionalBool(data, 'notifComments') &&
+             isValidOptionalBool(data, 'notifFollows') &&
+             isValidOptionalBool(data, 'notifMentions') &&
+             isValidOptionalBool(data, 'notifRemixes') &&
+             isValidOptionalBool(data, 'notifDrops') &&
+             isValidOptionalBool(data, 'notifProjectCollab') &&
+             isValidOptionalBool(data, 'notifProjectExports') &&
+             isValidOptionalBool(data, 'notifTimelineRender');
     }
 
     function isValidUserProfileWrite(data) {
-      return data.keys().size() <= 110 &&
+      return data.keys().size() <= 135 &&
              isValidOptionalString(data, 'uid', 128) &&
              isValidOptionalString(data, 'username', 64) &&
              isValidOptionalString(data, 'displayName', 120) &&
@@ -401,19 +437,23 @@ service cloud.firestore {
              isValidOptionalString(data, 'avatarUrl', 2048) &&
              isValidOptionalString(data, 'bannerUrl', 2048) &&
              isValidOptionalString(data, 'publicKey', 4096) &&
+             isValidOptionalString(data, 'webPublicKey', 4096) &&
+             isValidOptionalString(data, 'e2eeFingerprint', 128) &&
              isValidOptionalString(data, 'fcmToken', 1024) &&
              isValidOptionalString(data, 'email', 254) &&
              isValidOptionalString(data, 'customEmail', 254) &&
              isValidOptionalString(data, 'location', 200) &&
              isValidOptionalString(data, 'statusText', 200) &&
-             isValidOptionalBool(data, 'privateAccount') &&
-             isValidOptionalBool(data, 'isPrivateAccount') &&
-             isValidOptionalBool(data, 'isOnboarded') &&
+             isValidUserBoolPrefs(data) &&
              isValidOptionalList(data, 'interests', 50) &&
              isValidOptionalList(data, 'contentTags', 50) &&
              isValidOptionalList(data, 'onlyFriends', 500) &&
              isValidOptionalList(data, 'blockedUsers', 500) &&
              isValidOptionalList(data, 'blockedUserIds', 500) &&
+             isValidOptionalList(data, 'mutedUserIds', 500) &&
+             isValidOptionalList(data, 'restrictedUserIds', 500) &&
+             isValidOptionalList(data, 'hiddenWords', 200) &&
+             isValidOptionalList(data, 'followedHashtags', 100) &&
              isValidOptionalList(data, 'statusLikedBy', 5000) &&
              isValidOptionalMap(data, 'socialLinks', 20) &&
              isValidOptionalMap(data, 'dataVisibility', 30) &&
@@ -429,7 +469,7 @@ service cloud.firestore {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
       let data = request.resource.data;
       return request.auth.uid == userId &&
-             data.keys().size() <= 110 &&
+             data.keys().size() <= 135 &&
              !affected.hasAny(['isBanned', 'banReason', 'bannedAt', 'suspendedUntil', 'verified', 'isPro', 'verifiedTone', 'proActivatedAt', 'proPlanTier', 'pro', 'provisionedByAdmin', 'followersCount', 'followingCount']) &&
              (!('role' in affected) ||
               ('role' in data &&
@@ -443,6 +483,8 @@ service cloud.firestore {
              (!('bannerUrl' in affected) || isValidOptionalString(data, 'bannerUrl', 2048)) &&
              (!('bannerWorkId' in affected) || isValidOptionalString(data, 'bannerWorkId', 128)) &&
              (!('publicKey' in affected) || isValidOptionalString(data, 'publicKey', 4096)) &&
+             (!('webPublicKey' in affected) || isValidOptionalString(data, 'webPublicKey', 4096)) &&
+             (!('e2eeFingerprint' in affected) || isValidOptionalString(data, 'e2eeFingerprint', 128)) &&
              (!('fcmToken' in affected) || isValidOptionalString(data, 'fcmToken', 1024)) &&
              (!('email' in affected) || isValidOptionalString(data, 'email', 254)) &&
              (!('customEmail' in affected) || isValidOptionalString(data, 'customEmail', 254)) &&
@@ -459,6 +501,10 @@ service cloud.firestore {
              (!('onlyFriends' in affected) || isValidOptionalList(data, 'onlyFriends', 500)) &&
              (!('blockedUsers' in affected) || isValidOptionalList(data, 'blockedUsers', 500)) &&
              (!('blockedUserIds' in affected) || isValidOptionalList(data, 'blockedUserIds', 500)) &&
+             (!('mutedUserIds' in affected) || isValidOptionalList(data, 'mutedUserIds', 500)) &&
+             (!('restrictedUserIds' in affected) || isValidOptionalList(data, 'restrictedUserIds', 500)) &&
+             (!('hiddenWords' in affected) || isValidOptionalList(data, 'hiddenWords', 200)) &&
+             (!('followedHashtags' in affected) || isValidOptionalList(data, 'followedHashtags', 100)) &&
              (!('statusLikedBy' in affected) || isValidOptionalList(data, 'statusLikedBy', 5000)) &&
              (!('socialLinks' in affected) || isValidOptionalMap(data, 'socialLinks', 20)) &&
              (!('dataVisibility' in affected) || isValidOptionalMap(data, 'dataVisibility', 30)) &&
@@ -470,7 +516,14 @@ service cloud.firestore {
              (!('updatedAt' in affected) || isValidOptionalTimestampOrNumber(data, 'updatedAt')) &&
              (!('dob' in affected) || isValidOptionalEpochOrTimestamp(data, 'dob')) &&
              (!('dateOfBirth' in affected) || isValidOptionalEpochOrTimestamp(data, 'dateOfBirth')) &&
-             (!affected.hasAny(['online', 'showLocation', 'showOnlineStatus', 'quietModeEnabled', 'pushNotificationsEnabled', 'emailNotificationsEnabled', 'unrecognizedLoginsEnabled', 'privateAccount', 'isPrivateAccount', 'allowTagging', 'isOnboarded']) || isValidUserBoolPrefs(data)) &&
+             (!affected.hasAny([
+               'online', 'showLocation', 'showOnlineStatus', 'quietModeEnabled',
+               'pushNotificationsEnabled', 'emailNotificationsEnabled', 'unrecognizedLoginsEnabled',
+               'privateAccount', 'isPrivateAccount', 'allowTagging', 'isOnboarded',
+               'hideOffensiveComments', 'sendReadReceipts', 'showTypingIndicators', 'twoFactorEnabled',
+               'notifLikes', 'notifComments', 'notifFollows', 'notifMentions',
+               'notifRemixes', 'notifDrops', 'notifProjectCollab', 'notifProjectExports', 'notifTimelineRender'
+             ]) || isValidUserBoolPrefs(data)) &&
              (!affected.hasAny(['musicTrackId', 'musicTitle', 'musicArtist', 'musicAlbum', 'musicCoverUrl', 'musicAudioUrl', 'musicStartSec', 'musicDurationSec', 'musicShowLyrics']) || isValidMusicAttachment(data)) &&
              (!affected.hasAny(['callertuneTrackId', 'callertuneTitle', 'callertuneArtist', 'callertuneAlbum', 'callertuneCoverUrl', 'callertuneAudioUrl', 'callertuneStartSec', 'callertuneDurationSec']) || isValidCallertuneAttachment(data));
     }
@@ -551,14 +604,33 @@ service cloud.firestore {
     }
 
     function isValidUserPostMarker(data) {
-      return data.keys().hasOnly(['postId', 'workId', 'isFlash', 'timestamp', 'likedAt', 'savedAt', 'sharedAt']) &&
+      return data.keys().hasOnly(['postId', 'workId', 'isFlash', 'timestamp', 'likedAt', 'savedAt', 'sharedAt', 'viewedAt', 'watchTimeMs', 'completed']) &&
              isValidOptionalString(data, 'postId', 128) &&
              isValidOptionalString(data, 'workId', 128) &&
              isValidOptionalBool(data, 'isFlash') &&
              isValidOptionalTimestampOrNumber(data, 'timestamp') &&
              isValidOptionalTimestampOrNumber(data, 'likedAt') &&
              isValidOptionalTimestampOrNumber(data, 'savedAt') &&
-             isValidOptionalTimestampOrNumber(data, 'sharedAt');
+             isValidOptionalTimestampOrNumber(data, 'sharedAt') &&
+             isValidOptionalTimestampOrNumber(data, 'viewedAt') &&
+             isValidOptionalNonNegativeInt(data, 'watchTimeMs') &&
+             isValidOptionalBool(data, 'completed');
+    }
+
+    function isValidScheduledMessage(data, userId) {
+      return data.keys().size() <= 40 &&
+             (!('senderId' in data) || data.senderId == userId) &&
+             (!('userId' in data) || data.userId == userId) &&
+             isValidOptionalString(data, 'id', 128) &&
+             isValidOptionalString(data, 'chatId', 256) &&
+             isValidOptionalString(data, 'roomId', 256) &&
+             isValidOptionalString(data, 'text', 32768) &&
+             isValidOptionalString(data, 'mediaUrl', 2048) &&
+             isValidOptionalString(data, 'status', 32) &&
+             isValidOptionalTimestampOrNumber(data, 'scheduledAt') &&
+             isValidOptionalTimestampOrNumber(data, 'sendAt') &&
+             isValidOptionalTimestampOrNumber(data, 'createdAt') &&
+             isValidOptionalTimestampOrNumber(data, 'updatedAt');
     }
 
     function isValidNotification(data) {
@@ -598,9 +670,13 @@ service cloud.firestore {
       return data.keys().size() <= 85 &&
              'creatorId' in data && data.creatorId is string && data.creatorId.size() > 0 && data.creatorId.size() <= 128 &&
              isValidOptionalBool(data, 'authorVerified') &&
+             isValidOptionalBool(data, 'authorIsPrivate') &&
+             isValidOptionalBool(data, 'isPinnedToProfile') &&
+             isValidOptionalTimestampOrNumber(data, 'pinnedAt') &&
              isValidOptionalString(data, 'title', 300) &&
              isValidOptionalString(data, 'description', 5000) &&
              isValidOptionalString(data, 'caption', 5000) &&
+             isValidOptionalString(data, 'captionsJson', 65536) &&
              isValidOptionalString(data, 'jsonUrl', 524288) &&
              isValidOptionalString(data, 'imageUrl', 2048) &&
              isValidOptionalString(data, 'videoUrl', 2048) &&
@@ -617,6 +693,9 @@ service cloud.firestore {
              isValidOptionalBool(data, 'hideSavesCount') &&
              isValidOptionalBool(data, 'turnOffComments') &&
              isValidOptionalBool(data, 'turnOffRemix') &&
+             isValidOptionalNonNegativeInt(data, 'totalWatchTimeMs') &&
+             isValidOptionalNonNegativeInt(data, 'completionsCount') &&
+             isValidOptionalList(data, 'allowedViewerIds', 500) &&
              isValidOptionalList(data, 'imageUrls', 20) &&
              isValidOptionalList(data, 'workUrls', 20) &&
              isValidOptionalList(data, 'tags', 30) &&
@@ -644,6 +723,8 @@ service cloud.firestore {
              data.get('remixedBy', []) in [[], null] &&
              data.get('likesCount', 0) in [0, null] &&
              data.get('viewsCount', 0) in [0, null] &&
+             data.get('totalWatchTimeMs', 0) in [0, null] &&
+             data.get('completionsCount', 0) in [0, null] &&
              data.get('commentsCount', 0) in [0, null] &&
              data.get('commentCount', 0) in [0, null] &&
              data.get('saveCount', 0) in [0, null] &&
@@ -654,9 +735,11 @@ service cloud.firestore {
 
     function isValidPostOrFlashEngagementUpdate(data) {
       let affected = data.diff(resource.data).affectedKeys();
-      return affected.hasOnly([
+      return isApprovedPrivateViewer(resource.data) &&
+             affected.hasOnly([
                'likes', 'likesCount', 'likedBy', 'dislikedBy',
                'views', 'viewsCount', 'viewedBy',
+               'totalWatchTimeMs', 'completionsCount',
                'shares', 'shareCount', 'sharesCount', 'sharedBy',
                'remixes', 'remixCount', 'remixesCount', 'remixedBy',
                'downloads', 'downloadCount', 'downloadsCount', 'downloadedBy',
@@ -666,6 +749,10 @@ service cloud.firestore {
              (!('likesCount' in affected) || (data.likesCount is int && data.likesCount >= 0)) &&
              (!('views' in affected) || (data.views is int && data.views >= 0)) &&
              (!('viewsCount' in affected) || (data.viewsCount is int && data.viewsCount >= 0)) &&
+             (!('totalWatchTimeMs' in affected) || (data.totalWatchTimeMs is int && data.totalWatchTimeMs >= 0 &&
+               (!('totalWatchTimeMs' in resource.data) || !(resource.data.totalWatchTimeMs is int) || data.totalWatchTimeMs >= resource.data.totalWatchTimeMs))) &&
+             (!('completionsCount' in affected) || (data.completionsCount is int && data.completionsCount >= 0 &&
+               (!('completionsCount' in resource.data) || !(resource.data.completionsCount is int) || data.completionsCount >= resource.data.completionsCount))) &&
              (!('shares' in affected) || (data.shares is int && data.shares >= 0)) &&
              (!('shareCount' in affected) || (data.shareCount is int && data.shareCount >= 0)) &&
              (!('sharesCount' in affected) || (data.sharesCount is int && data.sharesCount >= 0)) &&
@@ -787,6 +874,8 @@ service cloud.firestore {
              isValidOptionalString(data, 'mediaType', 32) &&
              isValidOptionalNumberRange(data, 'videoDurationMs', 0, 600000) &&
              isValidOptionalBool(data, 'isTemplate') &&
+             isValidOptionalBool(data, 'authorIsPrivate') &&
+             isValidOptionalList(data, 'allowedViewerIds', 500) &&
              isValidOptionalString(data, 'templateId', 128) &&
              isValidOptionalString(data, 'templateTitle', 200) &&
              isValidOptionalString(data, 'textContent', 4000) &&
@@ -930,7 +1019,7 @@ service cloud.firestore {
     }
 
     function isValidChatMessage(data) {
-      return data.keys().size() <= 65 &&
+      return data.keys().size() <= 75 &&
              'senderId' in data && data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
              (!('text' in data) || data.text == null || (data.text is string && data.text.size() <= 32768)) &&
              (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 2048)) &&
@@ -950,6 +1039,11 @@ service cloud.firestore {
              (!('pollData' in data) || data.pollData == null || (data.pollData is map && data.pollData.size() <= 30)) &&
              (!('deliveredTo' in data) || data.deliveredTo == null || (data.deliveredTo is map && data.deliveredTo.size() <= 500)) &&
              (!('readBy' in data) || data.readBy == null || (data.readBy is map && data.readBy.size() <= 500)) &&
+             (!('e2eeVersion' in data) || data.e2eeVersion == null || (data.e2eeVersion is int && data.e2eeVersion >= 1 && data.e2eeVersion <= 10)) &&
+             (!('locationLat' in data) || data.locationLat == null || data.locationLat is number) &&
+             (!('locationLng' in data) || data.locationLng == null || data.locationLng is number) &&
+             isValidOptionalString(data, 'locationLabel', 200) &&
+             isValidOptionalTimestampOrNumber(data, 'expiresAt') &&
              (!('timestamp' in data) || data.timestamp == null || (data.timestamp is number && data.timestamp >= 0) || data.timestamp is timestamp);
     }
 
@@ -987,6 +1081,8 @@ service cloud.firestore {
     function isValidUserChatPrefs(data) {
       return 'userId' in data && data.userId is string && data.userId == request.auth.uid &&
              isValidOptionalBool(data, 'muted') &&
+             isValidOptionalBool(data, 'sendReadReceipts') &&
+             isValidOptionalBool(data, 'showTypingIndicators') &&
              isValidOptionalString(data, 'roomId', 256) &&
              isValidOptionalString(data, 'defaultRatio', 32) &&
              isValidOptionalString(data, 'hiddenChatPinHash', 256) &&
@@ -996,6 +1092,7 @@ service cloud.firestore {
              isValidOptionalList(data, 'pinnedChatIds', 200) &&
              isValidOptionalList(data, 'mutedChatIds', 200) &&
              isValidOptionalList(data, 'hiddenChatIds', 200) &&
+             isValidOptionalList(data, 'archivedChatIds', 200) &&
              isValidOptionalMap(data, 'chatAppearance', 30) &&
              isValidOptionalTimestampOrNumber(data, 'updatedAt');
     }
@@ -1332,11 +1429,41 @@ service cloud.firestore {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId) && isValidTrustedDevice(request.resource.data, deviceId);
       }
+
+      match /scheduled_messages/{msgId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidScheduledMessage(request.resource.data, userId);
+      }
+
+      match /security/{docId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+          request.resource.data.keys().size() <= 50 &&
+          (!('uid' in request.resource.data) || request.resource.data.uid == userId) &&
+          (!('userId' in request.resource.data) || request.resource.data.userId == userId);
+      }
+
+      match /moderation_notices/{noticeId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      match /blocked_by/{blockerUid} {
+        allow read: if isOwner(userId);
+        allow create: if isAuthenticated() &&
+          request.auth.uid == blockerUid &&
+          request.resource.data.keys().size() <= 10 &&
+          (!('blockerUid' in request.resource.data) || request.resource.data.blockerUid == blockerUid) &&
+          (!('uid' in request.resource.data) || request.resource.data.uid == blockerUid);
+        allow update: if false;
+        allow delete: if isAuthenticated() && request.auth.uid == blockerUid;
+      }
     }
 
     // 2. Community Works Collection
     match /community_works/{workId} {
-      allow read: if isAuthenticated();
+      allow get: if isAuthenticated() && (resource == null || isApprovedPrivateViewer(resource.data));
+      allow list: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.auth.uid == request.resource.data.creatorId &&
         isValidPostOrFlashOnCreate(request.resource.data) &&
@@ -1359,6 +1486,12 @@ service cloud.firestore {
       );
 
       match /likes/{userId} {
+        allow read: if isAuthenticated();
+        allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      match /views/{userId} {
         allow read: if isAuthenticated();
         allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
         allow delete: if isOwner(userId);
@@ -1436,7 +1569,8 @@ service cloud.firestore {
 
     // 5. Flash Videos Collection
     match /flash_videos/{flashId} {
-      allow read: if isAuthenticated();
+      allow get: if isAuthenticated() && (resource == null || isApprovedPrivateViewer(resource.data));
+      allow list: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.auth.uid == request.resource.data.creatorId &&
         isValidPostOrFlashOnCreate(request.resource.data) &&
@@ -1459,6 +1593,12 @@ service cloud.firestore {
       );
 
       match /likes/{userId} {
+        allow read: if isAuthenticated();
+        allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      match /views/{userId} {
         allow read: if isAuthenticated();
         allow create, update: if isOwner(userId) && isValidUserPostMarker(request.resource.data);
         allow delete: if isOwner(userId);
@@ -1512,7 +1652,8 @@ service cloud.firestore {
 
     // 7. Stories Collection
     match /stories/{storyId} {
-      allow read: if isAuthenticated();
+      allow get: if isAuthenticated() && (resource == null || isApprovedPrivateViewer(resource.data));
+      allow list: if isAuthenticated();
       allow create: if isAuthenticated() &&
         request.auth.uid == request.resource.data.userId &&
         isValidStoryOnCreate(request.resource.data);
@@ -1522,7 +1663,7 @@ service cloud.firestore {
           areImmutableFieldsUnchanged(['userId', 'views', 'likes', 'shares', 'viewsCount', 'likesCount', 'viewedBy', 'likedBy']) &&
           isValidStory(request.resource.data)
         ) ||
-        isValidStoryNonOwnerCounterUpdate()
+        (isApprovedPrivateViewer(resource.data) && isValidStoryNonOwnerCounterUpdate())
       );
       allow delete: if isAuthenticated() && request.auth.uid == resource.data.userId;
     }
@@ -1558,7 +1699,7 @@ service cloud.firestore {
 
     // 9. Reports Collection
     match /reports/{reportId} {
-      allow read: if false;
+      allow read: if isAuthenticated() && resource != null && resource.data.reporterId == request.auth.uid;
       allow create: if isAuthenticated() && isValidReport(request.resource.data);
       allow update, delete: if false;
     }
@@ -1567,6 +1708,24 @@ service cloud.firestore {
     match /comment_reports/{reportId} {
       allow read: if false;
       allow create: if isAuthenticated() && isValidCommentReport(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 9c. Moderation Appeals Collection
+    match /moderation_appeals/{appealId} {
+      allow read: if isAuthenticated() && resource != null && resource.data.appellantId == request.auth.uid;
+      allow create: if isAuthenticated() &&
+        request.resource.data.keys().size() <= 20 &&
+        'appellantId' in request.resource.data &&
+        request.resource.data.appellantId == request.auth.uid &&
+        'status' in request.resource.data &&
+        request.resource.data.status == 'pending' &&
+        isValidOptionalString(request.resource.data, 'id', 128) &&
+        isValidOptionalString(request.resource.data, 'targetId', 128) &&
+        isValidOptionalString(request.resource.data, 'targetType', 64) &&
+        isValidOptionalString(request.resource.data, 'reason', 2000) &&
+        isValidOptionalTimestampOrNumber(request.resource.data, 'timestamp') &&
+        isValidOptionalTimestampOrNumber(request.resource.data, 'createdAt');
       allow update, delete: if false;
     }
 

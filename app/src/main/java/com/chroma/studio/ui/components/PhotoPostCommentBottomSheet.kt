@@ -1077,6 +1077,9 @@ fun PhotoPostCommentBottomSheet(
         derivedStateOf {
             val q = searchQuery.trim().lowercase()
             comments.filter { c ->
+                if (com.chroma.studio.data.SafetyBlockManager.shouldHideComment(c.author.userId, c.text)) {
+                    return@filter false
+                }
                 val matchesFilter = when (activeFilter) {
                     CommentFilter.ALL -> true
                     CommentFilter.CREATOR -> c.creatorHeart || c.author.role == "Creator"

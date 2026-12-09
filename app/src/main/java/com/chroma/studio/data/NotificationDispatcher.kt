@@ -105,6 +105,7 @@ object NotificationDispatcher {
 
                     val result = FcmPushSender.sendPushNotification(
                         context = com.chroma.studio.ChromaApp.instance,
+                        targetUid = uid,
                         targetFcmToken = target.fcmToken,
                         roomId = roomId,
                         senderId = me.uid,
@@ -137,7 +138,8 @@ object NotificationDispatcher {
         try {
             val calleeDoc = db.collection("users").document(call.calleeId).get().await()
             val targetFcmToken = calleeDoc.getString("fcmToken").orEmpty()
-            val isBlocked = (calleeDoc.get("blockedUsers") as? List<*>)?.contains(call.callerId) == true
+            val isBlocked = (calleeDoc.get("blockedUserIds") as? List<*>)?.contains(call.callerId) == true ||
+                (calleeDoc.get("blockedUsers") as? List<*>)?.contains(call.callerId) == true
             if (targetFcmToken.isBlank() || isBlocked) return@withContext
 
             val callerDoc = if (call.callerId.isNotBlank()) {
@@ -151,6 +153,7 @@ object NotificationDispatcher {
 
             val result = FcmPushSender.sendCallPushNotification(
                 context = com.chroma.studio.ChromaApp.instance,
+                targetUid = call.calleeId,
                 targetFcmToken = targetFcmToken,
                 ttlSeconds = 45,
                 dataMap = mapOf(
@@ -190,6 +193,7 @@ object NotificationDispatcher {
             if (targetFcmToken.isBlank()) return@withContext
             FcmPushSender.sendCallPushNotification(
                 context = com.chroma.studio.ChromaApp.instance,
+                targetUid = targetUserId,
                 targetFcmToken = targetFcmToken,
                 ttlSeconds = 30,
                 dataMap = mapOf(
@@ -283,6 +287,7 @@ object NotificationDispatcher {
                     }
                     FcmPushSender.sendPushNotification(
                         context = com.chroma.studio.ChromaApp.instance,
+                        targetUid = targetUserId,
                         targetFcmToken = targetFcmToken,
                         roomId = "",
                         senderId = currentUid,

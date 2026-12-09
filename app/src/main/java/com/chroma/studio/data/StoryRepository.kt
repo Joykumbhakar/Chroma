@@ -428,6 +428,7 @@ class StoryRepository {
                     .get().await()
                 snap.documents.mapNotNull { doc -> doc.toObject(Story::class.java)?.copy(id = doc.id) }
                     .filter { isStoryActiveInFeed(it, now) }
+                    .filter { !SafetyBlockManager.isHiddenInFeed(it.userId, currentUid) }
                     .filter { story ->
                         story.userId == currentUid ||
                         story.audienceType == "public" ||
@@ -465,6 +466,7 @@ class StoryRepository {
                 .get().await()
             val allStories = snap.documents.mapNotNull { doc -> doc.toObject(Story::class.java)?.copy(id = doc.id) }
                 .filter { isStoryActiveInFeed(it, now) }
+                .filter { !SafetyBlockManager.isHiddenInFeed(it.userId, currentUid) }
                 .filter { story ->
                     story.userId == currentUid ||
                     story.audienceType == "public" ||

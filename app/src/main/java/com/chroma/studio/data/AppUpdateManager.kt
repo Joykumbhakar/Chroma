@@ -403,6 +403,7 @@ object AppUpdateManager {
     private var installImmediatelyOnScheduledTrigger: Boolean = false
 
     fun startObserving(context: Context) {
+        if (!BuildConfig.ENABLE_SELF_OTA) return
         val appContext = context.applicationContext
         cleanupObsoleteDownloads(appContext)
         syncScheduledStateFromPrefs(appContext)
@@ -464,6 +465,7 @@ object AppUpdateManager {
         forceCheck: Boolean = false,
         openSheetOnResult: Boolean = true
     ) {
+        if (!BuildConfig.ENABLE_SELF_OTA) return
         val appContext = context.applicationContext
         if (_isChecking.value) return
 

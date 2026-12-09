@@ -1554,12 +1554,13 @@ fun SearchScreen(
         try {
             val remoteResults = withContext(Dispatchers.IO) {
                 discoverVm.repository.searchUsers(q)
-            }
+            }.filterNot { com.chroma.studio.data.SafetyBlockManager.isBlockedMutual(it.uid) }
+            val filteredLocal = localMatches.filterNot { com.chroma.studio.data.SafetyBlockManager.isBlockedMutual(it.uid) }
             if (remoteResults.isNotEmpty()) {
                 val remoteIds = remoteResults.map { it.uid }.toSet()
-                userResults = remoteResults + localMatches.filter { it.uid !in remoteIds }
+                userResults = remoteResults + filteredLocal.filter { it.uid !in remoteIds }
             } else {
-                userResults = localMatches
+                userResults = filteredLocal
             }
         } catch (_: Exception) {
             userResults = localMatches
@@ -1586,7 +1587,7 @@ fun SearchScreen(
         }
 
         val q = searchQuery.trim().removePrefix("#").trim()
-        val queriedList = if (q.isBlank()) {
+        val queriedList = (if (q.isBlank()) {
             baseList
         } else {
             baseList.filter {
@@ -1596,7 +1597,7 @@ fun SearchScreen(
                 it.authorDisplayName.contains(q, ignoreCase = true) ||
                 it.tags.any { tag -> tag.contains(q, ignoreCase = true) }
             }
-        }
+        }).filterNot { com.chroma.studio.data.SafetyBlockManager.isHiddenInFeed(it.creatorId, currentUid) }
 
         when (sortOrder) {
             OneUiSortOrder.POPULAR -> queriedList

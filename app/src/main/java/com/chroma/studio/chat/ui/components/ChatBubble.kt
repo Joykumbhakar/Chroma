@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Clock
 import com.composables.icons.lucide.ChartColumn
+import com.composables.icons.lucide.MapPin
 import com.composables.icons.lucide.Users
 import com.composables.icons.lucide.Undo2
 import androidx.compose.material3.Surface
@@ -1864,37 +1865,70 @@ private fun MessageBubbleInnerContent(
                 }
             }
             "location" -> {
+                val cardCtx = androidx.compose.ui.platform.LocalContext.current
+                val locLabel = message.locationTitle?.takeIf { it.isNotBlank() }
+                    ?: message.text?.takeIf { it.isNotBlank() }
+                    ?: "Shared Location"
+                val lat = message.locationLat ?: 0.0
+                val lng = message.locationLng ?: 0.0
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .widthIn(min = 210.dp, max = 264.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (isOutgoing) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.04f))
+                        .background(if (isOutgoing) Color.White.copy(alpha = 0.16f) else colors.surfaceSecondary.copy(alpha = 0.9f))
                         .border(0.5.dp, if (isOutgoing) Color.White.copy(alpha = 0.25f) else colors.borderSubtle, RoundedCornerShape(14.dp))
-                        .padding(10.dp)
+                        .clickable {
+                            runCatching {
+                                val geoUri = android.net.Uri.parse(
+                                    "geo:$lat,$lng?q=$lat,$lng(${android.net.Uri.encode(locLabel)})"
+                                )
+                                cardCtx.startActivity(
+                                    android.content.Intent(android.content.Intent.ACTION_VIEW, geoUri)
+                                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        .padding(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .background(Color(0xFFF43F5E).copy(alpha = 0.18f), RoundedCornerShape(10.dp))
-                            .border(0.5.dp, Color(0xFFF43F5E).copy(alpha = 0.3f), RoundedCornerShape(10.dp)),
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0A84FF).copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        LucideMapPin(tint = Color(0xFFF43F5E), size = 18.dp)
+                        Icon(
+                            imageVector = Lucide.MapPin,
+                            contentDescription = "Location",
+                            tint = if (isOutgoing) Color.White else Color(0xFF0A84FF),
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    Column {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            text = message.locationTitle ?: "Live Location",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isOutgoing) Color.White else colors.textDark
+                            text = locLabel,
+                            color = if (isOutgoing) Color.White else colors.textDark,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Tap to open map",
-                            fontSize = 11.sp,
+                            text = if (lat != 0.0 || lng != 0.0) {
+                                String.format(java.util.Locale.US, "%.4f, %.4f · Open in Maps", lat, lng)
+                            } else {
+                                "Tap to open map"
+                            },
+                            color = if (isOutgoing) Color.White.copy(alpha = 0.78f) else colors.iosBlue,
+                            fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = if (isOutgoing) Color.White.copy(alpha = 0.8f) else colors.textMuted
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -2089,7 +2123,7 @@ private fun MessageBubbleInnerContent(
         }
 
         // 3. Message Text with Markdown, Links, Formatted Text, Spoilers & Mentions
-        if (!message.text.isNullOrEmpty() && message.mediaType != "flash_video" && message.mediaType != "music" && !(isViewOnceMedia && isViewOnceOpened)) {
+        if (!message.text.isNullOrEmpty() && message.mediaType != "flash_video" && message.mediaType != "music" && message.mediaType != "location" && !(isViewOnceMedia && isViewOnceOpened)) {
             val uriHandler = LocalUriHandler.current
             var isExpanded by remember(message.id) { mutableStateOf(false) }
             var isLongMessage by remember(message.id) { mutableStateOf(false) }

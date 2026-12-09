@@ -1278,4 +1278,88 @@ object VideoProcessor {
             attachedMusic = attached
         )
     }
+
+    /**
+     * Stamps an `"Oscellion • @username"` attribution watermark badge onto downloaded Flash videos
+     * via PNG overlay when the downloader is not the creator (`!isOwner`), falling back safely
+     * to [sourceFile] if FFmpeg cannot re-encode on a device.
+     */
+    suspend fun applyDownloadWatermarkIfNeeded(
+        context: Context,
+        sourceFile: File,
+        creatorUsername: String,
+        isOwner: Boolean
+    ): File = withContext(Dispatchers.IO) {
+        if (isOwner || creatorUsername.isBlank() || !sourceFile.exists() || sourceFile.length() == 0L) {
+            return@withContext sourceFile
+        }
+        val wmPng = File(context.cacheDir, "wm_badge_${System.currentTimeMillis()}.png")
+        val outMp4 = File(context.cacheDir, "flash_wm_${System.currentTimeMillis()}.mp4")
+        return@withContext try {
+            val retriever = MediaMetadataRetriever()
+            val width = try {
+                retriever.setDataSource(sourceFile.absolutePath)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 720
+            } catch (_: Throwable) {
+                720
+            } finally {
+                runCatching { retriever.release() }
+            }
+
+            GreenScreenSelfieSegmenter.createWatermarkBadgePng(creatorUsername, width, wmPng)
+                ?: return@withContext sourceFile
+
+            val hasAudio = try {
+                val ext = MediaExtractor()
+                ext.setDataSource(sourceFile.absolutePath)
+                var audioFound = false
+                for (i in 0 until ext.trackCount) {
+                    val mime = ext.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("audio/")) {
+                        audioFound = true
+                        break
+                    }
+                }
+                ext.release()
+                audioFound
+            } catch (_: Throwable) {
+                true
+            }
+
+            val filterComplex = FcpRemixFilterGraphBuilder.buildWatermarkOverlayFilter(
+                videoStream = "[0:v]",
+                watermarkInputIndex = 1,
+                marginPx = 24,
+                isBottomRight = true,
+                outputLabel = "[v_wm]"
+            )
+            val cmd = mutableListOf(
+                "ffmpeg", "-y",
+                "-i", sourceFile.absolutePath,
+                "-i", wmPng.absolutePath,
+                "-filter_complex", filterComplex,
+                "-map", "[v_wm]"
+            )
+            if (hasAudio) {
+                cmd.addAll(listOf("-map", "0:a?", "-c:a", "copy"))
+            } else {
+                cmd.add("-an")
+            }
+            cmd.addAll(listOf("-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-movflags", "+faststart", outMp4.absolutePath))
+
+            val rc = io.microshow.rxffmpeg.RxFFmpegInvoke.getInstance().runCommand(cmd.toTypedArray(), null)
+            if (rc == 0 && outMp4.exists() && outMp4.length() > 1024L) {
+                outMp4
+            } else {
+                runCatching { outMp4.delete() }
+                sourceFile
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "applyDownloadWatermarkIfNeeded failed, returning unwatermarked source", t)
+            runCatching { outMp4.delete() }
+            sourceFile
+        } finally {
+            runCatching { wmPng.delete() }
+        }
+    }
 }

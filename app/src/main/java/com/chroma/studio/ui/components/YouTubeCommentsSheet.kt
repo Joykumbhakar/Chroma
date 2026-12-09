@@ -115,9 +115,14 @@ fun YouTubeCommentsSheet(
         )
     }
 
-    val mappedComments = remember(liveComments, creatorId, currentUser.userId) {
-        val roots = liveComments.filter { it.replyToCommentId.isNullOrBlank() }
-        val repliesMap = liveComments
+    val visibleLiveComments = remember(liveComments, currentUser.userId) {
+        liveComments.filterNot {
+            com.chroma.studio.data.SafetyBlockManager.shouldHideComment(it.userId, it.text, currentUser.userId)
+        }
+    }
+    val mappedComments = remember(visibleLiveComments, creatorId, currentUser.userId) {
+        val roots = visibleLiveComments.filter { it.replyToCommentId.isNullOrBlank() }
+        val repliesMap = visibleLiveComments
             .filter { !it.replyToCommentId.isNullOrBlank() }
             .groupBy { it.replyToCommentId!! }
 

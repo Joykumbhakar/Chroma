@@ -155,6 +155,20 @@ enum class ActionMenuOption(
             Color(0xFFFB233B)
         ),
         shadowColor = Color(0x29FA2D48)
+    ),
+    LOCATION(
+        label = "Location",
+        bgStops = listOf(
+            Color(0xFAFFFFFF),
+            Color(0xFFF0F9FF),
+            Color(0xFFE0F2FE)
+        ),
+        borderStops = listOf(
+            Color(0xFFFFFFFF),
+            Color(0x9460A5FA),
+            Color(0x570A84FF)
+        ),
+        shadowColor = Color(0x290A84FF)
     )
 }
 
@@ -365,6 +379,7 @@ private fun StaggeredActionNodeItem(
                 ActionMenuOption.STICKER -> drawSticker3DGraphic()
                 ActionMenuOption.FLASH_VIDEO -> drawFlash3DGraphic()
                 ActionMenuOption.MUSIC -> drawMusic3DGraphic()
+                ActionMenuOption.LOCATION -> drawLocation3DGraphic()
             }
         }
     }
@@ -954,4 +969,28 @@ private fun DrawScope.drawMusic3DGraphic() {
     drawLine(Color.White, Offset(10.3f * s, 16.0f * s), Offset(10.3f * s, 8.2f * s), 1.8f * s, androidx.compose.ui.graphics.StrokeCap.Round)
     drawLine(Color.White, Offset(16.9f * s, 14.5f * s), Offset(16.9f * s, 6.8f * s), 1.8f * s, androidx.compose.ui.graphics.StrokeCap.Round)
     drawLine(Color.White, Offset(10.3f * s, 8.2f * s), Offset(16.9f * s, 6.8f * s), 2.2f * s, androidx.compose.ui.graphics.StrokeCap.Round)
+}
+
+private fun DrawScope.drawLocation3DGraphic() {
+    val s = size.width / 24f
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colors = listOf(Color(0xFF0A84FF), Color(0xFF38BDF8)),
+            start = Offset(3.5f * s, 3.5f * s),
+            end = Offset(20.5f * s, 20.5f * s)
+        ),
+        topLeft = Offset(3.5f * s, 3.5f * s),
+        size = Size(17.0f * s, 17.0f * s),
+        cornerRadius = CornerRadius(5.0f * s, 5.0f * s)
+    )
+    val pinPath = Path().apply {
+        moveTo(12f * s, 18.2f * s)
+        cubicTo(12f * s, 18.2f * s, 7.6f * s, 13.4f * s, 7.6f * s, 10.2f * s)
+        cubicTo(7.6f * s, 7.7f * s, 9.6f * s, 5.8f * s, 12f * s, 5.8f * s)
+        cubicTo(14.4f * s, 5.8f * s, 16.4f * s, 7.7f * s, 16.4f * s, 10.2f * s)
+        cubicTo(16.4f * s, 13.4f * s, 12f * s, 18.2f * s, 12f * s, 18.2f * s)
+        close()
+    }
+    drawPath(pinPath, Color.White)
+    drawCircle(Color(0xFF0A84FF), radius = 1.6f * s, center = Offset(12f * s, 10.1f * s))
 }

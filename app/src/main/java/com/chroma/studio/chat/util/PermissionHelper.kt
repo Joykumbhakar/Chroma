@@ -8,16 +8,23 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.chroma.studio.BuildConfig
 
 object PermissionHelper {
 
     val RECORD_AUDIO_PERMISSION = Manifest.permission.RECORD_AUDIO
     val CAMERA_PERMISSION = Manifest.permission.CAMERA
 
+    fun usesSystemPhotoPicker(): Boolean =
+        BuildConfig.IS_PLAY_DISTRIBUTION && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
     /**
      * Get appropriate storage / media permissions based on Android SDK level
      */
     fun getMediaPermissions(): Array<String> {
+        if (usesSystemPhotoPicker()) {
+            return emptyArray()
+        }
         return when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
                 arrayOf(
@@ -85,6 +92,7 @@ object PermissionHelper {
      * Check if Gallery / Media storage permission is granted
      */
     fun hasMediaPermission(context: Context): Boolean {
+        if (usesSystemPhotoPicker()) return true
         val permissions = getMediaPermissions()
         return permissions.any {
             ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED

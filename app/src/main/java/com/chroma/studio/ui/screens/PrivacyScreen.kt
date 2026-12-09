@@ -1,5 +1,6 @@
 package com.chroma.studio.ui.screens
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -46,18 +47,32 @@ fun PrivacyScreen(
     val scope = rememberCoroutineScope()
     val currentUid = FirebaseAuth.getInstance().currentUser?.uid
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val chatPrivacyPrefs = remember(context) {
+        context.getSharedPreferences("oscellion_chat_privacy_prefs", Context.MODE_PRIVATE)
+    }
     var isPrivate by remember { mutableStateOf(profile.isPrivateAccount) }
     var allowTagging by remember { mutableStateOf(profile.allowTagging) }
     var showOnline by remember { mutableStateOf(profile.showOnlineStatus) }
+    var sendReadReceipts by remember { mutableStateOf(profile.sendReadReceipts) }
+    var showTypingIndicators by remember { mutableStateOf(profile.showTypingIndicators) }
+    var hideOffensiveComments by remember { mutableStateOf(profile.hideOffensiveComments) }
+    var hiddenWordsInput by remember { mutableStateOf(profile.hiddenWords.joinToString(", ")) }
     var hasChanges by remember { mutableStateOf(false) }
 
+    val mutedIds by com.chroma.studio.data.SafetyBlockManager.mutedUserIds.collectAsState()
+    val restrictedIds by com.chroma.studio.data.SafetyBlockManager.restrictedUserIds.collectAsState()
     var blockedAccounts by remember { mutableStateOf<List<BlockedAccountInfo>>(emptyList()) }
+    var mutedAccounts by remember { mutableStateOf<List<BlockedAccountInfo>>(emptyList()) }
+    var restrictedAccounts by remember { mutableStateOf<List<BlockedAccountInfo>>(emptyList()) }
     var isLoadingBlocked by remember { mutableStateOf(true) }
 
-    LaunchedEffect(isPrivate, allowTagging, showOnline) {
+    LaunchedEffect(isPrivate, allowTagging, showOnline, sendReadReceipts, showTypingIndicators) {
         hasChanges = (isPrivate != profile.isPrivateAccount) ||
             (allowTagging != profile.allowTagging) ||
-            (showOnline != profile.showOnlineStatus)
+            (showOnline != profile.showOnlineStatus) ||
+            (sendReadReceipts != profile.sendReadReceipts) ||
+            (showTypingIndicators != profile.showTypingIndicators)
     }
 
     LaunchedEffect(currentUid) {
@@ -89,6 +104,36 @@ fun PrivacyScreen(
                     loaded.add(BlockedAccountInfo(bUid, "Blocked User", "", ""))
                 }
             }
+            val loadedMuted = mutableListOf<BlockedAccountInfo>()
+            for (mUid in mutedIds) {
+                runCatching {
+                    val uDoc = db.collection("users").document(mUid).get().await()
+                    loadedMuted.add(
+                        BlockedAccountInfo(
+                            mUid,
+                            uDoc.getString("displayName")?.takeIf { it.isNotBlank() } ?: uDoc.getString("username") ?: "Muted User",
+                            uDoc.getString("username") ?: "",
+                            uDoc.getString("avatarUrl") ?: ""
+                        )
+                    )
+                }.onFailure { loadedMuted.add(BlockedAccountInfo(mUid, "Muted User", "", "")) }
+            }
+            val loadedRestricted = mutableListOf<BlockedAccountInfo>()
+            for (rUid in restrictedIds) {
+                runCatching {
+                    val uDoc = db.collection("users").document(rUid).get().await()
+                    loadedRestricted.add(
+                        BlockedAccountInfo(
+                            rUid,
+                            uDoc.getString("displayName")?.takeIf { it.isNotBlank() } ?: uDoc.getString("username") ?: "Restricted User",
+                            uDoc.getString("username") ?: "",
+                            uDoc.getString("avatarUrl") ?: ""
+                        )
+                    )
+                }.onFailure { loadedRestricted.add(BlockedAccountInfo(rUid, "Restricted User", "", "")) }
+            }
+            mutedAccounts = loadedMuted
+            restrictedAccounts = loadedRestricted
             blockedAccounts = loaded
         } catch (_: Exception) {
             blockedAccounts = emptyList()
@@ -113,12 +158,18 @@ fun PrivacyScreen(
                         SoundManager.playReaction()
                         if (hasChanges) {
                             com.chroma.studio.data.OnlineStatusManager.updateSelfShowOnlineStatus(showOnline)
+                            chatPrivacyPrefs.edit()
+                                .putBoolean("send_read_receipts", sendReadReceipts)
+                                .putBoolean("show_typing_indicators", showTypingIndicators)
+                                .apply()
                             // onSave pops the back stack in HomeActivity — do not call onBack() twice
                             onSave(
                                 profile.copy(
                                     isPrivateAccount = isPrivate,
                                     allowTagging = allowTagging,
-                                    showOnlineStatus = showOnline
+                                    showOnlineStatus = showOnline,
+                                    sendReadReceipts = sendReadReceipts,
+                                    showTypingIndicators = showTypingIndicators
                                 )
                             )
                         } else {
@@ -174,6 +225,140 @@ fun PrivacyScreen(
                         checked = showOnline,
                         onCheckedChange = { showOnline = it }
                     )
+
+                    AppleSettingDivider()
+
+                    AppleSettingToggleRow(
+                        title = "Send Read Receipts",
+                        subtitle = "Let others see blue read ticks on your messages",
+                        icon = Lucide.CheckCheck,
+                        iconGradient = listOf(Color(0xFF10B981), Color(0xFF059669)),
+                        checked = sendReadReceipts,
+                        onCheckedChange = { sendReadReceipts = it }
+                    )
+
+                    AppleSettingDivider()
+
+                    AppleSettingToggleRow(
+                        title = "Show Typing Indicators",
+                        subtitle = "Broadcast typing state in active chats",
+                        icon = Lucide.MessageCircle,
+                        iconGradient = listOf(Color(0xFF8B5CF6), Color(0xFF6366F1)),
+                        checked = showTypingIndicators,
+                        onCheckedChange = { showTypingIndicators = it }
+                    )
+                }
+            }
+
+            item {
+                AppleSettingsGroup(
+                    header = "Hidden Words & Comment Filter",
+                    footer = "Comments containing filtered words or flagged spam phrases are automatically hidden."
+                ) {
+                    AppleSettingToggleRow(
+                        title = "Hide Offensive Comments",
+                        subtitle = "Automatically filter known harmful & scam phrases",
+                        icon = Lucide.ShieldCheck,
+                        iconGradient = listOf(Color(0xFF10B981), Color(0xFF059669)),
+                        checked = hideOffensiveComments,
+                        onCheckedChange = { enabled ->
+                            hideOffensiveComments = enabled
+                            val parsed = hiddenWordsInput.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
+                            scope.launch {
+                                com.chroma.studio.data.SafetyBlockManager.updateHiddenWords(parsed, enabled)
+                            }
+                        }
+                    )
+                    AppleSettingDivider()
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Custom Filtered Words", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textMain)
+                        OutlinedTextField(
+                            value = hiddenWordsInput,
+                            onValueChange = { hiddenWordsInput = it },
+                            placeholder = { Text("Comma-separated words or phrases") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = false,
+                            maxLines = 3
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF0381FE).copy(alpha = 0.14f),
+                            modifier = Modifier.align(Alignment.End).clickable {
+                                val parsed = hiddenWordsInput.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
+                                scope.launch {
+                                    val ok = com.chroma.studio.data.SafetyBlockManager.updateHiddenWords(parsed, hideOffensiveComments)
+                                    ToastManager.showToast(if (ok) "Word filters saved" else "Failed to save filters")
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = "Save Word Filters",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF0381FE),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (mutedAccounts.isNotEmpty() || restrictedAccounts.isNotEmpty()) {
+                item {
+                    AppleSettingsGroup(
+                        header = "Muted (${mutedAccounts.size}) & Restricted (${restrictedAccounts.size})",
+                        footer = "Muted accounts don't appear in your feeds. Restricted accounts have comments held silently."
+                    ) {
+                        mutedAccounts.forEachIndexed { idx, acct ->
+                            if (idx > 0) AppleSettingDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${acct.displayName} (Muted)", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textMain)
+                                    if (acct.username.isNotBlank()) Text("@${acct.username}", fontSize = 12.sp, color = colors.textMuted)
+                                }
+                                Text(
+                                    text = "Unmute",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF0381FE),
+                                    modifier = Modifier.clickable {
+                                        mutedAccounts = mutedAccounts.filterNot { it.uid == acct.uid }
+                                        scope.launch { com.chroma.studio.data.SafetyBlockManager.setUserMuted(acct.uid, false) }
+                                    }.padding(8.dp)
+                                )
+                            }
+                        }
+                        restrictedAccounts.forEach { acct ->
+                            AppleSettingDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${acct.displayName} (Restricted)", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textMain)
+                                    if (acct.username.isNotBlank()) Text("@${acct.username}", fontSize = 12.sp, color = colors.textMuted)
+                                }
+                                Text(
+                                    text = "Unrestrict",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF0381FE),
+                                    modifier = Modifier.clickable {
+                                        restrictedAccounts = restrictedAccounts.filterNot { it.uid == acct.uid }
+                                        scope.launch { com.chroma.studio.data.SafetyBlockManager.setUserRestricted(acct.uid, false) }
+                                    }.padding(8.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -269,20 +454,15 @@ fun PrivacyScreen(
                                     shape = RoundedCornerShape(16.dp),
                                     color = Color(0xFF0381FE).copy(alpha = 0.12f),
                                     modifier = Modifier.clickable {
-                                        val uid = currentUid ?: return@clickable
                                         val previous = blockedAccounts
                                         blockedAccounts = blockedAccounts.filterNot { it.uid == blocked.uid }
                                         scope.launch {
-                                            try {
-                                                FirebaseFirestore.getInstance()
-                                                    .collection("users")
-                                                    .document(uid)
-                                                    .update("blockedUserIds", FieldValue.arrayRemove(blocked.uid))
-                                                    .await()
+                                            val ok = com.chroma.studio.data.SafetyBlockManager.unblockUser(blocked.uid)
+                                            if (ok) {
                                                 ToastManager.showToast("Unblocked ${blocked.displayName}")
-                                            } catch (e: Exception) {
+                                            } else {
                                                 blockedAccounts = previous
-                                                ToastManager.showToast("Failed to unblock: ${e.localizedMessage}")
+                                                ToastManager.showToast("Failed to unblock user")
                                             }
                                         }
                                     }

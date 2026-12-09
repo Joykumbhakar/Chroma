@@ -173,6 +173,12 @@ fun FcpRemixToolbarBanner(
                     onClick = { onUpdateConfig(remixConfig.copy(mode = FlashRemixMode.PIP_REACT)) }
                 )
                 RemixLayoutChip(
+                    label = "Green",
+                    icon = Lucide.Sparkles,
+                    selected = remixConfig.mode == FlashRemixMode.GREEN_SCREEN,
+                    onClick = { onUpdateConfig(remixConfig.copy(mode = FlashRemixMode.GREEN_SCREEN)) }
+                )
+                RemixLayoutChip(
                     label = if (remixConfig.swapPanels) "Swapped" else "Swap",
                     icon = Lucide.ArrowLeftRight,
                     selected = remixConfig.swapPanels,
@@ -356,6 +362,23 @@ fun FcpRemixPreviewStage(
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         creatorContent(Modifier.fillMaxSize())
                     }
+                }
+            }
+        }
+
+        FlashRemixMode.GREEN_SCREEN -> {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                referenceSurface(Modifier.fillMaxSize())
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                        .size(width = maxWidth * 0.62f, height = maxHeight * 0.62f)
+                        .zIndex(28f)
+                        .clip(RoundedCornerShape(topStart = 96.dp, topEnd = 96.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
+                        .border(1.5.dp, Color(0xFF32D74B).copy(alpha = 0.85f), RoundedCornerShape(topStart = 96.dp, topEnd = 96.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
+                ) {
+                    creatorContent(Modifier.fillMaxSize())
                 }
             }
         }

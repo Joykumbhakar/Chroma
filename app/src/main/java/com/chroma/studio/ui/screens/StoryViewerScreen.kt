@@ -5,6 +5,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.chroma.studio.ui.components.VerifiedBadge
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
 
 import androidx.compose.animation.* 
 import androidx.compose.foundation.pager.HorizontalPager
@@ -775,6 +778,9 @@ fun StoryViewerScreen(
     val mediaReadyByStoryId = remember { mutableStateMapOf<String, Boolean>() }
     var showViewers by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var storyPendingReport by remember { mutableStateOf<Story?>(null) }
+    var storyReportReason by remember { mutableStateOf("Inappropriate or Harmful Content") }
+    var blockAuthorOnStoryReport by remember { mutableStateOf(false) }
     var showHighlightSaveDialog by remember { mutableStateOf(false) }
     var showOnlyFriendsSheet by remember { mutableStateOf(false) }
     var showOnlyFriendsInfoDialog by remember { mutableStateOf(false) }
@@ -961,7 +967,7 @@ fun StoryViewerScreen(
             hasImg && (mediaReadyByStoryId[story.id] == false)
         }
     }
-    val hasBlockingOverlay = showViewers || showDeleteConfirm ||
+    val hasBlockingOverlay = showViewers || showDeleteConfirm || storyPendingReport != null ||
         showHighlightSaveDialog || showOnlyFriendsSheet || showOnlyFriendsInfoDialog ||
         audioDetailStoryTarget != null || (repostingStoryId != null) ||
         isPickingTemplateMedia || showInlineTemplateStoryEditor ||
@@ -1859,7 +1865,7 @@ fun StoryViewerScreen(
                             Spacer(Modifier.width(8.dp))
                         }
 
-                        // Owner Delete Action
+                        // Owner Delete Action or Viewer Report Action
                         if (isOwner) {
                             Icon(
                                 Lucide.Trash2,
@@ -1868,6 +1874,20 @@ fun StoryViewerScreen(
                                 modifier = Modifier
                                     .size(24.dp)
                                     .clickable { showDeleteConfirm = true }
+                            )
+                            Spacer(Modifier.width(12.dp))
+                        } else if (currentStory != null) {
+                            Icon(
+                                Lucide.Flag,
+                                contentDescription = "Report Story",
+                                tint = topBarTextColor.copy(alpha = 0.85f),
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clickable {
+                                        storyReportReason = "Inappropriate or Harmful Content"
+                                        blockAuthorOnStoryReport = false
+                                        storyPendingReport = currentStory
+                                    }
                             )
                             Spacer(Modifier.width(12.dp))
                         }
@@ -2446,6 +2466,107 @@ fun StoryViewerScreen(
                     },
                     dismissText = "Cancel",
                     onDismiss = { showDeleteConfirm = false }
+                )
+            }
+
+            // ── Report Story Dialog (Viewer Safety) ───────────────────────────────────
+            storyPendingReport?.let { targetStory ->
+                val reportReasons = listOf(
+                    "Inappropriate or Harmful Content",
+                    "Spam, Scam, or Fraud",
+                    "Harassment or Bullying",
+                    "Violence or Dangerous Organizations",
+                    "Intellectual Property Violation"
+                )
+                IosAlertDialog(
+                    title = "Report Story?",
+                    message = "Why are you reporting this story?",
+                    confirmText = "Submit Report",
+                    isDestructive = true,
+                    onConfirm = {
+                        val reporterUid = FirebaseAuth.getInstance().currentUser?.uid
+                        val reason = storyReportReason
+                        val alsoBlock = blockAuthorOnStoryReport
+                        storyPendingReport = null
+                        if (!reporterUid.isNullOrBlank()) {
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    val reportPayload = hashMapOf<String, Any>(
+                                        "reporterId" to reporterUid,
+                                        "targetId" to targetStory.id,
+                                        "targetType" to "story",
+                                        "targetAuthorId" to targetStory.userId,
+                                        "reportedUserId" to targetStory.userId,
+                                        "type" to "story",
+                                        "reason" to reason,
+                                        "status" to "pending",
+                                        "timestamp" to System.currentTimeMillis()
+                                    )
+                                    FirebaseFirestore.getInstance().collection("reports").add(reportPayload).await()
+                                    if (alsoBlock && targetStory.userId.isNotBlank()) {
+                                        com.chroma.studio.data.SafetyBlockManager.blockUser(targetStory.userId)
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        ToastManager.showToast(
+                                            if (alsoBlock) "Report submitted & creator blocked" else "Story reported. Thank you."
+                                        )
+                                        if (alsoBlock) onClose()
+                                    }
+                                } catch (_: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        ToastManager.showToast("Could not submit report")
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    dismissText = "Cancel",
+                    onDismiss = { storyPendingReport = null },
+                    customContent = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            reportReasons.forEach { reason ->
+                                val selected = storyReportReason == reason
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) Color(0xFFEF4444).copy(alpha = 0.14f) else Color.White.copy(alpha = 0.06f))
+                                        .clickable { storyReportReason = reason }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = reason,
+                                        fontSize = 12.5.sp,
+                                        color = if (selected) Color(0xFFEF4444) else Color.White.copy(alpha = 0.88f),
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { blockAuthorOnStoryReport = !blockAuthorOnStoryReport }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Checkbox(
+                                    checked = blockAuthorOnStoryReport,
+                                    onCheckedChange = { blockAuthorOnStoryReport = it }
+                                )
+                                Text(
+                                    text = "Also block & hide this creator",
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    }
                 )
             }
 

@@ -91,7 +91,10 @@ fun FlashFeedScreen(
     onToggleCommunitySave: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
     onRemixCommunityWork: ((com.chroma.studio.model.DiscoverPost) -> Unit)? = null,
     onCreatePostWithAudio: (() -> Unit)? = null,
-    onOpenVideoTemplateEditor: (() -> Unit)? = null
+    onOpenVideoTemplateEditor: (() -> Unit)? = null,
+    onHashtagClick: ((String) -> Unit)? = null,
+    onMentionClick: ((String) -> Unit)? = null,
+    onViewInsights: (() -> Unit)? = null
 ) {
     val colors = LocalOscellionColors.current
     val context = LocalContext.current
@@ -538,7 +541,10 @@ fun FlashFeedScreen(
                                 }
                             }
                         },
-                        onCreatePostWithAudio = onCreatePostWithAudio
+                        onCreatePostWithAudio = onCreatePostWithAudio,
+                        onHashtagClick = onHashtagClick,
+                        onMentionClick = onMentionClick,
+                        onViewInsights = onViewInsights
                     )
                 }
             }
@@ -931,7 +937,10 @@ private fun FlashVideoItem(
     onRemixVideo: ((FlashVideo) -> Unit)? = null,
     onUseFlashTemplate: ((String) -> Unit)? = null,
     onCreatePostWithAudio: (() -> Unit)? = null,
-    onRequireLogin: () -> Unit = {}
+    onRequireLogin: () -> Unit = {},
+    onHashtagClick: ((String) -> Unit)? = null,
+    onMentionClick: ((String) -> Unit)? = null,
+    onViewInsights: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -1007,6 +1016,8 @@ private fun FlashVideoItem(
     var showManageCollabPicker by remember(video.id) { mutableStateOf(false) }
     var showAudioDetailModal by remember(video.id) { mutableStateOf(false) }
     var showViewRemixesSheet by remember(video.id) { mutableStateOf(false) }
+    var showClosedCaptions by remember(video.id) { mutableStateOf(true) }
+    var localPinnedToProfile by remember(video.id, video.isPinnedToProfile) { mutableStateOf(video.isPinnedToProfile) }
     val acceptedCollaborators = remember(localCollabs, localAcceptedCollabIds) {
         com.chroma.studio.model.resolveAcceptedCollaborators(localCollabs, localAcceptedCollabIds)
     }
@@ -1156,6 +1167,19 @@ private fun FlashVideoItem(
             player.play()
         } else {
             player.pause()
+        }
+    }
+
+    // Record deduplicated Flash view count & watch time once active dwell reaches >= 2.0 seconds
+    LaunchedEffect(video.id, isActive, isPlaying) {
+        if (isActive && (isPlaying || isPhotoOrWorkPost)) {
+            delay(2_000L)
+            val completed = !isPhotoOrWorkPost && videoDuration > 0L && player.currentPosition >= (videoDuration - 600L)
+            com.chroma.studio.data.FlashRepository().recordFlashView(
+                videoId = video.id,
+                watchTimeMs = 2_000L,
+                completed = completed
+            )
         }
     }
 
@@ -1619,6 +1643,47 @@ private fun FlashVideoItem(
                 blurRadius = 6f
             )
         }
+        val captionCues = remember(video.captionsJson, video.caption, videoDuration) {
+            com.chroma.studio.utils.AutoCaptionEngine.resolveCuesOrFallback(
+                captionsJson = video.captionsJson,
+                captionText = video.caption,
+                totalDurationMs = videoDuration
+            )
+        }
+        val activeCaptionCue = remember(captionCues, currentPosition, showClosedCaptions, hasPlaybackError) {
+            if (showClosedCaptions && !hasPlaybackError && captionCues.isNotEmpty()) {
+                com.chroma.studio.utils.AutoCaptionEngine.findActiveCue(captionCues, currentPosition)
+            } else null
+        }
+
+        // Synchronized Closed-Captions (CC) subtitle pill
+        AnimatedVisibility(
+            visible = activeCaptionCue != null && !isBottomExpanded,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 32.dp, vertical = 0.dp)
+                .padding(bottom = leftPanelBottomDp + 96.dp)
+                .graphicsLayer { alpha = overlayAlpha }
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = activeCaptionCue?.text.orEmpty(),
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    lineHeight = 18.sp
+                )
+            }
+        }
 
         // ── Right-Side Vertical Action Column ─────────────────────────────────
         Column(
@@ -1697,6 +1762,29 @@ private fun FlashVideoItem(
                     }
                 }
             )
+
+            if (captionCues.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (showClosedCaptions) Color.White.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.45f))
+                        .border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = if (showClosedCaptions) 0.95f else 0.35f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { showClosedCaptions = !showClosedCaptions }
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "CC",
+                        color = if (showClosedCaptions) Color(0xFF0A0A0E) else Color.White,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -2075,34 +2163,53 @@ private fun FlashVideoItem(
                     }
 
                     if (video.caption.isNotBlank()) {
-                        val lines = video.caption.lines()
-                        val hasMultilineBody = lines.size > 1
-                        if (hasMultilineBody) {
-                            Text(
-                                text = lines.first(),
-                                color = Color.White,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                lineHeight = 19.sp
-                            )
-                            val body = lines.drop(1).joinToString("\n").trim()
-                            if (body.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = body,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp
-                                )
+                        @Suppress("DEPRECATION")
+                        val captionAnnotated = remember(video.caption) {
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                val regex = Regex("([@#][A-Za-z0-9_]+)")
+                                var cursor = 0
+                                for (m in regex.findAll(video.caption)) {
+                                    if (m.range.first > cursor) {
+                                        append(video.caption.substring(cursor, m.range.first))
+                                    }
+                                    val token = m.value
+                                    val tagType = if (token.startsWith("#")) "HASHTAG" else "MENTION"
+                                    val value = token.drop(1)
+                                    pushStringAnnotation(tag = tagType, annotation = value)
+                                    pushStyle(
+                                        androidx.compose.ui.text.SpanStyle(
+                                            color = if (tagType == "HASHTAG") Color(0xFF38BDF8) else Color(0xFF93C5FD),
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    )
+                                    append(token)
+                                    pop()
+                                    pop()
+                                    cursor = m.range.last + 1
+                                }
+                                if (cursor < video.caption.length) {
+                                    append(video.caption.substring(cursor))
+                                }
                             }
-                        } else {
-                            Text(
-                                text = video.caption,
-                                color = Color.White,
+                        }
+                        @Suppress("DEPRECATION")
+                        androidx.compose.foundation.text.ClickableText(
+                            text = captionAnnotated,
+                            style = androidx.compose.ui.text.TextStyle(
+                                color = Color.White.copy(alpha = 0.94f),
                                 fontSize = 13.5.sp,
                                 lineHeight = 18.5.sp
-                            )
-                        }
+                            ),
+                            onClick = { offset ->
+                                captionAnnotated.getStringAnnotations(start = offset, end = offset)
+                                    .firstOrNull()?.let { ann ->
+                                        when (ann.tag) {
+                                            "HASHTAG" -> onHashtagClick?.invoke(ann.item)
+                                            "MENTION" -> onMentionClick?.invoke(ann.item)
+                                        }
+                                    }
+                            }
+                        )
                     }
 
                     if (video.hashtags.isNotEmpty()) {
@@ -2112,11 +2219,16 @@ private fun FlashVideoItem(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             video.hashtags.forEach { tag ->
+                                val clean = tag.removePrefix("#")
                                 Text(
-                                    text = "#$tag",
+                                    text = "#$clean",
                                     color = Color(0xFF38BDF8),
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onHashtagClick?.invoke(clean) }
+                                        .padding(horizontal = 3.dp, vertical = 1.dp)
                                 )
                             }
                         }
@@ -2300,6 +2412,7 @@ private fun FlashVideoItem(
                 video = video,
                 isOwner = isOwner,
                 isAcceptedCollaborator = isAcceptedCollaborator,
+                isPinnedToProfile = localPinnedToProfile,
                 onDismiss = { showMoreOptionsSheet = false },
                 onDeleteClick = {
                     showMoreOptionsSheet = false
@@ -2308,6 +2421,25 @@ private fun FlashVideoItem(
                 onManageCollaboratorsClick = {
                     showMoreOptionsSheet = false
                     showManageCollabPicker = true
+                },
+                onViewInsightsClick = onViewInsights?.let { cb ->
+                    {
+                        showMoreOptionsSheet = false
+                        cb()
+                    }
+                },
+                onTogglePinClick = {
+                    showMoreOptionsSheet = false
+                    val targetPinned = !localPinnedToProfile
+                    coroutineScope.launch {
+                        val res = discoverRepo.setPinnedToProfile("flash_videos", video.id, targetPinned)
+                        if (res.isSuccess) {
+                            localPinnedToProfile = targetPinned
+                            ToastManager.showToast(if (targetPinned) "Pinned to top of your Flash grid" else "Unpinned from profile")
+                        } else {
+                            ToastManager.showToast(res.exceptionOrNull()?.message ?: "Could not update pin state")
+                        }
+                    }
                 },
                 onStopSharingClick = {
                     showMoreOptionsSheet = false
@@ -2323,21 +2455,29 @@ private fun FlashVideoItem(
                 },
                 onDownloadClick = {
                     showMoreOptionsSheet = false
-                    ToastManager.showToast("Downloading video to gallery…")
+                    ToastManager.showToast(if (isOwner) "Downloading video to gallery…" else "Preparing attributed video…")
                     coroutineScope.launch(Dispatchers.IO) {
+                        var tempFile: java.io.File? = null
+                        var outputToSave: java.io.File? = null
                         try {
                             val request = okhttp3.Request.Builder().url(video.videoUrl).build()
                             val response = okhttp3.OkHttpClient().newCall(request).execute()
                             val body = response.body
                             if (response.isSuccessful && body != null) {
-                                val tempFile = java.io.File(context.cacheDir, "flash_dl_${System.currentTimeMillis()}.mp4")
+                                tempFile = java.io.File(context.cacheDir, "flash_dl_${System.currentTimeMillis()}.mp4")
                                 tempFile.outputStream().use { out ->
                                     body.byteStream().copyTo(out)
                                 }
-                                val savedUri = ExportHelper.saveVideoToGallery(context, tempFile)
+                                outputToSave = com.chroma.studio.utils.VideoProcessor.applyDownloadWatermarkIfNeeded(
+                                    context = context,
+                                    sourceFile = tempFile,
+                                    creatorUsername = resolvedCreatorUsername,
+                                    isOwner = isOwner
+                                )
+                                val savedUri = ExportHelper.saveVideoToGallery(context, outputToSave)
                                 withContext(Dispatchers.Main) {
                                     if (savedUri != null) {
-                                        ToastManager.showToast("Saved to gallery")
+                                        ToastManager.showToast(if (isOwner) "Saved to gallery" else "Saved with @${resolvedCreatorUsername} attribution")
                                     } else {
                                         ToastManager.showToast("Failed to save to gallery")
                                     }
@@ -2350,6 +2490,13 @@ private fun FlashVideoItem(
                         } catch (e: Exception) {
                             withContext(Dispatchers.Main) {
                                 ToastManager.showToast("Download failed: ${e.localizedMessage}")
+                            }
+                        } finally {
+                            if (outputToSave != null && outputToSave != tempFile) {
+                                runCatching { outputToSave.delete() }
+                            }
+                            if (tempFile != null) {
+                                runCatching { tempFile.delete() }
                             }
                         }
                     }
@@ -2560,9 +2707,12 @@ private fun FlashMoreOptionsSheet(
     video: FlashVideo,
     isOwner: Boolean,
     isAcceptedCollaborator: Boolean = false,
+    isPinnedToProfile: Boolean = video.isPinnedToProfile,
     onDismiss: () -> Unit,
     onDeleteClick: () -> Unit,
     onManageCollaboratorsClick: () -> Unit = {},
+    onViewInsightsClick: (() -> Unit)? = null,
+    onTogglePinClick: (() -> Unit)? = null,
     onStopSharingClick: () -> Unit = {},
     onShareClick: () -> Unit,
     onNotInterestedClick: () -> Unit,
@@ -2798,6 +2948,44 @@ private fun FlashMoreOptionsSheet(
                 // Apple Inset Grouped Management / Preference Section
                 if (isOwner) {
                     FlashHigGroupCard(cardBg = cardBg, borderColor = hig.borderSubtle) {
+                        if (onViewInsightsClick != null) {
+                            FlashHigSheetRow(
+                                icon = Lucide.ChartColumn,
+                                title = "View Insights (${video.viewsCount} views)",
+                                subtitle = "Watch retention, completion rate & remixes",
+                                iconTint = Color(0xFF0A84FF),
+                                iconBg = Color(0xFF0A84FF).copy(alpha = 0.14f),
+                                titleColor = hig.labelPrimary,
+                                subtitleColor = hig.labelSecondary,
+                                pressOverlay = hig.fillQuaternary,
+                                showChevron = true,
+                                chevronColor = hig.labelTertiary,
+                                onClick = {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    onViewInsightsClick()
+                                }
+                            )
+                            HorizontalDivider(color = hig.separator, thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))
+                        }
+                        if (onTogglePinClick != null) {
+                            FlashHigSheetRow(
+                                icon = Lucide.Star,
+                                title = if (isPinnedToProfile) "Unpin from Profile" else "Pin to Profile",
+                                subtitle = if (isPinnedToProfile) "Return to chronological grid order" else "Keep featured at the top of your grid (max 3)",
+                                iconTint = Color(0xFFFF9F0A),
+                                iconBg = Color(0xFFFF9F0A).copy(alpha = 0.14f),
+                                titleColor = hig.labelPrimary,
+                                subtitleColor = hig.labelSecondary,
+                                pressOverlay = hig.fillQuaternary,
+                                showChevron = false,
+                                chevronColor = hig.labelTertiary,
+                                onClick = {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                    onTogglePinClick()
+                                }
+                            )
+                            HorizontalDivider(color = hig.separator, thickness = 0.5.dp, modifier = Modifier.padding(start = 54.dp))
+                        }
                         FlashHigSheetRow(
                             icon = Lucide.Users,
                             title = "Manage Collaborators",

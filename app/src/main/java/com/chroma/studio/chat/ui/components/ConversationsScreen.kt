@@ -118,6 +118,7 @@ fun ConversationsScreen(
     onClearChatHistory: (ChatConversation) -> Unit = {},
     onExportChat: (ChatConversation) -> Unit = {},
     onDeleteChat: (ChatConversation) -> Unit = {},
+    archivedChats: List<ChatConversation> = emptyList(),
     onViewStoryAnalytics: (Story) -> Unit = {},
     onDeleteStory: (Story) -> Unit = {},
     onMuteStory: (Story) -> Unit = {},
@@ -133,6 +134,7 @@ fun ConversationsScreen(
     var showPinDialog by remember { mutableStateOf(false) }
     var showVaultModal by remember { mutableStateOf(false) }
     var isPinResetOrChange by remember { mutableStateOf(false) }
+    var isArchivedExpanded by remember { mutableStateOf(false) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     val coroutineScope = rememberCoroutineScope()
@@ -1090,7 +1092,68 @@ fun ConversationsScreen(
 
             // ── 4. Chat Conversation Rows (when not in Calls tab) ──────────
             if (activeTab != "calls") {
-                if (filteredChats.isEmpty()) {
+                if (archivedChats.isNotEmpty() && activeTab.equals("all", ignoreCase = true) && searchQuery.isBlank()) {
+                    item(key = "archived_folder_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isArchivedExpanded = !isArchivedExpanded }
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.iosBlue.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LucideArchive(tint = colors.iosBlue, size = 19.dp)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Archived",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textDark
+                                )
+                                Text(
+                                    text = if (isArchivedExpanded) "Tap to collapse" else "${archivedChats.size} archived conversation${if (archivedChats.size == 1) "" else "s"}",
+                                    fontSize = 13.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                            Text(
+                                text = archivedChats.size.toString(),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.iosBlue
+                            )
+                        }
+                        HorizontalDivider(color = colors.separator, thickness = 0.5.dp, modifier = Modifier.padding(start = 76.dp))
+                    }
+                    if (isArchivedExpanded) {
+                        items(archivedChats, key = { "arch_${it.id}" }) { archChat ->
+                            IosConversationListRow(
+                                chat = archChat,
+                                currentUserId = currentUser.id,
+                                isPinned = false,
+                                isLocked = archChat.id in lockedChatIds,
+                                draftText = draftsByRoom[archChat.id],
+                                isSelectionMode = false,
+                                isSelected = false,
+                                onToggleSelect = {},
+                                onClick = { onChatSelected(archChat.id) },
+                                onLongClick = { selectedChatForContextMenu = archChat },
+                                onPinToggle = { onPinChatToggle(archChat) },
+                                onMuteToggle = { onMuteChatToggle(archChat) },
+                                onDelete = { chatPendingDelete = archChat }
+                            )
+                        }
+                    }
+                }
+                if (filteredChats.isEmpty() && archivedChats.isEmpty()) {
                     item {
                         val chatState = rememberAppleGraphicAnimationState()
                         AppleEmptyStateView(

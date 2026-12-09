@@ -1032,6 +1032,20 @@ object FcpTimelineExporter {
                             tempFiles.add(f)
                         }
                     }.getOrNull()
+                } else if (hasVisualRemix && activeRemixConfig?.mode == com.chroma.studio.model.FlashRemixMode.GREEN_SCREEN) {
+                    val primaryCreatorFile = clipSpecs.firstOrNull { !it.isImage }?.file
+                    if (primaryCreatorFile != null) {
+                        val fgW = FcpRemixFilterGraphBuilder.roundEven((finalW * 0.62f).roundToInt())
+                        val fgH = FcpRemixFilterGraphBuilder.roundEven((finalH * 0.62f).roundToInt())
+                        val outMaskFile = File(context.cacheDir, "fcp_gs_mask_${System.currentTimeMillis()}.png")
+                        GreenScreenSelfieSegmenter.createCreatorCutoutMaskPng(
+                            context = context,
+                            creatorVideoFile = primaryCreatorFile,
+                            maskWidth = fgW,
+                            maskHeight = fgH,
+                            outFile = outMaskFile
+                        )?.also { tempFiles.add(it) }
+                    } else null
                 } else null
 
                 // 3. Prepare canvas backdrop image if FcpCanvasBgType.IMAGE

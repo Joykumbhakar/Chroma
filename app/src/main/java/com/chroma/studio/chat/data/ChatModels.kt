@@ -127,6 +127,8 @@ data class ChatMessage(
     val isTranscribing: Boolean = false,
     val pollData: PollData? = null,
     val locationTitle: String? = null,
+    val locationLat: Double? = null,
+    val locationLng: Double? = null,
     val callDuration: String? = null,
     val callType: String? = null,
     val time: String,
@@ -207,7 +209,8 @@ data class ChatConversation(
     val disappearingHours: Int = 0,
     val inviteCode: String? = null,
     val isPublicGroup: Boolean = false,
-    val editInfoAdminsOnly: Boolean = true
+    val editInfoAdminsOnly: Boolean = true,
+    val isArchived: Boolean = false
 ) {
     val isGroup: Boolean get() = type.equals("group", ignoreCase = true) || !members.isNullOrEmpty()
 }

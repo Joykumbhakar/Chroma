@@ -580,6 +580,10 @@ object AppLockerManager {
         context: Context,
         @Suppress("UNUSED_PARAMETER") scope: kotlinx.coroutines.CoroutineScope? = null
     ) {
+        if (!com.chroma.studio.BuildConfig.ENABLE_SYSTEM_APP_LOCKER) {
+            stopUsageWatcher()
+            return
+        }
         val appCtx = context.applicationContext
         ensureScreenOffReceiver(appCtx)
         if (!isEnabled(appCtx)) {

@@ -58,6 +58,9 @@ class SupabaseChatRepository {
     @Volatile
     private var syncedPublicKeyUserId: String? = null
 
+    private val _archivedChats = kotlinx.coroutines.flow.MutableStateFlow<List<ChatRoom>>(emptyList())
+    val archivedChatsFlow: kotlinx.coroutines.flow.StateFlow<List<ChatRoom>> = _archivedChats
+
     fun clearCaches() {
         roomParticipantsCache.clear()
         roomGroupNameCache.clear()
@@ -66,6 +69,7 @@ class SupabaseChatRepository {
         decryptedMessageCache.clear()
         roomDeletedAtCache.clear()
         roomDisappearingHoursCache.clear()
+        _archivedChats.value = emptyList()
         syncedPublicKeyUserId = null
         NotificationDispatcher.clearPushCaches()
     }
@@ -230,12 +234,31 @@ class SupabaseChatRepository {
         }
     }
 
+    private data class PayloadEncryptionResult(
+        val text: String,
+        val iv: String,
+        val encryptedKeys: Map<String, String>,
+        val e2eeVersion: Int
+    )
+
+    suspend fun ensurePublicKeySynced() {
+        val currentUserId = auth.currentUser?.uid ?: return
+        if (syncedPublicKeyUserId == currentUserId) return
+        try {
+            val myPubKey = com.chroma.studio.utils.CryptoHelper.getPublicKeyBase64()
+            if (myPubKey.isNotEmpty()) {
+                usersCollection.document(currentUserId).update("publicKey", myPubKey).await()
+                syncedPublicKeyUserId = currentUserId
+            }
+        } catch (_: Exception) {}
+    }
+
     private suspend fun encryptPayload(
         roomId: String,
         text: String,
         currentUserId: String
-    ): Triple<String, String, Map<String, String>> {
-        if (text.isBlank()) return Triple(text, "", emptyMap())
+    ): PayloadEncryptionResult {
+        if (text.isBlank()) return PayloadEncryptionResult(text, "", emptyMap(), 1)
         return try {
             val aesKey = com.chroma.studio.utils.CryptoHelper.generateAESKey()
             val aesBytes = aesKey.encoded
@@ -252,20 +275,12 @@ class SupabaseChatRepository {
             // Always encrypt for current user with their active local public key; only sync once per session
             if (myPubKey.isNotEmpty()) {
                 val myEncKey = com.chroma.studio.utils.CryptoHelper.encryptAESKeyWithRSA(aesBytes, myPubKey)
-                encryptedKeysMap[currentUserId] = myEncKey
+                if (myEncKey.isNotEmpty()) encryptedKeysMap[currentUserId] = myEncKey
                 if (syncedPublicKeyUserId != currentUserId) {
                     syncedPublicKeyUserId = currentUserId
                     usersCollection.document(currentUserId).update("publicKey", myPubKey)
                 }
             }
-
-            // Room fallback encryption
-            val roomKey = com.chroma.studio.utils.CryptoHelper.deriveRoomKey(roomId)
-            val (roomEncAes, roomAesIv) = com.chroma.studio.utils.CryptoHelper.encryptMessageWithAES(
-                android.util.Base64.encodeToString(aesBytes, android.util.Base64.NO_WRAP),
-                javax.crypto.spec.SecretKeySpec(roomKey, "AES")
-            )
-            encryptedKeysMap["_room_fallback"] = "$roomEncAes:$roomAesIv"
 
             // Retrieve room participants using high-speed in-memory cache
             val participants = roomParticipantsCache[roomId] ?: run {
@@ -281,6 +296,7 @@ class SupabaseChatRepository {
 
             val others = participants.filter { it != currentUserId }
             val missingKeys = others.filter { userPublicKeyCache[it].isNullOrEmpty() }
+            val webKeyByUid = mutableMapOf<String, String>()
             if (missingKeys.isNotEmpty()) {
                 // Parallel fetch with short timeout so missing keys never stall message sending
                 withTimeoutOrNull(1500L) {
@@ -288,9 +304,14 @@ class SupabaseChatRepository {
                         missingKeys.map { participantId ->
                             async {
                                 try {
-                                    val fetchedKey = usersCollection.document(participantId).get().await().getString("publicKey")
+                                    val uDoc = usersCollection.document(participantId).get().await()
+                                    val fetchedKey = uDoc.getString("publicKey")
                                     if (!fetchedKey.isNullOrEmpty()) {
                                         userPublicKeyCache[participantId] = fetchedKey
+                                    }
+                                    val fetchedWebKey = uDoc.getString("webPublicKey")
+                                    if (!fetchedWebKey.isNullOrEmpty()) {
+                                        webKeyByUid[participantId] = fetchedWebKey
                                     }
                                 } catch (_: Exception) {}
                             }
@@ -299,19 +320,50 @@ class SupabaseChatRepository {
                 }
             }
 
+            var allRecipientsCoveredByPublicKey = myPubKey.isNotEmpty()
             for (participantId in others) {
+                var covered = false
                 val pubKeyStr = userPublicKeyCache[participantId]
                 if (!pubKeyStr.isNullOrEmpty()) {
                     try {
                         val encKey = com.chroma.studio.utils.CryptoHelper.encryptAESKeyWithRSA(aesBytes, pubKeyStr)
-                        encryptedKeysMap[participantId] = encKey
+                        if (encKey.isNotEmpty()) {
+                            encryptedKeysMap[participantId] = encKey
+                            covered = true
+                        }
                     } catch (_: Exception) {}
                 }
+                val webPub = webKeyByUid[participantId]
+                if (!webPub.isNullOrEmpty()) {
+                    val webEnc = com.chroma.studio.utils.CryptoHelper.encryptAESKeyWithRsaOaep(aesBytes, webPub)
+                    if (webEnc.isNotEmpty()) {
+                        encryptedKeysMap["${participantId}_web"] = webEnc
+                        covered = true
+                    }
+                }
+                if (!covered) {
+                    allRecipientsCoveredByPublicKey = false
+                }
             }
-            Triple(encryptedMsg, iv, encryptedKeysMap)
+
+            // E2EE v2 omits deterministic room key whenever every participant has a verified public key.
+            val e2eeVersion = if (allRecipientsCoveredByPublicKey && participants.isNotEmpty()) {
+                2
+            } else {
+                @Suppress("DEPRECATION")
+                val roomKey = com.chroma.studio.utils.CryptoHelper.deriveRoomKey(roomId)
+                val (roomEncAes, roomAesIv) = com.chroma.studio.utils.CryptoHelper.encryptMessageWithAES(
+                    android.util.Base64.encodeToString(aesBytes, android.util.Base64.NO_WRAP),
+                    javax.crypto.spec.SecretKeySpec(roomKey, "AES")
+                )
+                encryptedKeysMap["_room_fallback"] = "$roomEncAes:$roomAesIv"
+                1
+            }
+
+            PayloadEncryptionResult(encryptedMsg, iv, encryptedKeysMap, e2eeVersion)
         } catch (e: Exception) {
             android.util.Log.e("SupabaseChatRepository", "Encryption failed", e)
-            Triple(text, "", emptyMap())
+            PayloadEncryptionResult(text, "", emptyMap(), 1)
         }
     }
 
@@ -349,7 +401,10 @@ class SupabaseChatRepository {
         musicAudioUrl: String? = null,
         musicStartSec: Int = 0,
         musicDurationSec: Int = 15,
-        viewOnce: Boolean = false
+        viewOnce: Boolean = false,
+        locationLat: Double? = null,
+        locationLng: Double? = null,
+        locationLabel: String? = null
     ): com.chroma.studio.chat.data.SendMessageResult = withContext(Dispatchers.IO) {
         val currentUser = auth.currentUser ?: return@withContext com.chroma.studio.chat.data.SendMessageResult.Failure(
             reason = com.chroma.studio.chat.data.SendFailureReason.UNAUTHENTICATED,
@@ -360,15 +415,25 @@ class SupabaseChatRepository {
             val messageId = preGeneratedId ?: java.util.UUID.randomUUID().toString()
             val minTimestamp = (roomDeletedAtCache[roomId] ?: 0L) + 1L
             val timestamp = maxOf(System.currentTimeMillis(), minTimestamp)
-            val (finalMessageText, finalIv, finalEncryptedKeys) = if (messageType != "system" && messageType != "flash_video" && messageType != "music" && messageType != "call" && text.isNotBlank()) {
+            val encResult = if (messageType != "system" && messageType != "flash_video" && messageType != "music" && messageType != "call" && text.isNotBlank()) {
                 encryptPayload(roomId, text, currentUser.uid)
             } else {
-                Triple(text, "", emptyMap<String, String>())
+                PayloadEncryptionResult(text, "", emptyMap(), 1)
             }
+            val finalMessageText = encResult.text
+            val finalIv = encResult.iv
+            val finalEncryptedKeys = encResult.encryptedKeys
 
             // Pre-populate decryption cache so sender's observeMessages skips KeyStore RSA decryption on this message
             if (finalIv.isNotEmpty() && finalMessageText.isNotEmpty()) {
                 decryptedMessageCache["${messageId}_${finalMessageText.hashCode()}_$finalIv"] = text
+            }
+
+            val disappearingHours = roomDisappearingHoursCache[roomId] ?: 0
+            val expiresAtMs = if (disappearingHours > 0 && messageType != "system") {
+                timestamp + disappearingHours.toLong() * 3_600_000L
+            } else {
+                null
             }
 
             val message = ChatMessage(
@@ -409,7 +474,12 @@ class SupabaseChatRepository {
                 musicAudioUrl = musicAudioUrl,
                 musicStartSec = musicStartSec,
                 musicDurationSec = musicDurationSec,
-                viewOnce = viewOnce
+                viewOnce = viewOnce,
+                expiresAt = expiresAtMs,
+                e2eeVersion = encResult.e2eeVersion,
+                locationLat = locationLat,
+                locationLng = locationLng,
+                locationLabel = locationLabel
             )
 
             val roomRef = chatsCollection.document(roomId)
@@ -715,6 +785,9 @@ class SupabaseChatRepository {
 
     suspend fun markAsRead(roomId: String) = withContext(Dispatchers.IO) {
         val currentUser = auth.currentUser ?: return@withContext
+        val sendReceipts = com.chroma.studio.ChromaApp.instance
+            .getSharedPreferences("oscellion_chat_privacy_prefs", android.content.Context.MODE_PRIVATE)
+            .getBoolean("send_read_receipts", true)
         try {
             val roomRef = chatsCollection.document(roomId)
 
@@ -722,6 +795,8 @@ class SupabaseChatRepository {
             try {
                 roomRef.update("unreadCount.${currentUser.uid}", 0)
             } catch (_: Exception) {}
+
+            if (!sendReceipts) return@withContext
 
             // Fetch up to 50 recent messages (with CACHE fallback on offline/slow connections)
             val recentDocs = try {
@@ -954,6 +1029,9 @@ class SupabaseChatRepository {
                     roomDisappearingHoursCache[chat.id] = chat.disappearingHours
                 }
                 val activeChats = rawChats.filter { !it.deletedBy.contains(uid) && !it.archivedBy.contains(uid) }
+                _archivedChats.value = rawChats
+                    .filter { !it.deletedBy.contains(uid) && it.archivedBy.contains(uid) }
+                    .sortedByDescending { it.lastMessageTime }
                 val reconciled = try {
                     com.chroma.studio.chat.data.ChatLocalCacheManager.reconcileSnapshotRooms(
                         context = com.chroma.studio.ChromaApp.instance,
@@ -1546,8 +1624,12 @@ class SupabaseChatRepository {
 
     suspend fun setActivityStatus(roomId: String, activity: String?) = withContext(Dispatchers.IO) {
         val currentUser = auth.currentUser ?: return@withContext
+        val showTyping = com.chroma.studio.ChromaApp.instance
+            .getSharedPreferences("oscellion_chat_privacy_prefs", android.content.Context.MODE_PRIVATE)
+            .getBoolean("show_typing_indicators", true)
+        val effectiveActivity = if (activity == "typing" && !showTyping) null else activity
         val normalizedRoomId = OnlineStatusManager.normalizeRoomId(roomId, currentUser.uid)
-        OnlineStatusManager.setChatActivity(normalizedRoomId, activity)
+        OnlineStatusManager.setChatActivity(normalizedRoomId, effectiveActivity)
     }
 
     // Helper for uploading chat media to Cloudinary CDN (reserving Supabase exclusively for avatars/banners)

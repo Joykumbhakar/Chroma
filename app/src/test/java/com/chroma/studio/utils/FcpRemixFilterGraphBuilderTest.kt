@@ -158,4 +158,51 @@ class FcpRemixFilterGraphBuilderTest {
         assertTrue(res.filterFragment.contains("anullsrc=channel_layout=stereo:sample_rate=44100"))
         assertTrue(res.filterFragment.contains("[v_seq_orig][a_seq_orig][v_seq_creator][a_seq_creator]concat=n=2:v=1:a=1[v_remix][a_remix]"))
     }
+
+    @Test
+    fun greenScreenUsesAlphaMergeInPrimaryModeAndWatermarkOverlayBuildsCorrectly() {
+        val primary = FcpRemixFilterGraphBuilder.buildRemixStage(
+            remixInputIndex = 1,
+            maskInputIndex = 2,
+            creatorVideoStream = "[v_clip_0]",
+            creatorAudioStream = "[a_clip_0]",
+            creatorDurationSec = 9f,
+            config = baseConfig(FlashRemixMode.GREEN_SCREEN),
+            targetW = 1080,
+            targetH = 1920,
+            targetFps = 30,
+            sourceHasAudio = true,
+            creatorHasAudio = true,
+            compatibilityMode = false
+        )
+        assertTrue(primary.filterFragment.contains("alphamerge[v_gs_fg]"))
+        assertTrue(primary.filterFragment.contains("[v_gs_bg][v_gs_fg]overlay=x="))
+
+        val compat = FcpRemixFilterGraphBuilder.buildRemixStage(
+            remixInputIndex = 1,
+            maskInputIndex = 2,
+            creatorVideoStream = "[v_clip_0]",
+            creatorAudioStream = "[a_clip_0]",
+            creatorDurationSec = 9f,
+            config = baseConfig(FlashRemixMode.GREEN_SCREEN),
+            targetW = 1080,
+            targetH = 1920,
+            targetFps = 30,
+            sourceHasAudio = true,
+            creatorHasAudio = true,
+            compatibilityMode = true
+        )
+        assertFalse(compat.filterFragment.contains("alphamerge"))
+        assertTrue(compat.filterFragment.contains("overlay=x="))
+
+        assertEquals("Oscellion • @pixel_artist", FcpRemixFilterGraphBuilder.attributionWatermarkText("@@pixel_artist".removePrefix("@")))
+        val wm = FcpRemixFilterGraphBuilder.buildWatermarkOverlayFilter(
+            videoStream = "[0:v]",
+            watermarkInputIndex = 1,
+            marginPx = 24,
+            isBottomRight = true,
+            outputLabel = "[v_wm]"
+        )
+        assertEquals("[0:v][1:v]overlay=x=main_w-overlay_w-24:y=main_h-overlay_h-24:format=auto,format=yuv420p[v_wm]", wm)
+    }
 }

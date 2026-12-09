@@ -75,6 +75,10 @@ fun AccountCenterScreen(
     onNavigateToPrivacyTerms: () -> Unit = {},
     onNavigateToSwitchLab: (() -> Unit)? = null,
     onNavigateToUpgradeToPro: () -> Unit = {},
+    onNavigateToCreatorInsights: (() -> Unit)? = null,
+    onNavigateToReportsAppeals: (() -> Unit)? = null,
+    onSwitchAccountSelected: ((com.chroma.studio.data.SavedAccount) -> Unit)? = null,
+    onAddAccountClick: (() -> Unit)? = null,
     onReplayAppTour: (() -> Unit)? = null,
     onBack: () -> Unit,
     onLogout: () -> Unit
@@ -91,6 +95,7 @@ fun AccountCenterScreen(
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showScheduleUpdateSheet by remember { mutableStateOf(false) }
+    var showAccountSwitcherSheet by remember { mutableStateOf(false) }
     val isDebugBuild = remember(context) {
         (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
@@ -819,6 +824,44 @@ fun AccountCenterScreen(
                                 )
                             }
 
+                            if (onNavigateToCreatorInsights != null) {
+                                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                                OneUiSettingsRow(
+                                    title = "Creator Insights & Views",
+                                    subtitle = "Flash views, watch retention & remix analytics",
+                                    icon = Lucide.ChartColumn,
+                                    iconTint = Color(0xFF0A84FF),
+                                    textDark = textDark,
+                                    textMuted = textMuted,
+                                    onClick = { onNavigateToCreatorInsights.invoke() }
+                                )
+                            }
+
+                            if (onNavigateToReportsAppeals != null) {
+                                HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+                                OneUiSettingsRow(
+                                    title = "Safety, Reports & Appeals",
+                                    subtitle = "Track submitted reports and moderation notices",
+                                    icon = Lucide.ShieldCheck,
+                                    iconTint = Color(0xFF10B981),
+                                    textDark = textDark,
+                                    textMuted = textMuted,
+                                    onClick = { onNavigateToReportsAppeals.invoke() }
+                                )
+                            }
+
+                            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+                            OneUiSettingsRow(
+                                title = "Switch Account",
+                                subtitle = "Switch between saved creator accounts on this device",
+                                icon = Lucide.Users,
+                                iconTint = Color(0xFF6366F1),
+                                textDark = textDark,
+                                textMuted = textMuted,
+                                onClick = { showAccountSwitcherSheet = true }
+                            )
+
                             HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
                             OneUiSettingsRow(
@@ -846,8 +889,9 @@ fun AccountCenterScreen(
                         }
                     }
 
-                    // Section 3: Software Updates (Placed at the very end of Settings)
-                    item {
+                    // Section 3: Software Updates (Placed at the very end of Settings; Direct/APK flavor only)
+                    if (com.chroma.studio.BuildConfig.ENABLE_SELF_OTA) {
+                        item {
                         val q = searchQuery.trim().lowercase()
                         val showUpdatesSection = q.isEmpty() || listOf(
                             "update", "updates", "software", "version", "download",
@@ -901,6 +945,7 @@ fun AccountCenterScreen(
                                 }
                             )
                         }
+                        }
                     }
 
                     item {
@@ -947,6 +992,20 @@ fun AccountCenterScreen(
                 AppUpdateManager.cancelScheduledInstall(context)
                 showScheduleUpdateSheet = false
                 ToastManager.showToast("Scheduled install cancelled")
+            }
+        )
+    }
+
+    if (showAccountSwitcherSheet) {
+        AccountSwitcherSheet(
+            activeUid = effectiveUid,
+            onDismiss = { showAccountSwitcherSheet = false },
+            onSwitchAccount = { acct ->
+                com.chroma.studio.data.SavedAccountManager.saveAccount(context, acct)
+                onSwitchAccountSelected?.invoke(acct) ?: onLogout()
+            },
+            onAddAccount = {
+                onAddAccountClick?.invoke() ?: onLogout()
             }
         )
     }

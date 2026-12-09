@@ -175,7 +175,8 @@ fun OneUiCollapsingConversationsScreen(
     onArchiveChat: (ChatConversation) -> Unit,
     onClearChatHistory: (ChatConversation) -> Unit,
     onExportChat: (ChatConversation) -> Unit,
-    onDeleteChat: (ChatConversation) -> Unit
+    onDeleteChat: (ChatConversation) -> Unit,
+    archivedChats: List<ChatConversation> = emptyList()
 ) {
     val colors = LocalChatColors.current
     val density = LocalDensity.current
@@ -190,6 +191,7 @@ fun OneUiCollapsingConversationsScreen(
     var showDeleteSelectedChatsDialog by remember { mutableStateOf(false) }
     var showBiometricLockConfirmationDialog by remember { mutableStateOf(false) }
     var selectedChatForActions by remember { mutableStateOf<ChatConversation?>(null) }
+    var isArchivedExpanded by remember { mutableStateOf(false) }
 
     BackHandler(enabled = isSelectionMode) {
         SoundManager.playReaction()
@@ -868,8 +870,107 @@ fun OneUiCollapsingConversationsScreen(
                     }
                 }
 
+                if (archivedChats.isNotEmpty() && activeTab.equals("all", ignoreCase = true) && searchQuery.isBlank()) {
+                    item(key = "oneui_archived_folder") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(cardBgColor)
+                                .border(1.dp, cardBorderColor, RoundedCornerShape(24.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { isArchivedExpanded = !isArchivedExpanded }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.iosBlue.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    LucideArchive(tint = colors.iosBlue, size = 18.dp)
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Archived Chats",
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colors.textDark
+                                    )
+                                    Text(
+                                        text = if (isArchivedExpanded) "Tap to collapse" else "${archivedChats.size} archived",
+                                        fontSize = 12.5.sp,
+                                        color = colors.textMuted
+                                    )
+                                }
+                                Text(
+                                    text = archivedChats.size.toString(),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.iosBlue
+                                )
+                            }
+                            if (isArchivedExpanded) {
+                                archivedChats.forEach { archChat ->
+                                    HorizontalDivider(color = colors.separator, thickness = 0.5.dp, modifier = Modifier.padding(horizontal = 16.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onChatSelected(archChat.id) }
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .background(colors.iosBlue.copy(alpha = 0.16f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = archChat.name.take(1).uppercase(),
+                                                color = colors.iosBlue,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = archChat.name,
+                                                color = colors.textDark,
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = archChat.messages.lastOrNull()?.text ?: "Tap to open",
+                                                color = colors.textMuted,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        TextButton(onClick = { onArchiveChat(archChat) }) {
+                                            Text("Unarchive", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.iosBlue)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Grouped 26.dp One UI Squircle Conversations Container
-                if (filteredChats.isEmpty()) {
+                if (filteredChats.isEmpty() && archivedChats.isEmpty()) {
                     item(key = "oneui_empty_state") {
                         Box(
                             modifier = Modifier
