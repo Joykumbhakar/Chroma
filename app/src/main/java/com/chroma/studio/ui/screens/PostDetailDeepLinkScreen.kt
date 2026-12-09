@@ -146,7 +146,7 @@ fun PostDetailDeepLinkScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF0381FE))
+                        .background(Color(0xFF0A84FF))
                         .clickable { onOpenFlashReel(post!!.id) }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
@@ -254,25 +254,25 @@ fun PostDetailDeepLinkScreen(
                             fontSize = 13.sp
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
+                            com.chroma.studio.ui.components.ApplePrimaryButton(
+                                text = "Retry",
                                 onClick = { reloadNonce++ },
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text("Retry")
-                            }
-                            OutlinedButton(
+                                height = 40.dp,
+                                cornerRadius = 10.dp
+                            )
+                            com.chroma.studio.ui.components.AppleGlassButton(
+                                text = "Back to Feed",
                                 onClick = onBack,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text("Back to Feed")
-                            }
+                                height = 40.dp,
+                                cornerRadius = 10.dp
+                            )
                         }
                     }
                 }
             }
 
             else -> {
-                val activeWork = post!!
+                val activeWork = post ?: return@Column
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()

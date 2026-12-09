@@ -259,7 +259,7 @@ fun AccountCenterScreen(
     val dividerColor = if (!isDark) Color.Black.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.08f)
     val textDark = if (!isDark) Color(0xFF0A0A0C) else Color(0xFFF2F2F7)
     val textMuted = if (!isDark) Color(0xFF71717A) else Color(0xFF8E8E93)
-    val activeAccent = if (gradientStyle == OneUiGradientStyle.SOLID) Color(0xFF0381FE) else gradientStyle.primaryColor
+    val activeAccent = if (gradientStyle == OneUiGradientStyle.SOLID) Color(0xFF0A84FF) else gradientStyle.primaryColor
 
     val currentExpandedHeightDp = with(density) {
         (maxCollapsePx - collapseOffsetPx).coerceAtLeast(0f).toDp()
@@ -571,7 +571,7 @@ fun AccountCenterScreen(
                                 if (p != null) {
                                     onNavigateToProfileIdentity(p)
                                 } else {
-                                    ToastManager.showToast("Please sign in to customize your profile identity")
+                                    ToastManager.showToast("Sign in to customize your profile identity.")
                                 }
                             }
                         )
@@ -587,9 +587,9 @@ fun AccountCenterScreen(
                             if (p != null) {
                                 action(p)
                             } else if (isLoading) {
-                                ToastManager.showToast("Loading profile... please try again in a moment")
+                                ToastManager.showToast("Loading profile. Try again in a moment.")
                             } else {
-                                ToastManager.showToast("Please sign in to edit profile settings")
+                                ToastManager.showToast("Sign in to edit profile settings.")
                             }
                         }
 
@@ -624,7 +624,7 @@ fun AccountCenterScreen(
                                         title = "Profile & Identity",
                                         subtitle = "Name, avatar, bio, and social handles",
                                         icon = LucideFilled.User,
-                                        iconTint = Color(0xFF0381FE),
+                                        iconTint = Color(0xFF0A84FF),
                                         textDark = textDark,
                                         textMuted = textMuted,
                                         onClick = { withProfile(onNavigateToProfileIdentity) }
@@ -636,7 +636,7 @@ fun AccountCenterScreen(
                                         title = "Security & Access",
                                         subtitle = "Password, biometric lock, and account deletion",
                                         icon = LucideFilled.ShieldCheck,
-                                        iconTint = Color(0xFF0381FE),
+                                        iconTint = Color(0xFF0A84FF),
                                         textDark = textDark,
                                         textMuted = textMuted,
                                         onClick = { withProfile(onNavigateToSecurity) }
@@ -648,7 +648,7 @@ fun AccountCenterScreen(
                                         title = "Privacy & Interaction",
                                         subtitle = "Account visibility, mentions, and blocked accounts",
                                         icon = LucideFilled.Lock,
-                                        iconTint = Color(0xFF0381FE),
+                                        iconTint = Color(0xFF0A84FF),
                                         valueText = if (profile?.isPrivateAccount == true) "Private" else "Public",
                                         textDark = textDark,
                                         textMuted = textMuted,
@@ -661,7 +661,7 @@ fun AccountCenterScreen(
                                         title = "Notifications & Alerts",
                                         subtitle = "Push notifications, tones, and vibration",
                                         icon = LucideFilled.Bell,
-                                        iconTint = Color(0xFF0381FE),
+                                        iconTint = Color(0xFF0A84FF),
                                         valueText = if (profile?.pushNotificationsEnabled == true) "On" else "Off",
                                         textDark = textDark,
                                         textMuted = textMuted,
@@ -686,7 +686,7 @@ fun AccountCenterScreen(
                                         title = "Archived Creatives",
                                         subtitle = "View and restore your archived creations",
                                         icon = LucideFilled.Archive,
-                                        iconTint = Color(0xFF0381FE),
+                                        iconTint = Color(0xFF0A84FF),
                                         textDark = textDark,
                                         textMuted = textMuted,
                                         onClick = { withProfile(onNavigateToArchives) }
@@ -698,7 +698,7 @@ fun AccountCenterScreen(
                                         title = "Your Activity",
                                         subtitle = "Liked, saved, and shared posts history",
                                         icon = LucideFilled.History,
-                                        iconTint = Color(0xFF0381FE),
+                                        iconTint = Color(0xFF0A84FF),
                                         textDark = textDark,
                                         textMuted = textMuted,
                                         onClick = { withProfile(onNavigateToActivityHistory) }
@@ -710,7 +710,7 @@ fun AccountCenterScreen(
                                         title = "Appearance & Themes",
                                         subtitle = "Dark mode, chat bubbles, and accent styling",
                                         icon = LucideFilled.Palette,
-                                        iconTint = Color(0xFF0381FE),
+                                        iconTint = Color(0xFF0A84FF),
                                         valueText = if (isDark) "Dark" else "Light",
                                         textDark = textDark,
                                         textMuted = textMuted,

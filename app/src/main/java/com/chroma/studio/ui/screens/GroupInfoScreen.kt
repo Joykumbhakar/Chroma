@@ -459,7 +459,7 @@ fun GroupInfoScreen(
                                     Column {
                                         Text("Group Invite Link", color = colors.textMain, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Text(
-                                            if (!room.inviteCode.isNullOrBlank()) "Active link ready to share" else "Disabled",
+                                            if (!room.inviteCode.isNullOrBlank()) "Active link ready to share" else "Off",
                                             color = colors.textMuted,
                                             fontSize = 12.sp
                                         )

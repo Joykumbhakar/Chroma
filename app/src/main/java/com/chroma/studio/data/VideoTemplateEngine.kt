@@ -322,7 +322,7 @@ object VideoTemplateEngine {
                             effectIntensity = o.flt("effectIntensity", 0.8f),
                             animationName = o.str("animationName", "NONE"),
                             animationIntensity = o.flt("animationIntensity", 0.8f),
-                            roleColorArgb = o.lng("roleColorArgb", 0xFF0381FE),
+                            roleColorArgb = o.lng("roleColorArgb", 0xFF0A84FF),
                             scale = o.flt("scale", 1f),
                             panX = o.flt("panX", 0f),
                             panY = o.flt("panY", 0f),

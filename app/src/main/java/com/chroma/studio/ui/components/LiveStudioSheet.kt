@@ -187,7 +187,7 @@ fun LiveStudioSheet(
                             Icon(
                                 imageVector = Lucide.Radio,
                                 contentDescription = null,
-                                tint = Color(0xFF0381FE),
+                                tint = Color(0xFF0A84FF),
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
@@ -278,7 +278,7 @@ fun LiveStudioSheet(
                                     .width(if (selected) 20.dp else 0.dp)
                                     .height(2.dp)
                                     .clip(RoundedCornerShape(1.dp))
-                                    .background(if (selected) Color(0xFF0381FE) else Color.Transparent)
+                                    .background(if (selected) Color(0xFF0A84FF) else Color.Transparent)
                             )
                         }
                     }
@@ -462,7 +462,7 @@ fun LiveStudioSheet(
                             text = mode.label,
                             fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) Color(0xFF0381FE) else colors.textMuted,
+                            color = if (active) Color(0xFF0A84FF) else colors.textMuted,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { composerMode = mode }
@@ -495,7 +495,7 @@ fun LiveStudioSheet(
                                     value = noteDraft,
                                     onValueChange = { if (it.length <= 400) noteDraft = it },
                                     textStyle = TextStyle(color = colors.textMain, fontSize = 14.sp),
-                                    cursorBrush = SolidColor(Color(0xFF0381FE)),
+                                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                     keyboardActions = KeyboardActions(onSend = {
                                         if (currentUid.isBlank()) {
@@ -517,7 +517,7 @@ fun LiveStudioSheet(
                                 Icon(
                                     imageVector = Lucide.Send,
                                     contentDescription = "Send",
-                                    tint = if (canSend) Color(0xFF0381FE) else colors.textMuted.copy(alpha = 0.45f),
+                                    tint = if (canSend) Color(0xFF0A84FF) else colors.textMuted.copy(alpha = 0.45f),
                                     modifier = Modifier
                                         .size(20.dp)
                                         .clickable(enabled = canSend) {
@@ -571,7 +571,7 @@ fun LiveStudioSheet(
                                     onValueChange = { paletteHexDraft = it },
                                     singleLine = true,
                                     textStyle = TextStyle(color = colors.textMain, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace),
-                                    cursorBrush = SolidColor(Color(0xFF0381FE)),
+                                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
@@ -588,7 +588,7 @@ fun LiveStudioSheet(
                                     text = "Share (${parsedHexes.size})",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (parsedHexes.isNotEmpty()) Color(0xFF0381FE) else colors.textMuted,
+                                    color = if (parsedHexes.isNotEmpty()) Color(0xFF0A84FF) else colors.textMuted,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable(enabled = parsedHexes.isNotEmpty()) {
@@ -609,7 +609,7 @@ fun LiveStudioSheet(
                                 onValueChange = { if (it.length <= 140) pollQuestionDraft = it },
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textMain, fontSize = 13.5.sp),
-                                cursorBrush = SolidColor(Color(0xFF0381FE)),
+                                cursorBrush = SolidColor(Color(0xFF0A84FF)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
@@ -631,7 +631,7 @@ fun LiveStudioSheet(
                                     onValueChange = { if (it.length <= 50) pollOptionADraft = it },
                                     singleLine = true,
                                     textStyle = TextStyle(color = colors.textMain, fontSize = 12.5.sp),
-                                    cursorBrush = SolidColor(Color(0xFF0381FE)),
+                                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(8.dp))
@@ -648,7 +648,7 @@ fun LiveStudioSheet(
                                     onValueChange = { if (it.length <= 50) pollOptionBDraft = it },
                                     singleLine = true,
                                     textStyle = TextStyle(color = colors.textMain, fontSize = 12.5.sp),
-                                    cursorBrush = SolidColor(Color(0xFF0381FE)),
+                                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(8.dp))
@@ -667,7 +667,7 @@ fun LiveStudioSheet(
                                     text = "Post",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (canSendPoll) Color(0xFF0381FE) else colors.textMuted,
+                                    color = if (canSendPoll) Color(0xFF0A84FF) else colors.textMuted,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable(enabled = canSendPoll) {
@@ -910,7 +910,7 @@ private fun LiveStudioEventRowItem(
                             .background(subtleSurface)
                             .border(
                                 width = 0.5.dp,
-                                color = if (isSelected) Color(0xFF0381FE) else dividerColor,
+                                color = if (isSelected) Color(0xFF0A84FF) else dividerColor,
                                 shape = RoundedCornerShape(8.dp)
                             )
                             .clickable { onVotePoll(opt.id) }
@@ -921,7 +921,7 @@ private fun LiveStudioEventRowItem(
                                     .fillMaxHeight()
                                     .fillMaxWidth(animatedFraction.coerceIn(0f, 1f))
                                     .background(
-                                        if (isSelected) Color(0xFF0381FE).copy(alpha = if (isDark) 0.25f else 0.14f)
+                                        if (isSelected) Color(0xFF0A84FF).copy(alpha = if (isDark) 0.25f else 0.14f)
                                         else dividerColor.copy(alpha = 0.55f)
                                     )
                             )
@@ -937,7 +937,7 @@ private fun LiveStudioEventRowItem(
                                 text = opt.label,
                                 fontSize = 12.5.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (isSelected) Color(0xFF0381FE) else textMain,
+                                color = if (isSelected) Color(0xFF0A84FF) else textMain,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -947,7 +947,7 @@ private fun LiveStudioEventRowItem(
                                     text = "$percent%",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isSelected) Color(0xFF0381FE) else textMuted
+                                    color = if (isSelected) Color(0xFF0A84FF) else textMuted
                                 )
                             }
                         }
@@ -1027,7 +1027,7 @@ private fun parseColorSafe(hex: String): Color {
     return try {
         Color(android.graphics.Color.parseColor(hex))
     } catch (_: Exception) {
-        Color(0xFF0381FE)
+        Color(0xFF0A84FF)
     }
 }
 

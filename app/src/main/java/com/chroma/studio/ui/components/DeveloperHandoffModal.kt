@@ -314,8 +314,8 @@ fun DeveloperHandoffModal(vm: ChromaViewModel, workName: String, onClose: () -> 
                                 width = 2.dp,
                                 brush = androidx.compose.ui.graphics.Brush.linearGradient(
                                     colors = listOf(
-                                        Color(0xFF0381FE), // Brand Blue
-                                        Color(0xFF0072DE), // Cobalt
+                                        Color(0xFF0A84FF), // Brand Blue
+                                        Color(0xFF007AFF), // Cobalt
                                         Color(0xFF38BDF8)  // Sky
                                     )
                                 ),

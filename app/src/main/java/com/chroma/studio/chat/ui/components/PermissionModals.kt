@@ -37,18 +37,18 @@ enum class PermissionRequestType(
     ),
     CAMERA(
         title = "“ChatApp” Would Like to Access the Camera",
-        description = "This enables taking live photos, recording video stories, and sharing visual moments directly within your chats.",
+        description = "Oscellion uses your camera for taking live photos, recording video stories, and sharing visual moments in your chats.",
         buttonText = "Allow Camera"
     ),
     GALLERY(
-        title = "“ChatApp” Would Like to Access Your Photos",
-        description = "ChatApp uses this to let you browse your photo library, preview media in high resolution, and share memories with friends.",
+        title = "“Oscellion” Would Like to Access Your Photos",
+        description = "Oscellion uses this to let you browse your photo library, preview media in high resolution, and share memories with friends.",
         buttonText = "Allow Access"
     ),
     SPEECH(
-        title = "“ChatApp” Would Like to Use Speech Recognition",
-        description = "Voice recognition transcribes your spoken audio into formatted text messages automatically on-device.",
-        buttonText = "Enable Voice Typing"
+        title = "“Oscellion” Would Like to Use Speech Recognition",
+        description = "Speech recognition transcribes your spoken audio into formatted text messages automatically on-device.",
+        buttonText = "Turn On Voice Typing"
     ),
     MUSIC(
         title = "“Oscellion” Would Like to Access Your Music & Audio",

@@ -78,7 +78,7 @@ fun BeveledCheckMark(
     size: Dp = 18.dp
 ) {
     val isDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark
-    val brandBlueBrush = remember { Brush.linearGradient(listOf(Color(0xFF0381FE), Color(0xFF3E91FF))) }
+    val brandBlueBrush = remember { Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF0A84FF))) }
     val transition = updateTransition(targetState = met, label = "checkTransition")
 
     val scale by transition.animateFloat(
@@ -93,7 +93,7 @@ fun BeveledCheckMark(
     }
 
     val borderModifier = if (met) {
-        Modifier.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color(0xFF0072DE))), CircleShape)
+        Modifier.border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.5f), Color(0xFF007AFF))), CircleShape)
     } else {
         Modifier.border(
             width = 0.8.dp,
@@ -180,12 +180,12 @@ fun PasswordDemandItemRow(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(if (isDark) Color(0xFF0381FE).copy(alpha = 0.18f) else Color(0xFFE0F2FE))
+                    .background(if (isDark) Color(0xFF0A84FF).copy(alpha = 0.18f) else Color(0xFFE0F2FE))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = "PASSED",
-                    color = Color(0xFF0381FE),
+                    color = Color(0xFF0A84FF),
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.4.sp
@@ -244,7 +244,7 @@ fun PasswordRequirementChecklist(
                 Icon(
                     imageVector = Lucide.ShieldCheck,
                     contentDescription = null,
-                    tint = if (demands.allMet) Color(0xFF00C853) else Color(0xFF0381FE),
+                    tint = if (demands.allMet) Color(0xFF00C853) else Color(0xFF0A84FF),
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
@@ -258,7 +258,7 @@ fun PasswordRequirementChecklist(
 
             // Met counter badge
             val badgeBrush = if (demands.allMet) {
-                Brush.linearGradient(listOf(Color(0xFF0381FE), Color(0xFF3E91FF)))
+                Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF0A84FF)))
             } else {
                 SolidColor(if (isDark) Color(0xFF222634) else Color(0xFFE2E8F0))
             }
@@ -288,7 +288,7 @@ fun PasswordRequirementChecklist(
         ) {
             val segmentGradient = when {
                 demands.metCount <= 2 -> listOf(Color(0xFFEF4444), Color(0xFFF87171)) // Crimson
-                demands.metCount <= 4 -> listOf(Color(0xFF0381FE), Color(0xFF3E91FF)) // Brand Blue
+                demands.metCount <= 4 -> listOf(Color(0xFF0A84FF), Color(0xFF0A84FF)) // Brand Blue
                 else -> listOf(Color(0xFF00C853), Color(0xFF69F0AE)) // Emerald
             }
             repeat(5) { index ->
@@ -366,7 +366,7 @@ fun StudioBeveledPasswordField(
     val activeBorderColor = when {
         isError -> Color(0xFFFF453A)
         allDemandsMet -> Color(0xFF00C853)
-        isFocused -> Color(0xFF0381FE)
+        isFocused -> Color(0xFF0A84FF)
         else -> fieldBorder
     }
 
@@ -391,7 +391,7 @@ fun StudioBeveledPasswordField(
                 contentDescription = null,
                 tint = when {
                     allDemandsMet -> Color(0xFF00C853)
-                    isFocused || value.isNotEmpty() -> Color(0xFF0381FE)
+                    isFocused || value.isNotEmpty() -> Color(0xFF0A84FF)
                     else -> textMuted
                 },
                 modifier = Modifier.size(17.dp)
@@ -417,7 +417,7 @@ fun StudioBeveledPasswordField(
                         fontWeight = FontWeight.Medium,
                         fontFamily = FontFamily.SansSerif
                     ),
-                    cursorBrush = SolidColor(if (allDemandsMet) Color(0xFF00C853) else Color(0xFF0381FE)),
+                    cursorBrush = SolidColor(if (allDemandsMet) Color(0xFF00C853) else Color(0xFF0A84FF)),
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
@@ -488,7 +488,7 @@ fun StudioBeveledConfirmPasswordField(
     val activeBorderColor = when {
         matches -> Color(0xFF00C853)
         isMismatch -> Color(0xFFFF453A)
-        isFocused -> Color(0xFF0381FE)
+        isFocused -> Color(0xFF0A84FF)
         else -> fieldBorder
     }
 
@@ -515,7 +515,7 @@ fun StudioBeveledConfirmPasswordField(
                     tint = when {
                         matches -> Color(0xFF00C853)
                         isMismatch -> Color(0xFFFF453A)
-                        isFocused || value.isNotEmpty() -> Color(0xFF0381FE)
+                        isFocused || value.isNotEmpty() -> Color(0xFF0A84FF)
                         else -> textMuted
                     },
                     modifier = Modifier.size(17.dp)
@@ -541,7 +541,7 @@ fun StudioBeveledConfirmPasswordField(
                             fontWeight = FontWeight.Medium,
                             fontFamily = FontFamily.SansSerif
                         ),
-                        cursorBrush = SolidColor(if (matches) Color(0xFF00C853) else Color(0xFF0381FE)),
+                        cursorBrush = SolidColor(if (matches) Color(0xFF00C853) else Color(0xFF0A84FF)),
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,

@@ -1448,7 +1448,7 @@ private fun StepGroupDetails(
                                         color = colors.textDark
                                     )
                                     Text(
-                                        text = if (inviteLinkEnabled) "Share link to let friends join directly" else "Disabled",
+                                        text = if (inviteLinkEnabled) "Share link to let friends join directly" else "Off",
                                         fontSize = 12.sp,
                                         color = colors.textMuted
                                     )

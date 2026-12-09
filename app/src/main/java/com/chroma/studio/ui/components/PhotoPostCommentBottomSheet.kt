@@ -182,7 +182,7 @@ import kotlin.math.sin
 // 1. DESIGN TOKENS & MOTION CURVES
 // ============================================================================
 private val Blue400 = Color(0xFF38BDF8)
-private val Blue600 = Color(0xFF0381FE)
+private val Blue600 = Color(0xFF0A84FF)
 private val Blue700 = Color(0xFF0066CC)
 private val Rose500 = Color(0xFFF43F5E)
 private val Emerald400 = Color(0xFF34D399)
@@ -249,7 +249,7 @@ private fun commentSheetPalette(isDark: Boolean): CommentSheetPalette =
 // ============================================================================
 enum class AvatarStyle(val start: Color, val end: Color) {
     CLASSIC_MAC(Color(0xFFE2E5E9), Color(0xFF9BA2AE)),
-    ROYAL_BLUE(Color(0xFF0381FE), Color(0xFF0052B4)),
+    ROYAL_BLUE(Color(0xFF0A84FF), Color(0xFF0052B4)),
     EMERALD_FOCUS(Color(0xFF059669), Color(0xFF064E3B)),
     AMETHYST_DARK(Color(0xFF0284C7), Color(0xFF075985)),
     CRIMSON_VELVET(Color(0xFFBE123C), Color(0xFF881337)),
@@ -4847,10 +4847,11 @@ private fun ReportCommentDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { selected = reason }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        RadioButton(selected = selected == reason, onClick = { selected = reason })
+                        AppleRadioControl(selected = selected == reason, onClick = { selected = reason })
                         Text(text = reason, fontSize = 13.5.sp, color = palette.textPrimary)
                     }
                 }

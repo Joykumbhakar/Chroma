@@ -910,7 +910,7 @@ private fun ExpandedRecordingView(
             }
 
             // Send voice note button (Matches active globe theme accent)
-            val sendAccent = globeStyle.previewGradient.getOrNull(1) ?: Color(0xFF0381FE)
+            val sendAccent = globeStyle.previewGradient.getOrNull(1) ?: Color(0xFF0A84FF)
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(18.dp))
@@ -951,8 +951,8 @@ fun getGlobePalette(style: com.chroma.studio.chat.data.VoiceGlobeStyleType): Glo
             waveColor = Color(0xFF38BDF8)
         )
         com.chroma.studio.chat.data.VoiceGlobeStyleType.CHROMATIC_3D -> GlobePalette(
-            coreColors = listOf(Color(0xFFBAE6FD), Color(0xFF0381FE), Color(0xFF0052B4), Color(0xFF081A36)),
-            blob1 = listOf(Color(0xFF38BDF8).copy(alpha = 0.85f), Color(0xFF0381FE).copy(alpha = 0f)),
+            coreColors = listOf(Color(0xFFBAE6FD), Color(0xFF0A84FF), Color(0xFF0052B4), Color(0xFF081A36)),
+            blob1 = listOf(Color(0xFF38BDF8).copy(alpha = 0.85f), Color(0xFF0A84FF).copy(alpha = 0f)),
             blob2 = listOf(Color(0xFFFFFFFF).copy(alpha = 0.75f), Color(0xFFE0F2FE).copy(alpha = 0f)),
             blob3 = listOf(Color(0xFF60A5FA).copy(alpha = 0.7f), Color.Transparent),
             waveColor = Color(0xFF38BDF8)

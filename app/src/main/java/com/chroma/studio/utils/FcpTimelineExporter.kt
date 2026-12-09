@@ -973,7 +973,7 @@ object FcpTimelineExporter {
 
                 val customAudioFile = customAudio?.let { getLocalMediaFile(it.uri, isAudio = true) }
                 val activeRemixConfig = remixConfig?.takeIf {
-                    it.mode.isVisualComposite && it.sourceLocalVideoUri.isNotBlank()
+                    it.shouldRenderVisualComposite(clips.map { c -> c.uri.toString() })
                 }
                 val remixSourceFile = activeRemixConfig?.let {
                     getLocalMediaFile(Uri.parse(it.sourceLocalVideoUri), isAudio = false)
@@ -1033,14 +1033,18 @@ object FcpTimelineExporter {
                         }
                     }.getOrNull()
                 } else if (hasVisualRemix && activeRemixConfig?.mode == com.chroma.studio.model.FlashRemixMode.GREEN_SCREEN) {
-                    val primaryCreatorFile = clipSpecs.firstOrNull { !it.isImage }?.file
-                    if (primaryCreatorFile != null) {
+                    val gsSubjectFile = if (activeRemixConfig.swapPanels) {
+                        remixSourceFile
+                    } else {
+                        clipSpecs.firstOrNull { !it.isImage }?.file ?: clipSpecs.firstOrNull()?.file
+                    }
+                    if (gsSubjectFile != null) {
                         val fgW = FcpRemixFilterGraphBuilder.roundEven((finalW * 0.62f).roundToInt())
                         val fgH = FcpRemixFilterGraphBuilder.roundEven((finalH * 0.62f).roundToInt())
                         val outMaskFile = File(context.cacheDir, "fcp_gs_mask_${System.currentTimeMillis()}.png")
                         GreenScreenSelfieSegmenter.createCreatorCutoutMaskPng(
                             context = context,
-                            creatorVideoFile = primaryCreatorFile,
+                            creatorVideoFile = gsSubjectFile,
                             maskWidth = fgW,
                             maskHeight = fgH,
                             outFile = outMaskFile
@@ -1135,10 +1139,7 @@ object FcpTimelineExporter {
 
                     val remixSourceInputIndex = if (hasVisualRemix && remixSourceFile != null) {
                         val cfg = activeRemixConfig!!
-                        if (cfg.mode.isSimultaneousSplitOrOverlay &&
-                            cfg.loopOriginalToMatchCreator &&
-                            creatorDurationSec > ((cfg.sourceDurationMs / 1000f) + 0.15f)
-                        ) {
+                        if (cfg.mode.isSimultaneousSplitOrOverlay && cfg.loopOriginalToMatchCreator) {
                             cmdArgs.add("-stream_loop"); cmdArgs.add("-1")
                         }
                         cmdArgs.add("-i")
@@ -1147,6 +1148,9 @@ object FcpTimelineExporter {
                     } else null
 
                     val remixMaskInputIndex = if (!compatibilityMode && remixSourceInputIndex != null && remixPipMaskFile != null) {
+                        cmdArgs.add("-loop"); cmdArgs.add("1")
+                        cmdArgs.add("-framerate"); cmdArgs.add(targetFps.toString())
+                        cmdArgs.add("-t"); cmdArgs.add(String.format(Locale.US, "%.3f", creatorDurationSec.coerceAtLeast(0.5f)))
                         cmdArgs.add("-i")
                         cmdArgs.add(remixPipMaskFile.absolutePath)
                         nextInputIdx++
@@ -1529,7 +1533,7 @@ object FcpTimelineExporter {
 
                     // Dual-stream Remix compositing (Side-by-Side, Top-Bottom, PiP React, Sequence After, Stitch)
                     if (hasVisualRemix && remixSourceInputIndex != null && activeRemixConfig != null) {
-                        val creatorHasAnyAudio = clipSpecs.any { !it.isImage && it.hasAudio }
+                        val creatorHasStream = finalAudioStream.isNotBlank() || clipSpecs.any { !it.isImage && it.hasAudio }
                         val remixStage = FcpRemixFilterGraphBuilder.buildRemixStage(
                             remixInputIndex = remixSourceInputIndex,
                             maskInputIndex = remixMaskInputIndex,
@@ -1541,7 +1545,7 @@ object FcpTimelineExporter {
                             targetH = finalH,
                             targetFps = targetFps,
                             sourceHasAudio = remixSourceHasAudio,
-                            creatorHasAudio = creatorHasAnyAudio,
+                            creatorHasAudio = creatorHasStream,
                             compatibilityMode = compatibilityMode
                         )
                         if (remixStage.filterFragment.isNotBlank()) {

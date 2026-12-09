@@ -199,14 +199,14 @@ data class PillSwitchColors(
             @Composable
             get() = PillSwitchColors(
                 offTrackColor = if (isAppInDark) Color(0xFF39393D) else Color(0xFFE9E9EA),
-                onTrackColor = Color(0xFF0381FE),
+                onTrackColor = Color(0xFF0A84FF),
                 thumbColor = Color.White
             )
 
         /** Card 01: Cobalt / Brand Blue Accent (#E3E3E6 -> #0381FE) */
         val Indigo = PillSwitchColors(
             offTrackColor = Color(0xFFE3E3E6),
-            onTrackColor = Color(0xFF0381FE),
+            onTrackColor = Color(0xFF0A84FF),
             thumbColor = Color.White
         )
 
@@ -986,7 +986,7 @@ private fun ToggleShowcaseContent(
                             .clip(CircleShape)
                             .background(
                                 if (isSelected) {
-                                    Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
+                                    Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF)))
                                 } else {
                                     SolidColor(colors.cardSurfaceElevated)
                                 }

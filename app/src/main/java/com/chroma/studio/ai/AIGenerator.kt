@@ -38,7 +38,7 @@ object AIGenerator {
                 ]
               }
             ]
-            Important: "color" must be a signed 32-bit ARGB integer (e.g. -65536 for 0xFFFF0000 Red, -16744194 for 0xFF0381FE Blue).
+            Important: "color" must be a signed 32-bit ARGB integer (e.g. -65536 for 0xFFFF0000 Red, -16744194 for 0xFF0A84FF Blue).
             If the user provides an image, match its vibe, color palette, and general composition.
         """.trimIndent()
 

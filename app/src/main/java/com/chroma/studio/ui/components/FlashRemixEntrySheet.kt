@@ -476,7 +476,7 @@ fun FlashRemixEntrySheet(
                                                     text = if (loadingThis) {
                                                         "Preparing video..."
                                                     } else if (!card.enabled) {
-                                                        "Disabled by creator"
+                                                        "Turned off by creator"
                                                     } else {
                                                         card.subtitle
                                                     },
@@ -665,7 +665,7 @@ private fun StitchHookTrimmerStep(
                     fontSize = 11.sp
                 )
             }
-            RangeSlider(
+            AppleRangeSlider(
                 value = trimStartMs.toFloat()..trimEndMs.toFloat(),
                 valueRange = 0f..totalMs.toFloat(),
                 onValueChange = { range ->
@@ -687,10 +687,7 @@ private fun StitchHookTrimmerStep(
                     trimStartMs = adjusted.first
                     trimEndMs = adjusted.second
                 },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFFFF375F),
-                    activeTrackColor = Color(0xFFFF375F)
-                )
+                activeColor = Color(0xFFFF375F)
             )
         }
 
@@ -732,23 +729,13 @@ private fun StitchHookTrimmerStep(
             }
         }
 
-        Button(
+        ApplePrimaryButton(
+            text = "Continue to Film",
             onClick = { onConfirm(trimStartMs, trimEndMs) },
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = colors.primary,
-                contentColor = colors.onPrimary
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp)
-        ) {
-            Text(
-                text = "Next: Film Reply",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
+            height = 46.dp,
+            cornerRadius = 12.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 

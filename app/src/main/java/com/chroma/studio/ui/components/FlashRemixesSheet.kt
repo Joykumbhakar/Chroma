@@ -125,8 +125,9 @@ fun FlashRemixesSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            val displayCount = if (isLoading && remixes.isEmpty()) sourceVideo.remixCount else remixes.size
                             Text(
-                                text = "Remixes (${remixes.size.coerceAtLeast(sourceVideo.remixCount)})",
+                                text = "Remixes ($displayCount)",
                                 color = colors.textMain,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold
@@ -138,7 +139,7 @@ fun FlashRemixesSheet(
                                 fontSize = 12.sp
                             )
                         }
-                        if (onRemixNow != null && !sourceVideo.turnOffRemix) {
+                        if (onRemixNow != null && com.chroma.studio.model.FlashRemixPolicy.canAnyRemix(sourceVideo)) {
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))

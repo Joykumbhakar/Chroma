@@ -355,7 +355,7 @@ fun FlashVideoChatCard(
                             .studioBevel(cornerRadius = 10.dp, borderWidth = 0.6.dp)
                             .background(
                                 Brush.horizontalGradient(
-                                    listOf(Color(0xFF0381FE), Color(0xFF00C6FF))
+                                    listOf(Color(0xFF0A84FF), Color(0xFF00C6FF))
                                 )
                             )
                             .padding(horizontal = 7.dp, vertical = 3.dp)

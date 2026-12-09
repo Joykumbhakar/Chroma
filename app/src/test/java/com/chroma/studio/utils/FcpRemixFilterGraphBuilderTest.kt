@@ -175,8 +175,27 @@ class FcpRemixFilterGraphBuilderTest {
             creatorHasAudio = true,
             compatibilityMode = false
         )
+        assertTrue(primary.filterFragment.contains("[1:v]trim=start=0:end=9.000,setpts=PTS-STARTPTS,scale=1080:1920"))
         assertTrue(primary.filterFragment.contains("alphamerge[v_gs_fg]"))
         assertTrue(primary.filterFragment.contains("[v_gs_bg][v_gs_fg]overlay=x="))
+
+        val swapped = FcpRemixFilterGraphBuilder.buildRemixStage(
+            remixInputIndex = 1,
+            maskInputIndex = 2,
+            creatorVideoStream = "[v_clip_0]",
+            creatorAudioStream = "[a_clip_0]",
+            creatorDurationSec = 9f,
+            config = baseConfig(FlashRemixMode.GREEN_SCREEN, swapPanels = true),
+            targetW = 1080,
+            targetH = 1920,
+            targetFps = 30,
+            sourceHasAudio = true,
+            creatorHasAudio = true,
+            compatibilityMode = false
+        )
+        assertTrue(swapped.filterFragment.contains("[v_clip_0]trim=start=0:end=9.000,setpts=PTS-STARTPTS,scale=1080:1920"))
+        assertTrue(swapped.filterFragment.contains("[1:v]trim=start=0:end=9.000,setpts=PTS-STARTPTS,scale=670:1190"))
+        assertTrue(swapped.filterFragment.contains("alphamerge[v_gs_fg]"))
 
         val compat = FcpRemixFilterGraphBuilder.buildRemixStage(
             remixInputIndex = 1,
@@ -204,5 +223,24 @@ class FcpRemixFilterGraphBuilderTest {
             outputLabel = "[v_wm]"
         )
         assertEquals("[0:v][1:v]overlay=x=main_w-overlay_w-24:y=main_h-overlay_h-24:format=auto,format=yuv420p[v_wm]", wm)
+    }
+
+    @Test
+    fun exporterNormalizedSilentCreatorAudioStreamIsConsumedWithoutDanglingPad() {
+        val res = FcpRemixFilterGraphBuilder.buildRemixStage(
+            remixInputIndex = 1,
+            maskInputIndex = null,
+            creatorVideoStream = "[v_clip_0]",
+            creatorAudioStream = "[a_clip_0]",
+            creatorDurationSec = 4f,
+            config = baseConfig(FlashRemixMode.SIDE_BY_SIDE),
+            targetW = 1080,
+            targetH = 1920,
+            targetFps = 30,
+            sourceHasAudio = true,
+            creatorHasAudio = true
+        )
+        assertTrue(res.filterFragment.contains("[a_clip_0]aformat=sample_rates=44100"))
+        assertTrue(res.filterFragment.contains("[1:a]aformat=sample_rates=44100"))
     }
 }

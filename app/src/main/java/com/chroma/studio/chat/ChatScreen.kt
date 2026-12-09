@@ -4909,45 +4909,27 @@ private fun ChatLocationPickerDialog(
     val resolvedLat = remember(activeChatId, lastGps) { lastGps?.latitude ?: 37.7749 }
     val resolvedLng = remember(activeChatId, lastGps) { lastGps?.longitude ?: -122.4194 }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LucideMapPin(tint = colors.iosBlue, size = 20.dp)
-                Text("Share Location", fontWeight = FontWeight.Bold)
-            }
+    com.chroma.studio.ui.components.AppleDialog(
+        title = "Share Location",
+        message = if (lastGps != null) {
+            String.format(java.util.Locale.US, "GPS Ready: %.4f, %.4f", resolvedLat, resolvedLng)
+        } else {
+            "Enter a place, landmark, or address to drop a pin in chat."
         },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = if (lastGps != null) {
-                        String.format(java.util.Locale.US, "GPS Ready: %.4f, %.4f", resolvedLat, resolvedLng)
-                    } else {
-                        "Enter a place, landmark, or address to drop a Maps pin in chat:"
-                    },
-                    fontSize = 13.sp,
-                    color = colors.textMuted
-                )
-                OutlinedTextField(
-                    value = customLabel,
-                    onValueChange = { customLabel = it },
-                    singleLine = true,
-                    label = { Text("Place or label") },
-                    placeholder = { Text("e.g., Central Park, New York") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSendLocation(resolvedLat, resolvedLng, customLabel.trim().ifBlank { "Shared Location" }) }) {
-                Text("Send Pin")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+        primaryButtonText = "Send Pin",
+        onPrimaryClick = { onSendLocation(resolvedLat, resolvedLng, customLabel.trim().ifBlank { "Shared Location" }) },
+        secondaryButtonText = "Cancel",
+        onSecondaryClick = onDismiss,
+        onDismiss = onDismiss,
+        customContent = {
+            OutlinedTextField(
+                value = customLabel,
+                onValueChange = { customLabel = it },
+                singleLine = true,
+                label = { Text("Place or label") },
+                placeholder = { Text("e.g., Central Park, New York") },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     )
 }
@@ -4971,29 +4953,19 @@ private fun ChatScheduleMessageDialog(
     var selectedPresetIdx by remember { mutableIntStateOf(0) }
     val timeFmt = remember { java.text.SimpleDateFormat("EEE, h:mm a", java.util.Locale.getDefault()) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Lucide.Clock,
-                    contentDescription = null,
-                    tint = colors.iosBlue,
-                    modifier = Modifier.size(20.dp)
-                )
-                Text("Schedule Message", fontWeight = FontWeight.Bold)
-            }
+    com.chroma.studio.ui.components.AppleDialog(
+        title = "Schedule Message",
+        message = "Send \"${draftPreview.take(60)}\":",
+        primaryButtonText = "Schedule",
+        onPrimaryClick = {
+            val sendAt = presets[selectedPresetIdx].second
+            onSchedule(sendAt, timeFmt.format(java.util.Date(sendAt)))
         },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Send \"${draftPreview.take(60)}\" at:",
-                    fontSize = 13.sp,
-                    color = colors.textMuted
-                )
+        secondaryButtonText = "Cancel",
+        onSecondaryClick = onDismiss,
+        onDismiss = onDismiss,
+        customContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 presets.forEachIndexed { idx, (label, ts) ->
                     val selected = selectedPresetIdx == idx
                     Row(
@@ -5002,28 +4974,15 @@ private fun ChatScheduleMessageDialog(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (selected) colors.iosBlue.copy(alpha = 0.14f) else colors.cardBg)
                             .clickable { selectedPresetIdx = idx }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
-                        Text(timeFmt.format(java.util.Date(ts)), fontSize = 12.sp, color = colors.iosBlue)
+                        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
+                        Text(timeFmt.format(java.util.Date(ts)), fontSize = 11.sp, color = colors.iosBlue)
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val sendAt = presets[selectedPresetIdx].second
-                    onSchedule(sendAt, timeFmt.format(java.util.Date(sendAt)))
-                }
-            ) {
-                Text("Schedule")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }
@@ -6014,7 +5973,7 @@ private fun ChatConversationsListHost(
             onSwitchToOneUiLayout = {
                 useOneUiHeaderMode = true
                 chatUiPrefs.edit().putBoolean("one_ui_header_mode", true).apply()
-                onToast("Switched to Samsung One UI Header")
+                onToast("Switched to Large Title Header")
             }
         )
     }

@@ -434,7 +434,7 @@ fun OscellionPinIndicatorBoxes(
                     .background(
                         when {
                             isError -> Color(0xFFEF4444).copy(alpha = 0.20f)
-                            isActive -> Color(0xFF0381FE).copy(alpha = 0.16f)
+                            isActive -> Color(0xFF0A84FF).copy(alpha = 0.16f)
                             isFilled -> Color.White.copy(alpha = 0.18f)
                             else -> Color.White.copy(alpha = 0.08f)
                         }
@@ -443,7 +443,7 @@ fun OscellionPinIndicatorBoxes(
                         width = if (isActive || isError) 1.5.dp else 1.dp,
                         color = when {
                             isError -> Color(0xFFEF4444)
-                            isActive -> Color(0xFF0381FE)
+                            isActive -> Color(0xFF0A84FF)
                             isFilled -> Color.White.copy(alpha = 0.55f)
                             else -> Color.White.copy(alpha = 0.22f)
                         },

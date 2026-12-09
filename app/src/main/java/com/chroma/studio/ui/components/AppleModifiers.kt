@@ -368,7 +368,7 @@ fun IosAvatarView(
  * - Close / Only Friend (Unseen): Green ring
  * - Seen / Viewed: Neutral Apple System Gray ring
  */
-val AppleStatusSolidBlue = Color(0xFF0381FE) // Apple System Blue (plain solid Blue)
+val AppleStatusSolidBlue = Color(0xFF0A84FF) // Apple System Blue (plain solid Blue)
 val AppleStatusCloseFriendGreen = Color(0xFF00C853) // Vivid Emerald Green (matches OnlyFriendEmerald)
 
 val AppleStatusGoldGradient = listOf(
@@ -389,15 +389,15 @@ val AppleStatusOnlyFriendGradient = listOf(
 
 val AppleStatusVibrantGradient = listOf(
     Color(0xFFFF2D55), // Hot Rose / Coral
-    Color(0xFF0072DE), // Brand Cobalt
-    Color(0xFF0381FE), // Apple Blue
+    Color(0xFF007AFF), // Brand Cobalt
+    Color(0xFF0A84FF), // Apple Blue
     Color(0xFF00C6FF), // Bright Cyan
     Color(0xFFFF9500), // Amber
     Color(0xFFFF2D55)  // Loop to Hot Rose
 )
 
 val AppleStatusBlueGradient = listOf(
-    Color(0xFF0381FE), // Apple System Blue
+    Color(0xFF0A84FF), // Apple System Blue
     Color(0xFF00C6FF)  // Simple Sky Blue
 )
 
@@ -466,11 +466,11 @@ fun AppleStatusAvatar(
             )
             isUploading -> Brush.sweepGradient(
                 listOf(
-                    Color(0xFF0381FE),
-                    Color(0xFF0072DE),
+                    Color(0xFF0A84FF),
+                    Color(0xFF007AFF),
                     Color(0xFF38BDF8),
                     Color(0xFF0052B4),
-                    Color(0xFF0381FE)
+                    Color(0xFF0A84FF)
                 )
             )
             hasStatus -> getAppleStatusRingBrush(
@@ -610,7 +610,7 @@ fun AppleStatusAvatar(
                         if (showAddBadge) {
                             Modifier.border(
                                 1.5.dp,
-                                if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0381FE).copy(alpha = 0.22f),
+                                if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFF0A84FF).copy(alpha = 0.22f),
                                 CircleShape
                             )
                         } else Modifier
@@ -664,11 +664,11 @@ fun AppleStatusAvatar(
                     .size(22.dp)
                     .align(Alignment.BottomEnd)
                     .offset(x = 0.dp, y = 0.dp)
-                    .shadow(elevation = 2.dp, shape = CircleShape, spotColor = Color(0xFF0381FE).copy(alpha = 0.4f))
+                    .shadow(elevation = 2.dp, shape = CircleShape, spotColor = Color(0xFF0A84FF).copy(alpha = 0.4f))
                     .background(gapColor, CircleShape)
                     .padding(2.dp)
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(listOf(Color(0xFF0381FE), Color(0xFF0051D5)))),
+                    .background(Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF0051D5)))),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(
@@ -690,7 +690,7 @@ fun AppleStatusAvatar(
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF0381FE), Color(0xFF0051D5))
+                            listOf(Color(0xFF0A84FF), Color(0xFF0051D5))
                         )
                     )
                     .then(
@@ -805,7 +805,7 @@ fun IosSegmentedControl(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(5.dp))
-                                    .background(if (isSelected) Color(0xFF0381FE) else Color(0x308E8E93))
+                                    .background(if (isSelected) Color(0xFF0A84FF) else Color(0x308E8E93))
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
                                 Text(
@@ -930,7 +930,7 @@ fun IosIconSegmentedControl(
     selectedIndex: Int,
     onItemSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    selectedColor: Color = Color(0xFF0381FE),
+    selectedColor: Color = Color(0xFF0A84FF),
     unselectedColor: Color = Color(0xFF8E8E93)
 ) {
     ProfileSeamlessTabBar(
@@ -959,7 +959,7 @@ fun VoiceWaveform(isRecording: Boolean) {
                         .clip(CircleShape)
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF30D158), Color(0xFF0381FE))
+                                listOf(Color(0xFF30D158), Color(0xFF0A84FF))
                             )
                         )
                 )
@@ -997,7 +997,7 @@ fun VoiceWaveform(isRecording: Boolean) {
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0xFF30D158), Color(0xFF0381FE))
+                            listOf(Color(0xFF30D158), Color(0xFF0A84FF))
                         )
                     )
             )

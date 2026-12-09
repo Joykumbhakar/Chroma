@@ -580,14 +580,14 @@ fun ConversationsScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF0381FE).copy(alpha = 0.12f))
+                                            .background(Color(0xFF0A84FF).copy(alpha = 0.12f))
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
                                             text = "$totalUnread unread",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0381FE)
+                                            color = Color(0xFF0A84FF)
                                         )
                                     }
                                 }
@@ -1522,11 +1522,11 @@ private fun IosStoryAvatarItem(
                 !showRing -> SolidColor(Color.Transparent)
                 !seen -> Brush.sweepGradient(
                     listOf(
-                        Color(0xFF0381FE),
+                        Color(0xFF0A84FF),
                         Color(0xFF5856D6),
                         Color(0xFFFF2D55),
                         Color(0xFFFF9500),
-                        Color(0xFF0381FE)
+                        Color(0xFF0A84FF)
                     )
                 )
                 else -> Brush.linearGradient(
@@ -1763,7 +1763,7 @@ private fun IosConversationListRow(
                     modifier = Modifier
                         .fillMaxHeight()
                         .width(80.dp)
-                        .background(Color(0xFF0381FE))
+                        .background(Color(0xFF0A84FF))
                         .clickable {
                             SoundManager.playReaction()
                             coroutineScope.launch {
@@ -2072,7 +2072,7 @@ private fun IosConversationListRow(
                                         status = lastMsg.status,
                                         isOutgoing = true,
                                         normalTint = if (colors.isLight) Color(0xFF71717A) else Color(0xFF8696A0),
-                                        readTint = if (colors.isLight) Color(0xFF0381FE) else Color(0xFF53BDEB),
+                                        readTint = if (colors.isLight) Color(0xFF0A84FF) else Color(0xFF53BDEB),
                                         pendingTint = if (colors.isLight) Color(0xFF71717A) else Color(0xFF8696A0),
                                         errorTint = Color(0xFFEF4444),
                                         size = 13.dp

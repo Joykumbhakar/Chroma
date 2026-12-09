@@ -127,10 +127,10 @@ fun OneUiViewingArea(
                                 .background(if (isDark) Color.White else Color.Black)
                         )
                         Text(
-                            text = "ONE UI • ${title.uppercase()}",
+                            text = title.uppercase(),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
+                            color = colors.appleBlue,
                             letterSpacing = 0.6.sp
                         )
                     }
@@ -406,7 +406,7 @@ fun getAppleCleanIconGradient(baseColor: Color): List<Color> {
     val g = baseColor.green
     val b = baseColor.blue
 
-    // Blue family (e.g. 0xFF0381FE, 0xFF0381FE, 0xFF0095FF)
+    // Blue family (e.g. 0xFF0A84FF, 0xFF0A84FF, 0xFF0095FF)
     if (b > 0.70f && r < 0.35f) {
         return listOf(Color(0xFF0055FF), Color(0xFF0022CC))
     }
@@ -428,7 +428,7 @@ fun getAppleCleanIconGradient(baseColor: Color): List<Color> {
     }
     // Purple / Violet family mapped to professional blue
     if (r in 0.45f..0.85f && g < 0.45f && b > 0.70f) {
-        return listOf(Color(0xFF0381FE), Color(0xFF0052B4))
+        return listOf(Color(0xFF0A84FF), Color(0xFF0052B4))
     }
     // Pink / Magenta family (e.g. 0xFFFF2D55, 0xFFEC4899)
     if (r > 0.85f && g < 0.35f && b in 0.30f..0.60f) {
@@ -517,7 +517,7 @@ fun OneUiSettingsNavRow(
     val isDark = isAppInDark
     val textDark = if (isDark) Color.White else Color(0xFF0F172A)
     val textMuted = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
-    val effectiveTint = if (iconTint != Color(0xFF0055FF) && iconTint != Color(0xFF0381FE)) iconTint else iconColor
+    val effectiveTint = if (iconTint != Color(0xFF0055FF) && iconTint != Color(0xFF0A84FF)) iconTint else iconColor
 
     Row(
         modifier = modifier
@@ -596,19 +596,19 @@ fun OneUiSettingsToggleRow(
     title: String,
     subtitle: String? = null,
     icon: ImageVector? = null,
-    iconColor: Color = Color(0xFF0055FF),
+    iconColor: Color = Color(0xFF0A84FF),
     iconTint: Color = iconColor,
     iconGradient: List<Color>? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     infoOnClick: (() -> Unit)? = null,
-    activeTrackColor: Color = Color(0xFF0055FF),
+    activeTrackColor: Color = Color.Unspecified,
     modifier: Modifier = Modifier
 ) {
     val isDark = isAppInDark
     val textDark = if (isDark) Color.White else Color(0xFF0F172A)
     val textMuted = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
-    val effectiveTint = if (iconTint != Color(0xFF0055FF) && iconTint != Color(0xFF0381FE)) iconTint else iconColor
+    val effectiveTint = if (iconTint != Color(0xFF0055FF) && iconTint != Color(0xFF0A84FF)) iconTint else iconColor
 
     Row(
         modifier = modifier
@@ -696,7 +696,7 @@ fun OneUiSettingsToggleRow(
 fun OneUiSettingsSliderRow(
     title: String,
     valueText: String,
-    valueTextColor: Color = Color(0xFF0381FE),
+    valueTextColor: Color = Color(0xFF0A84FF),
     icon: ImageVector? = null,
     iconColor: Color = Color(0xFF0055FF),
     iconTint: Color = iconColor,
@@ -709,7 +709,7 @@ fun OneUiSettingsSliderRow(
 ) {
     val isDark = isAppInDark
     val textDark = if (isDark) Color.White else Color(0xFF0F172A)
-    val effectiveTint = if (iconTint != Color(0xFF0055FF) && iconTint != Color(0xFF0381FE)) iconTint else iconColor
+    val effectiveTint = if (iconTint != Color(0xFF0055FF) && iconTint != Color(0xFF0A84FF)) iconTint else iconColor
 
     Column(
         modifier = modifier
@@ -742,31 +742,27 @@ fun OneUiSettingsSliderRow(
                 )
             }
 
+            val colors = LocalOscellionColors.current
             Surface(
                 shape = CircleShape,
-                color = valueTextColor.copy(alpha = 0.12f)
+                color = colors.appleBlue.copy(alpha = 0.12f)
             ) {
                 Text(
                     text = valueText,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = valueTextColor,
+                    color = colors.appleBlue,
                     fontFamily = InterFontFamily,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                 )
             }
         }
 
-        Slider(
+        AppleSlider(
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange,
             steps = steps,
-            colors = SliderDefaults.colors(
-                thumbColor = Color(0xFF0381FE),
-                activeTrackColor = Color(0xFF0381FE),
-                inactiveTrackColor = if (isDark) Color(0xFF1E293B) else Color(0xFFE2E8F0)
-            ),
             modifier = Modifier.fillMaxWidth()
         )
     }

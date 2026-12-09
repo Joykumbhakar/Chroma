@@ -47,7 +47,7 @@ data class VerifiedBadgeStyle(
 
 val VerifiedBadgeBlueGradient = listOf(
     Color(0xFF3B82F6),
-    Color(0xFF0381FE),
+    Color(0xFF0A84FF),
     Color(0xFF1D4ED8)
 )
 
@@ -59,7 +59,7 @@ val VerifiedBadgeGoldGradient = listOf(
 
 val VerifiedBadgeChromaGradient = listOf(
     Color(0xFF00F5FF),
-    Color(0xFF0381FE),
+    Color(0xFF0A84FF),
     Color(0xFF0052B4)
 )
 
@@ -200,7 +200,7 @@ val AllVerifiedBadgeStyles: List<VerifiedBadgeStyle> = listOf(
         key = "chroma",
         label = "Chroma Prism",
         gradient = VerifiedBadgeChromaGradient,
-        glowColor = Color(0xFF0381FE),
+        glowColor = Color(0xFF0A84FF),
         autoShimmer = true
     )
 )

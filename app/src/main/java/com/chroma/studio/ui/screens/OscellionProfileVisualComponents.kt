@@ -2544,18 +2544,13 @@ private fun ProfileMusicControlPanel(
                 fontFamily = FontFamily.Monospace,
                 color = if (isDark) Color(0xFFCBD5E1) else Color(0xFF52525B)
             )
-            Slider(
+            com.chroma.studio.ui.components.AppleJellySlider(
                 value = progress,
                 onValueChange = onSeek,
                 onValueChangeFinished = onSeekFinished,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(20.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = OscellionProfilePalette.BlueAccent,
-                    inactiveTrackColor = if (isDark) Color(0xFF334155) else Color(0xFFD1D5DB)
-                )
+                activeColor = Color(0xFF0A84FF),
+                inactiveColor = if (isDark) Color(0xFF39393D) else Color(0xFFE5E5EA),
+                modifier = Modifier.weight(1f)
             )
             Text(
                 text = fmt(safeTotal),

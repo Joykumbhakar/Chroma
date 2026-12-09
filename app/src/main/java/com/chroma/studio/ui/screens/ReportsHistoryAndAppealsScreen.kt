@@ -186,7 +186,7 @@ fun ReportsHistoryAndAppealsScreen(
                                 if (!notice.appealed) {
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = Color(0xFF0381FE).copy(alpha = 0.14f),
+                                        color = Color(0xFF0A84FF).copy(alpha = 0.14f),
                                         modifier = Modifier.clickable {
                                             appealText = ""
                                             appealTarget = notice
@@ -196,7 +196,7 @@ fun ReportsHistoryAndAppealsScreen(
                                             text = "Appeal Decision",
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF0381FE),
+                                            color = Color(0xFF0A84FF),
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                         )
                                     }

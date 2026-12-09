@@ -98,36 +98,36 @@ enum class OneUiGradientStyle(
     val orbColor: Color
 ) {
     GALAXY_AI(
-        label = "Galaxy Ice",
-        badgeText = "One UI 7.0 Pure Ice Blue",
-        primaryColor = Color(0xFF0381FE),    // Samsung One UI Primary Blue
+        label = "System Blue",
+        badgeText = "iOS Liquid Glass Blue",
+        primaryColor = Color(0xFF0A84FF),    // Apple System Blue
         secondaryColor = Color(0xFF60A5FA),  // Crisp Clean Sky Blue
         orbColor = Color(0xFFBAE6FD)        // Pure Ice White-Blue
     ),
     BORA_PURPLE(
         label = "Ocean Sky",
-        badgeText = "One UI 7.0 Ocean Sky",
+        badgeText = "Ocean Sky Glass",
         primaryColor = Color(0xFF0284C7),    // Clean Cerulean Blue
         secondaryColor = Color(0xFF38BDF8),  // Light Sky Blue
         orbColor = Color(0xFFE0F2FE)        // Crisp Ice White
     ),
     EMERALD(
         label = "Nordic Frost",
-        badgeText = "One UI 7.0 Nordic Frost",
+        badgeText = "Nordic Frost Glass",
         primaryColor = Color(0xFF0EA5E9),    // Cyan Sky Blue
         secondaryColor = Color(0xFF7DD3FC),  // Frost Blue
         orbColor = Color(0xFFF0F9FF)        // Glacier White
     ),
     SUNSET(
         label = "Royal Blue",
-        badgeText = "One UI 7.0 Royal Sapphire",
+        badgeText = "Deep Sapphire Glass",
         primaryColor = Color(0xFF1D4ED8),    // Deep Royal Sapphire
-        secondaryColor = Color(0xFF3E91FF),  // One UI Color Control Active
+        secondaryColor = Color(0xFF0A84FF),  // Apple System Blue
         orbColor = Color(0xFFDBEAFE)        // Soft White Blue
     ),
     SOLID(
         label = "Solid",
-        badgeText = "One UI Classic Solid",
+        badgeText = "Classic Solid",
         primaryColor = Color.Transparent,
         secondaryColor = Color.Transparent,
         orbColor = Color.Transparent
@@ -1845,7 +1845,7 @@ private fun OneUiSwipeableConversationItem(
                                 status = lastMsgStatus,
                                 isOutgoing = true,
                                 normalTint = if (colors.isLight) Color(0xFF71717A) else Color(0xFF8696A0),
-                                readTint = if (colors.isLight) Color(0xFF0381FE) else Color(0xFF53BDEB),
+                                readTint = if (colors.isLight) Color(0xFF0A84FF) else Color(0xFF53BDEB),
                                 pendingTint = if (colors.isLight) Color(0xFF71717A) else Color(0xFF8696A0),
                                 errorTint = Color(0xFFEF4444),
                                 size = 13.dp

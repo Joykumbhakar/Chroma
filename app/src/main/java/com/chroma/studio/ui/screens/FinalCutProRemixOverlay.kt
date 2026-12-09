@@ -25,30 +25,36 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.chroma.studio.ui.components.AppleJellySlider
+import com.chroma.studio.ui.components.ApplePrimaryButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -64,6 +70,13 @@ import com.chroma.studio.model.FlashRemixConfig
 import com.chroma.studio.model.FlashRemixMode
 import com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge
 import com.chroma.studio.ui.theme.LocalOscellionColors
+import com.chroma.studio.utils.GreenScreenSelfieSegmenter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import com.composables.icons.lucide.ArrowLeftRight
 import com.composables.icons.lucide.ArrowUpDown
 import com.composables.icons.lucide.Columns2
@@ -245,6 +258,7 @@ fun FcpRemixPreviewStage(
     creatorCurrentTimeSec: Float,
     creatorDurationSec: Float,
     onUpdateConfig: (FlashRemixConfig) -> Unit,
+    creatorPrimaryUri: Uri? = null,
     creatorContent: @Composable (Modifier) -> Unit
 ) {
     val context = LocalContext.current
@@ -279,32 +293,51 @@ fun FcpRemixPreviewStage(
         } else 0f
     }
 
-    LaunchedEffect(isPlaying, remixConfig.mode, remixConfig.stitchTrimStartMs, remixConfig.stitchTrimEndMs) {
+    LaunchedEffect(
+        isPlaying,
+        remixConfig.mode,
+        remixConfig.stitchTrimStartMs,
+        remixConfig.stitchTrimEndMs,
+        remixConfig.loopOriginalToMatchCreator
+    ) {
         referencePlayer.repeatMode = if (remixConfig.mode.isSimultaneousSplitOrOverlay && remixConfig.loopOriginalToMatchCreator) {
             Player.REPEAT_MODE_ONE
         } else {
             Player.REPEAT_MODE_OFF
         }
+        val durMs = remixConfig.sourceDurationMs
+            .coerceAtLeast(referencePlayer.duration.takeIf { it > 0L } ?: 1L)
         if (isPlaying) {
             if (remixConfig.mode == FlashRemixMode.STITCH) {
-                referencePlayer.seekTo(remixConfig.stitchTrimStartMs)
+                val sMs = remixConfig.stitchTrimStartMs.coerceAtLeast(0L)
+                val eMs = remixConfig.stitchTrimEndMs.coerceAtLeast(sMs + 500L)
+                referencePlayer.seekTo(sMs)
+                referencePlayer.playWhenReady = true
+                while (isActive) {
+                    if (referencePlayer.currentPosition >= eMs || referencePlayer.currentPosition < (sMs - 150L).coerceAtLeast(0L)) {
+                        referencePlayer.seekTo(sMs)
+                    }
+                    delay(50L)
+                }
             } else {
-                val durMs = remixConfig.sourceDurationMs.coerceAtLeast(1L)
-                val targetPos = ((creatorCurrentTimeSec * 1000f).toLong() % durMs)
+                val rawTarget = (creatorCurrentTimeSec * 1000f).toLong().coerceAtLeast(0L)
+                val targetPos = if (remixConfig.loopOriginalToMatchCreator) (rawTarget % durMs) else rawTarget.coerceAtMost(durMs)
                 if (kotlin.math.abs(referencePlayer.currentPosition - targetPos) > 350L) {
                     referencePlayer.seekTo(targetPos)
                 }
+                referencePlayer.playWhenReady = remixConfig.loopOriginalToMatchCreator || rawTarget < durMs
             }
-            referencePlayer.playWhenReady = true
         } else {
             referencePlayer.playWhenReady = false
         }
     }
 
-    LaunchedEffect(creatorCurrentTimeSec, isPlaying) {
+    LaunchedEffect(creatorCurrentTimeSec, isPlaying, remixConfig.mode, remixConfig.loopOriginalToMatchCreator) {
         if (!isPlaying && remixConfig.mode.isSimultaneousSplitOrOverlay) {
-            val durMs = remixConfig.sourceDurationMs.coerceAtLeast(1L)
-            val targetPos = ((creatorCurrentTimeSec * 1000f).toLong() % durMs)
+            val durMs = remixConfig.sourceDurationMs
+                .coerceAtLeast(referencePlayer.duration.takeIf { it > 0L } ?: 1L)
+            val rawTarget = (creatorCurrentTimeSec * 1000f).toLong().coerceAtLeast(0L)
+            val targetPos = if (remixConfig.loopOriginalToMatchCreator) (rawTarget % durMs) else rawTarget.coerceAtMost(durMs)
             if (kotlin.math.abs(referencePlayer.currentPosition - targetPos) > 250L) {
                 referencePlayer.seekTo(targetPos)
             }
@@ -367,18 +400,77 @@ fun FcpRemixPreviewStage(
         }
 
         FlashRemixMode.GREEN_SCREEN -> {
+            val subjectUri = if (remixConfig.swapPanels) {
+                Uri.parse(remixConfig.sourceLocalVideoUri)
+            } else {
+                creatorPrimaryUri
+            }
+            var cutoutMaskImage by remember(subjectUri) { mutableStateOf<ImageBitmap?>(null) }
+            LaunchedEffect(subjectUri) {
+                cutoutMaskImage = null
+                val targetUri = subjectUri ?: return@LaunchedEffect
+                val bmp = withContext(Dispatchers.Default) {
+                    var tempCopy: File? = null
+                    val file = if (targetUri.scheme == "file" && !targetUri.path.isNullOrBlank()) {
+                        File(targetUri.path!!).takeIf { it.exists() && it.length() > 0L }
+                    } else {
+                        val tmp = File(context.cacheDir, "fcp_gs_prev_${targetUri.hashCode()}.tmp")
+                        val ok = runCatching {
+                            context.contentResolver.openInputStream(targetUri)?.use { inp ->
+                                FileOutputStream(tmp).use { out -> inp.copyTo(out) }
+                            }
+                            tmp.exists() && tmp.length() > 0L
+                        }.getOrDefault(false)
+                        if (ok) { tempCopy = tmp; tmp } else { tmp.delete(); null }
+                    }
+                    try {
+                        file?.let { GreenScreenSelfieSegmenter.createPreviewAlphaMaskBitmap(it, 270, 480) }
+                    } finally {
+                        tempCopy?.delete()
+                    }
+                }
+                cutoutMaskImage = bmp?.asImageBitmap()
+            }
+
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                referenceSurface(Modifier.fillMaxSize())
-                Box(
-                    modifier = Modifier
+                if (remixConfig.swapPanels) {
+                    creatorContent(Modifier.fillMaxSize())
+                } else {
+                    referenceSurface(Modifier.fillMaxSize())
+                }
+                val maskImg = cutoutMaskImage
+                val fgMod = if (maskImg != null) {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .size(width = maxWidth * 0.62f, height = maxHeight * 0.62f)
+                        .zIndex(28f)
+                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                        .drawWithContent {
+                            drawContent()
+                            drawImage(
+                                image = maskImg,
+                                dstSize = IntSize(
+                                    size.width.roundToInt().coerceAtLeast(1),
+                                    size.height.roundToInt().coerceAtLeast(1)
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                } else {
+                    Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 12.dp)
                         .size(width = maxWidth * 0.62f, height = maxHeight * 0.62f)
                         .zIndex(28f)
                         .clip(RoundedCornerShape(topStart = 96.dp, topEnd = 96.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
                         .border(1.5.dp, Color(0xFF32D74B).copy(alpha = 0.85f), RoundedCornerShape(topStart = 96.dp, topEnd = 96.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
-                ) {
-                    creatorContent(Modifier.fillMaxSize())
+                }
+                Box(modifier = fgMod) {
+                    if (remixConfig.swapPanels) {
+                        referenceSurface(Modifier.fillMaxSize())
+                    } else {
+                        creatorContent(Modifier.fillMaxSize())
+                    }
                 }
             }
         }
@@ -395,6 +487,10 @@ fun FcpRemixPreviewStage(
                 val xPx = (remixConfig.pipNormalizedX.coerceIn(0f, 1f) * maxOffsetX).roundToInt()
                 val yPx = (remixConfig.pipNormalizedY.coerceIn(0f, 1f) * maxOffsetY).roundToInt()
                 val pipShape = if (remixConfig.pipShape == "circle") CircleShape else RoundedCornerShape(14.dp)
+                val latestCfg by rememberUpdatedState(remixConfig)
+                val latestMaxOffsetX by rememberUpdatedState(maxOffsetX)
+                val latestMaxOffsetY by rememberUpdatedState(maxOffsetY)
+                val latestOnUpdate by rememberUpdatedState(onUpdateConfig)
 
                 if (remixConfig.swapPanels) {
                     creatorContent(Modifier.fillMaxSize())
@@ -409,13 +505,24 @@ fun FcpRemixPreviewStage(
                         .zIndex(28f)
                         .clip(pipShape)
                         .border(1.5.dp, Color.White.copy(alpha = 0.85f), pipShape)
-                        .pointerInput(remixConfig.pipScale, containerW, containerH) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                val nextX = ((xPx + dragAmount.x) / maxOffsetX).coerceIn(0f, 1f)
-                                val nextY = ((yPx + dragAmount.y) / maxOffsetY).coerceIn(0f, 1f)
-                                onUpdateConfig(remixConfig.copy(pipNormalizedX = nextX, pipNormalizedY = nextY))
-                            }
+                        .pointerInput(Unit) {
+                            var dragXPx = 0f
+                            var dragYPx = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    val cfg = latestCfg
+                                    dragXPx = cfg.pipNormalizedX.coerceIn(0f, 1f) * latestMaxOffsetX
+                                    dragYPx = cfg.pipNormalizedY.coerceIn(0f, 1f) * latestMaxOffsetY
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragXPx = (dragXPx + dragAmount.x).coerceIn(0f, latestMaxOffsetX)
+                                    dragYPx = (dragYPx + dragAmount.y).coerceIn(0f, latestMaxOffsetY)
+                                    val nextX = (dragXPx / latestMaxOffsetX).coerceIn(0f, 1f)
+                                    val nextY = (dragYPx / latestMaxOffsetY).coerceIn(0f, 1f)
+                                    latestOnUpdate(latestCfg.copy(pipNormalizedX = nextX, pipNormalizedY = nextY))
+                                }
+                            )
                         }
                 ) {
                     if (remixConfig.swapPanels) {
@@ -561,17 +668,15 @@ fun FcpRemixAudioMixerDialog(
                                 fontSize = 12.sp
                             )
                         }
-                        Slider(
+                        AppleJellySlider(
                             value = remixConfig.originalAudioVolume,
                             onValueChange = { v ->
                                 onUpdateConfig(remixConfig.copy(originalAudioVolume = v))
                             },
                             valueRange = 0f..1.5f,
                             enabled = remixConfig.sourceHasAudio,
-                            colors = SliderDefaults.colors(
-                                thumbColor = colors.primary,
-                                activeTrackColor = colors.primary
-                            )
+                            activeColor = colors.appleBlue,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
@@ -604,16 +709,14 @@ fun FcpRemixAudioMixerDialog(
                                 fontSize = 12.sp
                             )
                         }
-                        Slider(
+                        AppleJellySlider(
                             value = remixConfig.creatorMicVolume,
                             onValueChange = { v ->
                                 onUpdateConfig(remixConfig.copy(creatorMicVolume = v))
                             },
                             valueRange = 0f..1.5f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color(0xFF30D158),
-                                activeTrackColor = Color(0xFF30D158)
-                            )
+                            activeColor = Color(0xFF34C759),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
 
@@ -666,23 +769,13 @@ fun FcpRemixAudioMixerDialog(
                         }
                     }
 
-                    Button(
+                    ApplePrimaryButton(
+                        text = "Done",
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colors.primary,
-                            contentColor = colors.onPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Text(
-                            text = "Done",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                        height = 44.dp,
+                        cornerRadius = 12.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

@@ -321,7 +321,7 @@ fun PostScrollDotsIndicator(
         Color.Black.copy(alpha = 0.24f)
     }
     val activeStartColor = Color(0xFF5EB1FF)
-    val activeEndColor = Color(0xFF0381FE)
+    val activeEndColor = Color(0xFF0A84FF)
 
     Row(
         modifier = modifier,

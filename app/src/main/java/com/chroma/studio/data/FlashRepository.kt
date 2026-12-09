@@ -109,18 +109,29 @@ class FlashRepository {
     ): List<FlashVideo> {
         if (originalPostId.isBlank()) return emptyList()
         return try {
+            // Query solely on `remixedFromPostId` (single-field index) and apply archive/takedown/
+            // safety/visibility filtering + timestamp sort client-side. Avoids `isArchived` vs
+            // `@PropertyName("archived")` field mismatch and avoids composite-index misses.
             val snapshot = collection
                 .whereEqualTo("remixedFromPostId", originalPostId)
-                .whereEqualTo("isArchived", false)
-                .orderBy("timestamp", Query.Direction.DESCENDING)
-                .limit(limit)
                 .get()
                 .await()
             val viewerUid = auth.currentUser?.uid
             val followingIds = getViewerFollowingIds(forceRefresh = false)
-            snapshot.toObjects(FlashVideo::class.java).filter { fv ->
-                !fv.isArchived && !fv.isTakedown && isFlashVisibleToViewer(fv, viewerUid, followingIds)
-            }
+            snapshot.documents
+                .mapNotNull { doc ->
+                    doc.toObject(FlashVideo::class.java)?.let { fv ->
+                        if (fv.id.isBlank()) fv.copy(id = doc.id) else fv
+                    }
+                }
+                .filter { fv ->
+                    !fv.isArchived &&
+                        !fv.isTakedown &&
+                        !SafetyBlockManager.isHiddenInFeed(fv.creatorId, viewerUid) &&
+                        isFlashVisibleToViewer(fv, viewerUid, followingIds)
+                }
+                .sortedByDescending { it.timestamp }
+                .take(limit.toInt().coerceAtLeast(1))
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("FlashRepository", "Error fetching remixes for $originalPostId", e)

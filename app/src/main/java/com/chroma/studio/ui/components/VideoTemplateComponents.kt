@@ -31,8 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -325,7 +323,7 @@ fun VideoTemplateUseDialog(
     var activeSlotPos by remember(template.id) { mutableIntStateOf(0) }
     val activeSlot = slots.getOrElse(activeSlotPos) { slots.first() }
 
-    val cobaltBlue = Color(0xFF0381FE)
+    val cobaltBlue = Color(0xFF0A84FF)
     val blueEnd = Color(0xFF0064FA)
     val emeraldGreen = Color(0xFF22C55E)
     val cardBg = if (isDark) Color(0xFF17171A) else Color.White
@@ -588,7 +586,7 @@ fun VideoTemplateUseDialog(
                                 fontSize = 10.5.sp,
                                 color = mutedText
                             )
-                            Slider(
+                            AppleJellySlider(
                                 value = focusedSelection.trimStartSec.coerceIn(0f, maxOffset),
                                 onValueChange = { nextStart ->
                                     val res = VideoTemplateEngine.validateSlotMedia(
@@ -605,13 +603,8 @@ fun VideoTemplateUseDialog(
                                     }
                                 },
                                 valueRange = 0f..maxOffset,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = cobaltBlue,
-                                    activeTrackColor = cobaltBlue
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(24.dp)
+                                activeColor = cobaltBlue,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }

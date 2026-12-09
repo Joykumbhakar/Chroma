@@ -3,11 +3,11 @@ package com.chroma.studio.chat.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // === PRIMARY ACCENT PALETTE (Samsung One UI Guide Page 62) ===
-val AccentBlue = Color(0xFF0381FE)          // Official One UI Primary
-val AccentBlueDark = Color(0xFF3E91FF)      // Official One UI Active Control / Dark Mode Accent
-val AccentBluePressed = Color(0xFF0072DE)   // Official One UI Primary Dark (Light mode)
-val AccentBlueSubtle = Color(0x1A0381FE)
-val AccentBlueMedium = Color(0x330381FE)
+val AccentBlue = Color(0xFF0A84FF)          // Official One UI Primary
+val AccentBlueDark = Color(0xFF0A84FF)      // Official One UI Active Control / Dark Mode Accent
+val AccentBluePressed = Color(0xFF007AFF)   // Official One UI Primary Dark (Light mode)
+val AccentBlueSubtle = Color(0x1A0A84FF)
+val AccentBlueMedium = Color(0x330A84FF)
 
 val AccentGreen = Color(0xFF00C853)         // Samsung One UI Green (Page 63)
 val AccentGreenDark = Color(0xFF10B981)
@@ -15,8 +15,8 @@ val AccentRed = Color(0xFFF53B57)           // Samsung One UI Red (Page 63)
 val AccentRedDark = Color(0xFFEF4444)
 val AccentOrange = Color(0xFFFF9500)
 val AccentOrangeDark = Color(0xFFFF9F0A)
-val AccentPurple = Color(0xFF0381FE)
-val AccentPurpleDark = Color(0xFF0072DE)
+val AccentPurple = Color(0xFF0A84FF)
+val AccentPurpleDark = Color(0xFF007AFF)
 val AccentPink = Color(0xFFFF2D55)
 val AccentTeal = Color(0xFF5AC8FA)
 val AccentYellow = Color(0xFFFFCC00)
@@ -45,7 +45,7 @@ val SeparatorOpaqueLight = Color(0xFFC6C6C8)
 val BorderSubtleLight = Color(0x1A000000)
 val BorderMediumLight = Color(0x33000000)
 val BubbleIncomingLight = Color(0xFFE8E8ED)
-val BubbleOutgoingLight = Color(0xFF0381FE) // Samsung One UI Primary Blue
+val BubbleOutgoingLight = Color(0xFF0A84FF) // Samsung One UI Primary Blue
 
 // === DARK THEME SURFACE TOKENS (Samsung One UI Page 62) ===
 val SurfaceDark = Color(0xFF17171A)        // Samsung One UI Elevated Container (#17171A)
@@ -65,14 +65,14 @@ val SeparatorOpaqueDark = Color(0xFF38383A)
 val BorderSubtleDark = Color(0x1AFFFFFF)
 val BorderMediumDark = Color(0x33FFFFFF)
 val BubbleIncomingDark = Color(0xFF222226)
-val BubbleOutgoingDark = Color(0xFF0381FE) // Samsung One UI Primary Blue
+val BubbleOutgoingDark = Color(0xFF0A84FF) // Samsung One UI Primary Blue
 
 // === GRADIENT HELPERS ===
 val StoryGradientColors = listOf(
-    Color(0xFF0381FE),
-    Color(0xFF3E91FF),
+    Color(0xFF0A84FF),
+    Color(0xFF0A84FF),
     Color(0xFF5856D6),
-    Color(0xFF0381FE)
+    Color(0xFF0A84FF)
 )
 
 // === LEGACY ALIASES (backward compatibility) ===

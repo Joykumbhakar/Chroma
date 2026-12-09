@@ -48,7 +48,7 @@ data class VideoTemplateSlotSpec(
     val effectIntensity: Float = 0.8f,
     val animationName: String = "NONE",
     val animationIntensity: Float = 0.8f,
-    val roleColorArgb: Long = 0xFF0381FE,
+    val roleColorArgb: Long = 0xFF0A84FF,
     val scale: Float = 1f,
     val panX: Float = 0f,
     val panY: Float = 0f,

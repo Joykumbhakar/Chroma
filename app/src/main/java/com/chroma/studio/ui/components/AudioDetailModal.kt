@@ -284,7 +284,7 @@ fun AudioDetailModal(
                                 Icon(
                                     imageVector = if (isSaved) ChromaIcons.BookmarkFilled else Lucide.Bookmark,
                                     contentDescription = "Save audio",
-                                    tint = if (isSaved) Color(0xFF0381FE) else colors.textMuted,
+                                    tint = if (isSaved) Color(0xFF0A84FF) else colors.textMuted,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }

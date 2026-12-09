@@ -91,7 +91,7 @@ fun ChromaAppBar(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF0381FE))
+                        .background(Color(0xFF0A84FF))
                         .clickable(
                             indication = null,
                             interactionSource = remember { MutableInteractionSource() }

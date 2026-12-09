@@ -38,7 +38,7 @@ val AiWaveSphereVector: ImageVector by lazy {
         addPath(
             pathData = PathParser().parsePathString("M 24,24 m -22,0 a 22,22 0 1,0 44,0 a 22,22 0 1,0 -44,0").toNodes(),
             fill = Brush.linearGradient(
-                colors = listOf(Color(0xFF0381FE), Color(0xFF0066D6), Color(0xFF004BBB)),
+                colors = listOf(Color(0xFF0A84FF), Color(0xFF0066D6), Color(0xFF004BBB)),
                 start = Offset(8f, 6f),
                 end = Offset(40f, 42f)
             )
@@ -93,7 +93,7 @@ fun AiWaveSphereIcon(
 
         // 1. Brand Blue Gradient Circular Background Badge
         val grad = Brush.linearGradient(
-            colors = listOf(Color(0xFF0381FE), Color(0xFF0066D6), Color(0xFF004BBB)),
+            colors = listOf(Color(0xFF0A84FF), Color(0xFF0066D6), Color(0xFF004BBB)),
             start = Offset(cx - 16f * scale, cy - 18f * scale),
             end = Offset(cx + 16f * scale, cy + 18f * scale)
         )

@@ -72,4 +72,25 @@ class FlashRemixConfigTest {
         FlashRemixHandoffStore.clear()
         assertNull(FlashRemixHandoffStore.peek())
     }
+
+    @Test
+    fun shouldRenderVisualCompositePreventsDoubleCompositingAfterExport() {
+        val rawClipUri = "file:///cache/camera_video_1.mp4"
+        val bakedUri = "file:///cache/pro_export_2.mp4"
+        val visualCfg = FlashRemixConfig(
+            sourcePostId = "orig_1",
+            sourceVideoUrl = "https://cdn.example.com/orig.mp4",
+            sourceLocalVideoUri = "file:///cache/orig.mp4",
+            sourceDurationMs = 12_000L,
+            mode = FlashRemixMode.PIP_REACT
+        )
+        assertTrue(visualCfg.shouldRenderVisualComposite(listOf(rawClipUri)))
+
+        val bakedCfg = visualCfg.copy(alreadyBakedVideoUri = bakedUri)
+        assertFalse(bakedCfg.shouldRenderVisualComposite(listOf(bakedUri)))
+        assertTrue(bakedCfg.shouldRenderVisualComposite(listOf(rawClipUri)))
+
+        val audioOnlyCfg = visualCfg.copy(mode = FlashRemixMode.AUDIO_ONLY)
+        assertFalse(audioOnlyCfg.shouldRenderVisualComposite(listOf(rawClipUri)))
+    }
 }

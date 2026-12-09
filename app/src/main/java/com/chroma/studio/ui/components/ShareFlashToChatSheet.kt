@@ -175,7 +175,7 @@ fun ShareFlashToChatSheet(
                         Icon(
                             imageVector = Lucide.Send,
                             contentDescription = null,
-                            tint = Color(0xFF0381FE),
+                            tint = Color(0xFF0A84FF),
                             modifier = Modifier.size(13.dp)
                         )
                     }
@@ -244,7 +244,7 @@ fun ShareFlashToChatSheet(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Normal
                         ),
-                        cursorBrush = SolidColor(Color(0xFF0381FE)),
+                        cursorBrush = SolidColor(Color(0xFF0A84FF)),
                         modifier = Modifier.weight(1f),
                         decorationBox = { innerTextField ->
                             if (searchQuery.isEmpty()) {
@@ -446,7 +446,7 @@ private fun ShareRoomItem(
     }
 
     val buttonBg by animateColorAsState(
-        targetValue = if (isSent) Color(0xFF10B981) else Color(0xFF0381FE),
+        targetValue = if (isSent) Color(0xFF10B981) else Color(0xFF0A84FF),
         label = "SendButtonBg"
     )
 
@@ -480,7 +480,7 @@ private fun ShareRoomItem(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(CircleShape)
-                            .background(if (room.isGroup) Color(0xFF0072DE) else Color(0xFF0381FE)),
+                            .background(if (room.isGroup) Color(0xFF007AFF) else Color(0xFF0A84FF)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (room.isGroup) {

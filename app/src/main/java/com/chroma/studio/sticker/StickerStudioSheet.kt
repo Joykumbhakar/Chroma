@@ -215,9 +215,9 @@ fun StickerStudioModal(
                             },
                             enabled = cutoutBitmap != null && !isProcessing,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF0381FE),
+                                containerColor = Color(0xFF0A84FF),
                                 contentColor = Color.White,
-                                disabledContainerColor = Color(0xFF0381FE).copy(alpha = 0.35f),
+                                disabledContainerColor = Color(0xFF0A84FF).copy(alpha = 0.35f),
                                 disabledContentColor = Color.White.copy(alpha = 0.7f)
                             ),
                             shape = RoundedCornerShape(20.dp),

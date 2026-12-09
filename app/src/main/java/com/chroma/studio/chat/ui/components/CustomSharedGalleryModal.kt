@@ -699,7 +699,7 @@ fun CustomSharedGalleryModal(
                                     val isSelected = selectedItemIds.contains(item.id)
                                     val badgeColor = when (item.fileExtension) {
                                         "PDF" -> Color(0xFFFF3B30)
-                                        "DOCX" -> Color(0xFF0381FE)
+                                        "DOCX" -> Color(0xFF0A84FF)
                                         "ZIP" -> Color(0xFFFF9500)
                                         "XLSX" -> Color(0xFF34C759)
                                         else -> colors.iosBlue

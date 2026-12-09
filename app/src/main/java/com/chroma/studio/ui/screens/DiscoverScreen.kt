@@ -1312,7 +1312,7 @@ fun DiscoverScreen(
                                 }
                         ) {
                             OscellionLoadingSpinner(
-                                color = Color(0xFF0381FE),
+                                color = Color(0xFF0A84FF),
                                 modifier = Modifier
                                     .size(24.dp)
                                     .graphicsLayer {
@@ -2826,7 +2826,7 @@ fun CommunityFeedTabBar(
 
     val textMuted = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
 
-    val activeBlue = Color(0xFF0381FE)
+    val activeBlue = Color(0xFF0A84FF)
 
 
 
@@ -3384,7 +3384,7 @@ fun CommunityGuidelinesSheet(
 
                             .clip(RoundedCornerShape(10.dp))
 
-                            .background(Color(0xFF0381FE).copy(alpha = 0.12f)),
+                            .background(Color(0xFF0A84FF).copy(alpha = 0.12f)),
 
                         contentAlignment = Alignment.Center
 
@@ -3396,7 +3396,7 @@ fun CommunityGuidelinesSheet(
 
                             contentDescription = null,
 
-                            tint = Color(0xFF0381FE),
+                            tint = Color(0xFF0A84FF),
 
                             modifier = Modifier.size(20.dp)
 
@@ -3414,7 +3414,7 @@ fun CommunityGuidelinesSheet(
 
                             fontWeight = FontWeight.Bold,
 
-                            color = Color(0xFF0381FE),
+                            color = Color(0xFF0A84FF),
 
                             letterSpacing = 0.5.sp
 
@@ -3522,7 +3522,7 @@ fun CommunityGuidelinesSheet(
 
                         contentDescription = null,
 
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
 
                         modifier = Modifier.size(16.dp).padding(top = 1.dp)
 
@@ -3590,7 +3590,7 @@ fun CommunityGuidelinesSheet(
 
                     .clip(RoundedCornerShape(12.dp))
 
-                    .background(Color(0xFF0381FE))
+                    .background(Color(0xFF0A84FF))
 
                     .clickable { onDismiss() },
 
@@ -3694,7 +3694,7 @@ object LucideComposeIcons {
 
 
 
-    fun bookmark(isSaved: Boolean, savedColor: Color = Color(0xFF0381FE), outlineColor: Color = Color(0xFF334155)): ImageVector {
+    fun bookmark(isSaved: Boolean, savedColor: Color = Color(0xFF0A84FF), outlineColor: Color = Color(0xFF334155)): ImageVector {
 
         return if (isSaved) {
 
@@ -4060,7 +4060,7 @@ fun EndOfFeedIndicator(modifier: Modifier = Modifier) {
 
                 drawCircle(
 
-                    color = Color(0xFF0381FE),
+                    color = Color(0xFF0A84FF),
 
                     radius = 9f * scale,
 
@@ -4086,7 +4086,7 @@ fun EndOfFeedIndicator(modifier: Modifier = Modifier) {
 
                     path = wavePath,
 
-                    color = Color(0xFF0381FE),
+                    color = Color(0xFF0A84FF),
 
                     style = Stroke(width = strokePx, cap = StrokeCap.Round)
 
@@ -4170,7 +4170,7 @@ private fun CommunityHeadingDropdownRow(
 
     val textMuted = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
 
-    val activeBlue = Color(0xFF0381FE)
+    val activeBlue = Color(0xFF0A84FF)
 
 
 
@@ -4803,7 +4803,7 @@ fun CreatorFeedHeader(
                                         .background(headerBgColor, CircleShape)
                                         .padding(1.5.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF0381FE))
+                                        .background(Color(0xFF0A84FF))
                                 )
                             }
                         }
@@ -5157,9 +5157,9 @@ fun rememberLucideHeartHandshakeIcon(
 
     isRemixed: Boolean,
 
-    strokeColor: Color = if (isRemixed) Color(0xFF0381FE) else LocalOscellionColors.current.textMain,
+    strokeColor: Color = if (isRemixed) Color(0xFF0A84FF) else LocalOscellionColors.current.textMain,
 
-    heartFillColor: Color? = if (isRemixed) Color(0xFF0381FE).copy(alpha = 0.15f) else null
+    heartFillColor: Color? = if (isRemixed) Color(0xFF0A84FF).copy(alpha = 0.15f) else null
 
 ): ImageVector {
 
@@ -5648,7 +5648,7 @@ private fun FeedPostHeader(
 
                             .clip(RoundedCornerShape(4.dp))
 
-                            .background(Color(0xFF0381FE).copy(alpha = 0.12f))
+                            .background(Color(0xFF0A84FF).copy(alpha = 0.12f))
 
                             .clickable { onRemixTagClick() }
 
@@ -5662,7 +5662,7 @@ private fun FeedPostHeader(
 
                             contentDescription = "Remix",
 
-                            tint = Color(0xFF0381FE),
+                            tint = Color(0xFF0A84FF),
 
                             modifier = Modifier.size(9.dp)
 
@@ -5672,7 +5672,7 @@ private fun FeedPostHeader(
 
                             text = "Remix",
 
-                            color = Color(0xFF0381FE),
+                            color = Color(0xFF0A84FF),
 
                             fontSize = 10.sp,
 
@@ -5708,7 +5708,7 @@ private fun FeedPostHeader(
 
                         text = "Follow",
 
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
 
                         fontSize = 11.sp,
 
@@ -6131,7 +6131,7 @@ private fun FeedPostActionRow(
 
                         contentDescription = "Remix",
 
-                        tint = if (effectiveRemixed) Color(0xFF0381FE) else Color.Unspecified,
+                        tint = if (effectiveRemixed) Color(0xFF0A84FF) else Color.Unspecified,
 
                         modifier = Modifier.size(20.dp)
 
@@ -6145,7 +6145,7 @@ private fun FeedPostActionRow(
 
                             text = "$displayRemixCount",
 
-                            color = if (effectiveRemixed) Color(0xFF0381FE) else colors.textMain.copy(alpha = 0.85f),
+                            color = if (effectiveRemixed) Color(0xFF0A84FF) else colors.textMain.copy(alpha = 0.85f),
 
                             fontSize = 12.sp,
 
@@ -6192,14 +6192,14 @@ private fun FeedPostActionRow(
                     Icon(
                         imageVector = if (effectiveDownloaded) LucideFilled.Download else LucideComposeIcons.Download,
                         contentDescription = "Save to Studio",
-                        tint = if (effectiveDownloaded) Color(0xFF0381FE) else colors.textMain,
+                        tint = if (effectiveDownloaded) Color(0xFF0A84FF) else colors.textMain,
                         modifier = Modifier.size(20.dp)
                     )
                     if (!work.hideDownloadsCount && displayDownloadCount > 0) {
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "$displayDownloadCount",
-                            color = if (effectiveDownloaded) Color(0xFF0381FE) else colors.textMain.copy(alpha = 0.85f),
+                            color = if (effectiveDownloaded) Color(0xFF0A84FF) else colors.textMain.copy(alpha = 0.85f),
                             fontSize = 12.sp,
                             lineHeight = 14.sp,
                             fontWeight = FontWeight.SemiBold
@@ -6276,7 +6276,7 @@ private fun FeedPostActionRow(
 
                     contentDescription = "Bookmark",
 
-                    tint = if (effectiveSaved) Color(0xFF0381FE) else colors.textMain,
+                    tint = if (effectiveSaved) Color(0xFF0A84FF) else colors.textMain,
 
                     modifier = Modifier.size(20.dp)
 
@@ -6290,7 +6290,7 @@ private fun FeedPostActionRow(
 
                         text = "$displaySaveCount",
 
-                        color = if (effectiveSaved) Color(0xFF0381FE) else colors.textMain.copy(alpha = 0.85f),
+                        color = if (effectiveSaved) Color(0xFF0A84FF) else colors.textMain.copy(alpha = 0.85f),
 
                         fontSize = 12.sp,
 
@@ -6358,7 +6358,7 @@ private fun FeedPostActionRow(
 
                     contentDescription = "Share",
 
-                    tint = if (effectiveShared) Color(0xFF0381FE) else colors.textMain,
+                    tint = if (effectiveShared) Color(0xFF0A84FF) else colors.textMain,
 
                     modifier = Modifier.size(20.dp)
 
@@ -6372,7 +6372,7 @@ private fun FeedPostActionRow(
 
                         text = "$displayShareCount",
 
-                        color = if (effectiveShared) Color(0xFF0381FE) else colors.textMain.copy(alpha = 0.85f),
+                        color = if (effectiveShared) Color(0xFF0A84FF) else colors.textMain.copy(alpha = 0.85f),
 
                         fontSize = 12.sp,
 
@@ -6546,7 +6546,7 @@ private fun FeedPostMetadata(
 
                                 SpanStyle(
 
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
 
                                     fontWeight = FontWeight.Bold
 
@@ -6628,7 +6628,7 @@ private fun FeedPostMetadata(
 
                                     SpanStyle(
 
-                                        color = Color(0xFF0381FE),
+                                        color = Color(0xFF0A84FF),
 
                                         fontSize = 11.sp,
 
@@ -6652,7 +6652,7 @@ private fun FeedPostMetadata(
 
                                 SpanStyle(
 
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
 
                                     fontWeight = FontWeight.SemiBold,
 
@@ -6738,7 +6738,7 @@ private fun FeedPostMetadata(
 
                     contentDescription = "Remix",
 
-                    tint = Color(0xFF0381FE),
+                    tint = Color(0xFF0A84FF),
 
                     modifier = Modifier.size(12.dp)
 
@@ -6778,7 +6778,7 @@ private fun FeedPostMetadata(
 
                         fontWeight = FontWeight.Bold,
 
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
 
                         maxLines = 1,
 
@@ -7018,7 +7018,7 @@ private fun FeedPostMetadata(
 
                         text = cleanTag,
 
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
 
                         fontSize = 11.sp,
 
@@ -8483,7 +8483,7 @@ fun OwnerAnalyticsModal(
 
                             fontWeight = FontWeight.Bold,
 
-                            color = Color(0xFF0381FE),
+                            color = Color(0xFF0A84FF),
 
                             letterSpacing = 0.5.sp
 
@@ -8585,17 +8585,17 @@ fun OwnerAnalyticsModal(
 
                             .background(if (colors.isDark) Color(0xFF1E3A8A).copy(alpha = 0.25f) else Color(0xFFEFF6FF), RoundedCornerShape(14.dp))
 
-                            .border(1.dp, Color(0xFF0381FE).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .border(1.dp, Color(0xFF0A84FF).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
 
                             .padding(10.dp)
 
                     ) {
 
-                        Text("REMIX FORKS", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0381FE))
+                        Text("REMIX FORKS", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A84FF))
 
                         Spacer(modifier = Modifier.height(2.dp))
 
-                        Text(numberFormat.format(work.remixCount), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0381FE))
+                        Text(numberFormat.format(work.remixCount), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A84FF))
 
                         Text("High lineage velocity", fontSize = 10.sp, color = Color(0xFF8E8E93))
 
@@ -8874,7 +8874,7 @@ fun EditPostModal(
 
                             .clip(RoundedCornerShape(10.dp))
 
-                            .background(Color(0xFF0381FE))
+                            .background(Color(0xFF0A84FF))
 
                             .clickable { onSaveEdits(selectedRatio, titleText, descText) }
 
@@ -8995,7 +8995,7 @@ fun CreatorProfileModal(
 
                             Text("@${profile.username.removePrefix("@")}", fontSize = 11.5.sp, color = Color(0xFF8E8E93))
 
-                            Text(profile.roleTitle, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF0381FE))
+                            Text(profile.roleTitle, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF0A84FF))
 
                         }
 
@@ -9061,7 +9061,7 @@ fun CreatorProfileModal(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
 
-                        Text("${profile.totalRemixes}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0381FE))
+                        Text("${profile.totalRemixes}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A84FF))
 
                         Text("Remixes", fontSize = 10.sp, color = Color(0xFF8E8E93))
 
@@ -9438,7 +9438,7 @@ fun PostOptionsDrawerSheet(
                         Text(
                             text = if (isOwner) "@${work.authorUsername.ifBlank { "creator" }} · Your post" else "@${work.authorUsername.ifBlank { "creator" }}",
                             fontSize = 11.5.sp,
-                            color = if (isOwner) Color(0xFF0381FE) else Color(0xFF8E8E93),
+                            color = if (isOwner) Color(0xFF0A84FF) else Color(0xFF8E8E93),
                             fontWeight = if (isOwner) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -10031,9 +10031,9 @@ fun OriginalPostInspectorSheet(
 
                                 isRemixed = true,
 
-                                strokeColor = Color(0xFF0381FE),
+                                strokeColor = Color(0xFF0A84FF),
 
-                                heartFillColor = Color(0xFF0381FE).copy(alpha = 0.2f)
+                                heartFillColor = Color(0xFF0A84FF).copy(alpha = 0.2f)
 
                             ),
 
@@ -10057,7 +10057,7 @@ fun OriginalPostInspectorSheet(
 
                             fontWeight = FontWeight.Bold,
 
-                            color = Color(0xFF0381FE),
+                            color = Color(0xFF0A84FF),
 
                             letterSpacing = 0.6.sp
 
@@ -10196,7 +10196,7 @@ fun OriginalPostInspectorSheet(
 
                         fontWeight = FontWeight.Medium,
 
-                        color = Color(0xFF0381FE)
+                        color = Color(0xFF0A84FF)
 
                     )
 
@@ -10232,9 +10232,9 @@ fun OriginalPostInspectorSheet(
 
                     .clip(RoundedCornerShape(12.dp))
 
-                    .background(Color(0xFF0381FE).copy(alpha = 0.08f))
+                    .background(Color(0xFF0A84FF).copy(alpha = 0.08f))
 
-                    .border(0.5.dp, Color(0xFF0381FE).copy(alpha = 0.20f), RoundedCornerShape(12.dp))
+                    .border(0.5.dp, Color(0xFF0A84FF).copy(alpha = 0.20f), RoundedCornerShape(12.dp))
 
                     .padding(12.dp)
 
@@ -10250,7 +10250,7 @@ fun OriginalPostInspectorSheet(
 
                         fontWeight = FontWeight.Bold,
 
-                        color = Color(0xFF0381FE)
+                        color = Color(0xFF0A84FF)
 
                     )
 
@@ -10284,7 +10284,7 @@ fun OriginalPostInspectorSheet(
 
                     .clip(RoundedCornerShape(10.dp))
 
-                    .background(Color(0xFF0381FE))
+                    .background(Color(0xFF0A84FF))
 
                     .clickable {
 
@@ -10514,7 +10514,7 @@ fun PostCountersSettingsSheet(
 
                     .clip(RoundedCornerShape(10.dp))
 
-                    .background(Color(0xFF0381FE))
+                    .background(Color(0xFF0A84FF))
 
                     .clickable {
 
@@ -10604,7 +10604,7 @@ private fun CounterToggleRow(
 
             onCheckedChange = onCheckedChange,
 
-            activeTrackColor = Color(0xFF0381FE),
+            activeTrackColor = Color(0xFF0A84FF),
 
             inactiveTrackColor = if (colors.isDark) Color(0xFF38383A) else Color(0xFFE5E5EA)
 
@@ -11140,7 +11140,7 @@ fun CommunityUploadProgressBanner(
 
                                     text = "${(task.progress * 100).toInt()}%",
 
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
 
                                     fontSize = 12.sp,
 
@@ -11309,7 +11309,7 @@ fun CommunityUploadProgressBanner(
                             .weight(1f)
                             .height(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF0381FE))
+                            .background(Color(0xFF0A84FF))
                             .clickable(onClick = onRetry)
                             .padding(horizontal = 10.dp),
                         horizontalArrangement = Arrangement.Center,

@@ -2033,7 +2033,7 @@ fun DeviceMusicTrimmerModal(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text("Start", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(34.dp))
-                                        Slider(
+                                        AppleJellySlider(
                                             value = trimStartSec,
                                             onValueChange = { newStart ->
                                                 trimStartSec = min(newStart, trimEndSec - 0.5f)
@@ -2041,12 +2041,9 @@ fun DeviceMusicTrimmerModal(
                                                 OscellionMusicPlaybackCoordinator.seekTo((trimStartSec * 1000f).toLong())
                                             },
                                             valueRange = 0f..max(1f, maxDuration - 0.5f),
-                                            modifier = Modifier.weight(1f),
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = Color.White,
-                                                activeTrackColor = AppleMusicRedDark,
-                                                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                                            )
+                                            activeColor = AppleMusicRedDark,
+                                            inactiveColor = Color.White.copy(alpha = 0.2f),
+                                            modifier = Modifier.weight(1f)
                                         )
                                         Text(
                                             text = formatPrecisionTime(trimStartSec),
@@ -2064,18 +2061,15 @@ fun DeviceMusicTrimmerModal(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text("End", fontSize = 11.5.sp, color = Color.White.copy(alpha = 0.65f), modifier = Modifier.width(34.dp))
-                                        Slider(
+                                        AppleJellySlider(
                                             value = trimEndSec,
                                             onValueChange = { newEnd ->
                                                 trimEndSec = max(newEnd, trimStartSec + 0.5f)
                                             },
                                             valueRange = 0.5f..maxDuration,
-                                            modifier = Modifier.weight(1f),
-                                            colors = SliderDefaults.colors(
-                                                thumbColor = Color.White,
-                                                activeTrackColor = AppleMusicRedDark,
-                                                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
-                                            )
+                                            activeColor = AppleMusicRedDark,
+                                            inactiveColor = Color.White.copy(alpha = 0.2f),
+                                            modifier = Modifier.weight(1f)
                                         )
                                         Text(
                                             text = formatPrecisionTime(trimEndSec),

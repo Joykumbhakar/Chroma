@@ -78,9 +78,9 @@ fun StoryEditorModal(
     // Gradient Background Presets
     val gradients = remember {
         listOf(
-            StoryGradientPreset("Ocean Blue", listOf(Color(0xFF0381FE), Color(0xFF005ECB), Color(0xFF003882))),
+            StoryGradientPreset("Ocean Blue", listOf(Color(0xFF0A84FF), Color(0xFF005ECB), Color(0xFF003882))),
             StoryGradientPreset("Sunset Glow", listOf(Color(0xFFFF5E3A), Color(0xFFFF2A68), Color(0xFFFF8A00))),
-            StoryGradientPreset("Cyberpunk Neon", listOf(Color(0xFF0072DE), Color(0xFF0381FE), Color(0xFF06B6D4))),
+            StoryGradientPreset("Cyberpunk Neon", listOf(Color(0xFF007AFF), Color(0xFF0A84FF), Color(0xFF06B6D4))),
             StoryGradientPreset("Midnight Nebula", listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF0284C7))),
             StoryGradientPreset("Emerald Focus", listOf(Color(0xFF059669), Color(0xFF10B981), Color(0xFF047857))),
             StoryGradientPreset("Rose Gold", listOf(Color(0xFFFB7185), Color(0xFFF43F5E), Color(0xFF881337))),
@@ -301,7 +301,7 @@ fun StoryEditorModal(
                                     text = opt.text,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF0381FE)
+                                    color = Color(0xFF0A84FF)
                                 )
                                 LiquidGlassPollOptionMeter(
                                     progress = if (optIdx == 0) 0.65f else 0.35f,
@@ -736,7 +736,7 @@ fun StoryEditorModal(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                LucideBarChart2(tint = Color(0xFF0381FE), size = 16.dp)
+                                LucideBarChart2(tint = Color(0xFF0A84FF), size = 16.dp)
                                 Text("Poll", fontSize = 13.sp, color = colors.textDark, fontWeight = FontWeight.Bold)
                             }
                         }

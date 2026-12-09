@@ -115,7 +115,7 @@ fun RemixQuoteRepostSheet(
                     Icon(
                         imageVector = Lucide.HeartHandshake,
                         contentDescription = "Remix",
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -126,35 +126,36 @@ fun RemixQuoteRepostSheet(
                     )
                 }
 
-                Button(
-                    onClick = {
-                        if (currentUser == null) {
-                            ToastManager.showToast("Please sign in to remix posts")
-                            return@Button
-                        }
-                        isPublishing = true
-                        coroutineScope.launch {
-                            try {
-                                val remixed = DiscoverRepository.getInstance().repostWithRemix(
-                                    originalPost = post,
-                                    remixTitle = remixTitle.trim(),
-                                    remixDescription = remixDescription.trim()
-                                )
-                                onRepostSuccess(remixed)
-                            } catch (e: Exception) {
-                                isPublishing = false
-                                ToastManager.showToast(e.message ?: "Failed to publish remix")
+                Box(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (!isPublishing && remixTitle.isNotBlank()) Color(0xFF0A84FF)
+                            else Color(0xFF0A84FF).copy(alpha = 0.4f)
+                        )
+                        .clickable(enabled = !isPublishing && remixTitle.isNotBlank()) {
+                            if (currentUser == null) {
+                                ToastManager.showToast("Sign in to remix posts.")
+                                return@clickable
+                            }
+                            isPublishing = true
+                            coroutineScope.launch {
+                                try {
+                                    val remixed = DiscoverRepository.getInstance().repostWithRemix(
+                                        originalPost = post,
+                                        remixTitle = remixTitle.trim(),
+                                        remixDescription = remixDescription.trim()
+                                    )
+                                    onRepostSuccess(remixed)
+                                } catch (e: Exception) {
+                                    isPublishing = false
+                                    ToastManager.showToast(e.message ?: "Failed to publish remix")
+                                }
                             }
                         }
-                    },
-                    enabled = !isPublishing && remixTitle.isNotBlank(),
-                    shape = RoundedCornerShape(100.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF0381FE),
-                        disabledContainerColor = Color(0xFF0381FE).copy(alpha = 0.4f)
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                    modifier = Modifier.height(34.dp)
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     if (isPublishing) {
                         CircularProgressIndicator(
@@ -196,7 +197,7 @@ fun RemixQuoteRepostSheet(
                     Icon(
                         imageVector = Lucide.User,
                         contentDescription = null,
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -225,17 +226,17 @@ fun RemixQuoteRepostSheet(
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFF0381FE),
+                    focusedBorderColor = Color(0xFF0A84FF),
                     unfocusedBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.12f),
                     focusedContainerColor = if (colors.isDark) Color(0xFF1C1C20) else Color(0xFFF9F9FB),
                     unfocusedContainerColor = if (colors.isDark) Color(0xFF1C1C20) else Color(0xFFF9F9FB),
-                    focusedLabelColor = Color(0xFF0381FE)
+                    focusedLabelColor = Color(0xFF0A84FF)
                 ),
                 leadingIcon = {
                     Icon(
                         imageVector = Lucide.Sparkles,
                         contentDescription = null,
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         modifier = Modifier.size(16.dp)
                     )
                 },
@@ -254,11 +255,11 @@ fun RemixQuoteRepostSheet(
                 maxLines = 6,
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFF0381FE),
+                    focusedBorderColor = Color(0xFF0A84FF),
                     unfocusedBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.12f),
                     focusedContainerColor = if (colors.isDark) Color(0xFF1C1C20) else Color(0xFFF9F9FB),
                     unfocusedContainerColor = if (colors.isDark) Color(0xFF1C1C20) else Color(0xFFF9F9FB),
-                    focusedLabelColor = Color(0xFF0381FE)
+                    focusedLabelColor = Color(0xFF0A84FF)
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -356,21 +357,21 @@ fun RemixQuoteRepostSheet(
                             .clip(RoundedCornerShape(6.dp))
                             .background(
                                 if (isVideo) Color(0xFFFF2D55).copy(alpha = 0.12f)
-                                else Color(0xFF0381FE).copy(alpha = 0.12f)
+                                else Color(0xFF0A84FF).copy(alpha = 0.12f)
                             )
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Icon(
                             imageVector = if (isVideo) Lucide.Play else Lucide.Image,
                             contentDescription = null,
-                            tint = if (isVideo) Color(0xFFFF2D55) else Color(0xFF0381FE),
+                            tint = if (isVideo) Color(0xFFFF2D55) else Color(0xFF0A84FF),
                             modifier = Modifier.size(10.dp)
                         )
                         Text(
                             text = if (isVideo) "Flash Video" else if (post.postType == "image") "Photo" else "Artwork",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isVideo) Color(0xFFFF2D55) else Color(0xFF0381FE)
+                            color = if (isVideo) Color(0xFFFF2D55) else Color(0xFF0A84FF)
                         )
                     }
                 }

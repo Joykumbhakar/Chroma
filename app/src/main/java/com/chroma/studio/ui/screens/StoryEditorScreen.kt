@@ -106,7 +106,7 @@ val StoryGradientThemes = listOf(
     StoryGradientTheme(
         id = "oceanic",
         name = "Deep Abyss",
-        colors = listOf(Color(0xFF03001E), Color(0xFF0A2540), Color(0xFF0381FE), Color(0xFFE0F2FE)),
+        colors = listOf(Color(0xFF03001E), Color(0xFF0A2540), Color(0xFF0A84FF), Color(0xFFE0F2FE)),
         defaultTextColor = Color.White
     ),
     StoryGradientTheme(
@@ -526,7 +526,7 @@ fun StoryEditorScreen(
                         Icon(
                             imageVector = Lucide.Eye,
                             contentDescription = "Preview",
-                            tint = if (showLivePreview) Color(0xFF0381FE) else themeColors.textMain,
+                            tint = if (showLivePreview) Color(0xFF0A84FF) else themeColors.textMain,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -536,7 +536,7 @@ fun StoryEditorScreen(
                         modifier = Modifier
                             .height(36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (canPublish) Color(0xFF0381FE) else Color(0xFF0381FE).copy(alpha = 0.4f))
+                            .background(if (canPublish) Color(0xFF0A84FF) else Color(0xFF0A84FF).copy(alpha = 0.4f))
                             .clickable(enabled = canPublish, onClick = onPublishAction)
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center

@@ -119,7 +119,7 @@ fun DeleteLayerModal(
                 ) {
                     Text(
                         "Cancel",
-                        color = Color(0xFF0381FE), // iOS blue
+                        color = Color(0xFF0A84FF), // iOS blue
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Normal
                     )

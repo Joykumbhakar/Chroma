@@ -191,7 +191,7 @@ fun PendingCollabReviewStrip(
                 Icon(
                     imageVector = Lucide.Users,
                     contentDescription = null,
-                    tint = Color(0xFF0381FE),
+                    tint = Color(0xFF0A84FF),
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
@@ -219,7 +219,7 @@ fun PendingCollabReviewStrip(
                 )
                 Text(
                     text = if (isProcessing) "..." else "Accept",
-                    color = Color(0xFF0381FE),
+                    color = Color(0xFF0A84FF),
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = InterFontFamily,
@@ -268,13 +268,13 @@ fun CollabInviteActionRow(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF0381FE).copy(alpha = if (colors.isDark) 0.18f else 0.12f)),
+                        .background(Color(0xFF0A84FF).copy(alpha = if (colors.isDark) 0.18f else 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Lucide.Users,
                         contentDescription = null,
-                        tint = if (colors.isDark) Color(0xFF3E91FF) else Color(0xFF0381FE),
+                        tint = if (colors.isDark) Color(0xFF0A84FF) else Color(0xFF0A84FF),
                         modifier = Modifier.size(18.dp)
                     )
                 }

@@ -825,7 +825,7 @@ internal fun CapCutFullscreenTransportBar(
             fontFamily = FontFamily.Monospace
         )
 
-        Slider(
+        com.chroma.studio.ui.components.AppleSlider(
             value = curTime,
             onValueChange = {
                 onScrubStart()
@@ -835,14 +835,10 @@ internal fun CapCutFullscreenTransportBar(
                 onScrubEnd(currentTimeSecProvider())
             },
             valueRange = 0f..totalDurationSec.coerceAtLeast(0.1f),
-            colors = SliderDefaults.colors(
-                thumbColor = CapCutColors.CyanAccent,
-                activeTrackColor = CapCutColors.CyanAccent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .height(24.dp)
+            gradientColors = listOf(CapCutColors.CyanAccent, CapCutColors.CyanAccent),
+            inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+            trackHeight = 5.dp,
+            modifier = Modifier.weight(1f)
         )
 
         Text(

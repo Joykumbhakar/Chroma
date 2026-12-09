@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -100,30 +101,32 @@ fun LiquidGlassKnob(
     val knobShape = RoundedCornerShape(50.dp)
     val isDark = isAppInDark
 
-    Box(
-        modifier = modifier
-            .size(width, height)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            // Exact CSS box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.1)
-            .shadow(
-                elevation = 2.5.dp,
-                shape = knobShape,
-                ambientColor = Color(0x33000000),
-                spotColor = Color(0x40000000)
-            )
-            .clip(knobShape)
-            .then(if (hazeState != null) Modifier.hazeChild(state = hazeState, shape = knobShape) else Modifier)
-            // Exact background: rgba(255, 255, 255, 0.90) with subtle frosted backdrop
-            .background(Color.White.copy(alpha = baseAlpha))
-            .border(
-                0.5.dp,
-                if (isDark) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.10f),
-                knobShape
-            )
-    ) {
+        // Translucent frosted glass base for toggle knob vs milky glass for slider knob
+        val resolvedBgAlpha = if (isToggleKnob) baseAlpha.coerceAtMost(0.84f) else baseAlpha
+        Box(
+            modifier = modifier
+                .size(width, height)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                // Exact CSS box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.1)
+                .shadow(
+                    elevation = if (isToggleKnob) 1.5.dp else 2.5.dp,
+                    shape = knobShape,
+                    ambientColor = Color(0x33000000),
+                    spotColor = Color(0x40000000)
+                )
+                .clip(knobShape)
+                .then(if (hazeState != null) Modifier.hazeChild(state = hazeState, shape = knobShape) else Modifier)
+                // Exact background: rgba(255, 255, 255, 0.90) with frosted Liquid Glass sheen
+                .background(Color.White.copy(alpha = resolvedBgAlpha))
+                .border(
+                    0.5.dp,
+                    if (isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.10f),
+                    knobShape
+                )
+        ) {
         // Top curved glossy reflection (Exact CSS ::before pseudo element)
         // height: 48%, border-radius: 12px 12px 28px 28px / 10px 10px 6px 6px
         // background: linear-gradient(to bottom, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.1) 100%)
@@ -181,20 +184,13 @@ fun LiquidGlassKnob(
 }
 
 /**
- * Liquid Glass Toggle Switch
- * Exact match to CSS:
- * - Track: 44px x 22px, border-radius 100px
- * - Unchecked track: #E5E5EA with inset depth shadows
- * - Checked track: #34C759 with inset depth shadows
- * - Knob: 24px x 18px horizontal pill (active: 28px x 18px, scale 1.26)
- * - Translation: unchecked -> 2px, checked -> 18px (translateX: 16px)
- * - Press states: unchecked -> -1px, checked -> 15px
- */
-/**
- * Universal Apple HIG & Claymorphic Pill Toggle Switch.
- * Powered by real-time second-order spring physics from [AppSpringPhysics.globalConfig],
- * GPU RenderNode hardware acceleration (120 FPS), instant 1-tap responsiveness,
- * fluid drag rubber-banding, tap/hold clay zoom plumping, and acoustic feedback.
+ * Liquid Glass Toggle Switch (Apple iOS HIG Design System)
+ * Exact match to attached HTML/CSS spec:
+ * - Track: 44dp x 22dp, capsule corner radius 100dp
+ * - Unchecked track: #E5E5EA (dark #39393D) with inset top depth shadow
+ * - Checked track: #34C759 (dark #30D158) with inset depth shadow
+ * - Knob: 24dp x 18dp horizontal Liquid Glass pill (pressed: 28dp width, scale 1.24x)
+ * - Offset: unchecked -> 2dp, checked -> 18dp (pressed: -1dp / 15dp)
  */
 @Composable
 fun AppleSwitch(
@@ -204,54 +200,101 @@ fun AppleSwitch(
     activeTrackColor: Color = Color.Unspecified,
     inactiveTrackColor: Color = Color.Unspecified,
     hazeState: dev.chrisbanes.haze.HazeState? = null,
-    trackWidth: Dp = 48.dp,
-    trackHeight: Dp = 28.dp
+    trackWidth: Dp = 44.dp,
+    trackHeight: Dp = 22.dp,
+    enabled: Boolean = true
 ) {
     val colors = com.chroma.studio.ui.theme.LocalOscellionColors.current
-    val effectiveActiveTrack = if (activeTrackColor != Color.Unspecified) activeTrackColor else colors.primary
-    val effectiveInactiveTrack = if (inactiveTrackColor != Color.Unspecified) inactiveTrackColor else colors.cardBorderSubtle
+    val effectiveActiveTrack = if (activeTrackColor != Color.Unspecified) activeTrackColor else colors.toggleActive
+    val effectiveInactiveTrack = if (inactiveTrackColor != Color.Unspecified) inactiveTrackColor else colors.inactiveTrack
 
     val haptic = LocalHapticFeedback.current
-    val thumbSize = (trackHeight - 4.dp).coerceAtLeast(10.dp)
-    val maxOffset = trackWidth - thumbSize - 2.dp
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
+    val widthScale = trackWidth.value / 44f
+    val heightScale = trackHeight.value / 22f
+    val insetPadding = (2f * heightScale).dp
+    val restKnobWidth = (24f * widthScale).dp
+    val pressedKnobWidth = (28f * widthScale).dp
+    val knobHeight = (trackHeight - insetPadding * 2).coerceAtLeast(10.dp)
+    val maxRestOffset = (trackWidth - restKnobWidth - insetPadding).coerceAtLeast(insetPadding)
+    val maxPressedOffset = (trackWidth - pressedKnobWidth - (1f * widthScale).dp).coerceAtLeast(0.dp)
 
     val trackColor by animateColorAsState(
         targetValue = if (checked) effectiveActiveTrack else effectiveInactiveTrack,
         label = "appleSwitchTrackColor",
-        animationSpec = tween(220)
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
     )
+    val knobWidth by animateDpAsState(
+        targetValue = if (isPressed && enabled) pressedKnobWidth else restKnobWidth,
+        label = "appleSwitchKnobWidth",
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f)
+    )
+    val knobScale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 1.24f else 1f,
+        label = "appleSwitchKnobScale",
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 460f)
+    )
+    val targetOffset = when {
+        checked && isPressed && enabled -> maxPressedOffset
+        checked -> maxRestOffset
+        isPressed && enabled -> (-1f * widthScale).dp
+        else -> insetPadding
+    }
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) maxOffset else 2.dp,
+        targetValue = targetOffset,
         label = "appleSwitchThumbOffset",
-        animationSpec = tween(220)
+        animationSpec = spring(dampingRatio = 0.54f, stiffness = 390f)
     )
 
     Box(
         modifier = modifier
             .size(width = trackWidth, height = trackHeight)
-            .clip(CircleShape)
-            .background(trackColor)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .semantics {
+                role = Role.Switch
+                stateDescription = if (checked) "On" else "Off"
+            }
             .clickable(
+                enabled = enabled,
                 indication = null,
-                interactionSource = remember { MutableInteractionSource() }
+                interactionSource = interactionSource,
+                role = Role.Switch
             ) {
                 try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
                 onCheckedChange(!checked)
             },
         contentAlignment = Alignment.CenterStart
     ) {
+        // Capsule Track with inset depth shadow (matches CSS toggle-track)
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
-                .shadow(
-                    elevation = 2.dp,
-                    shape = CircleShape,
-                    spotColor = Color.Black.copy(alpha = 0.18f),
-                    ambientColor = Color.Black.copy(alpha = 0.10f)
-                )
-                .size(thumbSize)
-                .clip(CircleShape)
-                .background(Color.White)
+                .fillMaxSize()
+                .clip(RoundedCornerShape(100.dp))
+                .background(trackColor)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((5f * heightScale).dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = if (checked) 0.20f else 0.15f),
+                            1.0f to Color.Transparent
+                        )
+                    )
+            )
+        }
+
+        LiquidGlassKnob(
+            width = knobWidth,
+            height = knobHeight,
+            scale = knobScale,
+            baseAlpha = 0.84f,
+            hazeState = hazeState,
+            isToggleKnob = true,
+            modifier = Modifier.offset(x = thumbOffset)
         )
     }
 }
@@ -291,12 +334,15 @@ fun AppleSlider(
     trackHeight: Dp = 6.dp,
     onValueChangeFinished: (() -> Unit)? = null,
     onInteractingChange: ((Boolean) -> Unit)? = null,
-    sliderId: String? = null
+    sliderId: String? = null,
+    enabled: Boolean = true,
+    inactiveTrackColor: Color = Color.Unspecified
 ) {
+    val colors = com.chroma.studio.ui.theme.LocalOscellionColors.current
     val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isDragged by interactionSource.collectIsDraggedAsState()
-    val isInteracting = isPressed || isDragged
+    val isInteracting = (isPressed || isDragged) && enabled
 
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scrubbingState = LocalSliderScrubbingState.current
@@ -343,8 +389,14 @@ fun AppleSlider(
     )
 
     val isDark = isAppInDark
-    val inactiveTrackColor = if (isDark) Color(0xFF39393D) else Color(0xFFE5E5EA)
-    val activeGrad = gradientColors ?: listOf(Color(0xFF0381FE), Color(0xFF0381FE))
+    val resolvedInactiveTrack = if (inactiveTrackColor != Color.Unspecified) {
+        inactiveTrackColor
+    } else if (isDark) {
+        Color(0xFF39393D)
+    } else {
+        Color(0xFFE5E5EA)
+    }
+    val activeGrad = gradientColors ?: listOf(colors.sliderActive, colors.sliderActive)
 
     Slider(
         value = value.coerceIn(valueRange.start, valueRange.endInclusive),
@@ -352,14 +404,19 @@ fun AppleSlider(
         onValueChangeFinished = onValueChangeFinished,
         valueRange = valueRange,
         steps = steps,
+        enabled = enabled,
         interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp),
+            .height(26.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
         colors = SliderDefaults.colors(
             activeTrackColor = Color.Transparent,
             inactiveTrackColor = Color.Transparent,
-            thumbColor = Color.Transparent
+            thumbColor = Color.Transparent,
+            disabledActiveTrackColor = Color.Transparent,
+            disabledInactiveTrackColor = Color.Transparent,
+            disabledThumbColor = Color.Transparent
         ),
         track = { sliderState ->
             val range = sliderState.valueRange.endInclusive - sliderState.valueRange.start
@@ -373,7 +430,7 @@ fun AppleSlider(
                     .fillMaxWidth()
                     .height(trackHeight)
                     .clip(trackShape)
-                    .background(inactiveTrackColor)
+                    .background(resolvedInactiveTrack)
             ) {
                 // Inactive track inset shadow: inset 0 2px 5px rgba(0, 0, 0, 0.15)
                 Box(
@@ -433,8 +490,9 @@ fun AppleJellySlider(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (() -> Unit)? = null,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    activeColor: Color = Color(0xFF0381FE),
-    inactiveColor: Color = Color(0xFFE5E5EA),
+    activeColor: Color = Color(0xFF0A84FF),
+    inactiveColor: Color = Color.Unspecified,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     AppleSlider(
@@ -443,9 +501,290 @@ fun AppleJellySlider(
         onValueChangeFinished = onValueChangeFinished,
         valueRange = valueRange,
         gradientColors = listOf(activeColor, activeColor),
+        inactiveTrackColor = inactiveColor,
+        enabled = enabled,
         trackHeight = 6.dp,
         modifier = modifier
     )
+}
+
+/**
+ * Twin-Knob Apple Liquid Jelly Range Slider (matching Settings Slider 6dp recessed track + 24x18dp pill thumbs)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppleRangeSlider(
+    value: ClosedFloatingPointRange<Float>,
+    onValueChange: (ClosedFloatingPointRange<Float>) -> Unit,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    activeColor: Color = Color(0xFF0A84FF),
+    inactiveTrackColor: Color = Color.Unspecified,
+    enabled: Boolean = true,
+    onValueChangeFinished: (() -> Unit)? = null
+) {
+    val isDark = isAppInDark
+    val resolvedInactive = if (inactiveTrackColor != Color.Unspecified) {
+        inactiveTrackColor
+    } else if (isDark) {
+        Color(0xFF39393D)
+    } else {
+        Color(0xFFE5E5EA)
+    }
+    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isDragged by interactionSource.collectIsDraggedAsState()
+    val isInteracting = (isPressed || isDragged) && enabled
+
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isInteracting) 28.dp else 24.dp,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "rangeThumbW"
+    )
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isInteracting) 1.15f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "rangeThumbScale"
+    )
+
+    RangeSlider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        enabled = enabled,
+        onValueChangeFinished = onValueChangeFinished,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f },
+        colors = SliderDefaults.colors(
+            activeTrackColor = Color.Transparent,
+            inactiveTrackColor = Color.Transparent,
+            thumbColor = Color.Transparent
+        ),
+        startThumb = {
+            LiquidGlassKnob(
+                width = thumbWidth,
+                height = 18.dp,
+                scale = thumbScale,
+                baseAlpha = 0.92f,
+                isToggleKnob = false
+            )
+        },
+        endThumb = {
+            LiquidGlassKnob(
+                width = thumbWidth,
+                height = 18.dp,
+                scale = thumbScale,
+                baseAlpha = 0.92f,
+                isToggleKnob = false
+            )
+        },
+        track = { rangeSliderState ->
+            val totalSpan = (rangeSliderState.valueRange.endInclusive - rangeSliderState.valueRange.start).coerceAtLeast(1e-4f)
+            val startFrac = ((rangeSliderState.activeRangeStart - rangeSliderState.valueRange.start) / totalSpan).coerceIn(0f, 1f)
+            val endFrac = ((rangeSliderState.activeRangeEnd - rangeSliderState.valueRange.start) / totalSpan).coerceIn(startFrac, 1f)
+            val trackShape = RoundedCornerShape(100.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(trackShape)
+                    .background(resolvedInactive)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.15f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                )
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val leftPx = size.width * startFrac
+                    val widthPx = (size.width * (endFrac - startFrac)).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = activeColor,
+                        topLeft = Offset(leftPx, 0f),
+                        size = androidx.compose.ui.geometry.Size(widthPx, size.height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f)
+                    )
+                }
+            }
+        }
+    )
+}
+
+/**
+ * Primary Apple HIG Solid Accent CTA Button (#0A84FF / System Blue)
+ */
+@Composable
+fun ApplePrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isDestructive: Boolean = false,
+    height: Dp = 46.dp,
+    cornerRadius: Dp = 10.dp
+) {
+    val colors = LocalOscellionColors.current
+    val bg = when {
+        !enabled -> colors.inactiveTrack
+        isDestructive -> colors.error
+        else -> colors.appleBlue
+    }
+    val fg = if (enabled) Color.White else colors.textMuted
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .shadow(
+                elevation = if (enabled) 2.dp else 0.dp,
+                shape = RoundedCornerShape(cornerRadius),
+                spotColor = Color.Black.copy(alpha = 0.14f)
+            )
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(bg)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = InterFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+    }
+}
+
+/**
+ * Secondary Apple Frosted Glass Button (matches CSS .mac-glass-btn)
+ */
+@Composable
+fun AppleGlassButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 44.dp,
+    cornerRadius: Dp = 10.dp
+) {
+    val colors = LocalOscellionColors.current
+    val isDark = colors.isDark
+    val bg = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val fg = if (enabled) colors.textMain else colors.textMuted.copy(alpha = 0.55f)
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(bg)
+            .border(
+                0.5.dp,
+                if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+                RoundedCornerShape(cornerRadius)
+            )
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = InterFontFamily,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp)
+        )
+    }
+}
+
+/**
+ * Apple iOS HIG Circular Checkmark Control (replaces Material Checkbox)
+ */
+@Composable
+fun AppleCheckmarkControl(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = Color(0xFF0A84FF),
+    size: Dp = 22.dp
+) {
+    val isDark = isAppInDark
+    val ringColor = if (isDark) Color(0xFF636366) else Color(0xFFC7C7CC)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (checked) accentColor else Color.Transparent)
+            .border(
+                width = if (checked) 0.dp else 1.5.dp,
+                color = if (checked) Color.Transparent else ringColor,
+                shape = CircleShape
+            )
+            .semantics {
+                role = Role.Checkbox
+                toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            }
+            .clickable { onCheckedChange(!checked) },
+        contentAlignment = Alignment.Center
+    ) {
+        if (checked) {
+            Icon(
+                imageVector = Lucide.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(size * 0.6f)
+            )
+        }
+    }
+}
+
+/**
+ * Apple iOS HIG Selection Indicator (replaces Material RadioButton)
+ */
+@Composable
+fun AppleRadioControl(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = Color(0xFF0A84FF),
+    size: Dp = 22.dp
+) {
+    val isDark = isAppInDark
+    val ringColor = if (isDark) Color(0xFF636366) else Color(0xFFC7C7CC)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(if (selected) accentColor else Color.Transparent)
+            .border(
+                width = if (selected) 0.dp else 1.5.dp,
+                color = if (selected) Color.Transparent else ringColor,
+                shape = CircleShape
+            )
+            .semantics { role = Role.RadioButton }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Lucide.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(size * 0.6f)
+            )
+        }
+    }
 }
 
 @Composable
@@ -480,7 +819,7 @@ fun AppleDialog(
     val dialogBg = if (isDark) Color(0xEB2C2C2E) else Color(0xEBFFFFFF)
     val titleColor = if (isDark) Color.White else Color.Black
     val dividerColor = if (isDark) Color(0x40545458) else Color(0x203C3C43)
-    val blueColor = if (isDark) Color(0xFF0381FE) else Color(0xFF0381FE)
+    val blueColor = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF)
     val redColor = if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
 
     Dialog(
@@ -689,7 +1028,7 @@ fun IosAlertDialog(
     val dividerColor = if (isDark) Color(0x36545458) else Color(0x2E3C3C43)
     val hairlineBorder = if (isDark) Color(0x28FFFFFF) else Color(0x16000000)
     val pressedTint = if (isDark) Color(0x1AFFFFFF) else Color(0x12000000)
-    val blueColor = Color(0xFF0381FE)
+    val blueColor = Color(0xFF0A84FF)
     val redColor = Color(0xFFFF3B30)
 
     Dialog(
@@ -1029,7 +1368,7 @@ fun IosActionSheet(
                         ) {
                             Text(
                                 text = item.title,
-                                color = if (item.isDestructive) Color(0xFFFF3B30) else Color(0xFF0381FE),
+                                color = if (item.isDestructive) Color(0xFFFF3B30) else Color(0xFF0A84FF),
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.Normal,
                                 fontFamily = InterFontFamily
@@ -1056,7 +1395,7 @@ fun IosActionSheet(
                 ) {
                     Text(
                         text = cancelText,
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = InterFontFamily
@@ -1977,7 +2316,7 @@ fun IosDynamicIslandHost(
                                     name = event.userName,
                                     avatarUrl = event.userAvatar,
                                     size = 28.dp,
-                                    badgeBg = Color(0xFF0381FE),
+                                    badgeBg = Color(0xFF0A84FF),
                                     badgeIcon = Lucide.UserPlus
                                 )
                                 Text(
@@ -2460,7 +2799,7 @@ fun IosDynamicIslandHost(
                                     avatarUrl = event.userAvatar,
                                     isVerified = event.isVerified,
                                     subtitle = if (event.isFollowRequest) "requested to follow you" else "started following you",
-                                    badgeBg = Color(0xFF0381FE),
+                                    badgeBg = Color(0xFF0A84FF),
                                     badgeIcon = Lucide.UserPlus,
                                     onClose = { dismissIsland() }
                                 )
@@ -2907,7 +3246,7 @@ fun IosDynamicIslandHost(
 private fun eventAccentColor(event: DynamicIslandEvent): Color = when (event) {
     is DynamicIslandEvent.IncomingCall -> if (event.isVideo) Color(0xFF38BDF8) else Color(0xFF34C759)
     is DynamicIslandEvent.ChatMessage -> LiquidGlassTokens.AppleSystemBlue
-    is DynamicIslandEvent.Follow -> Color(0xFF0381FE)
+    is DynamicIslandEvent.Follow -> Color(0xFF0A84FF)
     is DynamicIslandEvent.Like -> Color(0xFFFF2D55)
     is DynamicIslandEvent.StoryReaction -> Color(0xFFFF2D55)
     is DynamicIslandEvent.RemixOrDownload -> Color(0xFFFF9500)
@@ -2958,7 +3297,7 @@ private fun statusIconTint(title: String): Color = when {
         title.contains("error", ignoreCase = true) ||
         title.contains("failed", ignoreCase = true) -> Color(0xFFFF3B30)
     title.contains("like", ignoreCase = true) -> Color(0xFFFF2D55)
-    title.contains("follow", ignoreCase = true) -> Color(0xFF0381FE)
+    title.contains("follow", ignoreCase = true) -> Color(0xFF0A84FF)
     else -> Color(0xFF5856D6)
 }
 

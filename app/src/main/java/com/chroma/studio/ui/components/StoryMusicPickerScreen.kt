@@ -3077,43 +3077,15 @@ private fun AppleSwitch(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val colors = LocalMusicPickerColors.current
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 18.dp else 2.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "switchThumb"
+    com.chroma.studio.ui.components.AppleSwitch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        activeTrackColor = colors.switchActive,
+        inactiveTrackColor = colors.switchInactive,
+        modifier = Modifier.semantics {
+            contentDescription = "Show synced lyrics sticker"
+        }
     )
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.switchActive else colors.switchInactive,
-        animationSpec = tween(160),
-        label = "switchTrack"
-    )
-
-    Box(
-        modifier = Modifier
-            .width(42.dp)
-            .height(24.dp)
-            .clip(CircleShape)
-            .background(trackColor)
-            .semantics {
-                contentDescription = "Show synced lyrics sticker"
-                stateDescription = if (checked) "On" else "Off"
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Switch
-            ) { onCheckedChange(!checked) },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset)
-                .size(20.dp)
-                .shadow(2.dp, CircleShape)
-                .clip(CircleShape)
-                .background(Color.White)
-        )
-    }
 }
 
 // ============================================================================

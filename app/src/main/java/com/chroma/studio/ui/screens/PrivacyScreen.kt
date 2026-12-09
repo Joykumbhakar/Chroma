@@ -151,7 +151,7 @@ fun PrivacyScreen(
                 text = if (hasChanges) "Save" else "Done",
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF0381FE),
+                color = Color(0xFF0A84FF),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
@@ -194,7 +194,7 @@ fun PrivacyScreen(
                         title = "Private Account",
                         subtitle = "Only approved followers can view your portfolio",
                         icon = Lucide.Lock,
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         checked = isPrivate,
                         onCheckedChange = { isPrivate = it }
                     )
@@ -210,7 +210,7 @@ fun PrivacyScreen(
                         title = "Allow Mentions & Tags",
                         subtitle = "Let other creators mention @${profile.username}",
                         icon = Lucide.AtSign,
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         checked = allowTagging,
                         onCheckedChange = { allowTagging = it }
                     )
@@ -221,7 +221,7 @@ fun PrivacyScreen(
                         title = "Show Online Activity",
                         subtitle = "Show when you are active",
                         icon = Lucide.Activity,
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         checked = showOnline,
                         onCheckedChange = { showOnline = it }
                     )
@@ -285,7 +285,7 @@ fun PrivacyScreen(
                         )
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFF0381FE).copy(alpha = 0.14f),
+                            color = Color(0xFF0A84FF).copy(alpha = 0.14f),
                             modifier = Modifier.align(Alignment.End).clickable {
                                 val parsed = hiddenWordsInput.split(",", "\n").map { it.trim() }.filter { it.isNotBlank() }
                                 scope.launch {
@@ -298,7 +298,7 @@ fun PrivacyScreen(
                                 text = "Save Word Filters",
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF0381FE),
+                                color = Color(0xFF0A84FF),
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                             )
                         }
@@ -327,7 +327,7 @@ fun PrivacyScreen(
                                     text = "Unmute",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
                                     modifier = Modifier.clickable {
                                         mutedAccounts = mutedAccounts.filterNot { it.uid == acct.uid }
                                         scope.launch { com.chroma.studio.data.SafetyBlockManager.setUserMuted(acct.uid, false) }
@@ -350,7 +350,7 @@ fun PrivacyScreen(
                                     text = "Unrestrict",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
                                     modifier = Modifier.clickable {
                                         restrictedAccounts = restrictedAccounts.filterNot { it.uid == acct.uid }
                                         scope.launch { com.chroma.studio.data.SafetyBlockManager.setUserRestricted(acct.uid, false) }
@@ -378,7 +378,7 @@ fun PrivacyScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = Color(0xFF0381FE)
+                                color = Color(0xFF0A84FF)
                             )
                             Text("Loading blocked accounts...", fontSize = 13.sp, color = colors.textMuted)
                         }
@@ -418,14 +418,14 @@ fun PrivacyScreen(
                                         modifier = Modifier
                                             .size(38.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFF0381FE).copy(alpha = 0.14f)),
+                                            .background(Color(0xFF0A84FF).copy(alpha = 0.14f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = blocked.displayName.take(1).uppercase(),
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0381FE)
+                                            color = Color(0xFF0A84FF)
                                         )
                                     }
                                 }
@@ -452,7 +452,7 @@ fun PrivacyScreen(
 
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
-                                    color = Color(0xFF0381FE).copy(alpha = 0.12f),
+                                    color = Color(0xFF0A84FF).copy(alpha = 0.12f),
                                     modifier = Modifier.clickable {
                                         val previous = blockedAccounts
                                         blockedAccounts = blockedAccounts.filterNot { it.uid == blocked.uid }
@@ -471,7 +471,7 @@ fun PrivacyScreen(
                                         text = "Unblock",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF0381FE),
+                                        color = Color(0xFF0A84FF),
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
                                 }

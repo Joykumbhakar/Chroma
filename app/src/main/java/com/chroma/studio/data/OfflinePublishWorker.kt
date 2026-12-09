@@ -229,7 +229,12 @@ class OfflinePublishWorker(
                     continue
                 }
 
-                val uploadFile = if (item.trimEndMs > item.trimStartMs + 200L && item.trimStartMs > 100L) {
+                val isAlreadyExported = uri.scheme == "file" &&
+                    (uri.path?.contains("pro_export_") == true || uri.path?.contains("fcp_export_") == true)
+                val probedDur = VideoProcessor.getVideoDurationMs(applicationContext, uri)
+                val shouldTrim = !isAlreadyExported &&
+                    (item.trimStartMs > 100L || (item.trimEndMs > 0L && probedDur > 0L && item.trimEndMs < probedDur - 100L))
+                val uploadFile = if (shouldTrim) {
                     VideoProcessor.trimVideo(applicationContext, uri, item.trimStartMs, item.trimEndMs) ?: sourceFile
                 } else {
                     sourceFile

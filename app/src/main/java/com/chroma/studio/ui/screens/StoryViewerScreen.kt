@@ -1645,13 +1645,13 @@ fun StoryViewerScreen(
                                     if (story.isUploading || (story.id.startsWith("temp_") && !story.isFailed)) {
                                         androidx.compose.material3.CircularProgressIndicator(
                                             strokeWidth = 1.6.dp,
-                                            color = Color(0xFF0381FE),
+                                            color = Color(0xFF0A84FF),
                                             modifier = Modifier.size(11.dp)
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(
                                             text = "Sending...",
-                                            color = Color(0xFF0381FE),
+                                            color = Color(0xFF0A84FF),
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -2155,7 +2155,7 @@ fun StoryViewerScreen(
                                                 if (alreadyRepostedThisStory) {
                                                     Color(0xFF30D158).copy(alpha = 0.22f)
                                                 } else {
-                                                    Color(0xFF0381FE)
+                                                    Color(0xFF0A84FF)
                                                 }
                                             )
                                             .clickable(enabled = !alreadyRepostedThisStory && !isRepostingCurrent) {
@@ -2366,7 +2366,7 @@ fun StoryViewerScreen(
                         .background(Color.Black.copy(alpha = 0.62f))
                         .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                         .clickable {
-                            findNextStoryGroupStartPage(allFlatStories, currentStoryItem!!.groupIndex)?.let { nextPage ->
+                            findNextStoryGroupStartPage(allFlatStories, currentStoryItem.groupIndex)?.let { nextPage ->
                                 scope.launch {
                                     pagerState.animateScrollToPage(
                                         page = nextPage,
@@ -2555,9 +2555,10 @@ fun StoryViewerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Checkbox(
+                                com.chroma.studio.ui.components.AppleCheckmarkControl(
                                     checked = blockAuthorOnStoryReport,
-                                    onCheckedChange = { blockAuthorOnStoryReport = it }
+                                    onCheckedChange = { blockAuthorOnStoryReport = it },
+                                    accentColor = Color(0xFFFF453A)
                                 )
                                 Text(
                                     text = "Also block & hide this creator",

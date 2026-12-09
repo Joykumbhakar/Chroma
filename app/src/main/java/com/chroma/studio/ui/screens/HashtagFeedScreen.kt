@@ -1,6 +1,7 @@
 package com.chroma.studio.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -111,36 +112,49 @@ fun HashtagFeedScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Button(
-                            onClick = {
-                                val currentUid = uid ?: return@Button
-                                val targetFollow = !isFollowingTag
-                                isFollowingTag = targetFollow
-                                scope.launch(Dispatchers.IO) {
-                                    val op = if (targetFollow) FieldValue.arrayUnion(cleanTag) else FieldValue.arrayRemove(cleanTag)
-                                    runCatching { db.collection("users").document(currentUid).update("followedHashtags", op).await() }
-                                    withContext(Dispatchers.Main) {
-                                        ToastManager.showToast(if (targetFollow) "Following #$cleanTag" else "Unfollowed #$cleanTag")
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isFollowingTag) colors.glassBg else Color(0xFF0A84FF))
+                                .clickable {
+                                    val currentUid = uid ?: return@clickable
+                                    val targetFollow = !isFollowingTag
+                                    isFollowingTag = targetFollow
+                                    scope.launch(Dispatchers.IO) {
+                                        val op = if (targetFollow) FieldValue.arrayUnion(cleanTag) else FieldValue.arrayRemove(cleanTag)
+                                        runCatching { db.collection("users").document(currentUid).update("followedHashtags", op).await() }
+                                        withContext(Dispatchers.Main) {
+                                            ToastManager.showToast(if (targetFollow) "Following #$cleanTag" else "Unfollowed #$cleanTag")
+                                        }
                                     }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFollowingTag) colors.glassBg else Color(0xFF0381FE),
-                                contentColor = if (isFollowingTag) colors.textMain else Color.White
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(if (isFollowingTag) "Following Tag" else "Follow #$cleanTag", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = if (isFollowingTag) "Following Tag" else "Follow #$cleanTag",
+                                color = if (isFollowingTag) colors.textMain else Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        OutlinedButton(
-                            onClick = { onCreateWithTag(cleanTag) },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(1f)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.glassBg)
+                                .border(0.5.dp, colors.cardBorderSubtle, RoundedCornerShape(10.dp))
+                                .clickable { onCreateWithTag(cleanTag) },
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Lucide.Plus, null, modifier = Modifier.size(16.dp))
+                            Icon(Lucide.Plus, null, tint = colors.textMain, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Create", fontWeight = FontWeight.SemiBold)
+                            Text("Create", color = colors.textMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -149,7 +163,7 @@ fun HashtagFeedScreen(
                             val selected = activeFilter == key
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (selected) Color(0xFF0381FE) else colors.glassBg,
+                                color = if (selected) Color(0xFF0A84FF) else colors.glassBg,
                                 modifier = Modifier.clickable { activeFilter = key }
                             ) {
                                 Text(

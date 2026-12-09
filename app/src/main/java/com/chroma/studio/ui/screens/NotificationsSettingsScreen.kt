@@ -197,7 +197,7 @@ fun NotificationsSettingsScreen(
                     .clip(CircleShape)
                     .background(
                         if (hasChanges) {
-                            Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
+                            Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF)))
                         } else {
                             SolidColor(if (colors.isDark) Color(0xFF26262B) else Color(0xFFF1F3F7))
                         }
@@ -227,14 +227,14 @@ fun NotificationsSettingsScreen(
             item {
                 AppleSettingsGroup(
                     header = "Delivery & System",
-                    footer = "When disabled, you will not receive real-time push alerts or timeline render notifications on this device."
+                    footer = "When turned off, you will not receive real-time push alerts or render notifications on this device."
                 ) {
                     NotificationSettingRow(
                         title = "Allow Push Notifications",
                         subtitle = "Deliver real-time banners, sounds, and active badges",
                         icon = LucideFilled.Bell,
-                        iconColor = Color(0xFF0055FF),
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
+                        iconColor = Color(0xFF0A84FF),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         checked = pushEnabled,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -262,7 +262,7 @@ fun NotificationsSettingsScreen(
                     NotificationActionRow(
                         title = "Full-Screen Lock Screen Calls",
                         subtitle = if (fullScreenCallsGranted) {
-                            "Enabled — incoming calls wake & open full screen when locked"
+                            "On — incoming calls appear full screen when locked"
                         } else {
                             "Action needed on Android 14+ — tap to allow full-screen call alerts"
                         },
@@ -334,7 +334,7 @@ fun NotificationsSettingsScreen(
                             subtitle = "Notify when invited to collaborate on or edit shared video timelines",
                             icon = LucideFilled.Users,
                             iconColor = Color(0xFF0055FF),
-                            iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
+                            iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF0055FF)),
                             checked = notifProjectCollab,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -421,7 +421,7 @@ fun NotificationsSettingsScreen(
                             subtitle = "When a creator follows your creative profile",
                             icon = LucideFilled.UserPlus,
                             iconColor = Color(0xFF0055FF),
-                            iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
+                            iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF0055FF)),
                             checked = notifFollows,
                             onCheckedChange = {
                                 SoundManager.playReaction()
@@ -473,7 +473,7 @@ fun NotificationsSettingsScreen(
                         subtitle = "Email roundup of trending projects and community masterclasses",
                         icon = LucideFilled.Mail,
                         iconColor = Color(0xFF0055FF),
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF0055FF)),
                         checked = emailEnabled,
                         onCheckedChange = {
                             SoundManager.playReaction()
@@ -498,8 +498,8 @@ fun NotificationsSettingsScreen(
                         statusLabel = activeTone.name,
                         statusHighlighted = true,
                         icon = LucideFilled.Bell,
-                        iconColor = Color(0xFF0381FE),
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0055FF)),
+                        iconColor = Color(0xFF0A84FF),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF0055FF)),
                         onClick = { showSoundPickerDialog = true }
                     )
 
@@ -601,7 +601,7 @@ fun NotificationsSettingsScreen(
                             Text(
                                 text = "Done",
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0381FE)
+                                color = Color(0xFF0A84FF)
                             )
                         }
                     }
@@ -619,12 +619,12 @@ fun NotificationsSettingsScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(
-                                        if (isSelected) Color(0xFF0381FE).copy(alpha = 0.14f)
+                                        if (isSelected) Color(0xFF0A84FF).copy(alpha = 0.14f)
                                         else if (colors.isDark) Color(0xFF22232A) else Color(0xFFF3F6FB)
                                     )
                                     .border(
                                         width = if (isSelected) 1.5.dp else 0.75.dp,
-                                        color = if (isSelected) Color(0xFF0381FE) else colors.glassBorder,
+                                        color = if (isSelected) Color(0xFF0A84FF) else colors.glassBorder,
                                         shape = RoundedCornerShape(16.dp)
                                     )
                                     .clickable {
@@ -650,15 +650,15 @@ fun NotificationsSettingsScreen(
                                             .size(34.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                if (isSelected) Color(0xFF0381FE)
-                                                else Color(0xFF0381FE).copy(alpha = 0.14f)
+                                                if (isSelected) Color(0xFF0A84FF)
+                                                else Color(0xFF0A84FF).copy(alpha = 0.14f)
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = Lucide.Volume2,
                                             contentDescription = null,
-                                            tint = if (isSelected) Color.White else Color(0xFF0381FE),
+                                            tint = if (isSelected) Color.White else Color(0xFF0A84FF),
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -680,7 +680,7 @@ fun NotificationsSettingsScreen(
                                     Icon(
                                         imageVector = Lucide.Check,
                                         contentDescription = "Selected",
-                                        tint = Color(0xFF0381FE),
+                                        tint = Color(0xFF0A84FF),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }

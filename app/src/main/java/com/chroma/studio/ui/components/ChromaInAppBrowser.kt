@@ -356,7 +356,7 @@ fun ChromaInAppBrowser(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .fillMaxWidth(animatedProgress)
-                                    .background(Color(0xFF0381FE))
+                                    .background(Color(0xFF0A84FF))
                             )
                         }
                     }
@@ -494,7 +494,7 @@ fun ChromaInAppBrowser(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF0381FE))
+                                    .background(Color(0xFF0A84FF))
                                     .clickable {
                                         hasError = false
                                         webView?.reload()

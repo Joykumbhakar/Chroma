@@ -596,7 +596,7 @@ fun OscellionLockScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(
                                                 brush = Brush.horizontalGradient(
-                                                    listOf(Color(0xFF0381FE), Color(0xFF0072DE))
+                                                    listOf(Color(0xFF0A84FF), Color(0xFF007AFF))
                                                 )
                                             )
                                             .clickable(
@@ -852,7 +852,7 @@ fun OscellionLockScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0381FE))
+                                .background(Color(0xFF0A84FF))
                                 .clickable {
                                     try {
                                         SoundManager.playReaction()
@@ -918,16 +918,13 @@ fun OscellionLockScreen(
                         fontFamily = InterFontFamily
                     )
                     Spacer(Modifier.width(10.dp))
-                    Slider(
+                    AppleJellySlider(
                         value = pendingDimming,
                         onValueChange = { pendingDimming = it },
                         valueRange = 0f..0.85f,
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color(0xFF167EFF),
-                            inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                        )
+                        activeColor = Color(0xFF0A84FF),
+                        inactiveColor = Color.White.copy(alpha = 0.18f),
+                        modifier = Modifier.weight(1f)
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(

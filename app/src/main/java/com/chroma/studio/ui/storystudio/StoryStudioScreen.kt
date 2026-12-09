@@ -5613,12 +5613,13 @@ private fun MarkupDrawSheet(
                 }
             }
         }
-        Slider(
+        com.chroma.studio.ui.components.AppleJellySlider(
             value = sizeDp,
             onValueChange = onSizeChange,
             valueRange = 2f..34f,
-            modifier = Modifier.weight(1f),
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = colors.accent, inactiveTrackColor = colors.bgSurfaceTertiary)
+            activeColor = colors.accent,
+            inactiveColor = colors.bgSurfaceTertiary,
+            modifier = Modifier.weight(1f)
         )
         Text("${sizeDp.roundToInt()}px", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = colors.textPrimary, modifier = Modifier.width(36.dp), textAlign = TextAlign.End)
     }
@@ -5771,13 +5772,14 @@ private fun FiltersAdjustSheet(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon3D(icon, size = 18.dp)
             Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.textSecondary, modifier = Modifier.width(62.dp))
-            Slider(
+            com.chroma.studio.ui.components.AppleJellySlider(
                 value = value,
                 onValueChange = onChange,
                 onValueChangeFinished = onFinished,
                 valueRange = range,
-                modifier = Modifier.weight(1f).height(32.dp),
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = colors.accent, inactiveTrackColor = colors.bgSurfaceTertiary)
+                activeColor = colors.accent,
+                inactiveColor = colors.bgSurfaceTertiary,
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -6267,18 +6269,15 @@ private fun TextComposerOverlay(
             ) {
                 Text("A", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Box(modifier = Modifier.height(140.dp).width(32.dp), contentAlignment = Alignment.Center) {
-                    Slider(
+                    com.chroma.studio.ui.components.AppleJellySlider(
                         value = sizeSp,
                         onValueChange = onSizeChange,
                         valueRange = 16f..64f,
+                        activeColor = Color.White,
+                        inactiveColor = Color.White.copy(alpha = 0.3f),
                         modifier = Modifier
                             .width(136.dp)
-                            .graphicsLayer { rotationZ = -90f },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                        )
+                            .graphicsLayer { rotationZ = -90f }
                     )
                 }
                 Text("A", color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp)
@@ -6473,7 +6472,12 @@ private fun WidgetEditDialog(
                     OutlinedTextField(prompt, { prompt = it }, label = { Text("Prompt") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(emoji, { if (it.length <= 4) emoji = it }, singleLine = true, colors = fieldColors, modifier = Modifier.width(68.dp))
-                        Slider(value = sliderVal, onValueChange = { sliderVal = it }, valueRange = 10f..95f, modifier = Modifier.weight(1f))
+                        com.chroma.studio.ui.components.AppleJellySlider(
+                            value = sliderVal,
+                            onValueChange = { sliderVal = it },
+                            valueRange = 10f..95f,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 WidgetType.QUIZ -> {

@@ -213,11 +213,11 @@ fun HiddenChatsPinDialog(
                     Box(
                         modifier = Modifier
                             .size(56.dp)
-                            .shadow(12.dp, CircleShape, ambientColor = Color(0xFF0381FE).copy(alpha = 0.4f), spotColor = Color(0xFF0381FE))
+                            .shadow(12.dp, CircleShape, ambientColor = Color(0xFF0A84FF).copy(alpha = 0.4f), spotColor = Color(0xFF0A84FF))
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
-                                    listOf(Color(0xFF0381FE), Color(0xFF0051B3))
+                                    listOf(Color(0xFF0A84FF), Color(0xFF0051B3))
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -378,7 +378,7 @@ fun HiddenChatsVaultModal(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    LucideLock(tint = Color(0xFF0381FE), size = 20.dp)
+                    LucideLock(tint = Color(0xFF0A84FF), size = 20.dp)
 
                     Column {
                         Text(
@@ -426,7 +426,7 @@ fun HiddenChatsVaultModal(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF0381FE))
+                            .background(Color(0xFF0A84FF))
                             .clickable { onDismiss() }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
@@ -467,7 +467,7 @@ fun HiddenChatsVaultModal(
                                 fontSize = 14.sp,
                                 color = colors.textDark
                             ),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF0381FE)),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFF0A84FF)),
                             decorationBox = { inner ->
                                 if (searchQuery.isEmpty()) {
                                     Text("Search hidden conversations...", fontSize = 13.sp, color = colors.textMuted)
@@ -494,7 +494,7 @@ fun HiddenChatsVaultModal(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(horizontal = 32.dp)
                     ) {
-                        LucideLock(tint = Color(0xFF0381FE), size = 36.dp)
+                        LucideLock(tint = Color(0xFF0A84FF), size = 36.dp)
                         Text(
                             text = if (searchQuery.isNotBlank()) "No Matching Hidden Chats" else "No Hidden Chats Yet",
                             fontSize = 17.sp,
@@ -567,7 +567,7 @@ fun HiddenChatsVaultModal(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(Color(0xFF0381FE).copy(alpha = 0.12f))
+                                    .background(Color(0xFF0A84FF).copy(alpha = 0.12f))
                                     .clickable {
                                         SoundManager.playReaction()
                                         onUnhideChat(chat)
@@ -578,12 +578,12 @@ fun HiddenChatsVaultModal(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    LucideEye(tint = Color(0xFF0381FE), size = 14.dp)
+                                    LucideEye(tint = Color(0xFF0A84FF), size = 14.dp)
                                     Text(
                                         text = "Unhide",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF0381FE)
+                                        color = Color(0xFF0A84FF)
                                     )
                                 }
                             }

@@ -189,7 +189,7 @@ fun FlashVideoPickerSheet(
                             color = colors.textMain,
                             fontSize = 13.5.sp
                         ),
-                        cursorBrush = SolidColor(Color(0xFF0381FE)),
+                        cursorBrush = SolidColor(Color(0xFF0A84FF)),
                         modifier = Modifier.weight(1f),
                         decorationBox = { innerTextField ->
                             if (searchQuery.isEmpty()) {
@@ -232,7 +232,7 @@ fun FlashVideoPickerSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
                         strokeWidth = 2.5.dp,
                         modifier = Modifier.size(32.dp)
                     )

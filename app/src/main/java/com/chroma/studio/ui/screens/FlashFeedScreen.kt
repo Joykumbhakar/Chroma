@@ -699,7 +699,7 @@ fun FlashFeedScreen(
                                 .align(Alignment.TopEnd)
                                 .size(14.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF0381FE)),
+                                .background(Color(0xFF0A84FF)),
                             contentAlignment = Alignment.Center
                         ) {
                             Text("${drafts.size}", fontSize = 8.5.sp, color = Color.White, fontWeight = FontWeight.Bold)
@@ -1923,7 +1923,7 @@ private fun FlashVideoItem(
                         modifier = Modifier
                             .height(28.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF0381FE))
+                            .background(Color(0xFF0A84FF))
                             .clickable {
                                 if (!requireSignedIn()) return@clickable
                                 val currentUid = auth.currentUser?.uid ?: return@clickable
@@ -3370,7 +3370,7 @@ private fun FlashEmptyState(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF0381FE))
+                    .background(Color(0xFF0A84FF))
                     .clickable(onClick = onUpload)
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3427,7 +3427,7 @@ private fun FollowingFlashEmptyState(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(Color(0xFF0381FE))
+                    .background(Color(0xFF0A84FF))
                     .clickable(onClick = onExploreForYou)
                     .padding(horizontal = 20.dp, vertical = 11.dp)
             ) {

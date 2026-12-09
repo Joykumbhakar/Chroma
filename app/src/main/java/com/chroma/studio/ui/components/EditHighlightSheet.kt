@@ -103,7 +103,7 @@ fun EditHighlightSheet(
     val oscellionColors = LocalOscellionColors.current
     val isDark = oscellionColors.isDark
 
-    val brandBlue = Color(0xFF0381FE)
+    val brandBlue = Color(0xFF0A84FF)
     val sheetBg = if (isDark) Color(0xFF0E1015) else Color(0xFFFFFFFF)
     val surfaceElevated = if (isDark) Color(0xFF171A21) else Color(0xFFF3F5F9)
     val inkPrimary = if (isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)

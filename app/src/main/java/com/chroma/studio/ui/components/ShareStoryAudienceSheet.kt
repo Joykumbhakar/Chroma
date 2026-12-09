@@ -128,7 +128,7 @@ fun ShareStoryAudienceSheet(
                         Icon(
                             imageVector = Lucide.Globe,
                             contentDescription = null,
-                            tint = Color(0xFF0381FE),
+                            tint = Color(0xFF0A84FF),
                             modifier = Modifier.size(22.dp)
                         )
 
@@ -150,7 +150,7 @@ fun ShareStoryAudienceSheet(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Color(0xFF0381FE))
+                            .background(Color(0xFF0A84FF))
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
@@ -322,18 +322,14 @@ fun ShareStoryAudienceSheet(
                         }
                     }
 
-                    Switch(
+                    AppleSwitch(
                         checked = saveAsHighlight,
                         onCheckedChange = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             saveAsHighlight = it
                         },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF10B981),
-                            uncheckedThumbColor = Color(0xFF8E8E93),
-                            uncheckedTrackColor = Color(0xFF2C2C2E)
-                        )
+                        activeTrackColor = Color(0xFF34C759),
+                        inactiveTrackColor = Color(0xFF2C2C2E)
                     )
                 }
 

@@ -154,13 +154,13 @@ fun CupertinoTextField(
             .heightIn(min = 52.dp),
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Color(0xFF0381FE),
+            focusedBorderColor = Color(0xFF0A84FF),
             unfocusedBorderColor = if (isDark) Color(0x22FFFFFF) else Color(0x18000000),
             errorBorderColor = Color(0xFFEF4444),
             focusedTextColor = textPrimary,
             unfocusedTextColor = textPrimary,
             disabledTextColor = textMuted,
-            cursorColor = Color(0xFF0381FE),
+            cursorColor = Color(0xFF0A84FF),
             focusedContainerColor = inputBg,
             unfocusedContainerColor = inputBg,
             errorContainerColor = Color(0xFFEF4444).copy(alpha = 0.08f)
@@ -209,15 +209,15 @@ fun CupertinoPrimaryButton(
     val buttonGradient = if (enabled && !isLoading) {
         Brush.horizontalGradient(
             colors = listOf(
-                Color(0xFF0381FE),
-                Color(0xFF0072DE)
+                Color(0xFF0A84FF),
+                Color(0xFF007AFF)
             )
         )
     } else {
         Brush.horizontalGradient(
             colors = listOf(
-                Color(0xFF0381FE).copy(alpha = 0.45f),
-                Color(0xFF0072DE).copy(alpha = 0.45f)
+                Color(0xFF0A84FF).copy(alpha = 0.45f),
+                Color(0xFF007AFF).copy(alpha = 0.45f)
             )
         )
     }
@@ -233,8 +233,8 @@ fun CupertinoPrimaryButton(
             .shadow(
                 elevation = if (enabled && !isLoading) 8.dp else 0.dp,
                 shape = shape,
-                ambientColor = Color(0x300381FE),
-                spotColor = Color(0x500381FE)
+                ambientColor = Color(0x300A84FF),
+                spotColor = Color(0x500A84FF)
             )
             .clip(shape)
             .background(buttonGradient)
@@ -473,7 +473,7 @@ private fun LoginSavedAccountCard(
                 Text(
                     text = "@${account.username}",
                     fontSize = 12.5.sp,
-                    color = if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE),
+                    color = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF),
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -578,7 +578,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
             cameraImageUri = uri
             cameraLauncher.launch(uri)
         } else {
-            errorMessage = "Camera permission denied. Please enable it in Settings."
+            errorMessage = "Camera access is turned off. Allow Camera in Settings."
         }
     }
 
@@ -874,7 +874,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                             .width(if (i == currentSignupIndex) 20.dp else 6.dp)
                                             .height(4.dp)
                                             .clip(RoundedCornerShape(2.dp))
-                                            .background(if (active) Color(0xFF0381FE) else textMuted.copy(alpha = 0.25f))
+                                            .background(if (active) Color(0xFF0A84FF) else textMuted.copy(alpha = 0.25f))
                                             .animateContentSize()
                                     )
                                 }
@@ -997,7 +997,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                             ) {
                                                 LoginFeatureRow(
                                                     icon = Lucide.Palette,
-                                                    iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                                                    iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                                                     title = "Creative Studio",
                                                     subtitle = "Multi-layer gradient studio with real-time rendering"
                                                 )
@@ -1009,7 +1009,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                 )
                                                 LoginFeatureRow(
                                                     icon = Lucide.Zap,
-                                                    iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                                                    iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                                                     title = "Instant Stories",
                                                     subtitle = "Share daily status, audio waveforms, and community art"
                                                 )
@@ -1158,7 +1158,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                     Spacer(Modifier.height(2.dp))
                                                     Text(
                                                         text = "@${profile.username}",
-                                                        color = if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE),
+                                                        color = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF),
                                                         fontSize = 14.sp,
                                                         letterSpacing = (-0.2).sp,
                                                         fontFamily = InterFontFamily
@@ -1180,7 +1180,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                             )
                                             Text(
                                                 text = "This isn't my account",
-                                                color = if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE),
+                                                color = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF),
                                                 fontSize = 14.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 letterSpacing = (-0.2).sp,
@@ -1295,7 +1295,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                     Icon(
                                                         imageVector = Lucide.AtSign,
                                                         contentDescription = null,
-                                                        tint = if (usernameInput.isNotEmpty()) Color(0xFF0381FE) else textMuted,
+                                                        tint = if (usernameInput.isNotEmpty()) Color(0xFF0A84FF) else textMuted,
                                                         modifier = Modifier.size(19.dp)
                                                     )
                                                 },
@@ -1303,7 +1303,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                     when {
                                                         isCheckingUsername -> CircularProgressIndicator(
                                                             modifier = Modifier.size(16.dp),
-                                                            color = Color(0xFF0381FE),
+                                                            color = Color(0xFF0A84FF),
                                                             strokeWidth = 2.dp
                                                         )
                                                         isUsernameAvailable == true -> Icon(
@@ -1358,11 +1358,11 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                             Surface(
                                                                 onClick = { usernameInput = suggestion },
                                                                 shape = RoundedCornerShape(12.dp),
-                                                                color = Color(0xFF0381FE).copy(alpha = if (isDark) 0.20f else 0.12f)
+                                                                color = Color(0xFF0A84FF).copy(alpha = if (isDark) 0.20f else 0.12f)
                                                             ) {
                                                                 Text(
                                                                     text = "@$suggestion",
-                                                                    color = if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE),
+                                                                    color = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF),
                                                                     fontSize = 12.5.sp,
                                                                     fontWeight = FontWeight.SemiBold,
                                                                     letterSpacing = (-0.2).sp,
@@ -1456,7 +1456,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                     Icon(
                                                         imageVector = Lucide.User,
                                                         contentDescription = null,
-                                                        tint = if (displayNameInput.isNotEmpty()) Color(0xFF0381FE) else textMuted,
+                                                        tint = if (displayNameInput.isNotEmpty()) Color(0xFF0A84FF) else textMuted,
                                                         modifier = Modifier.size(19.dp)
                                                     )
                                                 }
@@ -1529,7 +1529,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                     horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
                                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Icon(Lucide.Calendar, null, tint = Color(0xFF0381FE), modifier = Modifier.size(20.dp))
+                                                        Icon(Lucide.Calendar, null, tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
                                                         Spacer(Modifier.width(12.dp))
                                                         Text(
                                                             text = dobDisplay ?: "Select Date of Birth",
@@ -1550,7 +1550,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
                                             ) {
-                                                Icon(Lucide.Info, null, tint = Color(0xFF0381FE), modifier = Modifier.size(16.dp))
+                                                Icon(Lucide.Info, null, tint = Color(0xFF0A84FF), modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(
                                                     text = "You must be at least 13 years old to use Chroma Studio.",
@@ -1646,7 +1646,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                         modifier = Modifier.fillMaxWidth().height(52.dp),
                                                         shape = RoundedCornerShape(14.dp),
                                                         color = if (isSelected) {
-                                                            Color(0xFF0381FE).copy(alpha = if (isDark) 0.22f else 0.12f)
+                                                            Color(0xFF0A84FF).copy(alpha = if (isDark) 0.22f else 0.12f)
                                                         } else {
                                                             if (isDark) Color(0x10FFFFFF) else Color(0x06000000)
                                                         }
@@ -1659,14 +1659,14 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                                 Icon(
                                                                     painter = painterResource(iconRes),
                                                                     contentDescription = null,
-                                                                    tint = if (isSelected) Color(0xFF0381FE) else textMuted,
+                                                                    tint = if (isSelected) Color(0xFF0A84FF) else textMuted,
                                                                     modifier = Modifier.size(19.dp)
                                                                 )
                                                             } else if (iconVector != null) {
                                                                 Icon(
                                                                     imageVector = iconVector,
                                                                     contentDescription = null,
-                                                                    tint = if (isSelected) Color(0xFF0381FE) else textMuted,
+                                                                    tint = if (isSelected) Color(0xFF0A84FF) else textMuted,
                                                                     modifier = Modifier.size(19.dp)
                                                                 )
                                                             }
@@ -1676,7 +1676,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                                 fontSize = 15.sp,
                                                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                                                 letterSpacing = (-0.2).sp,
-                                                                color = if (isSelected) (if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE)) else textPrimary,
+                                                                color = if (isSelected) (if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF)) else textPrimary,
                                                                 fontFamily = InterFontFamily
                                                             )
                                                             Spacer(Modifier.weight(1f))
@@ -1684,7 +1684,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                                 Icon(
                                                                     imageVector = Lucide.Check,
                                                                     contentDescription = null,
-                                                                    tint = Color(0xFF0381FE),
+                                                                    tint = Color(0xFF0A84FF),
                                                                     modifier = Modifier.size(19.dp)
                                                                 )
                                                             }
@@ -1792,7 +1792,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                         },
                                                         shape = RoundedCornerShape(12.dp),
                                                         color = if (isSelected) {
-                                                            Color(0xFF0381FE).copy(alpha = if (isDark) 0.22f else 0.12f)
+                                                            Color(0xFF0A84FF).copy(alpha = if (isDark) 0.22f else 0.12f)
                                                         } else {
                                                             if (isDark) Color(0x10FFFFFF) else Color(0x06000000)
                                                         }
@@ -1806,13 +1806,13 @@ fun LoginScreen(onLoginSuccess: () -> Unit, onCancel: () -> Unit) {
                                                                 Icon(
                                                                     imageVector = Lucide.Check,
                                                                     contentDescription = null,
-                                                                    tint = Color(0xFF0381FE),
+                                                                    tint = Color(0xFF0A84FF),
                                                                     modifier = Modifier.size(15.dp)
                                                                 )
                                                             }
                                                             Text(
                                                                 text = interest,
-                                                                color = if (isSelected) (if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE)) else textPrimary,
+                                                                color = if (isSelected) (if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF)) else textPrimary,
                                                                 fontSize = 13.5.sp,
                                                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                                                 letterSpacing = (-0.2).sp,
@@ -1990,7 +1990,7 @@ fun CupertinoAvatarPickerStep(
                         .size(38.dp)
                         .shadow(4.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(Color(0xFF0381FE))
+                        .background(Color(0xFF0A84FF))
                         .clickable { showSheet = true },
                     contentAlignment = Alignment.Center
                 ) {
@@ -2021,7 +2021,7 @@ fun CupertinoAvatarPickerStep(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Lucide.Camera, null, tint = Color(0xFF0381FE), modifier = Modifier.size(18.dp))
+                        Icon(Lucide.Camera, null, tint = Color(0xFF0A84FF), modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Camera",
@@ -2044,7 +2044,7 @@ fun CupertinoAvatarPickerStep(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Lucide.Image, null, tint = Color(0xFF0381FE), modifier = Modifier.size(18.dp))
+                        Icon(Lucide.Image, null, tint = Color(0xFF0A84FF), modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Gallery",

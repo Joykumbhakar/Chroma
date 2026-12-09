@@ -148,7 +148,7 @@ fun SecurityScreen(
                 text = if (hasChanges) "Save" else "Done",
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF0381FE),
+                color = Color(0xFF0A84FF),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable {
@@ -178,7 +178,7 @@ fun SecurityScreen(
                         title = "Change Password",
                         subtitle = user?.email?.let { "Send reset link to $it" } ?: "Reset your password",
                         icon = Lucide.Key,
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         valueText = if (isSendingReset) "Sending..." else "Send",
                         showChevron = false,
                         onClick = {
@@ -216,9 +216,9 @@ fun SecurityScreen(
                         title = "App Lock",
                         subtitle = if (biometricPasskeyEnabled) {
                             if (isBiometricUnlockEnabled) "Active • PIN or Biometrics required" else "Active • 4-digit PIN required"
-                        } else "Disabled • No lock required",
+                        } else "Off • No lock required",
                         icon = Lucide.Lock,
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         checked = biometricPasskeyEnabled,
                         onCheckedChange = { enabled ->
                             val activity = context.findActivity()
@@ -230,7 +230,7 @@ fun SecurityScreen(
                             } else {
                                 BiometricHelper.authenticate(
                                     activity = activity,
-                                    title = if (enabled) "Enable App Lock" else "Disable App Lock",
+                                    title = if (enabled) "Turn On App Lock" else "Turn Off App Lock",
                                     subtitle = if (enabled) {
                                         "Verify your identity to lock Oscellion"
                                     } else {
@@ -239,7 +239,7 @@ fun SecurityScreen(
                                     onSuccess = {
                                         biometricPasskeyEnabled = enabled
                                         com.chroma.studio.security.SecurityPinManager.setAppLockEnabled(context, enabled)
-                                        ToastManager.showToast(if (enabled) "App lock enabled" else "App lock disabled")
+                                        ToastManager.showToast(if (enabled) "App Lock turned on" else "App Lock turned off")
                                     },
                                     onCancel = {},
                                     onError = { err -> ToastManager.showToast(err) }
@@ -252,22 +252,22 @@ fun SecurityScreen(
 
                     AppleSettingToggleRow(
                         title = "Biometric Unlock",
-                        subtitle = if (isBiometricUnlockEnabled) "Face & Fingerprint unlock active" else "Disabled • Unlock using 4-digit PIN only",
+                        subtitle = if (isBiometricUnlockEnabled) "Face & Fingerprint unlock active" else "Off • Unlock with 4-digit PIN only",
                         icon = Lucide.Fingerprint,
                         iconGradient = listOf(Color(0xFF34C759), Color(0xFF30D158)),
                         checked = isBiometricUnlockEnabled,
                         onCheckedChange = { enabled ->
                             if (!biometricPasskeyEnabled) {
-                                ToastManager.showToast("Enable App Lock first")
+                                ToastManager.showToast("Turn on App Lock first")
                                 return@AppleSettingToggleRow
                             }
                             if (!enabled && !hasPinConfigured) {
-                                ToastManager.showToast("Set up a 4-digit PIN before disabling Biometrics")
+                                ToastManager.showToast("Set up a 4-digit PIN before turning off Biometrics")
                                 showPinSetupDialog = true
                             } else {
                                 isBiometricUnlockEnabled = enabled
                                 com.chroma.studio.security.SecurityPinManager.setBiometricEnabled(context, enabled)
-                                ToastManager.showToast(if (enabled) "Biometric unlock enabled" else "Biometrics disabled (PIN only)")
+                                ToastManager.showToast(if (enabled) "Biometrics turned on" else "Biometrics turned off (PIN only)")
                             }
                         }
                     )
@@ -278,7 +278,7 @@ fun SecurityScreen(
                         title = "App Lock PIN",
                         subtitle = if (hasPinConfigured) "Change your 4-digit backup PIN" else "Set up a 4-digit PIN as a backup to Biometrics",
                         icon = Lucide.Lock,
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         valueText = if (hasPinConfigured) "Configured" else "Set Up",
                         onClick = {
                             showPinSetupDialog = true
@@ -350,7 +350,7 @@ fun SecurityScreen(
 
                     AppleSettingNavRow(
                         title = "Two-Factor Authentication (2FA)",
-                        subtitle = if (twoFactorEnabled) "Enabled · Authenticator App & Backup Codes" else "Protect sign-ins with an authenticator app",
+                        subtitle = if (twoFactorEnabled) "On · Authenticator app & backup codes" else "Protect sign-ins with an authenticator app",
                         icon = Lucide.KeyRound,
                         iconGradient = listOf(Color(0xFF8B5CF6), Color(0xFF6366F1)),
                         valueText = if (twoFactorEnabled) "On" else "Set Up",
@@ -360,7 +360,7 @@ fun SecurityScreen(
                                     val ok = com.chroma.studio.security.TwoFactorSecurityManager.disableTotp()
                                     if (ok) {
                                         twoFactorEnabled = false
-                                        ToastManager.showToast("2FA disabled")
+                                        ToastManager.showToast("2FA turned off")
                                     }
                                 }
                             } else {
@@ -378,7 +378,7 @@ fun SecurityScreen(
                         title = "Unrecognized Login Alerts",
                         subtitle = "Notify when a new device signs in",
                         icon = Lucide.ShieldAlert,
-                        iconGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE)),
+                        iconGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF)),
                         checked = unrecognizedLogins,
                         onCheckedChange = { unrecognizedLogins = it }
                     )
@@ -696,7 +696,7 @@ fun SecurityScreen(
         IosAlertDialog(
             title = "Set Up Authenticator 2FA",
             message = "Scan this QR code in Google Authenticator or 1Password, save your backup codes, then enter the 6-digit code.",
-            confirmText = if (isEnabling2FA) "Verifying..." else "Verify & Enable",
+            confirmText = if (isEnabling2FA) "Verifying..." else "Verify & Turn On",
             confirmEnabled = !isEnabling2FA && totpCodeInput.length == 6,
             onConfirm = {
                 if (!com.chroma.studio.security.TwoFactorSecurityManager.verifyTotpCode(totpSecret, totpCodeInput)) {
@@ -710,9 +710,9 @@ fun SecurityScreen(
                     if (ok) {
                         twoFactorEnabled = true
                         showTwoFactorSheet = false
-                        ToastManager.showToast("2FA Enabled! Keep your backup codes safe.")
+                        ToastManager.showToast("2FA turned on. Keep your backup codes safe.")
                     } else {
-                        ToastManager.showToast("Could not enable 2FA")
+                        ToastManager.showToast("Could not turn on 2FA")
                     }
                 }
             },

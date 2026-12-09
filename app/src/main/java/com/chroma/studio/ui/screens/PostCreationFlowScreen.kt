@@ -2057,12 +2057,12 @@ private fun OneUiPostCreationTopBar(
     val textMuted = if (isDark) Color(0xFF8E8E93) else Color(0xFF71717A)
     val draftBg = if (isDark) Color(0xFF17171A) else Color(0xFFF2F4F7)
     val postGradient = if (isNextEnabled) {
-        Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
+        Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF)))
     } else {
         Brush.horizontalGradient(
             listOf(
-                Color(0xFF0381FE).copy(alpha = 0.38f),
-                Color(0xFF0072DE).copy(alpha = 0.38f)
+                Color(0xFF0A84FF).copy(alpha = 0.38f),
+                Color(0xFF007AFF).copy(alpha = 0.38f)
             )
         )
     }
@@ -2117,7 +2117,7 @@ private fun OneUiPostCreationTopBar(
                         .width(pillWidth.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(
-                            if (isDone) Color(0xFF0381FE)
+                            if (isDone) Color(0xFF0A84FF)
                             else textMuted.copy(alpha = 0.25f)
                         )
                 )
@@ -2237,8 +2237,8 @@ private fun PostTypeSegmentedBar(
                     .shadow(
                         elevation = 8.dp,
                         shape = RoundedCornerShape(24.dp),
-                        ambientColor = Color(0xFF0381FE).copy(alpha = 0.40f),
-                        spotColor = Color(0xFF0381FE).copy(alpha = 0.50f)
+                        ambientColor = Color(0xFF0A84FF).copy(alpha = 0.40f),
+                        spotColor = Color(0xFF0A84FF).copy(alpha = 0.50f)
                     )
                     .clip(RoundedCornerShape(24.dp))
                     .background(
@@ -4252,7 +4252,7 @@ private fun UniversalPostDetailsInputView(
                                 HigHairlineDivider()
                                 HigSettingToggleRow(
                                     title = "Turn Off Comments",
-                                    subtitle = "Disable replies and comments on this post",
+                                    subtitle = "Hide replies and comments on this post",
                                     checked = turnOffComments,
                                     onCheckedChange = onTurnOffCommentsChange
                                 )
@@ -4292,7 +4292,7 @@ private fun UniversalPostDetailsInputView(
                                 HigHairlineDivider()
                                 HigSettingToggleRow(
                                     title = "Allow Free Download",
-                                    subtitle = if (postType == PostType.WORK) "Enable community asset downloads" else "Allow saving full-res image",
+                                    subtitle = if (postType == PostType.WORK) "Allow community asset downloads" else "Allow saving full-resolution image",
                                     checked = allowDownload,
                                     onCheckedChange = onAllowDownloadChange
                                 )
@@ -4659,18 +4659,15 @@ private fun FlashCoverPickerBottomSheet(
                 }
             }
 
-            Slider(
+            com.chroma.studio.ui.components.AppleJellySlider(
                 value = currentFrameMs.toFloat(),
                 onValueChange = {
                     selectedCustomUri = null
                     currentFrameMs = it.toLong().coerceIn(safeStart, safeEnd)
                 },
                 valueRange = safeStart.toFloat()..safeEnd.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = colors.primary,
-                    activeTrackColor = colors.primary,
-                    inactiveTrackColor = colors.inputBg
-                ),
+                activeColor = colors.appleBlue,
+                inactiveColor = colors.inactiveTrack,
                 modifier = Modifier.fillMaxWidth()
             )
 

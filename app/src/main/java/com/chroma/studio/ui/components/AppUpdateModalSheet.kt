@@ -299,7 +299,7 @@ fun AppUpdateModalSheet(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "Oscellion v${release.latestVersion} has finished downloading inside the app. Enable \"Allow from this source\" so updates install directly without leaving Oscellion.",
+                                text = "Oscellion v${release.latestVersion} has finished downloading inside the app. Turn on \"Allow from this source\" so updates install directly without leaving Oscellion.",
                                 fontFamily = quicksandFont,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 13.sp,

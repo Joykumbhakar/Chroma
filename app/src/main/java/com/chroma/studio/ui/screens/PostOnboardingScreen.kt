@@ -111,7 +111,7 @@ fun PostOnboardingScreen(
     // Accent Options
     val accentColors = remember {
         listOf(
-            StudioAccentOption(Color(0xFF0381FE), "One UI Blue", "Signature Studio", "Crisp, focused & adaptive"),
+            StudioAccentOption(Color(0xFF0A84FF), "System Blue", "Signature Studio", "Crisp, focused & adaptive"),
             StudioAccentOption(Color(0xFF0064FA), "Oscellion Cobalt", "Profile Identity", "Clean depth & high contrast"),
             StudioAccentOption(Color(0xFF10B981), "Emerald Pulse", "Natural Balance", "Fresh, calm & organic"),
             StudioAccentOption(Color(0xFF6366F1), "Indigo Flow", "Ambient Depth", "Creative & atmospheric"),
@@ -132,7 +132,7 @@ fun PostOnboardingScreen(
     val cardDivider = if (isDarkMode) Color(0x14FFFFFF) else Color(0x0A000000)
     val textPrimary = if (isDarkMode) Color(0xFFFAFAFA) else Color(0xFF000000)
     val textMuted = if (isDarkMode) Color(0xFF8E8E93) else Color(0xFF71717A)
-    val linkTint = if (isDarkMode) Color(0xFF3E91FF) else Color(0xFF0072DE)
+    val linkTint = if (isDarkMode) Color(0xFF0A84FF) else Color(0xFF007AFF)
 
     // Privacy & Presence States
     var isPresenceEnabled by remember { mutableStateOf(prefs.getBoolean("show_online_status", true)) }

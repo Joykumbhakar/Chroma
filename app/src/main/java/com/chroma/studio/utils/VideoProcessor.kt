@@ -1236,10 +1236,11 @@ object VideoProcessor {
 
         val videoUrl = com.chroma.studio.data.normalizeMusicStreamUrl(video.videoUrl)
         if (videoUrl.isBlank()) return@withContext null
-        val cachedVideo = File(context.cacheDir, "remix_src_${video.id}.mp4")
+        val cacheKey = video.id.ifBlank { videoUrl.hashCode().toString() }
+        val cachedVideo = File(getRemixCacheDir(context), "remix_src_$cacheKey.mp4")
         if (!downloadUrlToCacheFile(videoUrl, cachedVideo)) return@withContext null
 
-        val extractedAudio = File(context.cacheDir, "remix_orig_${video.id}.m4a")
+        val extractedAudio = File(getRemixCacheDir(context), "remix_orig_$cacheKey.m4a")
         val audioFile = if (extractedAudio.exists() && extractedAudio.length() > 512L) {
             extractedAudio
         } else {

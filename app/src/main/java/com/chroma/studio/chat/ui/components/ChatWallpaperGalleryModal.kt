@@ -255,7 +255,7 @@ fun ChatWallpaperGalleryModal(
                                 text = "Alex • 10:42 AM",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF0381FE)
+                                color = Color(0xFF0A84FF)
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -272,7 +272,7 @@ fun ChatWallpaperGalleryModal(
                         modifier = Modifier
                             .align(Alignment.End)
                             .clip(RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
-                            .background(Color(0xFF0381FE))
+                            .background(Color(0xFF0A84FF))
                             .border(0.5.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp))
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -359,16 +359,13 @@ fun ChatWallpaperGalleryModal(
                     fontFamily = InterFontFamily
                 )
 
-                Slider(
+                com.chroma.studio.ui.components.AppleJellySlider(
                     value = previewDimming,
                     onValueChange = { previewDimming = it },
                     valueRange = 0f..0.70f,
-                    modifier = Modifier.weight(1f),
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color(0xFF0381FE),
-                        activeTrackColor = Color(0xFF0381FE),
-                        inactiveTrackColor = if (colors.isLight) Color(0xFFD1D5DB) else Color.White.copy(alpha = 0.15f)
-                    )
+                    activeColor = Color(0xFF0A84FF),
+                    inactiveColor = if (colors.isLight) Color(0xFFE5E5EA) else Color.White.copy(alpha = 0.18f),
+                    modifier = Modifier.weight(1f)
                 )
 
                 Text(
@@ -398,7 +395,7 @@ fun ChatWallpaperGalleryModal(
                         modifier = Modifier
                             .clip(pillShape)
                             .background(
-                                if (isSelected) Color(0xFF0381FE)
+                                if (isSelected) Color(0xFF0A84FF)
                                 else if (colors.isLight) Color(0xFFE5E7EB)
                                 else Color.White.copy(alpha = 0.08f)
                             )
@@ -449,7 +446,7 @@ fun ChatWallpaperGalleryModal(
                                 .background(if (colors.isLight) Color(0xFFF3F4F6) else Color.White.copy(alpha = 0.06f))
                                 .border(
                                     width = 1.dp,
-                                    color = Color(0xFF0381FE).copy(alpha = 0.45f),
+                                    color = Color(0xFF0A84FF).copy(alpha = 0.45f),
                                     shape = RoundedCornerShape(16.dp)
                                 )
                                 .clickable {
@@ -465,7 +462,7 @@ fun ChatWallpaperGalleryModal(
                                 Icon(
                                     imageVector = Lucide.ImagePlus,
                                     contentDescription = "Add custom photo",
-                                    tint = Color(0xFF0381FE),
+                                    tint = Color(0xFF0A84FF),
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Spacer(Modifier.height(6.dp))
@@ -473,7 +470,7 @@ fun ChatWallpaperGalleryModal(
                                     text = "Add Photo",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
                                     fontFamily = InterFontFamily
                                 )
                                 Text(
@@ -504,7 +501,7 @@ fun ChatWallpaperGalleryModal(
                                 .background(Color.Black)
                                 .border(
                                     width = if (isSelected) 2.5.dp else 1.dp,
-                                    color = if (isSelected) Color(0xFF0381FE) else if (colors.isLight) Color(0xFFE5E7EB) else Color.White.copy(alpha = 0.12f),
+                                    color = if (isSelected) Color(0xFF0A84FF) else if (colors.isLight) Color(0xFFE5E7EB) else Color.White.copy(alpha = 0.12f),
                                     shape = RoundedCornerShape(16.dp)
                                 )
                                 .clickable {
@@ -610,7 +607,7 @@ fun ChatWallpaperGalleryModal(
                             .background(Color.Black)
                             .border(
                                 width = if (isSelected) 2.5.dp else 1.dp,
-                                color = if (isSelected) Color(0xFF0381FE) else if (colors.isLight) Color(0xFFE5E7EB) else Color.White.copy(alpha = 0.12f),
+                                color = if (isSelected) Color(0xFF0A84FF) else if (colors.isLight) Color(0xFFE5E7EB) else Color.White.copy(alpha = 0.12f),
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .clickable {
@@ -723,7 +720,7 @@ fun ChatWallpaperGalleryModal(
                     modifier = Modifier
                         .weight(2f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF0381FE))
+                        .background(Color(0xFF0A84FF))
                         .clickable(enabled = !isApplying) {
                             isApplying = true
                             isApplySuccess = false

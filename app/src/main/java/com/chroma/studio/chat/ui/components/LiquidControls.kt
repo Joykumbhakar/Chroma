@@ -37,39 +37,15 @@ fun LiquidGlassKnob(
     modifier: Modifier = Modifier,
     isToggleKnob: Boolean = false
 ) {
-    val knobShape = RoundedCornerShape(100.dp)
-    val isDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark
-    Box(
-        modifier = modifier
-            .size(width, height)
-            .scale(scale)
-            .clip(knobShape)
-            .then(if (hazeState != null) Modifier.hazeChild(state = hazeState, shape = knobShape) else Modifier)
-            .background(Color.White)
-            .border(
-                0.5.dp,
-                if (isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.08f),
-                knobShape
-            )
-    ) {
-        // Pristine Apple hairline top specular highlight
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(horizontal = 2.dp, vertical = 0.5.dp)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.2f),
-                            Color.White.copy(alpha = 0.85f),
-                            Color.White.copy(alpha = 0.2f)
-                        )
-                    )
-                )
-        )
-    }
+    com.chroma.studio.ui.components.LiquidGlassKnob(
+        width = width,
+        height = height,
+        scale = scale,
+        baseAlpha = baseAlpha,
+        hazeState = hazeState,
+        modifier = modifier,
+        isToggleKnob = isToggleKnob
+    )
 }
 
 @Composable
@@ -77,8 +53,8 @@ fun AppleSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    activeTrackColor: Color = Color(0xFF0381FE),
-    inactiveTrackColor: Color = if (com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark) Color(0xFF39393D) else Color(0xFFE9E9EA),
+    activeTrackColor: Color = Color.Unspecified,
+    inactiveTrackColor: Color = Color.Unspecified,
     hazeState: dev.chrisbanes.haze.HazeState? = null
 ) {
     com.chroma.studio.ui.components.AppleSwitch(
@@ -101,82 +77,17 @@ fun AppleSlider(
     steps: Int = 0,
     hazeState: dev.chrisbanes.haze.HazeState? = null,
     gradientColors: List<Color>? = null,
-    trackHeight: Dp = 4.dp
+    trackHeight: Dp = 6.dp
 ) {
-    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val isDragged by interactionSource.collectIsDraggedAsState()
-    val isInteracting = isPressed || isDragged
-
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-
-    LaunchedEffect(isInteracting) {
-        if (isInteracting) {
-            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-        }
-    }
-
-    // Authentic iOS UISlider: 24dp circular white thumb, smooth slight scale on drag
-    val thumbScale by animateFloatAsState(
-        targetValue = if (isInteracting) 1.08f else 1.0f,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.65f, stiffness = 600f),
-        label = "ts"
-    )
-
-    val isDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark
-    val inactiveTrackColor = if (isDark) Color(0xFF39393D) else Color(0xFFE5E5EA)
-    val activeGrad = gradientColors ?: listOf(Color(0xFF0381FE), Color(0xFF0381FE))
-
-    Slider(
-        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+    com.chroma.studio.ui.components.AppleSlider(
+        value = value,
         onValueChange = onValueChange,
         valueRange = valueRange,
+        modifier = modifier,
         steps = steps,
-        interactionSource = interactionSource,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(26.dp),
-        colors = SliderDefaults.colors(
-            activeTrackColor = Color.Transparent,
-            inactiveTrackColor = Color.Transparent,
-            thumbColor = Color.Transparent
-        ),
-        track = { sliderState ->
-            val range = sliderState.valueRange.endInclusive - sliderState.valueRange.start
-            val fraction = if (range > 0f) {
-                ((sliderState.value - sliderState.valueRange.start) / range).coerceIn(0f, 1f)
-            } else 0f
-
-            val trackShape = RoundedCornerShape(100.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(trackHeight)
-                    .clip(trackShape)
-                    .background(inactiveTrackColor)
-                    .border(0.5.dp, if (isDark) Color(0x22FFFFFF) else Color(0x10000000), trackShape)
-            ) {
-                if (fraction > 0.001f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(fraction)
-                            .clip(trackShape)
-                            .background(Brush.horizontalGradient(activeGrad))
-                    )
-                }
-            }
-        },
-        thumb = {
-            LiquidGlassKnob(
-                width = 24.dp,
-                height = 24.dp,
-                scale = thumbScale,
-                baseAlpha = 1.0f,
-                isToggleKnob = false,
-                hazeState = hazeState
-            )
-        }
+        hazeState = hazeState,
+        gradientColors = gradientColors,
+        trackHeight = trackHeight
     )
 }
 
@@ -187,74 +98,18 @@ fun AppleJellySlider(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: (() -> Unit)? = null,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
-    activeColor: Color = Color(0xFF0381FE),
-    inactiveColor: Color = Color(0xFFE5E5EA),
+    activeColor: Color = Color(0xFF0A84FF),
+    inactiveColor: Color = Color.Unspecified,
     modifier: Modifier = Modifier
 ) {
-    val interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val isDragged by interactionSource.collectIsDraggedAsState()
-    val isActive = isPressed || isDragged
-
-    val scale by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isActive) 1.08f else 1.0f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.65f,
-            stiffness = 600f
-        ),
-        label = "sliderThumbScale"
-    )
-
-    androidx.compose.material3.Slider(
+    com.chroma.studio.ui.components.AppleJellySlider(
         value = value,
         onValueChange = onValueChange,
         onValueChangeFinished = onValueChangeFinished,
         valueRange = valueRange,
-        interactionSource = interactionSource,
-        modifier = modifier,
-        colors = androidx.compose.material3.SliderDefaults.colors(
-            activeTrackColor = Color.Transparent,
-            inactiveTrackColor = Color.Transparent,
-            thumbColor = Color.Transparent
-        ),
-        track = { sliderState ->
-            val fraction = (sliderState.value - sliderState.valueRange.start) / (sliderState.valueRange.endInclusive - sliderState.valueRange.start)
-            val trackShape = androidx.compose.foundation.shape.RoundedCornerShape(100.dp)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(trackShape)
-                    .background(inactiveColor)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(fraction = fraction.coerceIn(0f, 1f))
-                        .clip(trackShape)
-                        .background(activeColor)
-                )
-            }
-        },
-        thumb = {
-            val thumbWidth = 24.dp
-            val thumbHeight = 24.dp
-            val isDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark
-            val knobShape = androidx.compose.foundation.shape.RoundedCornerShape(100.dp)
-            
-            Box(
-                modifier = Modifier
-                    .size(width = thumbWidth, height = thumbHeight)
-                    .scale(scale)
-                    .clip(knobShape)
-                    .background(Color.White)
-                    .border(
-                        width = 0.5.dp, 
-                        color = if (isDark) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.08f), 
-                        shape = knobShape
-                    )
-            )
-        }
+        activeColor = activeColor,
+        inactiveColor = inactiveColor,
+        modifier = modifier
     )
 }
 
@@ -300,155 +155,18 @@ fun AppleDialog(
     onDismiss: () -> Unit,
     customContent: @Composable (() -> Unit)? = null
 ) {
-    val isDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark
-    
-    var show by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { show = true }
-    
-    val scale by animateFloatAsState(
-        targetValue = if (show) 1f else 1.1f,
-        animationSpec = androidx.compose.animation.core.tween(250, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-        label = "dialogScale"
+    com.chroma.studio.ui.components.AppleDialog(
+        title = title,
+        message = message,
+        primaryButtonText = primaryButtonText,
+        onPrimaryClick = onPrimaryClick,
+        primaryIsDestructive = primaryIsDestructive,
+        secondaryButtonText = secondaryButtonText,
+        onSecondaryClick = onSecondaryClick,
+        layout = layout,
+        onDismiss = onDismiss,
+        customContent = customContent
     )
-    val alpha by animateFloatAsState(
-        targetValue = if (show) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.tween(250, easing = androidx.compose.animation.core.LinearOutSlowInEasing),
-        label = "dialogAlpha"
-    )
-
-    val dialogBg = if (isDark) Color(0xEB2C2C2E) else Color(0xEBFFFFFF)
-    val titleColor = if (isDark) Color.White else Color.Black
-    val dividerColor = if (isDark) Color(0x40545458) else Color(0x203C3C43)
-    val blueColor = if (isDark) Color(0xFF0381FE) else Color(0xFF0381FE)
-    val redColor = if (isDark) Color(0xFFFF453A) else Color(0xFFFF3B30)
-
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = isDark)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.4f * alpha))
-                .clickable(
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                    indication = null
-                ) { onDismiss() },
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(270.dp)
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        this.alpha = alpha
-                    }
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(dialogBg)
-                    .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null
-                    ) {},
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Column(
-                    modifier = Modifier.padding(top = 18.dp, bottom = 16.dp, start = 16.dp, end = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = title,
-                        color = titleColor,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = InterFontFamily,
-                        textAlign = TextAlign.Center,
-                        letterSpacing = (-0.4).sp,
-                        lineHeight = 22.sp
-                    )
-                    if (message.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = message,
-                            color = titleColor,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Normal,
-                            fontFamily = InterFontFamily,
-                            textAlign = TextAlign.Center,
-                            lineHeight = 18.sp
-                        )
-                    }
-                    if (customContent != null) {
-                        Spacer(Modifier.height(12.dp))
-                        customContent()
-                    }
-                }
-
-                androidx.compose.material3.HorizontalDivider(color = dividerColor, thickness = 0.5.dp)
-
-                if (layout == "horizontal" && secondaryButtonText != null) {
-                    Row(modifier = Modifier.fillMaxWidth().height(44.dp)) {
-                        Box(
-                            modifier = Modifier.weight(1f).fillMaxHeight().clickable { onSecondaryClick?.invoke() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = secondaryButtonText,
-                                color = blueColor,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Normal,
-                                fontFamily = InterFontFamily
-                            )
-                        }
-                        androidx.compose.material3.VerticalDivider(color = dividerColor, thickness = 0.5.dp)
-                        Box(
-                            modifier = Modifier.weight(1f).fillMaxHeight().clickable { onPrimaryClick() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = primaryButtonText,
-                                color = if (primaryIsDestructive) redColor else blueColor,
-                                fontSize = 17.sp,
-                                fontWeight = if (primaryIsDestructive) FontWeight.Normal else FontWeight.SemiBold,
-                                fontFamily = InterFontFamily
-                            )
-                        }
-                    }
-                } else {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth().height(44.dp).clickable { onPrimaryClick() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = primaryButtonText,
-                                color = if (primaryIsDestructive) redColor else blueColor,
-                                fontSize = 17.sp,
-                                fontWeight = if (primaryIsDestructive) FontWeight.Normal else FontWeight.SemiBold,
-                                fontFamily = InterFontFamily
-                            )
-                        }
-                        if (secondaryButtonText != null) {
-                            androidx.compose.material3.HorizontalDivider(color = dividerColor, thickness = 0.5.dp)
-                            Box(
-                                modifier = Modifier.fillMaxWidth().height(44.dp).clickable { onSecondaryClick?.invoke() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = secondaryButtonText,
-                                    color = blueColor,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontFamily = InterFontFamily
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

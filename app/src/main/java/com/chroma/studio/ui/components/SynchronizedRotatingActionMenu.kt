@@ -95,7 +95,7 @@ private fun getGradientForAction(type: ActionMenuType): GlassGradient {
     return when (type) {
         ActionMenuType.GRADIENTS -> GlassGradient(Color(0xFF8B5CF6), Color(0xFF6366F1))
         ActionMenuType.FLASH -> GlassGradient(Color(0xFFFF007A), Color(0xFFFF5E00))
-        ActionMenuType.IMAGE_EDITOR -> GlassGradient(Color(0xFF38BDF8), Color(0xFF0381FE))
+        ActionMenuType.IMAGE_EDITOR -> GlassGradient(Color(0xFF38BDF8), Color(0xFF0A84FF))
         ActionMenuType.STORY -> GlassGradient(Color(0xFFFFB83D), Color(0xFFF8651B))
         ActionMenuType.AI_GENERATOR -> GlassGradient(Color(0xFF2DD4BF), Color(0xFF0D9488))
     }

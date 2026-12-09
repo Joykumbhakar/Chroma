@@ -273,11 +273,13 @@ object IncomingShareParser {
                     }
                 }
             }
-        } else if (rawUri.scheme == "file" && !rawUri.path.isNullOrBlank()) {
-            val f = File(rawUri.path!!)
-            if (f.exists()) {
-                displayName = f.name
-                reportedSize = f.length()
+        } else if (rawUri.scheme == "file") {
+            rawUri.path?.takeIf { it.isNotBlank() }?.let { filePath ->
+                val f = File(filePath)
+                if (f.exists()) {
+                    displayName = f.name
+                    reportedSize = f.length()
+                }
             }
         }
 
@@ -305,8 +307,11 @@ object IncomingShareParser {
         // Stage content:// streams (or external file:// paths) into app-owned cacheDir/shared_imports
         val targetFile = File(importsDir, "${UUID.randomUUID().toString().take(8)}_$safeName")
         val copiedBytes = try {
-            val input = if (rawUri.scheme == "file" && !rawUri.path.isNullOrBlank()) {
-                File(rawUri.path!!).takeIf { it.exists() && it.canRead() }?.inputStream()
+            val input = if (rawUri.scheme == "file") {
+                rawUri.path?.takeIf { it.isNotBlank() }
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() && it.canRead() }
+                    ?.inputStream()
             } else {
                 resolver.openInputStream(rawUri)
             }

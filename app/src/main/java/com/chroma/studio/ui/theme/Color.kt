@@ -6,8 +6,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Direct port and implementation of the Samsung One UI & Apple Liquid Glass Design Guidelines.
- * Incorporates professional, accessible, high-contrast and centralized design tokens for the entire app.
+ * Direct implementation of the Apple iOS HIG & Liquid Glass Design Guidelines.
+ * Incorporates accessible, high-contrast, centralized Apple system color & radius tokens.
  * Modifying any token here propagates immediately to every component, screen, and feature.
  */
 data class OscellionPalette(
@@ -32,9 +32,14 @@ data class OscellionPalette(
 
     val isDark: Boolean,
 
-    // Official Samsung One UI Semantic Tokens (Guide Page 62)
-    val primaryDark: Color = if (isDark) Color(0xFF3E91FF) else Color(0xFF0072DE),
-    val colorControlActive: Color = Color(0xFF3E91FF),
+    // Apple iOS HIG Semantic Action & Control Tokens
+    val primaryDark: Color = if (isDark) Color(0xFF409CFF) else Color(0xFF0051D5),
+    val colorControlActive: Color = Color(0xFF0A84FF),
+    val appleBlue: Color = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF),
+    val sliderActive: Color = Color(0xFF0A84FF),
+    val toggleActive: Color = if (isDark) Color(0xFF30D158) else Color(0xFF34C759),
+    val inactiveTrack: Color = if (isDark) Color(0xFF39393D) else Color(0xFFE5E5EA),
+    val separator: Color = if (isDark) Color(0x52545458) else Color(0x2E3C3C43),
 
     // Unified Real-Time Online Presence Tokens
     val onlineStatus: Color = if (isDark) Color(0xFF30D158) else Color(0xFF34C759),

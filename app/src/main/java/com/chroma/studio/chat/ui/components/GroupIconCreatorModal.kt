@@ -63,9 +63,9 @@ data class GroupIconGradient(
 )
 
 val defaultGroupGradients = listOf(
-    GroupIconGradient("ocean", "Ocean Blue", listOf(Color(0xFF0381FE), Color(0xFF00C6FF))),
+    GroupIconGradient("ocean", "Ocean Blue", listOf(Color(0xFF0A84FF), Color(0xFF00C6FF))),
     GroupIconGradient("sunset", "Sunset Coral", listOf(Color(0xFFFF5E3A), Color(0xFFFF2A68))),
-    GroupIconGradient("amethyst", "Ocean Spark", listOf(Color(0xFF0381FE), Color(0xFF38BDF8))),
+    GroupIconGradient("amethyst", "Ocean Spark", listOf(Color(0xFF0A84FF), Color(0xFF38BDF8))),
     GroupIconGradient("emerald", "Emerald Mint", listOf(Color(0xFF10B981), Color(0xFF059669))),
     GroupIconGradient("midnight", "Midnight Glow", listOf(Color(0xFF0F172A), Color(0xFF1E40AF))),
     GroupIconGradient("golden", "Golden Amber", listOf(Color(0xFFF59E0B), Color(0xFFFBBF24))),
@@ -630,7 +630,7 @@ private fun renderGroupIconToCacheFile(
                 null
             }
             if (intColors.size < 2) {
-                color = intColors.firstOrNull() ?: 0xFF0381FE.toInt()
+                color = intColors.firstOrNull() ?: 0xFF0A84FF.toInt()
             }
         }
         canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), bgPaint)

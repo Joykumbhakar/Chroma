@@ -283,7 +283,7 @@ enum class ProCameraFilter(
         ),
         beautyGlowStrength = 0f,
         swatchColor = Color(0xFF64B5F6),
-        liveOverlayColor = Color(0xFF0381FE),
+        liveOverlayColor = Color(0xFF0A84FF),
         liveOverlayAlpha = 0.08f
     ),
     DRAMATIC_NOIR(
@@ -581,14 +581,39 @@ fun IosCameraScreen(
             } catch (_: Throwable) {}
         }
     }
-    LaunchedEffect(referenceVideoPlayer, isRecordingVideo, activeRemixConfig?.mode, activeRemixConfig?.stitchTrimStartMs) {
+    LaunchedEffect(
+        referenceVideoPlayer,
+        isRecordingVideo,
+        isReviewing,
+        activeRemixConfig?.mode,
+        activeRemixConfig?.stitchTrimStartMs,
+        activeRemixConfig?.stitchTrimEndMs,
+        activeRemixConfig?.originalAudioVolume
+    ) {
         val rp = referenceVideoPlayer ?: return@LaunchedEffect
         val cfg = activeRemixConfig ?: return@LaunchedEffect
+        if (isReviewing) {
+            runCatching {
+                rp.playWhenReady = false
+                rp.pause()
+            }
+            return@LaunchedEffect
+        }
+        val effectiveVol = ((if (headphonesConnected) 0.9f else 0.65f) * cfg.originalAudioVolume.coerceIn(0f, 1f)).coerceIn(0f, 1f)
         if (!isRecordingVideo) {
             if (cfg.mode == com.chroma.studio.model.FlashRemixMode.STITCH) {
-                rp.seekTo(cfg.stitchTrimStartMs)
-                rp.volume = if (headphonesConnected) 0.9f else 0.65f
+                val sMs = cfg.stitchTrimStartMs.coerceAtLeast(0L)
+                val eMs = cfg.stitchTrimEndMs.coerceAtLeast(sMs + 500L)
+                rp.setPlaybackSpeed(1f)
+                rp.seekTo(sMs)
+                rp.volume = effectiveVol
                 rp.playWhenReady = true
+                while (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
+                    if (rp.currentPosition >= eMs || rp.currentPosition < (sMs - 150L).coerceAtLeast(0L)) {
+                        rp.seekTo(sMs)
+                    }
+                    delay(50L)
+                }
             } else {
                 rp.playWhenReady = false
                 rp.seekTo(0L)
@@ -706,8 +731,9 @@ fun IosCameraScreen(
                         if (isVisualRemixMode && activeRemixConfig?.mode?.isSimultaneousSplitOrOverlay == true) {
                             referenceVideoPlayer?.let { refExo ->
                                 refExo.seekTo(0L)
-                                refExo.setPlaybackSpeed(recordingSpeed)
-                                refExo.volume = if (headphonesConnected) 1f else 0.65f
+                                refExo.setPlaybackSpeed(1f)
+                                val volScale = (activeRemixConfig?.originalAudioVolume ?: 1f).coerceIn(0f, 1f)
+                                refExo.volume = ((if (headphonesConnected) 1f else 0.65f) * volScale).coerceIn(0f, 1f)
                                 refExo.play()
                             }
                         } else {
@@ -742,6 +768,7 @@ fun IosCameraScreen(
                                     capturedVideoUri = Uri.fromFile(finalFile)
                                     isReviewing = true
                                 } else {
+                                    Toast.makeText(context, "Could not attach original sound — keeping camera clip", Toast.LENGTH_SHORT).show()
                                     capturedVideoFile = videoFile
                                     capturedVideoUri = Uri.fromFile(videoFile)
                                     isReviewing = true
@@ -912,12 +939,50 @@ fun IosCameraScreen(
                 val picked = uris.firstOrNull() ?: return@OscellionGalleryModal
                 val mime = runCatching { context.contentResolver.getType(picked).orEmpty() }.getOrDefault("")
                 if (mime.startsWith("video/")) {
-                    if (onVideoCaptured != null) {
-                        onVideoCaptured(picked, captionText.takeIf { it.isNotBlank() })
+                    if (!isVisualRemixMode && presetAudioUri != null && muxPresetAudioIntoOutput) {
+                        coroutineScope.launch {
+                            isMuxingPresetAudio = true
+                            val srcCopy = File(context.cacheDir, "picked_remix_src_${System.currentTimeMillis()}.mp4")
+                            val copiedOk = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    context.contentResolver.openInputStream(picked)?.use { inp ->
+                                        FileOutputStream(srcCopy).use { out -> inp.copyTo(out) }
+                                    }
+                                    srcCopy.exists() && srcCopy.length() > 0L
+                                }.getOrDefault(false)
+                            }
+                            val finalOut = if (copiedOk) {
+                                val muxed = File(context.cacheDir, "camera_remix_${System.currentTimeMillis()}.mp4")
+                                com.chroma.studio.utils.VideoProcessor.muxVideoWithExternalAudio(
+                                    context = context,
+                                    videoFile = srcCopy,
+                                    audioUri = presetAudioUri,
+                                    audioStartMs = presetAudioStartMs,
+                                    outputFile = muxed
+                                )
+                            } else null
+                            runCatching { srcCopy.delete() }
+                            isMuxingPresetAudio = false
+                            val resolvedUri = if (finalOut != null && finalOut.exists() && finalOut.length() > 0L) {
+                                Uri.fromFile(finalOut)
+                            } else {
+                                picked
+                            }
+                            if (onVideoCaptured != null) {
+                                onVideoCaptured(resolvedUri, captionText.takeIf { it.isNotBlank() })
+                            } else {
+                                onPhotoCaptured(resolvedUri, captionText.takeIf { it.isNotBlank() })
+                            }
+                            if (autoDismissOnCapture) onDismiss()
+                        }
                     } else {
-                        onPhotoCaptured(picked, captionText.takeIf { it.isNotBlank() })
+                        if (onVideoCaptured != null) {
+                            onVideoCaptured(picked, captionText.takeIf { it.isNotBlank() })
+                        } else {
+                            onPhotoCaptured(picked, captionText.takeIf { it.isNotBlank() })
+                        }
+                        if (autoDismissOnCapture) onDismiss()
                     }
-                    if (autoDismissOnCapture) onDismiss()
                 } else {
                     onPhotoCaptured(picked, captionText.takeIf { it.isNotBlank() })
                     if (autoDismissOnCapture) onDismiss()
@@ -1057,24 +1122,70 @@ fun IosCameraScreen(
                 }
             }
             activeRmx != null && activeRmx.mode == com.chroma.studio.model.FlashRemixMode.PIP_REACT -> {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    referenceVideoSurface(Modifier.fillMaxSize())
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val containerW = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+                    val containerH = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
+                    val bubbleScale = activeRmx.pipScale.coerceIn(0.18f, 0.48f)
+                    val pipW = containerW * bubbleScale
+                    val pipH = containerH * bubbleScale
+                    val maxOffsetX = (containerW - pipW).coerceAtLeast(1f)
+                    val maxOffsetY = (containerH - pipH).coerceAtLeast(1f)
+                    val xPx = (activeRmx.pipNormalizedX.coerceIn(0f, 1f) * maxOffsetX).roundToInt()
+                    val yPx = (activeRmx.pipNormalizedY.coerceIn(0f, 1f) * maxOffsetY).roundToInt()
+                    val pipShape = if (activeRmx.pipShape == "circle") CircleShape else RoundedCornerShape(16.dp)
+                    val latestCfg by rememberUpdatedState(activeRmx)
+                    val latestMaxX by rememberUpdatedState(maxOffsetX)
+                    val latestMaxY by rememberUpdatedState(maxOffsetY)
+
+                    if (activeRmx.swapPanels) {
+                        cameraViewfinderComposable(Modifier.fillMaxSize())
+                    } else {
+                        referenceVideoSurface(Modifier.fillMaxSize())
+                    }
                     Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .padding(top = 66.dp, end = 14.dp)
-                            .size(width = 112.dp, height = 186.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+                            .offset { IntOffset(xPx, yPx) }
+                            .size(width = maxWidth * bubbleScale, height = maxHeight * bubbleScale)
+                            .clip(pipShape)
+                            .border(1.5.dp, Color.White.copy(alpha = 0.85f), pipShape)
+                            .pointerInput(Unit) {
+                                var dragXPx = 0f
+                                var dragYPx = 0f
+                                detectDragGestures(
+                                    onDragStart = {
+                                        val cfg = latestCfg
+                                        dragXPx = cfg.pipNormalizedX.coerceIn(0f, 1f) * latestMaxX
+                                        dragYPx = cfg.pipNormalizedY.coerceIn(0f, 1f) * latestMaxY
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragXPx = (dragXPx + dragAmount.x).coerceIn(0f, latestMaxX)
+                                        dragYPx = (dragYPx + dragAmount.y).coerceIn(0f, latestMaxY)
+                                        val next = latestCfg.copy(
+                                            pipNormalizedX = (dragXPx / latestMaxX).coerceIn(0f, 1f),
+                                            pipNormalizedY = (dragYPx / latestMaxY).coerceIn(0f, 1f)
+                                        )
+                                        activeRemixConfig = next
+                                        onUpdateRemixConfig?.invoke(next)
+                                    }
+                                )
+                            }
                     ) {
-                        cameraViewfinderComposable(Modifier.fillMaxSize())
+                        if (activeRmx.swapPanels) {
+                            referenceVideoSurface(Modifier.fillMaxSize())
+                        } else {
+                            cameraViewfinderComposable(Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
             activeRmx != null && activeRmx.mode == com.chroma.studio.model.FlashRemixMode.GREEN_SCREEN -> {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    referenceVideoSurface(Modifier.fillMaxSize())
+                    if (activeRmx.swapPanels) {
+                        cameraViewfinderComposable(Modifier.fillMaxSize())
+                    } else {
+                        referenceVideoSurface(Modifier.fillMaxSize())
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -1083,7 +1194,11 @@ fun IosCameraScreen(
                             .clip(RoundedCornerShape(topStart = 110.dp, topEnd = 110.dp, bottomStart = 28.dp, bottomEnd = 28.dp))
                             .border(1.5.dp, Color(0xFF32D74B).copy(alpha = 0.85f), RoundedCornerShape(topStart = 110.dp, topEnd = 110.dp, bottomStart = 28.dp, bottomEnd = 28.dp))
                     ) {
-                        cameraViewfinderComposable(Modifier.fillMaxSize())
+                        if (activeRmx.swapPanels) {
+                            referenceVideoSurface(Modifier.fillMaxSize())
+                        } else {
+                            cameraViewfinderComposable(Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
@@ -1666,39 +1781,34 @@ fun IosCameraScreen(
                             )
                         }
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf(0.5f to "0.5x", 1f to "1x", 2f to "2x").forEach { (spd, spdLbl) ->
-                                val activeSpd = kotlin.math.abs(recordingSpeed - spd) < 0.05f
+                        if (rmxHud.mode.isSimultaneousSplitOrOverlay) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = spdLbl,
-                                    color = if (activeSpd) Color(0xFFFFCC00) else Color.White.copy(alpha = 0.72f),
-                                    fontSize = 11.sp,
-                                    fontWeight = if (activeSpd) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { recordingSpeed = spd }
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    text = "1x Synced",
+                                    color = Color(0xFF64D2FF),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
-                            }
-                            if (!headphonesConnected && rmxHud.mode.isSimultaneousSplitOrOverlay) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Lucide.Headphones,
-                                        contentDescription = null,
-                                        tint = Color(0xFFFFCC00),
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Text(
-                                        text = "Headphones tip",
-                                        color = Color.White.copy(alpha = 0.8f),
-                                        fontSize = 10.5.sp
-                                    )
+                                if (!headphonesConnected) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Lucide.Headphones,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFFCC00),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "Headphones tip",
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            fontSize = 10.5.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3042,7 +3152,7 @@ fun IosCameraReviewScreen(
                     onValueChange = onCaptionChange,
                     modifier = Modifier.weight(1f),
                     textStyle = TextStyle(fontSize = 14.5.sp, color = Color.White),
-                    cursorBrush = SolidColor(Color(0xFF0381FE)),
+                    cursorBrush = SolidColor(Color(0xFF0A84FF)),
                     decorationBox = { innerTextField ->
                         if (captionText.isEmpty()) {
                             Text(
@@ -3059,10 +3169,10 @@ fun IosCameraReviewScreen(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isViewOnce) Color(0xFF0381FE) else Color.White.copy(alpha = 0.12f))
+                            .background(if (isViewOnce) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.12f))
                             .border(
                                 width = 1.25.dp,
-                                color = if (isViewOnce) Color(0xFF0381FE) else Color.White.copy(alpha = 0.5f),
+                                color = if (isViewOnce) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.5f),
                                 shape = CircleShape
                             )
                             .clickable {
@@ -3099,13 +3209,13 @@ fun IosCameraReviewScreen(
                 // Send Button (bakes final filter + aspect crop once without double-filtering)
                 if (isProcessingOutput) {
                     CircularProgressIndicator(
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(24.dp).padding(2.dp)
                     )
                 } else {
                     PhosphorSendArrowIcon(
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         size = 28.dp,
                         modifier = Modifier
                             .clickable {

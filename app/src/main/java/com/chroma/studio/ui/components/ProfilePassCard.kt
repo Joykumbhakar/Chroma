@@ -120,7 +120,7 @@ val CHROMA_GRADIENT_PRESETS = listOf(
     GradientPreset("Pacific Titanium", listOf(Color(0xFF0A2540), Color(0xFF0284C7), Color(0xFF0EA5E9))),
     GradientPreset("Emerald Luxury", listOf(Color(0xFF064E3B), Color(0xFF047857), Color(0xFF10B981))),
     GradientPreset("Midnight Royal", listOf(Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF334155))),
-    GradientPreset("Ocean Radiance", listOf(Color(0xFF0A2540), Color(0xFF0381FE), Color(0xFF38BDF8))),
+    GradientPreset("Ocean Radiance", listOf(Color(0xFF0A2540), Color(0xFF0A84FF), Color(0xFF38BDF8))),
     GradientPreset("Golden Amber", listOf(Color(0xFF451A03), Color(0xFF92400E), Color(0xFFD97706))),
     GradientPreset("Studio Minimal", listOf(Color(0xFFF8FAFC), Color(0xFFEEF2F6), Color(0xFFE2E8F0)))
 )
@@ -128,16 +128,16 @@ val CHROMA_GRADIENT_PRESETS = listOf(
 val QR_COLOR_PRESETS = listOf(
     Color(0xFF1D1D1F), // Jet Black
     Color(0xFFFFFFFF), // Pure White
-    Color(0xFF0381FE), // System Blue
+    Color(0xFF0A84FF), // System Blue
     Color(0xFF34C759), // Mint Green
     Color(0xFFFF9500), // Sunset Amber
     Color(0xFFFF2D55), // Crimson
-    Color(0xFF0072DE), // Brand Cobalt
+    Color(0xFF007AFF), // Brand Cobalt
     Color(0xFF32ADE6)  // Cyan
 )
 
 val ACCENT_COLOR_PRESETS = listOf(
-    Color(0xFF0381FE), // System Blue
+    Color(0xFF0A84FF), // System Blue
     Color(0xFF34C759), // Mint Green
     Color(0xFFFF9500), // Amber
     Color(0xFFFF2D55), // Crimson
@@ -150,7 +150,7 @@ val ACCENT_COLOR_PRESETS = listOf(
  */
 data class PassCustomization(
     val bgMode: PassBackgroundMode = PassBackgroundMode.DEFAULT,
-    val gradientColors: List<Color> = listOf(Color(0xFF0381FE), Color(0xFF0051D5), Color(0xFF32ADE6)),
+    val gradientColors: List<Color> = listOf(Color(0xFF0A84FF), Color(0xFF0051D5), Color(0xFF32ADE6)),
     val gradientAngle: Float = 45f,
     val customImageUri: Uri? = null,
     val customImageBitmap: Bitmap? = null,
@@ -159,7 +159,7 @@ data class PassCustomization(
     val qrColor: Color = Color(0xFF1D1D1F),
     val qrFrameStyle: QrFrameStyle = QrFrameStyle.SOLID_WHITE,
     val isDarkText: Boolean = true,
-    val accentColor: Color = Color(0xFF0381FE)
+    val accentColor: Color = Color(0xFF0A84FF)
 )
 
 /**
@@ -180,7 +180,7 @@ enum class PassTheme(
         borderGradient = listOf(Color.White.copy(alpha = 0.9f), Color(0xFFDBEAFE)),
         bgGradient = listOf(Color(0xFFEEF2FF), Color(0xFFDBEAFE)),
         isDarkCard = false,
-        accentColor = Color(0xFF0381FE),
+        accentColor = Color(0xFF0A84FF),
         buttonBg = Color(0xFFF2F2F7),
         textPrimary = Color(0xFF1D1D1F),
         textSecondary = Color(0xFF86868B)
@@ -374,7 +374,7 @@ fun ProfilePassCardView(
                             // Specular radial glow from top-right corner
                             drawCircle(
                                 brush = Brush.radialGradient(
-                                    listOf(Color(0xFF0381FE).copy(alpha = 0.20f), Color.Transparent),
+                                    listOf(Color(0xFF0A84FF).copy(alpha = 0.20f), Color.Transparent),
                                     center = Offset(size.width * 0.85f, size.height * 0.15f),
                                     radius = size.width * 0.75f
                                 )

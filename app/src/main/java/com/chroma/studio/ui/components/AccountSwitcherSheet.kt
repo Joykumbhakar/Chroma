@@ -66,7 +66,7 @@ fun AccountSwitcherSheet(
                     val isCurrent = acct.uid == activeUid
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = if (isCurrent) Color(0xFF0381FE).copy(alpha = 0.12f) else colors.glassBg,
+                        color = if (isCurrent) Color(0xFF0A84FF).copy(alpha = 0.12f) else colors.glassBg,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
@@ -91,12 +91,12 @@ fun AccountSwitcherSheet(
                                     modifier = Modifier
                                         .size(42.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF0381FE).copy(alpha = 0.18f)),
+                                        .background(Color(0xFF0A84FF).copy(alpha = 0.18f)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = acct.displayName.take(1).uppercase(),
-                                        color = Color(0xFF0381FE),
+                                        color = Color(0xFF0A84FF),
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -119,7 +119,7 @@ fun AccountSwitcherSheet(
                                 )
                             }
                             if (isCurrent) {
-                                Icon(Lucide.CircleCheck, null, tint = Color(0xFF0381FE), modifier = Modifier.size(20.dp))
+                                Icon(Lucide.CircleCheck, null, tint = Color(0xFF0A84FF), modifier = Modifier.size(20.dp))
                             } else {
                                 IconButton(
                                     onClick = {
@@ -137,7 +137,7 @@ fun AccountSwitcherSheet(
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color(0xFF0381FE).copy(alpha = 0.14f),
+                color = Color(0xFF0A84FF).copy(alpha = 0.14f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
@@ -150,13 +150,13 @@ fun AccountSwitcherSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    Icon(Lucide.UserPlus, null, tint = Color(0xFF0381FE), modifier = Modifier.size(18.dp))
+                    Icon(Lucide.UserPlus, null, tint = Color(0xFF0A84FF), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Add or Switch Account",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF0381FE)
+                        color = Color(0xFF0A84FF)
                     )
                 }
             }

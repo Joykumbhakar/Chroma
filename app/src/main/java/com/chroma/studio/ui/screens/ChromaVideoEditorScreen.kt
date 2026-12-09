@@ -325,13 +325,13 @@ fun AppIconBox(
 ) {
     val brush = remember(backgroundColor) {
         when (backgroundColor.value) {
-            0xFF0381FEuL -> Brush.verticalGradient(listOf(Color(0xFF44A6FF), Color(0xFF0381FE))) // Blue
-            0xFF5856D6uL -> Brush.verticalGradient(listOf(Color(0xFF60A5FA), Color(0xFF0072DE))) // Deep Blue
+            0xFF0A84FFuL -> Brush.verticalGradient(listOf(Color(0xFF44A6FF), Color(0xFF0A84FF))) // Blue
+            0xFF5856D6uL -> Brush.verticalGradient(listOf(Color(0xFF60A5FA), Color(0xFF007AFF))) // Deep Blue
             0xFF34C759uL -> Brush.verticalGradient(listOf(Color(0xFF4CD964), Color(0xFF34C759))) // Green
             0xFFFF9500uL -> Brush.verticalGradient(listOf(Color(0xFFFFB340), Color(0xFFFF9500))) // Orange
             0xFFFF3B30uL -> Brush.verticalGradient(listOf(Color(0xFFFF665A), Color(0xFFFF3B30))) // Red
             0xFF8E8E93uL -> Brush.verticalGradient(listOf(Color(0xFFA3AAB2), Color(0xFF8E8E93))) // Silver
-            0xFFAF52DEuL -> Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0381FE))) // Sky to Blue
+            0xFFAF52DEuL -> Brush.verticalGradient(listOf(Color(0xFF38BDF8), Color(0xFF0A84FF))) // Sky to Blue
             0xFF30B0C7uL -> Brush.verticalGradient(listOf(Color(0xFF5AC8FA), Color(0xFF30B0C7))) // Teal
             else -> Brush.verticalGradient(listOf(backgroundColor, backgroundColor))
         }

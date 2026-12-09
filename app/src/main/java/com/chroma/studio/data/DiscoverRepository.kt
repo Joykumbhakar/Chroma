@@ -964,8 +964,9 @@ class DiscoverRepository {
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
             }
-            if (!primaryWork?.remixedFromPostId.isNullOrEmpty()) {
-                incrementRemixCount(primaryWork.remixedFromPostId!!, user.uid)
+            val remixedId = primaryWork?.remixedFromPostId
+            if (!remixedId.isNullOrEmpty()) {
+                incrementRemixCount(remixedId, user.uid)
             }
             true
         } catch (e: Exception) {
@@ -1660,7 +1661,7 @@ class DiscoverRepository {
             val sourceSnap = workSnap?.takeIf { it.exists() } ?: flashSnap?.takeIf { it.exists() } ?: return false
 
             val sourcePost = sourceSnap.toObject(DiscoverPost::class.java)
-            val flashObj = if (sourcePost == null || !workSnap?.exists()!!) {
+            val flashObj = if (sourcePost == null || workSnap?.exists() != true) {
                 flashSnap?.toObject(com.chroma.studio.model.FlashVideo::class.java)
             } else null
 
@@ -2261,7 +2262,7 @@ class DiscoverRepository {
 
                 val newUsernameRef = usernamesCollection.document(cleanUsername)
                 val newUsernameDoc = transaction.get(newUsernameRef)
-                val oldUsernameRef = if (usernameChanged) usernamesCollection.document(oldUsername!!) else null
+                val oldUsernameRef = oldUsername?.takeIf { usernameChanged }?.let { usernamesCollection.document(it) }
                 val oldUsernameDoc = oldUsernameRef?.let { transaction.get(it) }
 
                 if (newUsernameDoc.exists() && newUsernameDoc.getString("uid") != uid) {

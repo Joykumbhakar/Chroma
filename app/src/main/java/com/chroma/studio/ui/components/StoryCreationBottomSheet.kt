@@ -100,7 +100,7 @@ fun StoryCreationBottomSheet(
                 StoryCreationOptionRow(
                     icon = Lucide.Image,
                     iconGradient = Brush.linearGradient(
-                        colors = listOf(Color(0xFF0381FE), Color(0xFF00C6FF))
+                        colors = listOf(Color(0xFF0A84FF), Color(0xFF00C6FF))
                     ),
                     title = "Choose From Gallery",
                     subtitle = "Pick photos or videos from your device",
@@ -122,7 +122,7 @@ fun StoryCreationBottomSheet(
                 StoryCreationOptionRow(
                     icon = Lucide.Type,
                     iconGradient = Brush.linearGradient(
-                        colors = listOf(Color(0xFF0381FE), Color(0xFF0072DE))
+                        colors = listOf(Color(0xFF0A84FF), Color(0xFF007AFF))
                     ),
                     title = "Text Story",
                     subtitle = "Design a status with gradient & typography",

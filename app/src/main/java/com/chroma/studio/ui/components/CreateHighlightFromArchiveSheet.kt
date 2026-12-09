@@ -53,7 +53,7 @@ fun CreateHighlightFromArchiveSheet(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val oscellionColors = LocalOscellionColors.current
-    val brandBlue = Color(0xFF0381FE)
+    val brandBlue = Color(0xFF0A84FF)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid ?: "" }
@@ -213,7 +213,7 @@ fun CreateHighlightFromArchiveSheet(
                 }
             }
 
-            Divider(
+            HorizontalDivider(
                 color = Color.White.copy(alpha = 0.08f),
                 thickness = 0.5.dp,
                 modifier = Modifier.padding(bottom = 12.dp)
@@ -311,7 +311,7 @@ fun CreateHighlightFromArchiveSheet(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .background(Color(0xFF0072DE).copy(alpha = 0.25f))
+                                                    .background(Color(0xFF007AFF).copy(alpha = 0.25f))
                                                     .padding(8.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -487,22 +487,14 @@ fun CreateHighlightFromArchiveSheet(
                             }
                         }
 
-                        // Modal to choose cover from selected stories
                         if (showCoverSelectorModal) {
-                            AlertDialog(
-                                onDismissRequest = { showCoverSelectorModal = false },
-                                properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
-                                containerColor = Color(0xFF1C1E24),
-                                title = {
-                                    ConfigureDialogEdgeToEdge(isDark = true)
-                                    Text(
-                                        text = "Choose Cover Frame",
-                                        color = Color.White,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                },
-                                text = {
+                            AppleDialog(
+                                title = "Choose Cover Frame",
+                                message = "",
+                                primaryButtonText = "Done",
+                                onPrimaryClick = { showCoverSelectorModal = false },
+                                onDismiss = { showCoverSelectorModal = false },
+                                customContent = {
                                     LazyRow(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.fillMaxWidth()
@@ -531,16 +523,11 @@ fun CreateHighlightFromArchiveSheet(
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxSize()
-                                                            .border(2.dp, brandBlue, RoundedCornerShape(8.dp))
+                                                            .border(2.dp, Color(0xFF0A84FF), RoundedCornerShape(8.dp))
                                                     )
                                                 }
                                             }
                                         }
-                                    }
-                                },
-                                confirmButton = {
-                                    TextButton(onClick = { showCoverSelectorModal = false }) {
-                                        Text("Done", color = brandBlue, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             )

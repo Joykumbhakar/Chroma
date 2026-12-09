@@ -373,7 +373,7 @@ fun ProfileSettingsScreen(
 
                     // Message Animation Style Row
                     SettingsActionRow(
-                        icon = { LucideSparkles(tint = Color(0xFF0381FE), size = 18.dp) },
+                        icon = { LucideSparkles(tint = Color(0xFF0A84FF), size = 18.dp) },
                         title = "Arrival Animation",
                         value = currentAnimationStyle.title.substringBefore(" ("),
                         onClick = { onOpenAppearanceSettings() }
@@ -386,14 +386,14 @@ fun ProfileSettingsScreen(
                 SettingsSectionContainer(title = "NOTIFICATIONS & SOUNDS") {
                     // In-App Sound Effects Toggle
                     SettingsToggleRow(
-                        icon = { LucideVolume2(tint = Color(0xFF0381FE), size = 18.dp) },
+                        icon = { LucideVolume2(tint = Color(0xFF0A84FF), size = 18.dp) },
                         title = "Sound Effects",
                         subtitle = "Play tones for sent, received messages & reactions",
                         checked = soundsEnabled,
                         onCheckedChange = {
                             soundsEnabled = it
                             SoundManager.isSoundsEnabled = it
-                            onShowToast(if (it) "Sounds enabled" else "Sounds muted")
+                            onShowToast(if (it) "Sounds turned on" else "Sounds muted")
                         }
                     )
 
@@ -411,7 +411,7 @@ fun ProfileSettingsScreen(
                             if (it) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
-                            onShowToast(if (it) "Haptics enabled" else "Haptics disabled")
+                            onShowToast(if (it) "Haptics turned on" else "Haptics turned off")
                         }
                     )
 
@@ -431,7 +431,7 @@ fun ProfileSettingsScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                             onShowToast(
-                                if (enabled) "Dynamic Island alerts enabled"
+                                if (enabled) "Dynamic Island alerts turned on"
                                 else "Dynamic Island alerts muted (calls remain active)"
                             )
                         }
@@ -444,14 +444,14 @@ fun ProfileSettingsScreen(
                 SettingsSectionContainer(title = "PRIVACY & SECURITY") {
                     // Read Receipts Double Ticks
                     SettingsToggleRow(
-                        icon = { LucideCheckCheck(tint = Color(0xFF0381FE), size = 18.dp) },
+                        icon = { LucideCheckCheck(tint = Color(0xFF0A84FF), size = 18.dp) },
                         title = "Read Receipts",
                         subtitle = "Send & view blue double checkmarks",
                         checked = readReceiptsEnabled,
                         onCheckedChange = {
                             readReceiptsEnabled = it
                             chatSecurityPrefs.edit().putBoolean("read_receipts_enabled", it).apply()
-                            onShowToast(if (it) "Read receipts enabled" else "Read receipts disabled")
+                            onShowToast(if (it) "Read receipts turned on" else "Read receipts turned off")
                         }
                     )
 
@@ -469,7 +469,7 @@ fun ProfileSettingsScreen(
 
                     // Screen Lock Toggle
                     SettingsToggleRow(
-                        icon = { LucideLock(tint = Color(0xFF0381FE), size = 18.dp) },
+                        icon = { LucideLock(tint = Color(0xFF0A84FF), size = 18.dp) },
                         title = "App Screen Lock",
                         subtitle = "Require Biometrics / PIN to access conversations",
                         checked = screenLockEnabled,
@@ -483,12 +483,12 @@ fun ProfileSettingsScreen(
                                 } else {
                                     com.chroma.studio.chat.util.BiometricHelper.authenticate(
                                         activity = act,
-                                        title = if (enable) "Enable App Screen Lock" else "Disable App Screen Lock",
+                                        title = if (enable) "Turn On App Screen Lock" else "Turn Off App Screen Lock",
                                         subtitle = if (enable) "Verify your identity to lock Messages" else "Verify your identity to turn off screen lock",
                                         onSuccess = {
                                             screenLockEnabled = enable
                                             com.chroma.studio.security.SecurityPinManager.setAppLockEnabled(context, enable)
-                                            onShowToast(if (enable) "Screen lock enabled" else "Screen lock disabled")
+                                            onShowToast(if (enable) "Screen lock turned on" else "Screen lock turned off")
                                         },
                                         onCancel = {},
                                         onError = { err -> onShowToast(err) }
@@ -504,16 +504,16 @@ fun ProfileSettingsScreen(
                     SettingsToggleRow(
                         icon = { Icon(Lucide.Fingerprint, contentDescription = null, tint = Color(0xFF34C759), modifier = Modifier.size(18.dp)) },
                         title = "Biometric Unlock",
-                        subtitle = if (isBiometricEnabled) "Face & Fingerprint unlock active" else "Disabled • Unlock using 4-digit PIN only",
+                        subtitle = if (isBiometricEnabled) "Face & Fingerprint unlock active" else "Off • Unlock with 4-digit PIN only",
                         checked = isBiometricEnabled,
                         onCheckedChange = { enable ->
                             if (!enable && !hasPinConfigured) {
-                                onShowToast("Set up a 4-digit PIN before disabling Biometrics")
+                                onShowToast("Set up a 4-digit PIN before turning off Biometrics")
                                 showPinSetupDialog = true
                             } else {
                                 isBiometricEnabled = enable
                                 com.chroma.studio.security.SecurityPinManager.setBiometricEnabled(context, enable)
-                                onShowToast(if (enable) "Biometric unlock enabled" else "Biometrics disabled (PIN only)")
+                                onShowToast(if (enable) "Biometric unlock turned on" else "Biometrics turned off (PIN only)")
                             }
                         }
                     )
@@ -522,7 +522,7 @@ fun ProfileSettingsScreen(
 
                     // PIN Setup / Change Row
                     SettingsActionRow(
-                        icon = { Icon(Lucide.Lock, contentDescription = null, tint = Color(0xFF0381FE), modifier = Modifier.size(18.dp)) },
+                        icon = { Icon(Lucide.Lock, contentDescription = null, tint = Color(0xFF0A84FF), modifier = Modifier.size(18.dp)) },
                         title = "App Lock PIN",
                         value = if (hasPinConfigured) "Configured" else "Set Up",
                         onClick = { showPinSetupDialog = true }
@@ -630,7 +630,7 @@ fun ProfileSettingsScreen(
                     SettingsDivider()
 
                     SettingsActionRow(
-                        icon = { LucideHeart(tint = Color(0xFF0381FE), size = 18.dp) },
+                        icon = { LucideHeart(tint = Color(0xFF0A84FF), size = 18.dp) },
                         title = "Designed For",
                         value = "Oscellion Studio",
                         onClick = { isAboutModalOpen = true }

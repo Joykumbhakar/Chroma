@@ -2072,6 +2072,8 @@ private fun AuthenticatedRoute(
                                 navController.navigate("create_post/flash")
                             },
                             onRemixRequested = { uri: android.net.Uri, postId: String, authorUsername: String ->
+                                com.chroma.studio.data.FlashRemixHandoffStore.clear()
+                                flashImportedMediaUris = listOf(uri)
                                 flashPickerVideoUri = uri
                                 flashMediaType = FlashMediaType.VIDEO
                                 flashRemixPostId = postId
@@ -2554,6 +2556,8 @@ private fun AuthenticatedRoute(
                                 navController.navigate("create_post/flash")
                             },
                             onRemixRequested = { uri: android.net.Uri, postId: String, authorUsername: String ->
+                                com.chroma.studio.data.FlashRemixHandoffStore.clear()
+                                flashImportedMediaUris = listOf(uri)
                                 flashPickerVideoUri = uri
                                 flashMediaType = FlashMediaType.VIDEO
                                 flashRemixPostId = postId
@@ -3215,7 +3219,22 @@ private fun AuthenticatedRoute(
                                             popUpTo("flash_remix_camera") { inclusive = true }
                                         }
                                     } else {
-                                        com.chroma.studio.data.FlashRemixHandoffStore.clear()
+                                        com.chroma.studio.data.FlashRemixHandoffStore.set(
+                                            com.chroma.studio.model.FlashRemixConfig(
+                                                sourcePostId = sourceVideo.id,
+                                                sourceVideoUrl = sourceVideo.videoUrl,
+                                                sourceLocalVideoUri = "",
+                                                sourceDurationMs = sourceVideo.duration,
+                                                sourceHasAudio = true,
+                                                sourceAuthorId = sourceVideo.creatorId,
+                                                sourceAuthorUsername = sourceVideo.authorUsername.ifBlank { sourceVideo.authorDisplayName },
+                                                sourceAuthorDisplayName = sourceVideo.authorDisplayName,
+                                                sourceAuthorAvatar = sourceVideo.authorAvatarUrl.takeIf { it.isNotBlank() },
+                                                sourceThumbnailUrl = sourceVideo.thumbnailUrl,
+                                                sourceMusicLabel = preparedAudio?.label.orEmpty(),
+                                                mode = com.chroma.studio.model.FlashRemixMode.AUDIO_ONLY
+                                            )
+                                        )
                                         com.chroma.studio.data.PendingMusicHandoff.set(preparedAudio?.attachedMusic)
                                         preparedFlashRemixAudio = null
                                         pendingFlashRemixSource = null
@@ -3671,8 +3690,7 @@ private fun AuthenticatedRoute(
                     }
                 }
             }
-            if (remixEntryTargetVideo != null) {
-                val targetVideo = remixEntryTargetVideo!!
+            remixEntryTargetVideo?.let { targetVideo ->
                 com.chroma.studio.ui.components.FlashRemixEntrySheet(
                     sourceVideo = targetVideo,
                     onStartVisualRemix = { remixCfg, _ ->
@@ -3715,8 +3733,7 @@ private fun AuthenticatedRoute(
                     onDismiss = { remixEntryTargetVideo = null }
                 )
             }
-            if (viewRemixesTargetVideo != null) {
-                val sourceForGrid = viewRemixesTargetVideo!!
+            viewRemixesTargetVideo?.let { sourceForGrid ->
                 com.chroma.studio.ui.components.FlashRemixesSheet(
                     sourceVideo = sourceForGrid,
                     onSelectRemix = { rmx ->
@@ -3753,7 +3770,7 @@ private fun AuthenticatedRoute(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             CircularProgressIndicator(
-                                color = androidx.compose.ui.graphics.Color(0xFF0381FE),
+                                color = androidx.compose.ui.graphics.Color(0xFF0A84FF),
                                 strokeWidth = 2.5.dp,
                                 modifier = Modifier.size(30.dp)
                             )
@@ -3781,9 +3798,9 @@ private fun AuthenticatedRoute(
                     }
                 }
             }
-            if (remixTargetPost != null) {
+            remixTargetPost?.let { targetPost ->
                 com.chroma.studio.ui.components.RemixQuoteRepostSheet(
-                    post = remixTargetPost!!,
+                    post = targetPost,
                     onDismiss = { remixTargetPost = null },
                     onRepostSuccess = { remixedPost ->
                         remixTargetPost = null
@@ -4103,8 +4120,8 @@ private fun AuthenticatedRoute(
                 com.chroma.studio.data.AppUpdateManager.onUnknownSourcesPermissionReturned(this@HomeActivity)
             }
 
-            if (showAppUpdateSheet && pendingUpdateRelease != null) {
-                val activeRelease = pendingUpdateRelease!!
+            val activeRelease = pendingUpdateRelease
+            if (showAppUpdateSheet && activeRelease != null) {
                 val forceRequired = com.chroma.studio.data.AppUpdateCheckerLogic.isForceUpdateRequired(
                     release = activeRelease,
                     currentVersionCode = com.chroma.studio.BuildConfig.VERSION_CODE
@@ -4170,41 +4187,22 @@ private fun AuthenticatedRoute(
                 )
             }
             if (showFullScreenCallPermissionPrompt && !showComposeSplash) {
-                AlertDialog(
-                    onDismissRequest = {
+                com.chroma.studio.ui.components.AppleDialog(
+                    title = "Turn On Full-Screen Calls on Lock Screen",
+                    message = "Android 14 and later requires permission so incoming audio and video calls appear full screen on your Lock Screen.",
+                    primaryButtonText = "Allow",
+                    onPrimaryClick = {
+                        showFullScreenCallPermissionPrompt = false
+                        com.chroma.studio.webrtc.CallPermissionHelper.openFullScreenIntentSettings(this@HomeActivity)
+                    },
+                    secondaryButtonText = "Not Now",
+                    onSecondaryClick = {
                         com.chroma.studio.webrtc.CallPermissionHelper.dismissFullScreenCallPermissionBanner(this@HomeActivity)
                         showFullScreenCallPermissionPrompt = false
                     },
-                    title = {
-                        Text(
-                            text = "Enable Full-Screen Calls on Lock Screen",
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = "Android 14+ requires explicit permission so incoming audio and video calls wake your lock screen with the full-screen call interface like WhatsApp."
-                        )
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                showFullScreenCallPermissionPrompt = false
-                                com.chroma.studio.webrtc.CallPermissionHelper.openFullScreenIntentSettings(this@HomeActivity)
-                            }
-                        ) {
-                            Text("Allow", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(
-                            onClick = {
-                                com.chroma.studio.webrtc.CallPermissionHelper.dismissFullScreenCallPermissionBanner(this@HomeActivity)
-                                showFullScreenCallPermissionPrompt = false
-                            }
-                        ) {
-                            Text("Not Now")
-                        }
+                    onDismiss = {
+                        com.chroma.studio.webrtc.CallPermissionHelper.dismissFullScreenCallPermissionBanner(this@HomeActivity)
+                        showFullScreenCallPermissionPrompt = false
                     }
                 )
             }

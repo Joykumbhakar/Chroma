@@ -69,7 +69,7 @@ object AppleGradients {
     val Blue = Brush.verticalGradient(listOf(Color(0xFF2997FF), Color(0xFF0071E3)))
     val BlueHorizontal = Brush.horizontalGradient(listOf(Color(0xFF2997FF), Color(0xFF0071E3)))
     val Orange = Brush.verticalGradient(listOf(Color(0xFFFF9F0A), Color(0xFFFF6900)))
-    val Purple = Brush.verticalGradient(listOf(Color(0xFF0381FE), Color(0xFF0051D5)))
+    val Purple = Brush.verticalGradient(listOf(Color(0xFF0A84FF), Color(0xFF0051D5)))
     val Green = Brush.verticalGradient(listOf(Color(0xFF30D158), Color(0xFF248A3D)))
     val Teal = Brush.verticalGradient(listOf(Color(0xFF64D2FF), Color(0xFF0091D2)))
     val Pink = Brush.verticalGradient(listOf(Color(0xFFFF375F), Color(0xFFD70035)))
@@ -299,7 +299,7 @@ fun LiveBubblePreviewCard(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 fontFamily = InterFontFamily,
-                color = Color(0xFF0381FE)
+                color = Color(0xFF0A84FF)
             )
         }
 
@@ -689,7 +689,7 @@ fun BubbleStylesSubScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
-                                    if (selected) Color(0xFF0381FE)
+                                    if (selected) Color(0xFF0A84FF)
                                     else if (colors.isLight) Color(0xFFE5E5EA)
                                     else Color(0xFF2C2C2E)
                                 )
@@ -733,7 +733,7 @@ fun BubbleStylesSubScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OneUiIconBadge(icon = Lucide.MessageCircle, iconColor = Color(0xFF0381FE))
+                            OneUiIconBadge(icon = Lucide.MessageCircle, iconColor = Color(0xFF0A84FF))
                             Spacer(Modifier.width(13.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -754,7 +754,7 @@ fun BubbleStylesSubScreen(
                                 Icon(
                                     imageVector = Lucide.Check,
                                     contentDescription = null,
-                                    tint = Color(0xFF0381FE),
+                                    tint = Color(0xFF0A84FF),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -826,10 +826,10 @@ fun CornerGeometrySubScreen(
         item {
             OneUiSettingsGroup(header = "General Geometry") {
                 OneUiSettingsToggleRow(
-                    title = "Enable Custom Corners",
+                    title = "Custom Corners",
                     subtitle = if (currentCustomCorners.customEnabled) "Custom parameters active" else "Using preset style geometry",
                     icon = Lucide.Square,
-                    iconColor = Color(0xFF0055FF),
+                    iconColor = Color(0xFF0A84FF),
                     checked = currentCustomCorners.customEnabled,
                     onCheckedChange = {
                         SoundManager.playReaction()
@@ -909,7 +909,7 @@ fun CornerGeometrySubScreen(
                             iconColor = Color(0xFF0055FF),
                             showChevron = false,
                             valueText = if (isSelected) "✓" else null,
-                            valueTextColor = Color(0xFF0381FE),
+                            valueTextColor = Color(0xFF0A84FF),
                             onClick = {
                                 SoundManager.playReaction()
                                 onUpdateCustomCorners(currentCustomCorners.copy(pointyCornerStyle = style))
@@ -972,7 +972,7 @@ fun AnimationsSubScreen(
                         iconColor = Color(0xFF0055FF),
                         showChevron = false,
                         valueText = if (isSelected) "✓" else null,
-                        valueTextColor = Color(0xFF0381FE),
+                        valueTextColor = Color(0xFF0A84FF),
                         onClick = {
                             SoundManager.playReaction()
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1038,7 +1038,7 @@ fun VoiceGlobeSubScreen(
                         iconGradient = globe.previewGradient,
                         showChevron = false,
                         valueText = if (isSelected) "✓" else null,
-                        valueTextColor = Color(0xFF0381FE),
+                        valueTextColor = Color(0xFF0A84FF),
                         onClick = {
                             SoundManager.playReaction()
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1308,7 +1308,7 @@ fun AppearanceSettingsScreen(
                                 .size(7.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (oneUiGradient == OneUiGradientStyle.SOLID) Color(0xFF0381FE)
+                                    if (oneUiGradient == OneUiGradientStyle.SOLID) Color(0xFF0A84FF)
                                     else oneUiGradient.orbColor
                                 )
                         )
@@ -1325,7 +1325,7 @@ fun AppearanceSettingsScreen(
                     text = "Done",
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (oneUiGradient == OneUiGradientStyle.SOLID) Color(0xFF0381FE) else oneUiGradient.primaryColor,
+                    color = if (oneUiGradient == OneUiGradientStyle.SOLID) Color(0xFF0A84FF) else oneUiGradient.primaryColor,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {

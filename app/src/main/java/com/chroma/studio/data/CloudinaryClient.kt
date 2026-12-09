@@ -194,19 +194,22 @@ object CloudinaryClient {
                     resetCircuitBreaker()
                 } else {
                     val waitSec = ((COOLDOWN_MS - (System.currentTimeMillis() - circuitOpenTime.get())) / 1000).coerceAtLeast(1)
-                    lastErrorMessage = "Upload circuit breaker active. Please wait ${waitSec}s or retry."
-                    Log.e("CloudinaryClient", lastErrorMessage!!)
+                    val msg = "Upload circuit breaker active. Wait ${waitSec}s or retry."
+                    lastErrorMessage = msg
+                    Log.e("CloudinaryClient", msg)
                     return@withContext null
                 }
             }
             if (!file.exists() || file.length() == 0L) {
-                lastErrorMessage = "Video file is missing or 0 bytes (${file.absolutePath})"
-                Log.e("CloudinaryClient", lastErrorMessage!!)
+                val msg = "Video file is missing or 0 bytes (${file.absolutePath})"
+                lastErrorMessage = msg
+                Log.e("CloudinaryClient", msg)
                 return@withContext null
             }
             if (cloudName.isBlank()) {
-                lastErrorMessage = "CLOUDINARY_CLOUD_NAME is not configured"
-                Log.e("CloudinaryClient", lastErrorMessage!!)
+                val msg = "CLOUDINARY_CLOUD_NAME is not configured"
+                lastErrorMessage = msg
+                Log.e("CloudinaryClient", msg)
                 return@withContext null
             }
 

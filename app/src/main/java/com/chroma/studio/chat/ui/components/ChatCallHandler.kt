@@ -139,7 +139,7 @@ fun ChatCallOverlays(
     ) { granted ->
         if (granted) {
             val camOn = chatViewModel?.toggleCamera() ?: true
-            showToast(if (camOn) "Camera enabled" else "Camera disabled")
+            showToast(if (camOn) "Camera turned on" else "Camera turned off")
         } else {
             showToast("Camera permission needed to turn on video")
         }
@@ -173,7 +173,7 @@ fun ChatCallOverlays(
                     }
                 }
                 val camOn = chatViewModel?.toggleCamera() ?: true
-                showToast(if (camOn) "Camera enabled" else "Camera disabled")
+                showToast(if (camOn) "Camera turned on" else "Camera turned off")
             },
             onToggleSpeaker = {
                 val spkOn = chatViewModel?.toggleSpeaker() ?: false

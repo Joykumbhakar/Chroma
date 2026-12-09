@@ -208,7 +208,7 @@ fun StudioCustomCalendarView(
     minDateMillis: Long? = null,
     maxDateMillis: Long? = null,
     title: String = "Select Date",
-    accentGradient: List<Color> = listOf(Color(0xFF0381FE), Color(0xFF0072DE))
+    accentGradient: List<Color> = listOf(Color(0xFF0A84FF), Color(0xFF007AFF))
 ) {
     val haptic = LocalHapticFeedback.current
     val isDark = com.chroma.studio.ui.theme.LocalOscellionColors.current.isDark
@@ -300,7 +300,7 @@ fun StudioCustomCalendarView(
                     Icon(
                         imageVector = Lucide.CalendarDays,
                         contentDescription = "Current",
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
@@ -368,7 +368,7 @@ fun StudioCustomCalendarView(
                 Icon(
                     imageVector = if (viewMode == CalendarViewMode.DAYS) Lucide.ChevronDown else Lucide.ChevronUp,
                     contentDescription = null,
-                    tint = Color(0xFF0381FE),
+                    tint = Color(0xFF0A84FF),
                     modifier = Modifier.size(15.dp)
                 )
             }
@@ -514,7 +514,7 @@ fun CalendarDayCell(
     }
 
     val cellBorder = when {
-        item.isToday && !isSelected -> SolidColor(Color(0xFF0381FE).copy(alpha = 0.5f))
+        item.isToday && !isSelected -> SolidColor(Color(0xFF0A84FF).copy(alpha = 0.5f))
         else -> null
     }
 
@@ -522,7 +522,7 @@ fun CalendarDayCell(
         isSelected -> Color.White
         !isEnabled -> if (isDark) Color(0xFF333B50) else Color(0xFFCBD5E1)
         !item.isCurrentMonth -> if (isDark) Color(0xFF4B556D) else Color(0xFF94A3B8)
-        item.isToday -> Color(0xFF0381FE)
+        item.isToday -> Color(0xFF0A84FF)
         else -> if (isDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
     }
 
@@ -559,7 +559,7 @@ fun CalendarDayCell(
                         .padding(top = 1.dp)
                         .size(3.5.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF0381FE))
+                        .background(Color(0xFF0A84FF))
                 )
             }
         }
@@ -808,7 +808,7 @@ fun StudioCustomCalendarDialog(
                             .height(48.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
-                                if (canConfirm) Brush.linearGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
+                                if (canConfirm) Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF)))
                                 else SolidColor(if (isDark) Color(0xFF1E2232) else Color(0xFFE2E8F0))
                             )
                             .clickable(enabled = canConfirm) {

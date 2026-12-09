@@ -298,7 +298,7 @@ private fun NotifAvatarWithBadge(
 
         NotificationActionType.MESSAGE     -> Triple(Color(0xFFDBEAFE), Color(0xFF2563EB), Lucide.Send)
 
-        NotificationActionType.REMIX       -> Triple(Color(0xFFE0F2FE), Color(0xFF0381FE), Lucide.Sparkles)
+        NotificationActionType.REMIX       -> Triple(Color(0xFFE0F2FE), Color(0xFF0A84FF), Lucide.Sparkles)
 
         NotificationActionType.MENTION     -> Triple(Color(0xFFE0F2FE), Color(0xFF0284C7), Lucide.AtSign)
 
@@ -958,7 +958,7 @@ private fun SwipeableNotificationCard(
                                 modifier = Modifier
                                     .height(30.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF))))
                                     .clickable { onPrimaryAction(notification) }
                                     .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center
@@ -1000,7 +1000,7 @@ private fun SwipeableNotificationCard(
                                 modifier = Modifier
                                     .height(30.dp)
                                     .clip(CircleShape)
-                                    .background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF))))
                                     .clickable { onPrimaryAction(notification) }
                                     .padding(horizontal = 14.dp),
                                 contentAlignment = Alignment.Center
@@ -1043,7 +1043,7 @@ private fun SwipeableNotificationCard(
                                     modifier = Modifier
                                         .height(30.dp)
                                         .clip(CircleShape)
-                                        .background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                        .background(Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF))))
                                         .clickable { onPrimaryAction(notification) }
                                         .padding(horizontal = 13.dp),
                                     contentAlignment = Alignment.Center
@@ -1258,7 +1258,7 @@ private fun SwipeableNotificationCard(
                                             if (notification.likedBack) {
                                                 Modifier.background(if (colors.isDark) Color(0xFF26262B) else Color(0xFFF1F3F7))
                                             } else {
-                                                Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                                Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF))))
                                             }
                                         )
                                         .clickable(enabled = !notification.likedBack) { onPrimaryAction(notification) }
@@ -1625,9 +1625,9 @@ private fun NotificationEmptyState(
 
                         listOf(
 
-                            Color(0xFF0381FE),
+                            Color(0xFF0A84FF),
 
-                            Color(0xFF0072DE)
+                            Color(0xFF007AFF)
 
                         )
 
@@ -2816,7 +2816,7 @@ fun NotificationsFeedScreen(
                             .clip(CircleShape)
                             .background(
                                 if (isSelected) {
-                                    Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE)))
+                                    Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF)))
                                 } else {
                                     SolidColor(if (colors.isDark) Color(0xFF26262B) else Color(0xFFF1F3F7))
                                 }
@@ -3225,7 +3225,7 @@ fun NotificationsFeedScreen(
                         when {
                             mentionedStoryPreviewLoading -> {
                                 CircularProgressIndicator(
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
                                     modifier = Modifier.size(28.dp),
                                     strokeWidth = 2.5.dp
                                 )
@@ -3297,7 +3297,7 @@ fun NotificationsFeedScreen(
                                         if (isAdded) {
                                             Modifier.background(Color(0xFF34C759).copy(alpha = 0.16f))
                                         } else {
-                                            Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                            Modifier.background(Brush.horizontalGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF))))
                                         }
                                     )
                                     .clickable(enabled = !isAdded && !isReposting) {

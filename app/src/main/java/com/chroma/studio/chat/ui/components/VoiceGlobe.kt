@@ -116,15 +116,15 @@ fun getOpticalVoiceGlobePalette(globeStyle: VoiceGlobeStyleType, isDark: Boolean
             }
         }
         VoiceGlobeStyleType.CHROMATIC_3D -> OpticalVoiceGlobePalette(
-            accentColor = Color(0xFF0381FE),
+            accentColor = Color(0xFF0A84FF),
             orbCoreStops = listOf(
                 0.00f to Color(0xFFE0F2FE),
                 0.38f to Color(0xFF38BDF8),
-                0.74f to Color(0xFF0381FE),
+                0.74f to Color(0xFF0A84FF),
                 1.00f to Color(0xFF0A2540)
             ),
             c1Inner = Color(0xFF38BDF8),
-            c1Outer = Color(0xFF0381FE),
+            c1Outer = Color(0xFF0A84FF),
             c2Inner = Color.White,
             c2Outer = Color(0xFFE0F2FE),
             c3Inner = Color(0xFF0284C7),
@@ -132,7 +132,7 @@ fun getOpticalVoiceGlobePalette(globeStyle: VoiceGlobeStyleType, isDark: Boolean
             c4Inner = Color(0xFF0052B4),
             c4Outer = Color(0xFF0A2540),
             causticColor = Color(0xFF38BDF8),
-            waveColor = Color(0xFF0381FE)
+            waveColor = Color(0xFF0A84FF)
         )
         VoiceGlobeStyleType.AURORA_PULSE -> OpticalVoiceGlobePalette(
             accentColor = Color(0xFFEC4899),
@@ -658,7 +658,7 @@ fun LiquidGlassVoiceOrb(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFF0381FE).copy(alpha = 0.28f * voiceAmplitude),
+                                Color(0xFF0A84FF).copy(alpha = 0.28f * voiceAmplitude),
                                 Color(0xFF38BDF8).copy(alpha = 0.18f * voiceAmplitude),
                                 Color.Transparent
                             ),

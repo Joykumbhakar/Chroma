@@ -862,7 +862,7 @@ data class FcpClip(
     val effectIntensity: Float = 0.8f,
     val animationEffect: FcpClipAnimation = FcpClipAnimation.NONE,
     val animationIntensity: Float = 0.8f,
-    val roleColor: Color = Color(0xFF0381FE),
+    val roleColor: Color = Color(0xFF0A84FF),
     val scale: Float = 1f,
     val panX: Float = 0f,
     val panY: Float = 0f,
@@ -1731,9 +1731,18 @@ fun FinalCutProVideoEditorScreen(
     val totalDurationSec = remember(timelineSpans) {
         timelineSpans.lastOrNull()?.timelineEndSec?.coerceAtLeast(1f) ?: 1f
     }
-    val isOverOneMinute = totalDurationSec > 60f
-    LaunchedEffect(totalDurationSec) {
-        if (totalDurationSec > 60f && !hasShownOneMinuteWarning) {
+    val isVisualRemixActive = remember(activeRemixConfig, clips) {
+        activeRemixConfig?.shouldRenderVisualComposite(clips.map { it.uri.toString() }) == true
+    }
+    val remixPrependSec = remember(activeRemixConfig, isVisualRemixActive) {
+        if (isVisualRemixActive) com.chroma.studio.utils.FcpRemixFilterGraphBuilder.computeSequentialPrependSec(activeRemixConfig) else 0f
+    }
+    val effectiveTotalDurationSec = remember(totalDurationSec, remixPrependSec) {
+        totalDurationSec + remixPrependSec
+    }
+    val isOverOneMinute = effectiveTotalDurationSec > 60f
+    LaunchedEffect(effectiveTotalDurationSec) {
+        if (effectiveTotalDurationSec > 60f && !hasShownOneMinuteWarning) {
             showDurationWarningDialog = true
             hasShownOneMinuteWarning = true
         }
@@ -2122,9 +2131,11 @@ fun FinalCutProVideoEditorScreen(
         }
         val needsStudioUpload = (!saveToGallery && !shareExternal) || alsoPostToStudio
         // Validate 60-second Studio upload limit BEFORE rendering so users never wait for a discarded render
-        val effectiveTotalDurationSec = totalDurationSec +
-            com.chroma.studio.utils.FcpRemixFilterGraphBuilder.computeSequentialPrependSec(activeRemixConfig)
-        if (needsStudioUpload && effectiveTotalDurationSec > 60f) {
+        val effectiveExportDurationSec = totalDurationSec +
+            if (activeRemixConfig?.shouldRenderVisualComposite(clips.map { it.uri.toString() }) == true) {
+                com.chroma.studio.utils.FcpRemixFilterGraphBuilder.computeSequentialPrependSec(activeRemixConfig)
+            } else 0f
+        if (needsStudioUpload && effectiveExportDurationSec > 60f) {
             showExportSheet = false
             showDurationWarningDialog = true
             ToastManager.showToast("Videos shared to Studio must be 60 seconds or less")
@@ -2177,7 +2188,7 @@ fun FinalCutProVideoEditorScreen(
                     return@launch
                 }
                 exportProgress = 0.88f
-                val totalTimelineDurationMs = (effectiveTotalDurationSec * 1000f).toLong().coerceAtLeast(1000L)
+                val totalTimelineDurationMs = (effectiveExportDurationSec * 1000f).toLong().coerceAtLeast(1000L)
                 if (saveToGallery || shareExternal) {
                     exportStageText = if (shareExternal) "Preparing video for sharing..." else "Saving to Gallery (DCIM/ChromaStudio)..."
                     val galleryTitle = "ChromaStudio_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}"
@@ -2258,7 +2269,7 @@ fun FinalCutProVideoEditorScreen(
                     }
                 }
                 if (needsStudioUpload) {
-                    if (totalDurationSec > 60f) {
+                    if (effectiveExportDurationSec > 60f) {
                         try { exportedFile.delete() } catch (_: Throwable) {}
                         isExporting = false
                         showExportSheet = false
@@ -2329,7 +2340,12 @@ fun FinalCutProVideoEditorScreen(
                         draftRepo.saveDraft(draft)
                     } catch (_: Throwable) {}
                     if (remixSnapshot != null) {
-                        com.chroma.studio.data.FlashRemixHandoffStore.set(remixSnapshot)
+                        val updatedSnapshot = if (remixSnapshot.shouldRenderVisualComposite(clipsSnapshot.map { it.uri.toString() })) {
+                            remixSnapshot.copy(alreadyBakedVideoUri = Uri.fromFile(exportedFile).toString())
+                        } else {
+                            remixSnapshot
+                        }
+                        com.chroma.studio.data.FlashRemixHandoffStore.set(updatedSnapshot)
                     }
                     exportProgress = 1.0f
                     delay(150L)
@@ -2917,7 +2933,7 @@ fun FinalCutProVideoEditorScreen(
         activeRemixConfig?.creatorMicVolume
     ) {
         val audio = customAudio
-        val hasVisualRemix = activeRemixConfig?.mode?.isVisualComposite == true
+        val hasVisualRemix = isVisualRemixActive
         val remixMicScale = activeRemixConfig?.creatorMicVolume?.coerceIn(0f, 1f) ?: 1f
         val isMuted = (audio?.muteOriginalVideo == true && !hasVisualRemix) ||
             dialogueGainDb <= -55f ||
@@ -2993,7 +3009,7 @@ fun FinalCutProVideoEditorScreen(
                         retriever.setDataSource(context, curClip.uri)
                     } catch (_: Throwable) {
                         context.contentResolver.openFileDescriptor(curClip.uri, "r")?.use { pfd ->
-                            retriever?.setDataSource(pfd.fileDescriptor)
+                            retriever.setDataSource(pfd.fileDescriptor)
                         }
                     }
                     val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -3400,9 +3416,9 @@ fun FinalCutProVideoEditorScreen(
                         aspectRatio = aspectRatio,
                         selectedRes = selectedExportRes,
                         selectedFps = selectedExportFps,
-                        totalDurationSec = totalDurationSec,
+                        totalDurationSec = effectiveTotalDurationSec,
                         isOverOneMinute = isOverOneMinute,
-                        remixedFromAuthorUsername = if (activeRemixConfig?.mode?.isVisualComposite == true) null else remixedFromAuthorUsername,
+                        remixedFromAuthorUsername = if (isVisualRemixActive) null else remixedFromAuthorUsername,
                         isTemplateRestricted = isTemplateRestrictedMode,
                         onSelectAspect = { mode ->
                             aspectRatio = mode
@@ -3431,14 +3447,14 @@ fun FinalCutProVideoEditorScreen(
                         },
                         onExportClick = {
                             SoundManager.playTap(context)
-                            if (totalDurationSec > 60f) {
+                            if (effectiveTotalDurationSec > 60f) {
                                 showDurationWarningDialog = true
                             } else {
                                 showExportSheet = true
                             }
                         }
                     )
-                    activeRemixConfig?.takeIf { it.mode.isVisualComposite }?.let { rmxCfg ->
+                    activeRemixConfig?.takeIf { isVisualRemixActive }?.let { rmxCfg ->
                         FcpRemixToolbarBanner(
                             remixConfig = rmxCfg,
                             onUpdateConfig = { updated ->
@@ -3691,7 +3707,7 @@ fun FinalCutProVideoEditorScreen(
                             }
                         }
                     }
-                    val visualRemix = activeRemixConfig?.takeIf { it.mode.isVisualComposite }
+                    val visualRemix = activeRemixConfig?.takeIf { isVisualRemixActive }
                     if (visualRemix != null) {
                         FcpRemixPreviewStage(
                             remixConfig = visualRemix,
@@ -3702,6 +3718,7 @@ fun FinalCutProVideoEditorScreen(
                                 activeRemixConfig = updated
                                 com.chroma.studio.data.FlashRemixHandoffStore.set(updated)
                             },
+                            creatorPrimaryUri = clips.firstOrNull()?.uri,
                             creatorContent = creatorStageContent
                         )
                     } else {
@@ -4844,7 +4861,7 @@ fun FinalCutProVideoEditorScreen(
                                     onAudioTrimStart = { saveStateForUndo() },
                                     onAutoDuckingChange = { duck ->
                                         customAudio = customAudio?.copy(autoDucking = duck)
-                                        ToastManager.showToast(if (duck) "Auto-Ducking: BGM will duck during speech" else "Auto-Ducking disabled")
+                                        ToastManager.showToast(if (duck) "Auto-Ducking: BGM will duck during speech" else "Auto-Ducking turned off")
                                     }
                                 )
                             }
@@ -5771,7 +5788,7 @@ internal fun FcpClipFilmstrip(
                                 retriever.setDataSource(context, clip.uri)
                             } catch (_: Throwable) {
                                 context.contentResolver.openFileDescriptor(clip.uri, "r")?.use { pfd ->
-                                    retriever?.setDataSource(pfd.fileDescriptor)
+                                    retriever.setDataSource(pfd.fileDescriptor)
                                 }
                             }
                             opened = true
@@ -6261,7 +6278,7 @@ internal fun TimelineClipCard(
                     .align(Alignment.TopCenter)
                     .offset(y = (-14).dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFF0381FE))
+                    .background(Color(0xFF0A84FF))
                     .border(0.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(4.dp))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
                     .zIndex(150f)
@@ -8718,7 +8735,7 @@ internal fun AudioTabContent(
                             checked = voiceIsolation,
                             onCheckedChange = {
                                 onVoiceIsolationChange(it)
-                                ToastManager.showToast(if (it) "Voice Isolation enabled" else "Voice Isolation disabled")
+                                ToastManager.showToast(if (it) "Voice Isolation turned on" else "Voice Isolation turned off")
                             }
                         )
                     }
@@ -8862,7 +8879,7 @@ private fun FcpEffectThumbnailCard(
                                 )
                             }
                             drawRect(
-                                color = Color(0xFF0381FE).copy(alpha = 0.12f),
+                                color = Color(0xFF0A84FF).copy(alpha = 0.12f),
                                 size = Size(w, h)
                             )
                         }
@@ -9236,7 +9253,7 @@ internal fun EffectsTabContent(
                         checked = aiMaskEnabled,
                         onCheckedChange = {
                             onAiMaskToggle(it)
-                            ToastManager.showToast(if (it) "Subject Mask Active" else "Subject Mask Disabled")
+                            ToastManager.showToast(if (it) "Subject Mask active" else "Subject Mask turned off")
                         }
                     )
                 }
@@ -10845,7 +10862,7 @@ private fun FcpColorControlRow(
                 Color(0xFFFFB800), // Amber Gold
                 Color(0xFF06B6D4), // Cyan
                 Color(0xFFF43F5E), // Coral
-                Color(0xFF0381FE), // Blue
+                Color(0xFF0A84FF), // Blue
                 Color(0xFF10B981), // Emerald
                 Color(0xFFF59E0B), // Warm Gold
                 Color(0xFF0F172A)  // Dark Slate
@@ -14109,7 +14126,7 @@ private fun FcpVisualEffectsOverlay(
                     y += spacing
                 }
                 drawRect(
-                    color = Color(0xFF0381FE).copy(alpha = 0.05f * clampedIntensity),
+                    color = Color(0xFF0A84FF).copy(alpha = 0.05f * clampedIntensity),
                     size = size
                 )
             }
@@ -14242,11 +14259,11 @@ private fun FcpVisualEffectsOverlay(
                     brush = Brush.horizontalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0xFF0381FE).copy(alpha = 0.35f * clampedIntensity),
+                            Color(0xFF0A84FF).copy(alpha = 0.35f * clampedIntensity),
                             Color(0xFF00F0FF).copy(alpha = 0.65f * clampedIntensity),
                             Color.White.copy(alpha = 0.85f * clampedIntensity),
                             Color(0xFF00F0FF).copy(alpha = 0.65f * clampedIntensity),
-                            Color(0xFF0381FE).copy(alpha = 0.35f * clampedIntensity),
+                            Color(0xFF0A84FF).copy(alpha = 0.35f * clampedIntensity),
                             Color.Transparent
                         )
                     ),
@@ -15715,7 +15732,7 @@ fun FcpTransitionPreviewCard(
             Icon(
                 imageVector = transitionType.icon,
                 contentDescription = "Transition effect",
-                tint = Color(0xFF0381FE),
+                tint = Color(0xFF0A84FF),
                 modifier = Modifier.size(12.dp)
             )
             Text(
@@ -15739,7 +15756,7 @@ fun FcpTransitionPreviewCard(
                     .fillMaxWidth(rawProgress.coerceIn(0f, 1f))
                     .background(
                         Brush.horizontalGradient(
-                            listOf(Color(0xFF0381FE), Color(0xFF64D2FF))
+                            listOf(Color(0xFF0A84FF), Color(0xFF64D2FF))
                         )
                     )
             )
@@ -17009,7 +17026,7 @@ fun PlaybackTransportControlBar(
                     modifier = Modifier
                         .size(width = 8.dp, height = 3.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (isAutoReplay) Color(0xFF0381FE) else Color.Transparent)
+                        .background(if (isAutoReplay) Color(0xFF0A84FF) else Color.Transparent)
                 )
             }
         }
@@ -17029,7 +17046,7 @@ fun FcpExitConfirmationDialog(
     val titleColor = colors.textMain
     val messageColor = colors.textMuted
     val dividerColor = colors.glassBorder
-    val blueColor = Color(0xFF0381FE)
+    val blueColor = Color(0xFF0A84FF)
     val redColor = Color(0xFFFF3B30)
 
     Dialog(
@@ -17174,7 +17191,7 @@ fun FcpDurationWarningDialog(
     val titleColor = colors.textMain
     val messageColor = colors.textMuted
     val dividerColor = colors.glassBorder
-    val blueColor = Color(0xFF0381FE)
+    val blueColor = Color(0xFF0A84FF)
     val greenColor = Color(0xFF34C759)
 
     Dialog(
@@ -17803,8 +17820,8 @@ private fun FcpTopHeaderBar(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF0381FE).copy(alpha = 0.15f))
-                .border(0.5.dp, Color(0xFF0381FE).copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                .background(Color(0xFF0A84FF).copy(alpha = 0.15f))
+                .border(0.5.dp, Color(0xFF0A84FF).copy(alpha = 0.35f), RoundedCornerShape(10.dp))
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -17812,7 +17829,7 @@ private fun FcpTopHeaderBar(
             Icon(
                 imageVector = Lucide.Sparkles,
                 contentDescription = "Remix",
-                tint = Color(0xFF0381FE),
+                tint = Color(0xFF0A84FF),
                 modifier = Modifier.size(16.dp)
             )
             Text(

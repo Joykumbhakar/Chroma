@@ -2,6 +2,7 @@ package com.chroma.studio.utils
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -51,15 +52,12 @@ object GreenScreenSelfieSegmenter {
         val safeW = FcpRemixFilterGraphBuilder.roundEven(maskWidth.coerceAtLeast(64))
         val safeH = FcpRemixFilterGraphBuilder.roundEven(maskHeight.coerceAtLeast(64))
 
-        val sampleFrame = extractCenterFrame(creatorVideoFile)
-        val maskBitmap = if (sampleFrame != null) {
-            runCatching { segmentFrameToMask(sampleFrame, safeW, safeH) }
-                .onFailure { Log.w(TAG, "Selfie segmentation failed, using soft portrait mask", it) }
-                .getOrNull()
-                ?.also { runCatching { sampleFrame.recycle() } }
-        } else null
-
-        val finalMask = maskBitmap ?: createSoftPortraitFallbackMask(safeW, safeH)
+        val finalMask = buildCutoutBitmap(
+            mediaFile = creatorVideoFile,
+            targetW = safeW,
+            targetH = safeH,
+            alphaOnlyForCompose = false
+        )
         try {
             FileOutputStream(outFile).use { fos ->
                 finalMask.compress(Bitmap.CompressFormat.PNG, 100, fos)
@@ -73,10 +71,56 @@ object GreenScreenSelfieSegmenter {
         }
     }
 
+    /**
+     * Produces an ARGB alpha-channel cutout mask [Bitmap] (`A` = foreground matte, RGB = white)
+     * suitable for Compose `BlendMode.DstIn` live preview masking on a `TextureView`.
+     */
+    suspend fun createPreviewAlphaMaskBitmap(
+        mediaFile: File,
+        maskWidth: Int,
+        maskHeight: Int
+    ): Bitmap? = withContext(Dispatchers.Default) {
+        val safeW = FcpRemixFilterGraphBuilder.roundEven(maskWidth.coerceIn(64, 540))
+        val safeH = FcpRemixFilterGraphBuilder.roundEven(maskHeight.coerceIn(64, 960))
+        runCatching {
+            buildCutoutBitmap(
+                mediaFile = mediaFile,
+                targetW = safeW,
+                targetH = safeH,
+                alphaOnlyForCompose = true
+            )
+        }.onFailure {
+            Log.w(TAG, "createPreviewAlphaMaskBitmap failed", it)
+        }.getOrNull()
+    }
+
+    private suspend fun buildCutoutBitmap(
+        mediaFile: File,
+        targetW: Int,
+        targetH: Int,
+        alphaOnlyForCompose: Boolean
+    ): Bitmap {
+        val sampleFrame = extractCenterFrame(mediaFile)
+        val croppedFrame = if (sampleFrame != null) {
+            centerCropToTargetAspect(sampleFrame, targetW, targetH).also { cropped ->
+                if (cropped !== sampleFrame) runCatching { sampleFrame.recycle() }
+            }
+        } else null
+
+        val maskBitmap = if (croppedFrame != null) {
+            runCatching { segmentFrameToMask(croppedFrame, targetW, targetH, alphaOnlyForCompose) }
+                .onFailure { Log.w(TAG, "Selfie segmentation failed, using soft portrait mask", it) }
+                .getOrNull()
+                .also { runCatching { croppedFrame.recycle() } }
+        } else null
+
+        return maskBitmap ?: createSoftPortraitFallbackMask(targetW, targetH, alphaOnlyForCompose)
+    }
+
     private fun extractCenterFrame(videoFile: File): Bitmap? {
         if (!videoFile.exists() || videoFile.length() <= 0L) return null
         val retriever = MediaMetadataRetriever()
-        return try {
+        val fromVideo = try {
             retriever.setDataSource(videoFile.absolutePath)
             val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 1_000L
@@ -84,17 +128,42 @@ object GreenScreenSelfieSegmenter {
             retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 ?: retriever.getFrameAtTime(0L)
         } catch (e: Exception) {
-            Log.w(TAG, "Could not extract frame from ${videoFile.name}", e)
             null
         } finally {
             runCatching { retriever.release() }
+        }
+        if (fromVideo != null) return fromVideo
+        // Fallback when creator reply starts with a prepared JPEG/PNG photo clip
+        return runCatching { BitmapFactory.decodeFile(videoFile.absolutePath) }.getOrNull()
+    }
+
+    /**
+     * Center-crops [src] to match `[targetW]:[targetH]` aspect ratio before ML Kit segmentation,
+     * mirroring FFmpeg `scale=W:H:force_original_aspect_ratio=increase,crop=W:H`.
+     */
+    private fun centerCropToTargetAspect(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
+        val sw = src.width
+        val sh = src.height
+        if (sw <= 0 || sh <= 0 || targetW <= 0 || targetH <= 0) return src
+        val targetAspect = targetW.toFloat() / targetH.toFloat()
+        val srcAspect = sw.toFloat() / sh.toFloat()
+        if (kotlin.math.abs(srcAspect - targetAspect) < 0.015f) return src
+        return if (srcAspect > targetAspect) {
+            val cropW = (sh * targetAspect).roundToInt().coerceIn(1, sw)
+            val x = ((sw - cropW) / 2).coerceAtLeast(0)
+            Bitmap.createBitmap(src, x, 0, cropW, sh)
+        } else {
+            val cropH = (sw / targetAspect).roundToInt().coerceIn(1, sh)
+            val y = ((sh - cropH) / 2).coerceAtLeast(0)
+            Bitmap.createBitmap(src, 0, y, sw, cropH)
         }
     }
 
     private suspend fun segmentFrameToMask(
         frame: Bitmap,
         targetW: Int,
-        targetH: Int
+        targetH: Int,
+        alphaOnlyForCompose: Boolean
     ): Bitmap? {
         val inputImage = InputImage.fromBitmap(frame, 0)
         val mask = suspendCancellableCoroutine<com.google.mlkit.vision.segmentation.SegmentationMask?> { cont ->
@@ -117,11 +186,15 @@ object GreenScreenSelfieSegmenter {
         var foregroundHits = 0
         for (i in pixels.indices) {
             val confidence = buffer.float.coerceIn(0f, 1f)
-            // Soft feathering threshold around 0.42..0.72 avoids jagged cutouts
+            // Soft feathering threshold around 0.35..0.70 avoids jagged cutouts
             val alphaFloat = ((confidence - 0.35f) / 0.35f).coerceIn(0f, 1f)
             if (alphaFloat > 0.5f) foregroundHits++
             val gray = (alphaFloat * 255f).roundToInt().coerceIn(0, 255)
-            pixels[i] = Color.rgb(gray, gray, gray)
+            pixels[i] = if (alphaOnlyForCompose) {
+                Color.argb(gray, 255, 255, 255)
+            } else {
+                Color.rgb(gray, gray, gray)
+            }
         }
         if (foregroundHits < (pixels.size * 0.03f)) {
             return null
@@ -137,10 +210,14 @@ object GreenScreenSelfieSegmenter {
         }
     }
 
-    private fun createSoftPortraitFallbackMask(width: Int, height: Int): Bitmap {
+    private fun createSoftPortraitFallbackMask(
+        width: Int,
+        height: Int,
+        alphaOnlyForCompose: Boolean
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(Color.BLACK)
+        canvas.drawColor(if (alphaOnlyForCompose) Color.TRANSPARENT else Color.BLACK)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.FILL

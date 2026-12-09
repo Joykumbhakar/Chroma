@@ -110,7 +110,7 @@ enum class ActionMenuOption(
         borderStops = listOf(
             Color(0xFFFFFFFF),
             Color(0x99BAE6FD),
-            Color(0x570381FE)
+            Color(0x570A84FF)
         ),
         shadowColor = Color(0x290284C7)
     ),
@@ -850,7 +850,7 @@ private fun DrawScope.drawPoll3DGraphic() {
     // Column 2 (Center Hero - Deep Brand Blue 3D Bar)
     drawRoundRect(
         brush = Brush.linearGradient(
-            colors = listOf(Color(0xFF60A5FA), Color(0xFF0381FE), Color(0xFF0052B4)),
+            colors = listOf(Color(0xFF60A5FA), Color(0xFF0A84FF), Color(0xFF0052B4)),
             start = Offset(9.95f * s, 4.2f * s),
             end = Offset(14.05f * s, 19.4f * s)
         ),

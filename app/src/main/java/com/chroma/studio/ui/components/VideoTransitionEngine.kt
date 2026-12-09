@@ -1247,61 +1247,22 @@ fun TransitionTimeRangeSlider(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                    color = Color(0xFF0381FE)
+                    color = Color(0xFF0A84FF)
                 )
             )
         }
 
-        Slider(
+        AppleSlider(
             value = durationMs.toFloat().coerceIn(rangeMs.start.toFloat(), rangeMs.endInclusive.toFloat()),
             onValueChange = { newVal ->
                 val rounded = (Math.round(newVal / 50f) * 50).coerceIn(rangeMs.start, rangeMs.endInclusive)
                 onDurationChange(rounded)
             },
             valueRange = rangeMs.start.toFloat()..rangeMs.endInclusive.toFloat(),
-            interactionSource = interactionSource,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp),
-            colors = SliderDefaults.colors(
-                activeTrackColor = Color.Transparent,
-                inactiveTrackColor = Color.Transparent,
-                thumbColor = Color.Transparent
-            ),
-            track = { sliderState ->
-                val range = sliderState.valueRange.endInclusive - sliderState.valueRange.start
-                val fraction = if (range > 0f) {
-                    ((sliderState.value - sliderState.valueRange.start) / range).coerceIn(0f, 1f)
-                } else 0f
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(1.5.dp))
-                        .background(if (isDark) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.10f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(fraction)
-                            .clip(RoundedCornerShape(1.5.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFF2997FF), Color(0xFF0071E3))
-                                )
-                            )
-                    )
-                }
-            },
-            thumb = {
-                LiquidGlassKnob(
-                    width = thumbWidth,
-                    height = 18.dp,
-                    scale = thumbScale,
-                    baseAlpha = 1.0f
-                )
-            }
+            gradientColors = listOf(Color(0xFF0A84FF), Color(0xFF0A84FF)),
+            inactiveTrackColor = if (isDark) Color.White.copy(alpha = 0.18f) else Color(0xFFE5E5EA),
+            trackHeight = 6.dp,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }
@@ -1387,7 +1348,7 @@ fun AppleVideoTransitionStudio(
                 BasicText(
                     text = if (selectedEffect == null) "CUT" else "${(liveProgress * 100).toInt()}%",
                     style = TextStyle(
-                        color = if (selectedEffect == null) textSecondary else Color(0xFF0381FE),
+                        color = if (selectedEffect == null) textSecondary else Color(0xFF0A84FF),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
@@ -1454,11 +1415,11 @@ fun AppleVideoTransitionStudio(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(
-                                if (isSelected) Color(0xFF0381FE).copy(alpha = 0.14f) else tabInactiveBg
+                                if (isSelected) Color(0xFF0A84FF).copy(alpha = 0.14f) else tabInactiveBg
                             )
                             .border(
                                 1.dp,
-                                if (isSelected) Color(0xFF0381FE) else Color.Transparent,
+                                if (isSelected) Color(0xFF0A84FF) else Color.Transparent,
                                 RoundedCornerShape(6.dp)
                             )
                             .clickable { onEasingChange(easingItem) }
@@ -1467,7 +1428,7 @@ fun AppleVideoTransitionStudio(
                         BasicText(
                             text = easingItem.label,
                             style = TextStyle(
-                                color = if (isSelected) Color(0xFF0381FE) else (if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)),
+                                color = if (isSelected) Color(0xFF0A84FF) else (if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)),
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
@@ -1511,15 +1472,15 @@ fun AppleVideoTransitionStudio(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (isSelected) Color(0xFF0381FE).copy(alpha = 0.15f) else tabInactiveBg)
-                        .border(1.dp, if (isSelected) Color(0xFF0381FE) else Color.Transparent, RoundedCornerShape(6.dp))
+                        .background(if (isSelected) Color(0xFF0A84FF).copy(alpha = 0.15f) else tabInactiveBg)
+                        .border(1.dp, if (isSelected) Color(0xFF0A84FF) else Color.Transparent, RoundedCornerShape(6.dp))
                     .clickable { selectedCategory = category }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     BasicText(
                         text = category.label,
                         style = TextStyle(
-                            color = if (isSelected) Color(0xFF0381FE) else (if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)),
+                            color = if (isSelected) Color(0xFF0A84FF) else (if (isDark) Color(0xFFCBD5E1) else Color(0xFF334155)),
                             fontSize = 11.5.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
@@ -1574,7 +1535,7 @@ fun TransitionEffectGridCard(
     onClick: () -> Unit
 ) {
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) Color(0xFF0381FE) else if (isDark) Color(0xFF2E3346) else Color(0xFFE5E5EA),
+        targetValue = if (isSelected) Color(0xFF0A84FF) else if (isDark) Color(0xFF2E3346) else Color(0xFFE5E5EA),
         animationSpec = tween(150),
         label = "CardBorderColor"
     )
@@ -1621,7 +1582,7 @@ fun TransitionEffectGridCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = TextStyle(
-                color = if (isSelected) Color(0xFF0381FE) else if (isDark) Color.White else Color(0xFF1D1D1F),
+                color = if (isSelected) Color(0xFF0A84FF) else if (isDark) Color.White else Color(0xFF1D1D1F),
                 fontSize = 10.5.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 textAlign = TextAlign.Center

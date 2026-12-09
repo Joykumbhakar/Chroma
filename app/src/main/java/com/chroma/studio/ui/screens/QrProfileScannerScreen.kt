@@ -880,70 +880,45 @@ fun QrProfileScannerScreen(
         }
     }
 
-    // Manual @handle / link dialog
     if (showManualDialog) {
-        AlertDialog(
-            onDismissRequest = { showManualDialog = false },
-            properties = androidx.compose.ui.window.DialogProperties(decorFitsSystemWindows = false),
-            containerColor = if (colors.isDark) Color(0xFF151B27) else Color.White,
-            title = {
-                com.chroma.studio.ui.components.ConfigureDialogEdgeToEdge(isDark = true)
-                Text(
-                    text = "Find Profile by @handle or Link",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textMain
-                )
+        com.chroma.studio.ui.components.AppleDialog(
+            title = "Find Profile by @handle or Link",
+            message = "Enter an Oscellion @username or paste a profile link.",
+            primaryButtonText = "Find",
+            onPrimaryClick = {
+                val candidate = manualInput.trim()
+                showManualDialog = false
+                if (candidate.isNotBlank()) {
+                    handleRawPayload(candidate, fromGalleryOrManual = true)
+                }
             },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Enter an Oscellion @username or paste a profile link.",
-                        fontSize = 13.sp,
-                        color = colors.textMuted
-                    )
-                    OutlinedTextField(
-                        value = manualInput,
-                        onValueChange = { manualInput = it },
-                        singleLine = true,
-                        placeholder = { Text("@username") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = {
-                                val candidate = manualInput.trim()
-                                showManualDialog = false
-                                if (candidate.isNotBlank()) {
-                                    handleRawPayload(candidate, fromGalleryOrManual = true)
-                                }
+            secondaryButtonText = "Cancel",
+            onSecondaryClick = { showManualDialog = false },
+            onDismiss = { showManualDialog = false },
+            customContent = {
+                OutlinedTextField(
+                    value = manualInput,
+                    onValueChange = { manualInput = it },
+                    singleLine = true,
+                    placeholder = { Text("@username") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            val candidate = manualInput.trim()
+                            showManualDialog = false
+                            if (candidate.isNotBlank()) {
+                                handleRawPayload(candidate, fromGalleryOrManual = true)
                             }
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF0064FA),
-                            unfocusedBorderColor = colors.cardBorder,
-                            focusedTextColor = colors.textMain,
-                            unfocusedTextColor = colors.textMain
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val candidate = manualInput.trim()
-                        showManualDialog = false
-                        if (candidate.isNotBlank()) {
-                            handleRawPayload(candidate, fromGalleryOrManual = true)
                         }
-                    }
-                ) {
-                    Text("Find", color = Color(0xFF0064FA), fontWeight = FontWeight.SemiBold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showManualDialog = false }) {
-                    Text("Cancel", color = colors.textMuted)
-                }
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color(0xFF0A84FF),
+                        unfocusedBorderColor = colors.cardBorder,
+                        focusedTextColor = colors.textMain,
+                        unfocusedTextColor = colors.textMain
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         )
     }

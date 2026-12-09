@@ -765,8 +765,20 @@ data class FlashRemixConfig(
     val stitchTrimEndMs: Long = 5000L,
     val originalAudioVolume: Float = 1.0f,
     val creatorMicVolume: Float = 1.0f,
-    val loopOriginalToMatchCreator: Boolean = true
-)
+    val loopOriginalToMatchCreator: Boolean = true,
+    val alreadyBakedVideoUri: String? = null
+) {
+    /**
+     * Returns true only when this remix requires compositing [sourceLocalVideoUri] during editor
+     * preview/export, preventing accidental double-compositing when returning to edit an already
+     * exported remix video (`alreadyBakedVideoUri`).
+     */
+    fun shouldRenderVisualComposite(currentClipUriStrings: Collection<String>): Boolean {
+        if (!mode.isVisualComposite || sourceLocalVideoUri.isBlank()) return false
+        val baked = alreadyBakedVideoUri?.takeIf { it.isNotBlank() } ?: return true
+        return currentClipUriStrings.none { it == baked }
+    }
+}
 
 object FlashRemixPolicy {
     const val MIN_STITCH_DURATION_MS = 1_000L

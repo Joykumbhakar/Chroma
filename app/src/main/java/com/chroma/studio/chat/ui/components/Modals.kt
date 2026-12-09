@@ -2909,7 +2909,7 @@ fun FullCallModal(
                             AppleCallIconButton(
                                 icon = {
                                     LucideVolume2(
-                                        tint = if (isSpeakerOn) Color(0xFF0381FE) else Color.White,
+                                        tint = if (isSpeakerOn) Color(0xFF0A84FF) else Color.White,
                                         size = 23.dp
                                     )
                                 },
@@ -2919,7 +2919,7 @@ fun FullCallModal(
                             )
                             AppleCallIconButton(
                                 icon = {
-                                    if (isCamOn) LucideVideo(tint = Color(0xFF0381FE), size = 23.dp)
+                                    if (isCamOn) LucideVideo(tint = Color(0xFF0A84FF), size = 23.dp)
                                     else LucideVideoOff(tint = Color.White, size = 23.dp)
                                 },
                                 label = if (isCamOn) "Camera On" else "Camera Off",
@@ -3069,7 +3069,7 @@ fun FullCallModal(
                         AppleCallIconButton(
                             icon = {
                                 LucideVolume2(
-                                    tint = if (isSpeakerOn) Color(0xFF0381FE) else Color.White,
+                                    tint = if (isSpeakerOn) Color(0xFF0A84FF) else Color.White,
                                     size = 24.dp
                                 )
                             },
@@ -3598,7 +3598,7 @@ fun LightboxModal(
                     text = "Reset Zoom",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF0381FE),
+                    color = Color(0xFF0A84FF),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
@@ -4629,7 +4629,7 @@ fun AppearanceSettingsModal(
                                                     modifier = Modifier
                                                         .size(6.dp)
                                                         .clip(CircleShape)
-                                                        .background(currentGlobeStyle.previewGradient.firstOrNull() ?: Color(0xFF0381FE))
+                                                        .background(currentGlobeStyle.previewGradient.firstOrNull() ?: Color(0xFF0A84FF))
                                                 )
                                                 Text(
                                                     text = "ACTIVE PREVIEW • ${currentGlobeStyle.title.uppercase()}",
@@ -4889,7 +4889,7 @@ fun AppearanceSettingsModal(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         val palette = listOf(
-                                            Color(0xFF0381FE), // Blue
+                                            Color(0xFF0A84FF), // Blue
                                             Color(0xFF0052B4), // Cobalt
                                             Color(0xFF10B981), // Emerald
                                             Color(0xFFF59E0B), // Amber
@@ -5417,7 +5417,7 @@ fun ViewOnceMediaViewerModal(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF0381FE)),
+                        .background(Color(0xFF0A84FF)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

@@ -70,7 +70,7 @@ fun AppLockerScreen(
     val isDark = colors.isDark
 
     val dividerColor = if (isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
-    val accentBlue = Color(0xFF0381FE)
+    val accentBlue = Color(0xFF0A84FF)
 
     var isEnabled by remember { mutableStateOf(AppLockerManager.isEnabled(context)) }
     var hasOverlayPermission by remember { mutableStateOf(AppLockerManager.hasOverlayPermission(context)) }
@@ -251,9 +251,9 @@ fun AppLockerScreen(
                 HorizontalDivider(color = dividerColor, thickness = 0.5.dp)
 
                 FlatLockerToggleRow(
-                    title = "Enable App Locker",
+                    title = "Turn On App Locker",
                     subtitle = when {
-                        !isEnabled -> "Disabled • No apps intercepted"
+                        !isEnabled -> "Off • No apps intercepted"
                         isAccessibilityEnabled -> "Active • Instant Accessibility protection"
                         hasUsageStatsPermission && hasOverlayPermission -> "Active • Usage Access & Overlay shield"
                         hasUsageStatsPermission -> "Active • Usage Access monitoring"
@@ -309,7 +309,7 @@ fun AppLockerScreen(
                         protectSettingsEnabled = checked
                         AppLockerManager.setProtectSettingsEnabled(context, checked)
                         ToastManager.showToast(
-                            if (checked) "Anti-tamper protection enabled" else "Settings protection disabled"
+                            if (checked) "Anti-tamper protection turned on" else "Settings protection turned off"
                         )
                     }
                 )
@@ -317,7 +317,7 @@ fun AppLockerScreen(
 
                 FlatLockerToggleRow(
                     title = "Biometric Unlock",
-                    subtitle = if (isBiometricEnabled) "Face & Fingerprint unlock active" else "Disabled • 4-digit PIN only",
+                    subtitle = if (isBiometricEnabled) "Face & Fingerprint unlock active" else "Off • 4-digit PIN only",
                     icon = Lucide.Fingerprint,
                     iconTint = Color(0xFF34C759),
                     checked = isBiometricEnabled,
@@ -325,12 +325,12 @@ fun AppLockerScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         SoundManager.playReaction()
                         if (!checked && !hasPinConfigured) {
-                            ToastManager.showToast("Set up a 4-digit PIN before disabling Biometrics")
+                            ToastManager.showToast("Set up a 4-digit PIN before turning off Biometrics")
                             showPinSetupDialog = true
                         } else {
                             isBiometricEnabled = checked
                             SecurityPinManager.setBiometricEnabled(context, checked)
-                            ToastManager.showToast(if (checked) "Biometric unlock enabled" else "Biometrics disabled")
+                            ToastManager.showToast(if (checked) "Biometric unlock turned on" else "Biometrics turned off")
                         }
                     }
                 )
@@ -825,7 +825,7 @@ fun AppLockerScreen(
             onConfirm = {
                 showDisableConfirm = false
                 applyMasterEnabled(false)
-                ToastManager.showToast("App Locker disabled")
+                ToastManager.showToast("App Locker turned off")
             },
             onDismiss = { showDisableConfirm = false }
         )
@@ -1021,7 +1021,7 @@ private fun FlatLockerToggleRow(
         AppleSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            activeTrackColor = Color(0xFF0381FE)
+            activeTrackColor = Color(0xFF0A84FF)
         )
     }
 }
@@ -1089,7 +1089,7 @@ private fun AppLockRowItem(
         AppleSwitch(
             checked = target.isLocked,
             onCheckedChange = onToggle,
-            activeTrackColor = Color(0xFF0381FE)
+            activeTrackColor = Color(0xFF0A84FF)
         )
     }
 }
@@ -1167,7 +1167,7 @@ private fun RestrictedSettingNoticeSection(
                     Button(
                         onClick = onOpenAppInfo,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF0381FE),
+                            containerColor = Color(0xFF0A84FF),
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -1191,7 +1191,7 @@ private fun RestrictedSettingNoticeSection(
                             text = "Accessibility",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF0381FE),
+                            color = Color(0xFF0A84FF),
                             fontFamily = InterFontFamily
                         )
                     }
@@ -1214,14 +1214,14 @@ private fun RestrictedSettingNoticeSection(
                     Text(
                         text = "Copy ADB restricted-settings command",
                         fontSize = 12.sp,
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
                         fontFamily = InterFontFamily,
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
                         imageVector = Lucide.Copy,
                         contentDescription = "Copy command",
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -1279,7 +1279,7 @@ private fun RestrictedSettingsGuideDialog(
 ) {
     val colors = LocalOscellionColors.current
     val amber = if (isDark) Color(0xFFFF9F0A) else Color(0xFFD97706)
-    val blue = Color(0xFF0381FE)
+    val blue = Color(0xFF0A84FF)
     val green = Color(0xFF10B981)
 
     Dialog(
@@ -1344,8 +1344,8 @@ private fun RestrictedSettingsGuideDialog(
             GuideActionRow(
                 step = "2.",
                 stepColor = blue,
-                title = "Enable in Accessibility",
-                subtitle = "Installed apps -> Oscellion -> Toggle ON",
+                title = "Turn On in Accessibility",
+                subtitle = "Installed apps -> Oscellion -> Turn On",
                 onClick = onOpenAccessibility
             )
             HorizontalDivider(color = dividerColor, thickness = 0.5.dp, modifier = Modifier.padding(start = 48.dp))

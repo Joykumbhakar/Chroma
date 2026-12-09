@@ -2247,7 +2247,7 @@ fun ProfileAvatarActionBottomSheet(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Brush.linearGradient(listOf(Color(0xFF0381FE), Color(0xFF0072DE))))
+                                .background(Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF007AFF))))
                                 .padding(horizontal = 9.dp, vertical = 3.5.dp)
                         ) {
                             Text(
@@ -2301,7 +2301,7 @@ fun ProfileAvatarActionBottomSheet(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0381FE)), // In-App Brand Blue
+                            .background(Color(0xFF0A84FF)), // In-App Brand Blue
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

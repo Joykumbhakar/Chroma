@@ -391,7 +391,7 @@ private fun CreatorTestimonialCard(item: CreatorTestimonial) {
                         Icon(
                             imageVector = Lucide.BadgeCheck,
                             contentDescription = null,
-                            tint = Color(0xFF0381FE),
+                            tint = Color(0xFF0A84FF),
                             modifier = Modifier.size(12.dp)
                         )
                     }

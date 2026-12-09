@@ -52,15 +52,15 @@ object StudioDesignTokens {
     val BevelHighlightTop = Color.White.copy(alpha = 0.22f)
     val BevelShadeBottom = Color.Black.copy(alpha = 0.40f)
     val BevelBorderDefault = Color.White.copy(alpha = 0.08f)
-    val BevelBorderActive = Color(0xFF0381FE).copy(alpha = 0.55f)
+    val BevelBorderActive = Color(0xFF0A84FF).copy(alpha = 0.55f)
 
     // Unified One UI Studio Accents
-    val CobaltGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE))
+    val CobaltGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF))
     val AmberGoldGradient = listOf(Color(0xFFD97706), Color(0xFFF59E0B))
-    val EmeraldMintGradient = listOf(Color(0xFF0381FE), Color(0xFF3E91FF))
+    val EmeraldMintGradient = listOf(Color(0xFF0A84FF), Color(0xFF0A84FF))
     val CrimsonFlareGradient = listOf(Color(0xFFEF4444), Color(0xFFDC2626))
-    val ElectricVioletGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE))
-    val CyberNeonGradient = listOf(Color(0xFF0381FE), Color(0xFF0072DE))
+    val ElectricVioletGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF))
+    val CyberNeonGradient = listOf(Color(0xFF0A84FF), Color(0xFF007AFF))
     val TitaniumGradient = listOf(Color(0xFF333848), Color(0xFF222634))
 }
 
@@ -760,7 +760,7 @@ val BuiltInGraphicStickers = listOf(
     FcpGraphicStickerPreset("4k", "4K HDR", "ULTRA HD", Color(0xFF00E5FF), Lucide.Sparkles),
     FcpGraphicStickerPreset("new", "NEW", "FEATURED", Color(0xFF10B981), Lucide.Zap),
     FcpGraphicStickerPreset("pro", "PRO", "STUDIO CUT", Color(0xFFF59E0B), Lucide.Film),
-    FcpGraphicStickerPreset("cinema", "CINEMA", "2.39:1 SCOPE", Color(0xFF0381FE), Lucide.Film)
+    FcpGraphicStickerPreset("cinema", "CINEMA", "2.39:1 SCOPE", Color(0xFF0A84FF), Lucide.Film)
 )
 
 /**

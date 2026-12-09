@@ -52,8 +52,8 @@ fun AddToHighlightSheet(
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     val oscellionColors = LocalOscellionColors.current
-    val brandBlue = Color(0xFF0381FE)
-    val deepRoyal = Color(0xFF0072DE)
+    val brandBlue = Color(0xFF0A84FF)
+    val deepRoyal = Color(0xFF007AFF)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid ?: "" }

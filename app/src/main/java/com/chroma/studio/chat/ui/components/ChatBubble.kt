@@ -501,9 +501,9 @@ private fun MessageReactionDock(
                             brush = if (isSelected) {
                                 Brush.linearGradient(
                                     listOf(
-                                        Color(0xFF0381FE),
+                                        Color(0xFF0A84FF),
                                         Color(0xFF00C6FF),
-                                        Color(0xFF0381FE)
+                                        Color(0xFF0A84FF)
                                     )
                                 )
                             } else SolidColor(Color.Transparent),
@@ -1541,7 +1541,7 @@ private fun MessageBubbleInnerContent(
                             modifier = Modifier
                                 .size(11.dp)
                                 .clip(CircleShape)
-                                .background(if (isOutgoing) Color(0xFF0381FE) else Color(0xFF262626))
+                                .background(if (isOutgoing) Color(0xFF0A84FF) else Color(0xFF262626))
                         )
                     }
                     Text(
@@ -2365,7 +2365,7 @@ private fun MessageBubbleInnerContent(
                             status = message.status,
                             isOutgoing = true,
                             normalTint = visual.timeColor,
-                            readTint = if (colors.isLight && visual.timeColor != Color.White.copy(alpha = 0.82f)) Color(0xFF0381FE) else Color(0xFF53BDEB),
+                            readTint = if (colors.isLight && visual.timeColor != Color.White.copy(alpha = 0.82f)) Color(0xFF0A84FF) else Color(0xFF53BDEB),
                             pendingTint = visual.timeColor.copy(alpha = 0.75f),
                             size = 12.dp
                         )
@@ -2701,7 +2701,7 @@ fun PollCard(
                         .background(
                             if (isOutgoing) Color.White.copy(alpha = 0.20f)
                             else if (poll.isClosed) Color(0xFFFF9500).copy(alpha = 0.15f)
-                            else if (poll.isAnonymous) Color(0xFF0381FE).copy(alpha = 0.15f)
+                            else if (poll.isAnonymous) Color(0xFF0A84FF).copy(alpha = 0.15f)
                             else colors.iosBlue.copy(alpha = 0.15f)
                         ),
                     contentAlignment = Alignment.Center
@@ -2715,7 +2715,7 @@ fun PollCard(
                         Icon(
                             imageVector = Lucide.ChartColumn,
                             contentDescription = null,
-                            tint = if (isOutgoing) Color.White else (if (poll.isAnonymous) Color(0xFF0381FE) else colors.iosBlue),
+                            tint = if (isOutgoing) Color.White else (if (poll.isAnonymous) Color(0xFF0A84FF) else colors.iosBlue),
                             modifier = Modifier.size(13.dp)
                         )
                     }
@@ -2731,7 +2731,7 @@ fun PollCard(
                     letterSpacing = 0.6.sp,
                     color = when {
                         poll.isClosed -> if (isOutgoing) Color.White.copy(alpha = 0.95f) else Color(0xFFFF9500)
-                        poll.isAnonymous -> if (isOutgoing) Color.White.copy(alpha = 0.95f) else Color(0xFF0381FE)
+                        poll.isAnonymous -> if (isOutgoing) Color.White.copy(alpha = 0.95f) else Color(0xFF0A84FF)
                         else -> if (isOutgoing) Color.White.copy(alpha = 0.95f) else colors.iosBlue
                     }
                 )
@@ -3436,7 +3436,7 @@ private fun resolveBaseBubbleVisual(
             if (isOutgoing) {
                 BubbleVisualConfig(
                     shape = shape,
-                    background = Brush.verticalGradient(listOf(Color(0xFF0381FE), Color(0xFF0066D6))),
+                    background = Brush.verticalGradient(listOf(Color(0xFF0A84FF), Color(0xFF0066D6))),
                     borderWidth = 0.85.dp,
                     borderColor = Color.White.copy(alpha = 0.35f),
                     borderBrush = Brush.verticalGradient(
@@ -4056,14 +4056,14 @@ private fun resolveBaseBubbleVisual(
                     shape = shape,
                     background = SolidColor(Color(0xFF0A0A10)),
                     borderWidth = 1.dp,
-                    borderColor = Color(0xFF0381FE),
-                    borderBrush = Brush.verticalGradient(listOf(Color(0xFF60A5FA), Color(0xFF0381FE))),
+                    borderColor = Color(0xFF0A84FF),
+                    borderBrush = Brush.verticalGradient(listOf(Color(0xFF60A5FA), Color(0xFF0A84FF))),
                     elevation = 3.dp,
-                    ambientColor = Color(0x250381FE),
-                    spotColor = Color(0x350381FE),
+                    ambientColor = Color(0x250A84FF),
+                    spotColor = Color(0x350A84FF),
                     textColor = Color(0xFFEFF6FF),
                     mentionColor = Color(0xFF60A5FA),
-                    timeColor = Color(0xFF0381FE).copy(alpha = 0.8f),
+                    timeColor = Color(0xFF0A84FF).copy(alpha = 0.8f),
                     fontFamily = null,
                     fontWeight = FontWeight.Medium,
                     hasTopSpecular = false
@@ -5400,7 +5400,7 @@ private fun UploadProgressWheelOverlay(
             )
             drawArc(
                 brush = Brush.sweepGradient(
-                    listOf(Color(0xFF38BDF8), Color(0xFF0381FE), Color(0xFF60A5FA))
+                    listOf(Color(0xFF38BDF8), Color(0xFF0A84FF), Color(0xFF60A5FA))
                 ),
                 startAngle = -90f,
                 sweepAngle = 360f * animatedFraction,

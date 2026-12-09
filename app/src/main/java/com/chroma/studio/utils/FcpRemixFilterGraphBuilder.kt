@@ -116,9 +116,12 @@ object FcpRemixFilterGraphBuilder {
                 val posX = ((safeW - fgW) / 2).coerceAtLeast(0)
                 val posY = (safeH - fgH).coerceAtLeast(0)
 
+                val bgInput = if (config.swapPanels) creatorVideoStream else "[$remixInputIndex:v]"
+                val fgInput = if (config.swapPanels) "[$remixInputIndex:v]" else creatorVideoStream
+
                 sb.append(
                     buildScaleAndFrameFilter(
-                        inputLabel = "[$remixInputIndex:v]",
+                        inputLabel = bgInput,
                         trimClause = String.format(Locale.US, "trim=start=0:end=%.3f,setpts=PTS-STARTPTS,", safeCreatorDur),
                         targetW = safeW,
                         targetH = safeH,
@@ -129,7 +132,7 @@ object FcpRemixFilterGraphBuilder {
                 )
                 sb.append(
                     buildScaleAndFrameFilter(
-                        inputLabel = creatorVideoStream,
+                        inputLabel = fgInput,
                         trimClause = String.format(Locale.US, "trim=start=0:end=%.3f,setpts=PTS-STARTPTS,", safeCreatorDur),
                         targetW = fgW,
                         targetH = fgH,

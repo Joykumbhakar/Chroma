@@ -243,8 +243,8 @@ fun GalaxyAiSparkleIcon(
     val auroraGradient = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF0381FE), // Blue
-                Color(0xFF0072DE), // Brand Cobalt
+                Color(0xFF0A84FF), // Blue
+                Color(0xFF007AFF), // Brand Cobalt
                 Color(0xFF06B6D4), // Cyan
                 Color(0xFF22C55E)  // Emerald
             ),
@@ -291,8 +291,8 @@ fun GalaxyAiSearchButton(
     val auroraBrush = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF0381FE),
-                Color(0xFF0072DE),
+                Color(0xFF0A84FF),
+                Color(0xFF007AFF),
                 Color(0xFF06B6D4),
                 Color(0xFF22C55E)
             )
@@ -301,7 +301,7 @@ fun GalaxyAiSearchButton(
     val bgBrush = if (isDark) {
         Brush.linearGradient(
             listOf(
-                Color(0xFF0381FE).copy(alpha = 0.18f),
+                Color(0xFF0A84FF).copy(alpha = 0.18f),
                 Color(0xFF22C55E).copy(alpha = 0.18f)
             )
         )

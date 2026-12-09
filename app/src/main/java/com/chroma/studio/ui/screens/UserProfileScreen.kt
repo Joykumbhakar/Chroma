@@ -771,7 +771,7 @@ fun UserProfileScreen(
                         }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = Color(0xFF0381FE),
+                            color = Color(0xFF0A84FF),
                             modifier = Modifier.clickable {
                                 isBlockedByViewer = false
                                 scope.launch {
@@ -1570,7 +1570,7 @@ fun UserProfileScreen(
                 .background(if (colors.isDark) Color(0xFF1E222A) else Color.White)
                 .padding(8.dp)
         ) {
-            OscellionWheelSpinner(size = 20.dp, strokeWidth = 2.2.dp, color = Color(0xFF0381FE))
+            OscellionWheelSpinner(size = 20.dp, strokeWidth = 2.2.dp, color = Color(0xFF0A84FF))
         }
     }
 
@@ -2673,13 +2673,10 @@ private fun UserProfileModalsAndSheets(
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 fontFamily = InterFontFamily
                             )
-                            RadioButton(
+                            com.chroma.studio.ui.components.AppleRadioControl(
                                 selected = isSelected,
                                 onClick = { onSelectReportReason(reason) },
-                                colors = RadioButtonDefaults.colors(
-                                    selectedColor = Color(0xFF0381FE),
-                                    unselectedColor = if (isDark) Color(0xFF475569) else Color(0xFF94A3B8)
-                                )
+                                accentColor = Color(0xFF0A84FF)
                             )
                         }
                         if (idx < reportReasons.lastIndex) {
@@ -2688,7 +2685,8 @@ private fun UserProfileModalsAndSheets(
                     }
                 }
 
-                Button(
+                com.chroma.studio.ui.components.ApplePrimaryButton(
+                    text = "Submit Report",
                     onClick = {
                         onShowReportUserSheet(false)
                         val uid = currentUserId ?: "anonymous"
@@ -2704,18 +2702,17 @@ private fun UserProfileModalsAndSheets(
                                         "timestamp" to System.currentTimeMillis()
                                     )
                                 ).await()
-                                ToastManager.showToast("Report submitted. Thank you for keeping Chroma safe.")
+                                ToastManager.showToast("Report submitted. Thank you for keeping Oscellion safe.")
                             } catch (_: Exception) {
                                 ToastManager.showToast("Failed to submit report")
                             }
                         }
                     },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text("Submit Report", color = Color.White, fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
-                }
+                    isDestructive = true,
+                    height = 48.dp,
+                    cornerRadius = 12.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -3803,7 +3800,7 @@ fun OscellionWheelSpinner(
     modifier: Modifier = Modifier,
     size: Dp = 26.dp,
     strokeWidth: Dp = 2.5.dp,
-    color: Color = Color(0xFF0381FE),
+    color: Color = Color(0xFF0A84FF),
     trackColor: Color = color.copy(alpha = 0.15f)
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "wheelSpinner")
@@ -3847,7 +3844,7 @@ fun ProfileTabLoadingState(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OscellionWheelSpinner(size = 28.dp, strokeWidth = 2.5.dp, color = Color(0xFF0381FE))
+            OscellionWheelSpinner(size = 28.dp, strokeWidth = 2.5.dp, color = Color(0xFF0A84FF))
             Text(
                 text = message,
                 color = colors.textMuted,
@@ -3948,7 +3945,7 @@ fun UserProfileErrorState(
                     modifier = Modifier
                         .scale(retryScale)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF0381FE))
+                        .background(Color(0xFF0A84FF))
                         .clickable(
                             interactionSource = retryInteraction,
                             indication = null,

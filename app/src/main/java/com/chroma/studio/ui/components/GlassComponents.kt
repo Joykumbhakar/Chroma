@@ -388,7 +388,7 @@ fun GlassFloatingActionButton(
 val PrimaryButtonGradient = Brush.verticalGradient(
     listOf(
         Color(0xFF4DA6FF), // 0%
-        Color(0xFF0381FE), // 52%
+        Color(0xFF0A84FF), // 52%
         Color(0xFF0051D5)  // 100%
     )
 )
@@ -410,7 +410,7 @@ fun PrimaryGradientButton(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(if (enabled) Color(0xFF0381FE) else Color(0xFF8E8E93))
+            .background(if (enabled) Color(0xFF0A84FF) else Color(0xFF8E8E93))
             .clickable(enabled = enabled, onClick = onClick)
             .then(if (height > 0.dp) Modifier.height(height) else Modifier)
             .padding(contentPadding),
@@ -449,7 +449,7 @@ object ChromaPillColors {
     val BlueBody = Brush.verticalGradient(
         listOf(
             Color(0xFF4DA6FF),
-            Color(0xFF0381FE),
+            Color(0xFF0A84FF),
             Color(0xFF0051D5)
         )
     )
@@ -457,7 +457,7 @@ object ChromaPillColors {
     val SecondaryBorder = Brush.linearGradient(
         listOf(
             Color.White,
-            Color(0xFF0381FE).copy(alpha = 0.28f),
+            Color(0xFF0A84FF).copy(alpha = 0.28f),
             Color(0xFF93C5FD).copy(alpha = 0.55f)
         ),
         start = androidx.compose.ui.geometry.Offset.Zero,
@@ -480,7 +480,7 @@ object ChromaPillColors {
         start = androidx.compose.ui.geometry.Offset.Zero,
         end = androidx.compose.ui.geometry.Offset.Infinite
     )
-    val PurpleBody = Brush.verticalGradient(listOf(Color(0xFF0381FE), Color(0xFF0066D6), Color(0xFF004BBB)))
+    val PurpleBody = Brush.verticalGradient(listOf(Color(0xFF0A84FF), Color(0xFF0066D6), Color(0xFF004BBB)))
 
     val EmeraldBorder = Brush.linearGradient(
         listOf(

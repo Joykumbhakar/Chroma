@@ -2053,34 +2053,8 @@ private fun HigScrubSlider(
     activeTrackColor: Color = LocalHigColors.current.accent,
     inactiveTrackColor: Color = LocalHigColors.current.bgSurfaceTertiary
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
     val latestActiveScrubId by rememberUpdatedState(activeScrubId)
-    val latestOnScrubChange by rememberUpdatedState(onScrubChange)
-    DisposableEffect(sliderId) {
-        onDispose {
-            if (latestActiveScrubId == sliderId) latestOnScrubChange(null)
-        }
-    }
-    LaunchedEffect(interactionSource) {
-        var pressed = false
-        var dragged = false
-        interactionSource.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> { pressed = true; onScrubChange(sliderId) }
-                is PressInteraction.Release, is PressInteraction.Cancel -> {
-                    pressed = false
-                    if (!dragged) onScrubChange(null)
-                }
-                is DragInteraction.Start -> { dragged = true; onScrubChange(sliderId) }
-                is DragInteraction.Stop, is DragInteraction.Cancel -> {
-                    dragged = false
-                    if (!pressed) onScrubChange(null)
-                }
-            }
-        }
-    }
-
-    Slider(
+    com.chroma.studio.ui.components.AppleSlider(
         value = value,
         onValueChange = onValueChange,
         onValueChangeFinished = {
@@ -2088,13 +2062,14 @@ private fun HigScrubSlider(
             onValueChangeFinished?.invoke()
         },
         valueRange = valueRange,
-        interactionSource = interactionSource,
-        modifier = modifier,
-        colors = SliderDefaults.colors(
-            thumbColor = Color.White,
-            activeTrackColor = activeTrackColor,
-            inactiveTrackColor = inactiveTrackColor
-        )
+        gradientColors = listOf(activeTrackColor, activeTrackColor),
+        inactiveTrackColor = inactiveTrackColor,
+        onInteractingChange = { interacting ->
+            if (interacting) onScrubChange(sliderId)
+            else if (latestActiveScrubId == sliderId) onScrubChange(null)
+        },
+        sliderId = sliderId,
+        modifier = modifier
     )
 }
 
@@ -7194,7 +7169,12 @@ private fun WidgetEditDialog(
                     OutlinedTextField(prompt, { prompt = it }, label = { Text("Prompt") }, singleLine = true, colors = fieldColors, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(emoji, { if (it.length <= 4) emoji = it }, singleLine = true, colors = fieldColors, modifier = Modifier.width(68.dp))
-                        Slider(value = sliderVal, onValueChange = { sliderVal = it }, valueRange = 10f..95f, modifier = Modifier.weight(1f))
+                        com.chroma.studio.ui.components.AppleJellySlider(
+                            value = sliderVal,
+                            onValueChange = { sliderVal = it },
+                            valueRange = 10f..95f,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 WidgetType.QUIZ -> {

@@ -343,25 +343,23 @@ fun FlashProjectsHubScreen(
                         }
                     }
 
-                    // Right: Primary One UI "+ New Video" Capsule Button
-                    Button(
-                        onClick = {
-                            SoundManager.playTap(context)
-                            showInAppGallery = true
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF0381FE),
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    // Right: Primary Apple System Blue "+ New Video" CTA
+                    Row(
                         modifier = Modifier
                             .height(38.dp)
                             .shadow(
                                 elevation = 2.dp,
-                                shape = RoundedCornerShape(999.dp),
-                                spotColor = Color(0xFF0381FE).copy(alpha = 0.35f)
+                                shape = RoundedCornerShape(10.dp),
+                                spotColor = Color(0xFF0A84FF).copy(alpha = 0.30f)
                             )
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0A84FF))
+                            .clickable {
+                                SoundManager.playTap(context)
+                                showInAppGallery = true
+                            }
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Lucide.Video,
@@ -416,7 +414,7 @@ fun FlashProjectsHubScreen(
                                 )
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(
-                                    if (isSelected) Color(0xFF0381FE)
+                                    if (isSelected) Color(0xFF0A84FF)
                                     else Color.Transparent
                                 )
                                 .clickable(
@@ -490,24 +488,22 @@ fun FlashProjectsHubScreen(
                                     modifier = Modifier.padding(horizontal = 24.dp)
                                 )
                                 Spacer(Modifier.height(16.dp))
-                                Button(
-                                    onClick = {
-                                        SoundManager.playTap(context)
-                                        showInAppGallery = true
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF0381FE),
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(999.dp),
-                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                                Row(
                                     modifier = Modifier
-                                        .height(48.dp)
+                                        .height(46.dp)
                                         .shadow(
                                             elevation = 3.dp,
-                                            shape = RoundedCornerShape(999.dp),
-                                            spotColor = Color(0xFF0381FE).copy(alpha = 0.35f)
+                                            shape = RoundedCornerShape(12.dp),
+                                            spotColor = Color(0xFF0A84FF).copy(alpha = 0.30f)
                                         )
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF0A84FF))
+                                        .clickable {
+                                            SoundManager.playTap(context)
+                                            showInAppGallery = true
+                                        }
+                                        .padding(horizontal = 22.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Lucide.Video,
@@ -731,7 +727,8 @@ fun FlashProjectsHubScreen(
                                     Text("Cancel", color = colors.textMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                 }
 
-                                Button(
+                                com.chroma.studio.ui.components.ApplePrimaryButton(
+                                    text = "Save",
                                     onClick = {
                                         val newTitle = renameText.trim()
                                         if (newTitle.isNotEmpty()) {
@@ -774,17 +771,10 @@ fun FlashProjectsHubScreen(
                                             }
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = colors.primary,
-                                        contentColor = Color.White
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(44.dp),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Text("Save", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                }
+                                    height = 44.dp,
+                                    cornerRadius = 12.dp,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
@@ -793,8 +783,7 @@ fun FlashProjectsHubScreen(
         }
 
         // Delete Confirmation Dialog — Apple HIG Style matching TrashScreen
-        if (itemToDelete != null) {
-            val item = itemToDelete!!
+        itemToDelete?.let { item ->
             val trashState = rememberAppleTrashState()
             LaunchedEffect(Unit) {
                 trashState.triggerDeleteAnimation()

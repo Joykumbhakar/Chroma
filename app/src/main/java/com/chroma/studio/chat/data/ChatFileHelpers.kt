@@ -21,7 +21,7 @@ fun getFileBadgeVisual(extensionOrFileName: String?): FileBadgeVisual {
 
     return when (upper) {
         "PDF" -> FileBadgeVisual(label, 0xFFFF3B30, "PDF Document", "PDF")
-        "DOC", "DOCX" -> FileBadgeVisual(label, 0xFF0381FE, "Word Document", "Docs")
+        "DOC", "DOCX" -> FileBadgeVisual(label, 0xFF0A84FF, "Word Document", "Docs")
         "TXT", "MD", "RTF" -> FileBadgeVisual(label, 0xFF5856D6, "Text Document", "Docs")
         "XLS", "XLSX", "CSV" -> FileBadgeVisual(label, 0xFF34C759, "Spreadsheet", "Sheets")
         "PPT", "PPTX", "KEY" -> FileBadgeVisual(label, 0xFFFF6B35, "Presentation", "Docs")
@@ -31,7 +31,7 @@ fun getFileBadgeVisual(extensionOrFileName: String?): FileBadgeVisual {
         "MP4", "MOV", "MKV", "AVI", "WEBM", "3GP" -> FileBadgeVisual(label, 0xFFAF52DE, "Video File", "Media")
         "JPG", "JPEG", "PNG", "WEBP", "GIF", "HEIC", "SVG" -> FileBadgeVisual(label, 0xFF00C7BE, "Image File", "Media")
         "JSON", "XML", "YAML", "YML" -> FileBadgeVisual(label, 0xFF0EA5E9, "Data File", "Docs")
-        else -> FileBadgeVisual(label, 0xFF0381FE, "Document", "Other")
+        else -> FileBadgeVisual(label, 0xFF0A84FF, "Document", "Other")
     }
 }
 

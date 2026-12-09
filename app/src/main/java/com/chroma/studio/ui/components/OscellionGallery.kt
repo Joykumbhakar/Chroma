@@ -768,7 +768,7 @@ fun OscellionGalleryLayout(
                                 Icon(
                                     Lucide.Search,
                                     contentDescription = "Search",
-                                    tint = if (isSearchVisible) Color(0xFF0381FE) else colors.textMain,
+                                    tint = if (isSearchVisible) Color(0xFF0A84FF) else colors.textMain,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -2660,7 +2660,7 @@ private fun GalleryFloatingSelectionDock(
                     Icon(
                         Lucide.Check,
                         contentDescription = null,
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
@@ -2683,7 +2683,7 @@ private fun GalleryFloatingSelectionDock(
                             text = "Select All",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF0381FE),
+                            color = Color(0xFF0A84FF),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { onSelectAll() }
@@ -2785,7 +2785,7 @@ private fun GalleryFloatingSelectionDock(
                         value = captionText,
                         onValueChange = onCaptionChange,
                         singleLine = true,
-                        cursorBrush = SolidColor(Color(0xFF0381FE)),
+                        cursorBrush = SolidColor(Color(0xFF0A84FF)),
                         textStyle = TextStyle(fontSize = 12.5.sp, color = colors.textMain),
                         modifier = Modifier.weight(1f),
                         decorationBox = { inner ->
@@ -2811,10 +2811,10 @@ private fun GalleryFloatingSelectionDock(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isViewOnce) Color(0xFF0381FE) else Color.Transparent)
+                                .background(if (isViewOnce) Color(0xFF0A84FF) else Color.Transparent)
                                 .border(
                                     width = if (isViewOnce) 1.5.dp else 1.25.dp,
-                                    color = if (isViewOnce) Color(0xFF0381FE) else colors.textMuted.copy(alpha = 0.6f),
+                                    color = if (isViewOnce) Color(0xFF0A84FF) else colors.textMuted.copy(alpha = 0.6f),
                                     shape = CircleShape
                                 )
                                 .clickable { onToggleViewOnce() }
@@ -3030,7 +3030,7 @@ private fun SamsungMediaDetailsSheet(
                     Text(
                         item.formattedSize,
                         fontSize = 13.sp,
-                        color = Color(0xFF0381FE),
+                        color = Color(0xFF0A84FF),
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -3195,7 +3195,7 @@ private fun GalleryLightboxDialog(
                             Icon(
                                 Lucide.Info,
                                 contentDescription = "Info",
-                                tint = if (showInfoSheet) Color(0xFF0381FE) else Color.White,
+                                tint = if (showInfoSheet) Color(0xFF0A84FF) else Color.White,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -3392,7 +3392,7 @@ private fun GalleryLightboxDialog(
                                     .clip(RoundedCornerShape(6.dp))
                                     .border(
                                         width = if (isCurrent) 2.dp else if (isItemSel) 1.dp else 0.dp,
-                                        color = if (isCurrent) Color(0xFF0381FE) else if (isItemSel) Color(0xFF34C759) else Color.Transparent,
+                                        color = if (isCurrent) Color(0xFF0A84FF) else if (isItemSel) Color(0xFF34C759) else Color.Transparent,
                                         shape = RoundedCornerShape(6.dp)
                                     )
                                     .clickable {
@@ -3446,7 +3446,7 @@ private fun GalleryLightboxDialog(
                         Button(
                             onClick = { onToggleSelect(item) },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSelected) Color(0xFF0381FE) else Color.White.copy(alpha = 0.2f)
+                                containerColor = if (isSelected) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.2f)
                             ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.height(40.dp)
@@ -3468,7 +3468,7 @@ private fun GalleryLightboxDialog(
 
                         Button(
                             onClick = { onDirectSelect(item) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0381FE)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0A84FF)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.height(40.dp)
                         ) {
@@ -3503,7 +3503,7 @@ internal fun GallerySelectionOrderBadge(
     minSize: Dp = 22.dp,
     fontSize: TextUnit = 11.sp,
     borderWidth: Dp = 1.5.dp,
-    badgeColor: Color = Color(0xFF0381FE),
+    badgeColor: Color = Color(0xFF0A84FF),
     borderColor: Color = Color.White
 ) {
     val isMultiDigit = orderNumber >= 10
@@ -3555,7 +3555,7 @@ private fun GalleryPermissionCard(
             Icon(
                 Lucide.ShieldCheck,
                 contentDescription = null,
-                tint = Color(0xFF0381FE),
+                tint = Color(0xFF0A84FF),
                 modifier = Modifier.size(44.dp)
             )
 
@@ -3933,7 +3933,7 @@ private fun GallerySideFastScroller(
                     .shadow(if (isScrubbing) 10.dp else 2.dp, CircleShape)
                     .clip(CircleShape)
                     .background(
-                        if (isScrubbing) Color(0xFF0381FE)
+                        if (isScrubbing) Color(0xFF0A84FF)
                         else if (colors.isDark) Color(0xFFE5E5EA)
                         else Color(0xFF3A3A3C)
                     )
@@ -3981,7 +3981,7 @@ private fun GallerySideFastScroller(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = if (colors.isDark) Color(0xF21C1C1E) else Color(0xF5FFFFFF),
-                border = BorderStroke(0.75.dp, Color(0xFF0381FE).copy(alpha = 0.4f)),
+                border = BorderStroke(0.75.dp, Color(0xFF0A84FF).copy(alpha = 0.4f)),
                 shadowElevation = 10.dp
             ) {
                 Row(
@@ -3992,7 +3992,7 @@ private fun GallerySideFastScroller(
                     Icon(
                         Lucide.Calendar,
                         contentDescription = null,
-                        tint = Color(0xFF0381FE),
+                        tint = Color(0xFF0A84FF),
                         modifier = Modifier.size(13.dp)
                     )
                     Column {

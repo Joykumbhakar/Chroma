@@ -183,7 +183,7 @@ fun StoriesSection(
                             if (isUploading) {
                                 androidx.compose.material3.CircularProgressIndicator(
                                     strokeWidth = 1.6.dp,
-                                    color = Color(0xFF0381FE),
+                                    color = Color(0xFF0A84FF),
                                     modifier = Modifier.size(9.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
@@ -195,7 +195,7 @@ fun StoriesSection(
                                     else -> "Your story"
                                 },
                                 color = when {
-                                    isUploading -> Color(0xFF0381FE)
+                                    isUploading -> Color(0xFF0A84FF)
                                     isUploadFailed -> Color(0xFFFF3B30)
                                     hasMyStory -> colors.textMain
                                     else -> colors.textMain.copy(alpha = 0.82f)
