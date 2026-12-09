@@ -83,7 +83,7 @@ object AIGenerator {
         }
         generatedText = generatedText.trim()
 
-        val typeToken = object : com.google.gson.reflect.TypeToken<List<GradientLayer>>() {}.type
+        val typeToken = com.google.gson.reflect.TypeToken.getParameterized(List::class.java, GradientLayer::class.java).type
         val layers: List<GradientLayer> = gson.fromJson(generatedText, typeToken)
         
         layers

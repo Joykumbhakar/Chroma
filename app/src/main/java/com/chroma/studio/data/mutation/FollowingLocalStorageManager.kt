@@ -356,7 +356,7 @@ object FollowingLocalStorageManager {
                 val file = getCacheFile(context, uid)
                 if (file.exists()) {
                     val json = file.readText()
-                    val type = object : TypeToken<List<String>>() {}.type
+                    val type = TypeToken.getParameterized(List::class.java, String::class.java).type
                     val list: List<String>? = gson.fromJson(json, type)
                     list?.toSet() ?: emptySet()
                 } else {
@@ -390,7 +390,7 @@ object FollowingLocalStorageManager {
         return try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val json = prefs.getString("$PREF_KEY_USERS_PREFIX$uid", null) ?: return emptyList()
-            val type = object : TypeToken<List<UserProfile>>() {}.type
+            val type = TypeToken.getParameterized(List::class.java, UserProfile::class.java).type
             gson.fromJson(json, type) ?: emptyList()
         } catch (e: Exception) {
             Log.w(TAG, "Error reading stored users from disk: ${e.message}")

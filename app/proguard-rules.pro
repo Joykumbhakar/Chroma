@@ -6,10 +6,19 @@
 -keep class com.chroma.studio.data.UserProfile { *; }
 -keep class com.chroma.studio.data.AppUpdateRelease { *; }
 -keep class com.chroma.studio.data.AppUpdateRelease$* { *; }
+-keep class com.chroma.studio.data.TrendingConfig { *; }
+-keep class com.chroma.studio.data.SavedAccount { *; }
+-keep class com.chroma.studio.data.PendingStoryLikeAction { *; }
 -keep class com.chroma.studio.chat.data.** { *; }
 -keep class com.chroma.studio.sticker.** { *; }
 -keep class com.chroma.studio.webrtc.CallModel { *; }
 -keep class com.chroma.studio.webrtc.IceCandidateModel { *; }
+
+# Gson TypeToken & generic signatures (required under R8 full mode)
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keepclassmembers class * extends com.google.gson.reflect.TypeToken { *; }
+-keep,allowobfuscation,allowshrinking @com.google.gson.annotations.JsonAdapter class *
 
 # Keep @Serializable & Kotlinx Serialization companion serializers
 -keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod, SourceFile, LineNumberTable

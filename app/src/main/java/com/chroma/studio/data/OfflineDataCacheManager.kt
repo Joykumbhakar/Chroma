@@ -82,7 +82,7 @@ object OfflineDataCacheManager {
         val loaded: List<DiscoverPost> = readJsonList(
             context,
             "recent_posts.json",
-            object : TypeToken<List<DiscoverPost>>() {}.type
+            TypeToken.getParameterized(List::class.java, DiscoverPost::class.java).type
         )
         if (loaded.isNotEmpty()) {
             recentPostsMemory = loaded
@@ -107,7 +107,7 @@ object OfflineDataCacheManager {
         val loaded: List<DiscoverPost> = readJsonList(
             context,
             "trending_posts.json",
-            object : TypeToken<List<DiscoverPost>>() {}.type
+            TypeToken.getParameterized(List::class.java, DiscoverPost::class.java).type
         )
         if (loaded.isNotEmpty()) {
             trendingPostsMemory = loaded
@@ -146,7 +146,7 @@ object OfflineDataCacheManager {
         val loaded: List<DiscoverPost> = readJsonList(
             context,
             "user_posts_${sanitize(creatorId)}.json",
-            object : TypeToken<List<DiscoverPost>>() {}.type
+            TypeToken.getParameterized(List::class.java, DiscoverPost::class.java).type
         )
         if (loaded.isNotEmpty()) userPostsMemory[creatorId] = loaded
         return loaded
@@ -226,7 +226,7 @@ object OfflineDataCacheManager {
             try {
                 val file = File(getCacheDir(context), "profiles_cache.json")
                 if (file.exists()) {
-                    val type = object : TypeToken<List<UserProfile>>() {}.type
+                    val type = TypeToken.getParameterized(List::class.java, UserProfile::class.java).type
                     val list: List<UserProfile> = gson.fromJson(file.readText(), type) ?: emptyList()
                     list.forEach { p ->
                         if (p.uid.isNotBlank()) {
@@ -269,7 +269,7 @@ object OfflineDataCacheManager {
         val loaded: List<UserStoryGroup> = readJsonList(
             context,
             "story_groups_${sanitize(uid)}.json",
-            object : TypeToken<List<UserStoryGroup>>() {}.type
+            TypeToken.getParameterized(List::class.java, UserStoryGroup::class.java).type
         )
         if (loaded.isNotEmpty()) storyGroupsMemory[uid] = loaded
         return loaded

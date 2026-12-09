@@ -14,7 +14,7 @@ class SearchHistoryManager(context: Context) {
     fun getSearchHistory(): List<UserProfile> {
         val json = prefs.getString(HISTORY_KEY, null)
         return if (json != null) {
-            val type = object : TypeToken<List<UserProfile>>() {}.type
+            val type = TypeToken.getParameterized(List::class.java, UserProfile::class.java).type
             gson.fromJson(json, type)
         } else {
             emptyList()

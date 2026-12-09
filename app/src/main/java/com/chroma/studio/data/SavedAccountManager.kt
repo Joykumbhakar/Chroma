@@ -26,7 +26,7 @@ object SavedAccountManager {
         return try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val json = prefs.getString(KEY_ACCOUNTS_JSON, null) ?: return emptyList()
-            val type = object : TypeToken<List<SavedAccount>>() {}.type
+            val type = TypeToken.getParameterized(List::class.java, SavedAccount::class.java).type
             val list: List<SavedAccount> = gson.fromJson(json, type) ?: emptyList()
             list.sortedByDescending { it.lastLoginMillis }
         } catch (e: Exception) {

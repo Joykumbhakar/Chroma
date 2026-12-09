@@ -57,7 +57,7 @@ val chromaGson = GsonBuilder()
     .registerTypeAdapter(Offset::class.java, OffsetAdapter)
     .create()
 
-private val layerListType: Type = object : TypeToken<List<GradientLayer>>() {}.type
+private val layerListType: Type = TypeToken.getParameterized(List::class.java, GradientLayer::class.java).type
 
 private data class WorkspaceFxDto(
     val animStatus: String? = null,

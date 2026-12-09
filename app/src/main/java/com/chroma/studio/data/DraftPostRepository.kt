@@ -31,7 +31,7 @@ class DraftPostRepository(context: Context) {
     fun getAllDrafts(): List<CreatorPostDraft> {
         val json = prefs.getString(KEY_DRAFTS_JSON, null) ?: return emptyList()
         return try {
-            val type = object : TypeToken<List<CreatorPostDraft>>() {}.type
+            val type = TypeToken.getParameterized(List::class.java, CreatorPostDraft::class.java).type
             val list: List<CreatorPostDraft>? = gson.fromJson(json, type)
             list?.sortedByDescending { it.timestamp } ?: emptyList()
         } catch (_: Exception) {

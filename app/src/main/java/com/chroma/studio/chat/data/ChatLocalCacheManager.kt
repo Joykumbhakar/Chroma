@@ -155,7 +155,11 @@ object ChatLocalCacheManager {
             if (file.exists()) {
                 val json = file.readText(Charsets.UTF_8)
                 if (json.isNotBlank()) {
-                    val type = object : TypeToken<Map<String, LocalRoomWatermark>>() {}.type
+                    val type = TypeToken.getParameterized(
+                        Map::class.java,
+                        String::class.java,
+                        LocalRoomWatermark::class.java
+                    ).type
                     val parsed: Map<String, LocalRoomWatermark>? = gson.fromJson(json, type)
                     parsed?.forEach { (k, v) -> loaded[k] = v }
                 }
@@ -382,7 +386,7 @@ object ChatLocalCacheManager {
             if (!file.exists()) return emptyList()
             val json = file.readText(Charsets.UTF_8)
             if (json.isBlank()) return emptyList()
-            val type = object : TypeToken<List<ChatMessage>>() {}.type
+            val type = TypeToken.getParameterized(List::class.java, ChatMessage::class.java).type
             gson.fromJson<List<ChatMessage>>(json, type) ?: emptyList()
         } catch (e: Exception) {
             logE(TAG, "Failed to read legacy cached messages for room $roomId", e)
@@ -574,7 +578,11 @@ object ChatLocalCacheManager {
                 if (file.exists()) {
                     val json = file.readText(Charsets.UTF_8)
                     if (json.isNotBlank()) {
-                        val type = object : TypeToken<Map<String, String>>() {}.type
+                        val type = TypeToken.getParameterized(
+                            Map::class.java,
+                            String::class.java,
+                            String::class.java
+                        ).type
                         val map: Map<String, String> = gson.fromJson(json, type) ?: emptyMap()
                         map.forEach { (k, v) -> decryptedTextMemoryCache[decryptMemKey(uid, k)] = v }
                         return map[cacheKey]
@@ -599,7 +607,11 @@ object ChatLocalCacheManager {
                     val file = getDecryptedFile(context, uid)
                     val map = if (file.exists()) {
                         val json = file.readText(Charsets.UTF_8)
-                        val type = object : TypeToken<MutableMap<String, String>>() {}.type
+                        val type = TypeToken.getParameterized(
+                            MutableMap::class.java,
+                            String::class.java,
+                            String::class.java
+                        ).type
                         gson.fromJson<MutableMap<String, String>>(json, type) ?: mutableMapOf()
                     } else {
                         mutableMapOf()
@@ -686,7 +698,7 @@ object ChatLocalCacheManager {
             if (!file.exists()) return emptyList()
             val json = file.readText(Charsets.UTF_8)
             if (json.isBlank()) return emptyList()
-            val type = object : TypeToken<List<ChatRoom>>() {}.type
+            val type = TypeToken.getParameterized(List::class.java, ChatRoom::class.java).type
             val rawChats: List<ChatRoom> = gson.fromJson(json, type) ?: emptyList()
             val ownedChats = rawChats.filter { uid in it.participants }
             cachedRecentChatsByUser[uid] = ownedChats

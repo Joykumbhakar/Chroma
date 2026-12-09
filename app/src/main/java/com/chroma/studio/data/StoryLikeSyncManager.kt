@@ -297,7 +297,7 @@ object StoryLikeSyncManager {
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val json = prefs.getString(KEY_PENDING_QUEUE_PREFIX + userId, null) ?: return emptyList()
         return try {
-            val type = object : TypeToken<List<PendingStoryLikeAction>>() {}.type
+            val type = TypeToken.getParameterized(List::class.java, PendingStoryLikeAction::class.java).type
             gson.fromJson<List<PendingStoryLikeAction>>(json, type) ?: emptyList()
         } catch (e: Exception) {
             Log.e(TAG, "Error decoding pending queue JSON", e)
