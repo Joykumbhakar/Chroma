@@ -34,7 +34,8 @@ data class CreatorInsightsSummary(
     val filteredFlashes: List<FlashVideo> = emptyList(),
     val filteredWorks: List<DiscoverPost> = emptyList(),
     val topFlashes: List<FlashVideo> = emptyList(),
-    val topWorks: List<DiscoverPost> = emptyList()
+    val topWorks: List<DiscoverPost> = emptyList(),
+    val archivedCount: Int = 0
 )
 
 object InsightSettingsStore {
@@ -140,6 +141,8 @@ object CreatorInsightsCalculator {
             InsightSortMode.REMIXES -> scopedWorks.sortedByDescending { it.remixCount }
         }.take(topLimit)
 
+        val archivedCount = scopedFlashes.count { it.isArchived } + scopedWorks.count { it.isArchived }
+
         return CreatorInsightsSummary(
             totalViews = totalViews,
             flashViews = flashViews,
@@ -152,7 +155,8 @@ object CreatorInsightsCalculator {
             filteredFlashes = scopedFlashes,
             filteredWorks = scopedWorks,
             topFlashes = topFlashes,
-            topWorks = topWorks
+            topWorks = topWorks,
+            archivedCount = archivedCount
         )
     }
 }

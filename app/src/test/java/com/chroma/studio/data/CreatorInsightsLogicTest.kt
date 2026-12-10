@@ -109,6 +109,7 @@ class CreatorInsightsLogicTest {
         )
         assertEquals(340L, thirtyDaysWithArchived.totalViews)
         assertEquals(3, thirtyDaysWithArchived.filteredFlashes.size)
+        assertEquals(1, thirtyDaysWithArchived.archivedCount)
         assertTrue(thirtyDaysWithArchived.filteredWorks.isEmpty())
     }
 
