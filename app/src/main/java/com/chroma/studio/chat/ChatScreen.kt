@@ -1097,9 +1097,16 @@ private fun ChatScreenContent(
 
     var messageForEmojiPicker by remember { mutableStateOf<ChatMessage?>(null) }
 
-    val selectedMessageIds = remember { mutableStateListOf<String>() }
+    val selectedMessageIds = remember(activeChatId) { mutableStateListOf<String>() }
 
-    val isMessageSelectionMode = selectedMessageIds.isNotEmpty()
+    var explicitSelectionMode by remember(activeChatId) { mutableStateOf(false) }
+
+    val isMessageSelectionMode = explicitSelectionMode || selectedMessageIds.isNotEmpty()
+
+    fun clearMessageSelection() {
+        selectedMessageIds.clear()
+        explicitSelectionMode = false
+    }
 
     var isSharedGalleryOpen by remember { mutableStateOf(false) }
 
@@ -2058,6 +2065,7 @@ private fun ChatScreenContent(
 
 
     val isAnyModalOrSubscreenOpen = messagePendingDelete != null ||
+        showDeleteSelectedMessagesConfirm ||
         isNewMessageModalOpen ||
 
         isMessageSelectionMode ||
@@ -2097,6 +2105,7 @@ private fun ChatScreenContent(
 
     BackHandler(enabled = isAnyModalOrSubscreenOpen) {
         when {
+            showDeleteSelectedMessagesConfirm -> showDeleteSelectedMessagesConfirm = false
             messagePendingDelete != null -> messagePendingDelete = null
             showOnlyFriendsManagementSheet -> showOnlyFriendsManagementSheet = false
             isStickerStudioOpen -> isStickerStudioOpen = false
@@ -2121,7 +2130,7 @@ private fun ChatScreenContent(
 
             previewLightboxImage != null -> previewLightboxImage = null
 
-            isMessageSelectionMode -> selectedMessageIds.clear()
+            isMessageSelectionMode -> clearMessageSelection()
 
             activeStoryViewer != null -> activeStoryViewer = null
 
@@ -2562,7 +2571,7 @@ private fun ChatScreenContent(
 
                                             SoundManager.playReaction()
 
-                                            selectedMessageIds.clear()
+                                            clearMessageSelection()
 
                                         }
 
@@ -2574,7 +2583,7 @@ private fun ChatScreenContent(
 
                                 Text(
 
-                                    text = "${selectedMessageIds.size} Selected",
+                                    text = if (selectedMessageIds.isEmpty()) "Select Messages" else "${selectedMessageIds.size} Selected",
 
                                     fontSize = 17.sp,
 
@@ -2586,23 +2595,24 @@ private fun ChatScreenContent(
 
 
 
+                                val allDisplayedSelected = activeChat.messages.isNotEmpty() && selectedMessageIds.size == activeChat.messages.size
                                 Text(
 
-                                    text = if (selectedMessageIds.size == activeChat.messages.size) "Deselect" else "Select All",
+                                    text = if (allDisplayedSelected) "Deselect" else "Select All",
 
                                     fontSize = 16.sp,
 
                                     fontWeight = FontWeight.Normal,
 
-                                    color = colors.iosBlue,
+                                    color = if (activeChat.messages.isEmpty()) colors.textMuted.copy(alpha = 0.5f) else colors.iosBlue,
 
                                     modifier = Modifier
 
-                                        .clickable {
+                                        .clickable(enabled = activeChat.messages.isNotEmpty()) {
 
                                             SoundManager.playReaction()
 
-                                            if (selectedMessageIds.size == activeChat.messages.size) {
+                                            if (allDisplayedSelected) {
 
                                                 selectedMessageIds.clear()
 
@@ -2730,6 +2740,11 @@ private fun ChatScreenContent(
 
                                     isSharedGalleryOpen = true
 
+                                },
+
+                                onSelectMessagesClick = {
+                                    selectedMessageIds.clear()
+                                    explicitSelectionMode = true
                                 },
 
                                 onCreatePollClick = { isPollCreatorOpen = true },
@@ -3053,121 +3068,91 @@ private fun ChatScreenContent(
                     ) { selectionActive ->
 
                         if (selectionActive) {
-
+                            val hasSelected = selectedMessageIds.isNotEmpty()
                             Row(
-
                                 modifier = Modifier
-
                                     .fillMaxWidth()
-
                                     .background(colors.headerBg)
-
                                     .windowInsetsPadding(WindowInsets.navigationBars)
-
                                     .padding(horizontal = 24.dp, vertical = 8.dp),
-
                                 verticalAlignment = Alignment.CenterVertically,
-
                                 horizontalArrangement = Arrangement.SpaceBetween
-
                             ) {
-
                                 // Delete
-
-                                IconButton(onClick = {
-
-                                    SoundManager.playReaction()
-
-                                    showDeleteSelectedMessagesConfirm = true
-
-                                }) {
-
-                                    LucideTrash(tint = Color(0xFFFF3B30), size = 22.dp)
-
+                                IconButton(
+                                    enabled = hasSelected,
+                                    onClick = {
+                                        SoundManager.playReaction()
+                                        showDeleteSelectedMessagesConfirm = true
+                                    }
+                                ) {
+                                    LucideTrash(
+                                        tint = Color(0xFFFF3B30).copy(alpha = if (hasSelected) 1f else 0.35f),
+                                        size = 22.dp
+                                    )
                                 }
 
-
-
                                 // Star
-
-                                IconButton(onClick = {
-
-                                    SoundManager.playReaction()
-
-                                    val allStarred = selectedMessageIds.all { it in starredMessageIds }
-
-                                    starredMessageIds = if (allStarred) {
-
-                                        starredMessageIds - selectedMessageIds.toSet()
-
-                                    } else {
-
-                                        starredMessageIds + selectedMessageIds.toSet()
-
+                                IconButton(
+                                    enabled = hasSelected,
+                                    onClick = {
+                                        SoundManager.playReaction()
+                                        val allStarred = selectedMessageIds.all { it in starredMessageIds }
+                                        starredMessageIds = if (allStarred) {
+                                            starredMessageIds - selectedMessageIds.toSet()
+                                        } else {
+                                            starredMessageIds + selectedMessageIds.toSet()
+                                        }
+                                        showToast(if (allStarred) "Unstarred" else "Starred")
+                                        clearMessageSelection()
                                     }
-
-                                    showToast(if (allStarred) "Unstarred" else "Starred")
-
-                                    selectedMessageIds.clear()
-
-                                }) {
-
-                                    LucideStar(tint = colors.iosBlue, size = 22.dp)
-
+                                ) {
+                                    LucideStar(
+                                        tint = colors.iosBlue.copy(alpha = if (hasSelected) 1f else 0.35f),
+                                        size = 22.dp
+                                    )
                                 }
 
 
 
                                 // Copy
-
-                                IconButton(onClick = {
-
-                                    SoundManager.playReaction()
-
-                                    val selectedMsgs = activeChat.messages.filter { it.id in selectedMessageIds }
-
-                                    val text = selectedMsgs.mapNotNull {
-                                        it.text?.let { raw -> com.chroma.studio.data.ChatFontStyle.stripInlineFontMarkup(raw) }
-                                    }.joinToString("\n")
-
-                                    if (text.isNotEmpty()) {
-
-                                        clipboardManager.setText(AnnotatedString(text))
-
-                                        showToast("${selectedMessageIds.size} messages copied")
-
+                                IconButton(
+                                    enabled = hasSelected,
+                                    onClick = {
+                                        SoundManager.playReaction()
+                                        val selectedMsgs = activeChat.messages.filter { it.id in selectedMessageIds }
+                                        val text = selectedMsgs.mapNotNull {
+                                            it.text?.let { raw -> com.chroma.studio.data.ChatFontStyle.stripInlineFontMarkup(raw) }
+                                        }.joinToString("\n")
+                                        if (text.isNotEmpty()) {
+                                            clipboardManager.setText(AnnotatedString(text))
+                                            showToast("${selectedMessageIds.size} messages copied")
+                                        }
+                                        clearMessageSelection()
                                     }
-
-                                    selectedMessageIds.clear()
-
-                                }) {
-
-                                    LucideCopy(tint = colors.iosBlue, size = 22.dp)
-
+                                ) {
+                                    LucideCopy(
+                                        tint = colors.iosBlue.copy(alpha = if (hasSelected) 1f else 0.35f),
+                                        size = 22.dp
+                                    )
                                 }
 
-
-
                                 // Forward
-
-                                IconButton(onClick = {
-
-                                    SoundManager.playReaction()
-
-                                    val firstMsg = activeChat.messages.find { it.id in selectedMessageIds }
-
-                                    if (firstMsg != null) {
-
-                                        messageToForward = firstMsg
-
+                                IconButton(
+                                    enabled = hasSelected,
+                                    onClick = {
+                                        SoundManager.playReaction()
+                                        val firstMsg = activeChat.messages.find { it.id in selectedMessageIds }
+                                        if (firstMsg != null) {
+                                            messageToForward = firstMsg
+                                        }
+                                        clearMessageSelection()
                                     }
-
-                                    selectedMessageIds.clear()
-
-                                }) {
-
-                                    LucideShare(tint = colors.iosBlue, size = 22.dp)
-
+                                ) {
+                                    LucideShare(
+                                        tint = colors.iosBlue.copy(alpha = if (hasSelected) 1f else 0.35f),
+                                        size = 22.dp
+                                    )
                                 }
 
                             }
@@ -3723,6 +3708,7 @@ private fun ChatScreenContent(
             showDeleteSelectedMessagesConfirm = showDeleteSelectedMessagesConfirm,
             onDismissDeleteSelected = { showDeleteSelectedMessagesConfirm = false },
             selectedMessageIds = selectedMessageIds,
+            onClearSelection = { clearMessageSelection() },
             isWallpaperPickerOpen = isWallpaperPickerOpen,
             onDismissWallpaper = { isWallpaperPickerOpen = false },
             currentUser = currentUser,
@@ -4591,6 +4577,7 @@ private fun ChatScreenContent(
             },
             onForwardMsg = { messageToForward = it },
             onInfoMsg = { selectedMessageForInfo = it },
+            currentUid = currentUid,
             onEmojiPickerMsg = { msg ->
                 messageForEmojiPicker = msg
                 isEmojiReactionPickerOpen = true
@@ -4858,7 +4845,9 @@ internal fun groupContinuousMediaMessages(messages: List<ChatMessage>): List<Cha
 
                     reactions = mergedReactions,
 
-                    userReaction = group.firstNotNullOfOrNull { it.userReaction }
+                    userReaction = group.firstNotNullOfOrNull { it.userReaction },
+
+                    stackedMessageIds = group.flatMap { it.expandedMessageIds() }.distinct()
 
                 )
 
@@ -5411,6 +5400,7 @@ private fun ChatDeleteAndWallpaperOverlaysHost(
     showDeleteSelectedMessagesConfirm: Boolean,
     onDismissDeleteSelected: () -> Unit,
     selectedMessageIds: MutableList<String>,
+    onClearSelection: () -> Unit,
     isWallpaperPickerOpen: Boolean,
     onDismissWallpaper: () -> Unit,
     currentUser: User,
@@ -5429,24 +5419,50 @@ private fun ChatDeleteAndWallpaperOverlaysHost(
     settingsManager: SettingsManager,
     onToast: (String) -> Unit
 ) {
+    val currentUserIds = remember(currentUser.id, currentUid) {
+        setOfNotNull(
+            currentUser.id.takeIf { it.isNotBlank() },
+            currentUid.takeIf { it.isNotBlank() }
+        )
+    }
+
     if (messagePendingDelete != null) {
-        val isOutgoing = messagePendingDelete.senderId == currentUser.id || messagePendingDelete.senderId == currentUid
+        val isOutgoing = com.chroma.studio.chat.data.MessageDeletionLogic.isMessageOwnedBy(
+            senderId = messagePendingDelete.senderId,
+            currentUserIds = currentUserIds
+        )
         DeleteMessageModal(
             isOutgoing = isOutgoing,
             onDeleteForMe = {
-                val targetMsgId = messagePendingDelete.id
-                onChatsChange(chats.map { c -> if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id != targetMsgId }) else c })
+                val targetUiId = messagePendingDelete.id
+                val expandedIds = messagePendingDelete.expandedMessageIds()
+                val expandedSet = expandedIds.toSet()
+                onChatsChange(
+                    chats.map { c ->
+                        if (c.id == activeChatId) {
+                            c.copy(messages = c.messages.filter { it.id != targetUiId && it.id !in expandedSet })
+                        } else c
+                    }
+                )
                 if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                    chatViewModel.deleteMessageForMe(targetMsgId, activeChatId)
+                    chatViewModel.deleteMessagesForMe(expandedIds, activeChatId)
                 }
                 onDismissDeleteMessage()
                 onToast("Message deleted for me")
             },
             onDeleteForAll = {
-                val targetMsgId = messagePendingDelete.id
-                onChatsChange(chats.map { c -> if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id != targetMsgId }) else c })
+                val targetUiId = messagePendingDelete.id
+                val expandedIds = messagePendingDelete.expandedMessageIds()
+                val expandedSet = expandedIds.toSet()
+                onChatsChange(
+                    chats.map { c ->
+                        if (c.id == activeChatId) {
+                            c.copy(messages = c.messages.filter { it.id != targetUiId && it.id !in expandedSet })
+                        } else c
+                    }
+                )
                 if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                    chatViewModel.deleteMessage(targetMsgId, activeChatId)
+                    chatViewModel.deleteMessagesForEveryone(expandedIds, activeChatId)
                 }
                 onDismissDeleteMessage()
                 onToast("Message deleted for everyone")
@@ -5454,36 +5470,66 @@ private fun ChatDeleteAndWallpaperOverlaysHost(
             onDismiss = onDismissDeleteMessage
         )
     }
-    if (showDeleteSelectedMessagesConfirm) {
-        val count = selectedMessageIds.size
-        IosAlertDialog(
-            title = "Delete ${if (count == 1) "Message" else "$count Messages"}?",
-            message = "Are you sure you want to delete the selected ${if (count == 1) "message" else "messages"}?",
-            actions = listOf(
-                IosAlertAction(title = "Cancel", isCancel = true, onClick = onDismissDeleteSelected),
-                IosAlertAction(
-                    title = "Delete",
-                    isDestructive = true,
-                    onClick = {
-                        onDismissDeleteSelected()
-                        val idsToDelete = selectedMessageIds.toList()
-                        onChatsChange(chats.map { c -> if (c.id == activeChatId) c.copy(messages = c.messages.filter { it.id !in idsToDelete }) else c })
-                        if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
-                            val msgById = allMessages.associateBy { it.id }
-                            idsToDelete.forEach { id ->
-                                val msg = msgById[id]
-                                if (msg == null || msg.senderId == currentUser.id) {
-                                    chatViewModel.deleteMessage(id, activeChatId)
-                                } else {
-                                    chatViewModel.deleteMessageForMe(id, activeChatId)
-                                }
-                            }
-                        }
-                        onToast(if (idsToDelete.size == 1) "Message deleted" else "${idsToDelete.size} messages deleted")
-                        selectedMessageIds.clear()
-                    }
+    if (showDeleteSelectedMessagesConfirm && selectedMessageIds.isNotEmpty()) {
+        val plan = remember(allMessages, selectedMessageIds.toList(), currentUserIds) {
+            com.chroma.studio.chat.data.MessageDeletionLogic.buildMultiSelectDeletionPlan(
+                messages = allMessages,
+                selectedIds = selectedMessageIds.toList(),
+                currentUserIds = currentUserIds
+            )
+        }
+        val selectedUiIdSet = selectedMessageIds.toSet()
+        val allExpandedSet = plan.allExpandedIds.toSet()
+        val removeLocallyFromChats = {
+            onChatsChange(
+                chats.map { c ->
+                    if (c.id == activeChatId) {
+                        c.copy(messages = c.messages.filter { it.id !in selectedUiIdSet && it.id !in allExpandedSet })
+                    } else c
+                }
+            )
+        }
+        DeleteSelectedMessagesModal(
+            plan = plan,
+            onDeleteAllForEveryone = {
+                onDismissDeleteSelected()
+                removeLocallyFromChats()
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.deleteMessagesForEveryone(plan.allExpandedIds, activeChatId)
+                }
+                onToast(
+                    if (plan.selectedUiCount == 1) "Message deleted for everyone"
+                    else "${plan.selectedUiCount} messages deleted for everyone"
                 )
-            ),
+                onClearSelection()
+            },
+            onDeleteMixedMineForEveryone = {
+                onDismissDeleteSelected()
+                removeLocallyFromChats()
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.deleteMessagesMixed(
+                        ownMessageIds = plan.ownExpandedIds,
+                        otherMessageIds = plan.otherExpandedIds,
+                        roomIdOverride = activeChatId
+                    )
+                }
+                onToast(
+                    "${plan.ownUiCount} deleted for everyone, ${plan.otherUiCount} deleted for me"
+                )
+                onClearSelection()
+            },
+            onDeleteAllForMe = {
+                onDismissDeleteSelected()
+                removeLocallyFromChats()
+                if (chatViewModel != null && !activeChatId.startsWith("mock_")) {
+                    chatViewModel.deleteMessagesForMe(plan.allExpandedIds, activeChatId)
+                }
+                onToast(
+                    if (plan.selectedUiCount == 1) "Message deleted for me"
+                    else "${plan.selectedUiCount} messages deleted for me"
+                )
+                onClearSelection()
+            },
             onDismiss = onDismissDeleteSelected
         )
     }
@@ -6051,6 +6097,7 @@ private fun ChatContextAndSharedGalleryHost(
     onStartEdit: (ChatMessage) -> Unit,
     onForwardMsg: (ChatMessage) -> Unit,
     onInfoMsg: (ChatMessage) -> Unit,
+    currentUid: String = "",
     onEmojiPickerMsg: (ChatMessage) -> Unit,
     onReportMsg: (ChatMessage) -> Unit,
     onDeleteMsg: (ChatMessage) -> Unit,
@@ -6062,7 +6109,13 @@ private fun ChatContextAndSharedGalleryHost(
     val coroutineScope = rememberCoroutineScope()
 
     selectedMessageForContextMenu?.let { msg ->
-        val isOutgoing = msg.senderId == currentUser.id
+        val isOutgoing = com.chroma.studio.chat.data.MessageDeletionLogic.isMessageOwnedBy(
+            senderId = msg.senderId,
+            currentUserIds = setOfNotNull(
+                currentUser.id.takeIf { it.isNotBlank() },
+                currentUid.takeIf { it.isNotBlank() }
+            )
+        )
         val isPinned = activeChat.pinnedMessage == (msg.text ?: msg.fileName ?: "Attachment")
         val isStarred = msg.id in starredMessageIds
         IosMessageContextMenuModal(
@@ -6072,7 +6125,9 @@ private fun ChatContextAndSharedGalleryHost(
             isStarred = isStarred,
             onDismiss = onDismissContextMenu,
             onSelect = {
-                selectedMessageIds.add(msg.id)
+                if (!selectedMessageIds.contains(msg.id)) {
+                    selectedMessageIds.add(msg.id)
+                }
                 onDismissContextMenu()
             },
             onReaction = { emoji ->

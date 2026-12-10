@@ -1293,22 +1293,33 @@ object ChatLocalCacheManager {
     }
 
     fun removeMessage(context: Context, roomId: String, messageId: String, userId: String? = null) {
+        removeMessages(context, roomId, listOf(messageId), userId)
+    }
+
+    fun removeMessages(
+        context: Context,
+        roomId: String,
+        messageIds: Collection<String>,
+        userId: String? = null
+    ) {
         val uid = resolveUserId(userId) ?: return
+        val idSet = messageIds.map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        if (idSet.isEmpty()) return
         val key = memKey(uid, roomId)
         val current = memoryCache[key]
         if (current != null) {
-            memoryCache[key] = current.filter { it.id != messageId }
+            memoryCache[key] = current.filter { it.id !in idSet }
         }
         val task = {
             try {
                 if (ChatSQLiteStore.isAvailable(context)) {
-                    ChatSQLiteStore.removeMessage(context, uid, messageId)
+                    ChatSQLiteStore.removeMessages(context, uid, idSet)
                 } else {
-                    val existing = readLegacyRoomMessages(context, uid, roomId).filter { it.id != messageId }
+                    val existing = readLegacyRoomMessages(context, uid, roomId).filter { it.id !in idSet }
                     writeLegacyRoomMessages(context, uid, roomId, existing)
                 }
             } catch (e: Exception) {
-                logE(TAG, "Failed to remove message $messageId from room $roomId cache", e)
+                logE(TAG, "Failed to remove ${idSet.size} messages from room $roomId cache", e)
             }
         }
         if (testCacheDir != null) {
@@ -1316,5 +1327,135 @@ object ChatLocalCacheManager {
         } else {
             cacheScope.launch { task() }
         }
+    }
+
+    /**
+     * Persists an observed Firestore messages snapshot and, when authoritative (`!isFromCache`),
+     * prunes any non-pending local messages inside the observed window that were deleted on the server.
+     */
+    fun saveObservedMessages(
+        context: Context,
+        roomId: String,
+        messages: List<ChatMessage>,
+        serverIds: Set<String>,
+        isFromCache: Boolean,
+        completeRoomSnapshot: Boolean,
+        minTimestampIncluded: Long?,
+        userId: String? = null
+    ) {
+        val uid = resolveUserId(userId) ?: return
+        if (isFromCache) {
+            if (messages.isNotEmpty()) {
+                saveMessages(context, roomId, messages, uid)
+            }
+            return
+        }
+
+        val normalized = applyLocalViewOnceState(
+            context = context,
+            messages = messages
+                .distinctBy { it.id }
+                .sortedByDescending { it.timestamp },
+            userId = uid
+        )
+
+        val key = memKey(uid, roomId)
+        val existingRam = memoryCache[key] ?: emptyList()
+        val preservedRam = if (completeRoomSnapshot) {
+            existingRam.filter { it.id !in serverIds && (it.isPending || it.isError) }
+        } else {
+            existingRam.filter { existing ->
+                existing.id !in serverIds && (
+                    existing.isPending ||
+                        existing.isError ||
+                        (minTimestampIncluded != null && existing.timestamp < minTimestampIncluded)
+                    )
+            }
+        }
+        memoryCache[key] = (normalized + preservedRam)
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestamp }
+            .take(DEFAULT_MEMORY_PAGE_SIZE)
+
+        val writeBlock = {
+            if (ChatSQLiteStore.isAvailable(context)) {
+                ChatSQLiteStore.pruneRoomMessagesOutsideSnapshot(
+                    context = context,
+                    uid = uid,
+                    roomId = roomId,
+                    serverIds = serverIds,
+                    minTimestampIncluded = minTimestampIncluded,
+                    isCompleteRoom = completeRoomSnapshot,
+                    gson = gson
+                )
+                if (normalized.isNotEmpty()) {
+                    ChatSQLiteStore.upsertMessages(context, uid, roomId, normalized, gson)
+                }
+            } else {
+                val existingDisk = readLegacyRoomMessages(context, uid, roomId)
+                val survivingDisk = existingDisk.filter { diskMsg ->
+                    diskMsg.id in serverIds ||
+                        diskMsg.isPending ||
+                        diskMsg.isError ||
+                        (!completeRoomSnapshot && minTimestampIncluded != null && diskMsg.timestamp < minTimestampIncluded)
+                }
+                val mergedDisk = (normalized + survivingDisk)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestamp }
+                writeLegacyRoomMessages(context, uid, roomId, mergedDisk)
+            }
+            if (normalized.isNotEmpty()) {
+                cacheAllMediaForMessages(context, normalized.take(DEFAULT_MEMORY_PAGE_SIZE))
+            }
+        }
+
+        if (testCacheDir != null) {
+            writeBlock()
+        } else {
+            cacheScope.launch { writeBlock() }
+        }
+    }
+
+    /**
+     * Synchronizes the cached room preview immediately after message deletion so the conversation
+     * list reflects the updated `lastMessage` without waiting on a Firestore round-trip.
+     */
+    fun updateRoomPreviewLocally(
+        context: Context,
+        roomId: String,
+        latestRemaining: ChatMessage?,
+        previewText: String,
+        clearPinned: Boolean = false,
+        userId: String? = null
+    ) {
+        val uid = resolveUserId(userId) ?: return
+        if (roomId.isBlank()) return
+        val current = getCachedRecentChats(context, uid).toMutableList()
+        val idx = current.indexOfFirst { it.id == roomId }
+        if (idx == -1) return
+        val existing = current[idx]
+        val updated = existing.copy(
+            lastMessage = previewText,
+            lastMessageTime = latestRemaining?.timestamp ?: 0L,
+            lastSender = latestRemaining?.senderId,
+            lastMessageId = latestRemaining?.id,
+            lastMessageIsRead = latestRemaining?.isRead ?: false,
+            lastMessageIsDelivered = latestRemaining?.isDelivered ?: false,
+            pinnedMessageId = if (clearPinned) null else existing.pinnedMessageId,
+            pinnedMessageText = if (clearPinned) null else existing.pinnedMessageText,
+            pinnedMessageBy = if (clearPinned) null else existing.pinnedMessageBy,
+            pinnedAt = if (clearPinned) 0L else existing.pinnedAt
+        )
+        current[idx] = updated
+        val sorted = current.sortedByDescending { it.lastMessageTime }
+        cachedRecentChatsByUser[uid] = sorted
+        val persistBlock = {
+            if (ChatSQLiteStore.isAvailable(context)) {
+                ChatSQLiteStore.upsertRoom(context, uid, updated, gson)
+            } else {
+                saveRecentChats(context, sorted, uid)
+            }
+        }
+        if (testCacheDir != null) persistBlock() else cacheScope.launch { persistBlock() }
     }
 }

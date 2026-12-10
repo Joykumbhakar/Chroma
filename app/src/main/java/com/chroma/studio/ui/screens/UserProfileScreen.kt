@@ -280,6 +280,14 @@ fun UserProfileScreen(
     var isUploadingBanner by remember { mutableStateOf(false) }
     var isUploadingAvatar by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var suggestedCreators by remember(userId) { mutableStateOf<List<UserProfile>>(emptyList()) }
+    var dismissedSuggestionIds by remember(userId, currentUserId) {
+        mutableStateOf(
+            com.chroma.studio.data.DismissedSuggestionsStore.load(context, currentUserId.orEmpty())
+        )
+    }
+    var requestedCreatorIds by remember(userId, currentUserId) { mutableStateOf<Set<String>>(emptySet()) }
+    var showAllSuggestedSheet by remember(userId) { mutableStateOf(false) }
 
     var pendingEditorUri by remember { mutableStateOf<Uri?>(null) }
     var pendingEditorTarget by remember { mutableStateOf(ProfileCropTarget.AVATAR) }
@@ -373,6 +381,53 @@ fun UserProfileScreen(
     }
 
     val isRestricted = profile?.isPrivateAccount == true && !isCurrentUser && !isFollowingEffective
+
+    LaunchedEffect(userId, isRestricted, currentUserId) {
+        if (isRestricted && !isBlockedByViewer) {
+            try {
+                suggestedCreators = discoverVm.repository.getSuggestedCreatorsForProfile(
+                    targetProfileUid = userId,
+                    viewerUid = currentUserId,
+                    mutualFollowers = mutualFollowers,
+                    followingIds = globalFollowingIds,
+                    dismissedIds = dismissedSuggestionIds
+                )
+            } catch (_: Exception) {}
+        } else {
+            suggestedCreators = emptyList()
+        }
+    }
+
+    val visibleSuggestions = remember(suggestedCreators, dismissedSuggestionIds) {
+        suggestedCreators.filter { it.uid !in dismissedSuggestionIds }.distinctBy { it.uid }
+    }
+    val mutualSuggestionIds = remember(mutualFollowers) {
+        mutualFollowers.mapTo(HashSet()) { it.uid }
+    }
+    val handleToggleSuggestedFollow: (UserProfile) -> Unit = { creator ->
+        val viewer = currentUserId
+        if (viewer.isNullOrBlank()) {
+            onRequireLogin()
+        } else {
+            val creatorIsFollowed = globalFollowingIds.contains(creator.uid) ||
+                com.chroma.studio.data.mutation.FollowingLocalStorageManager.isFollowing(creator.uid)
+            if (creator.isPrivateAccount && !creatorIsFollowed) {
+                val nextRequest = !requestedCreatorIds.contains(creator.uid)
+                requestedCreatorIds = if (nextRequest) {
+                    requestedCreatorIds + creator.uid
+                } else {
+                    requestedCreatorIds - creator.uid
+                }
+                scope.launch { discoverVm.repository.setFollow(viewer, creator.uid, nextRequest) }
+            } else {
+                discoverVm.toggleFollow(creator.uid, viewer, baseFollowing = creatorIsFollowed)
+            }
+        }
+    }
+    val handleDismissSuggested: (String) -> Unit = { targetUid ->
+        dismissedSuggestionIds = dismissedSuggestionIds + targetUid
+        com.chroma.studio.data.DismissedSuggestionsStore.dismiss(context, currentUserId.orEmpty(), targetUid)
+    }
 
     if (isLoading) {
         SkeletonUserProfile(showBackButton = showBackButton, onBack = onBack)
@@ -913,7 +968,7 @@ fun UserProfileScreen(
 
         // Tab Content Items rendered directly into LazyVerticalGrid
         if (isRestricted) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "private_account_gate") {
                 val lockGraphicState = rememberAppleGraphicAnimationState()
                 AppleEmptyTabState(
                     graphic = {
@@ -926,6 +981,20 @@ fun UserProfileScreen(
                     title = "This Account is Private",
                     subtitle = "Follow this account to see their works, posts, and videos."
                 )
+            }
+            if (!isBlockedByViewer && visibleSuggestions.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "private_suggested_carousel") {
+                    PrivateSuggestedCreatorsSection(
+                        suggestions = visibleSuggestions,
+                        mutualIds = mutualSuggestionIds,
+                        followingIds = globalFollowingIds,
+                        requestedIds = requestedCreatorIds,
+                        onOpenProfile = { targetUid -> onNavigateToOriginal(targetUid, "") },
+                        onToggleFollow = handleToggleSuggestedFollow,
+                        onDismissSuggestion = handleDismissSuggested,
+                        onSeeAll = { showAllSuggestedSheet = true }
+                    )
+                }
             }
         } else {
             when (selectedTabIndex) {
@@ -2179,6 +2248,19 @@ fun UserProfileScreen(
             pendingEditorTarget = ProfileCropTarget.BANNER
         }
     )
+
+    if (showAllSuggestedSheet) {
+        SuggestedCreatorsSeeAllSheet(
+            suggestions = visibleSuggestions,
+            mutualIds = mutualSuggestionIds,
+            followingIds = globalFollowingIds,
+            requestedIds = requestedCreatorIds,
+            onOpenProfile = { targetUid -> onNavigateToOriginal(targetUid, "") },
+            onToggleFollow = handleToggleSuggestedFollow,
+            onDismissSuggestion = handleDismissSuggested,
+            onDismissSheet = { showAllSuggestedSheet = false }
+        )
+    }
 
     // Delete Flash Video Dialog
     if (flashToDelete != null) {

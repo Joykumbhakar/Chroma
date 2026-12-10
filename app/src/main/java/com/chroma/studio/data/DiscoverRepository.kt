@@ -2519,6 +2519,26 @@ class DiscoverRepository {
         }
     }
 
+    suspend fun getSuggestedCreatorsForProfile(
+        targetProfileUid: String,
+        viewerUid: String?,
+        mutualFollowers: List<UserProfile> = emptyList(),
+        followingIds: Set<String> = emptySet(),
+        dismissedIds: Set<String> = emptySet(),
+        limit: Int = 15
+    ): List<UserProfile> {
+        val candidates = getSuggestedCreators(limit = 30L)
+        return ProfileSuggestedCreatorsRanker.rank(
+            candidates = candidates,
+            mutualFollowers = mutualFollowers,
+            viewerUid = viewerUid,
+            targetProfileUid = targetProfileUid,
+            followingIds = followingIds,
+            dismissedIds = dismissedIds,
+            limit = limit
+        )
+    }
+
     suspend fun searchUsers(query: String): List<UserProfile> {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return emptyList()

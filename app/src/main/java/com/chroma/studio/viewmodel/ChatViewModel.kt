@@ -63,6 +63,7 @@ class ChatViewModel : ViewModel() {
     private val _outboxRoomStatuses = MutableStateFlow<Map<String, com.chroma.studio.chat.data.OutboxRoomStatus>>(emptyMap())
     val outboxRoomStatuses: StateFlow<Map<String, com.chroma.studio.chat.data.OutboxRoomStatus>> = _outboxRoomStatuses.asStateFlow()
     private val inFlightSendIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val deletedMessageIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val viewOnceSyncInFlightIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val pendingViewOnceSyncScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
@@ -573,6 +574,7 @@ class ChatViewModel : ViewModel() {
         _localMessages.value = emptyList()
         _outboxRoomStatuses.value = emptyMap()
         inFlightSendIds.clear()
+        deletedMessageIds.clear()
         _activeRoomId.value = null
         _isLoadingChats.value = false
         _isOtherUserOnline.value = false
@@ -987,130 +989,137 @@ class ChatViewModel : ViewModel() {
                 } catch (e: Exception) {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                 }
-                repository.observeMessages(roomId, messageLimit).collect { msgs ->
-                    // CRITICAL OFFLINE PROTECTION:
-                    // Only update server messages if new messages arrived from server or Firestore cache.
-                    // Never wipe out non-empty cached messages if an empty list arrives during offline transitions.
-                    if (msgs.isNotEmpty()) {
-                        val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
-                        val appCtx = com.chroma.studio.ChromaApp.instance
-                        // Re-sync any View Once message whose local tombstone exists but server still missed viewedOnceBy
-                        if (!currentUserId.isNullOrBlank()) {
-                            msgs.forEach { rawIncoming ->
-                                if (rawIncoming.viewOnce &&
-                                    rawIncoming.senderId != currentUserId &&
-                                    !rawIncoming.viewedOnceBy.containsKey(currentUserId) &&
-                                    com.chroma.studio.chat.data.ChatLocalCacheManager.isViewOnceOpenedLocally(
-                                        context = appCtx,
-                                        messageId = rawIncoming.id,
-                                        userId = currentUserId
-                                    ) &&
-                                    viewOnceSyncInFlightIds.add("${currentUserId}_${rawIncoming.id}")
-                                ) {
-                                    pendingViewOnceSyncScope.launch {
-                                        try {
-                                            repository.markViewOnceOpened(roomId, rawIncoming.id)
-                                        } finally {
-                                            viewOnceSyncInFlightIds.remove("${currentUserId}_${rawIncoming.id}")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        val locallyReconciled = com.chroma.studio.chat.data.ChatLocalCacheManager.applyLocalViewOnceState(
-                            context = appCtx,
-                            messages = msgs,
-                            userId = currentUserId
-                        )
-                        val participants = _recentChats.value.find { it.id == roomId }?.participants.orEmpty()
-                        val prevById = _serverMessages.value.associateBy { it.id }
-                        val mergedIncoming = locallyReconciled.map { incoming ->
-                            com.chroma.studio.chat.data.MessageStatusMachine.mergeMonotonic(
-                                previous = prevById[incoming.id],
-                                incoming = incoming,
-                                currentUid = currentUserId ?: "",
-                                groupParticipants = participants
-                            )
-                        }
-                        val minServerTs = mergedIncoming.minOfOrNull { it.timestamp } ?: Long.MAX_VALUE
-                        val serverIds = mergedIncoming.map { it.id }.toSet()
-                        val preservedOlderLocal = _serverMessages.value.filter {
-                            it.id !in serverIds && it.timestamp < minServerTs
-                        }
-                        _serverMessages.value = (mergedIncoming + preservedOlderLocal)
-                            .distinctBy { it.id }
-                            .sortedByDescending { it.timestamp }
+                repository.observeMessagesWithMeta(roomId, messageLimit).collect { batch ->
+                    val msgs = batch.messages.filter { it.id !in deletedMessageIds }
+                    val currentUserId = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                    val appCtx = com.chroma.studio.ChromaApp.instance
 
-                        // Clear local outbox pending/error badge once Firestore server confirms commit
-                        val activeOutbox = _outboxRoomStatuses.value[roomId]
-                        if (activeOutbox != null) {
-                            val confirmedMatch = mergedIncoming.firstOrNull { it.id == activeOutbox.messageId && !it.isPending }
-                            if (confirmedMatch != null) {
-                                _outboxRoomStatuses.value = _outboxRoomStatuses.value - roomId
-                            }
-                        }
-
-                        // WhatsApp-grade immediate eviction of typing indicator on message arrival
-                        if (currentUserId != null) {
-                            val otherSenders = mergedIncoming.map { it.senderId }.filter { it != currentUserId }.toSet()
-                            otherSenders.forEach { senderId ->
-                                evictUserTypingActivity(roomId, senderId)
-                            }
-
-                            val isGroupChat = roomId.startsWith("group_") ||
-                                (_recentChats.value.find { it.id == roomId }?.isGroup == true)
-                            // ONLY mark messages as read when the chat screen is genuinely foregrounded & visible;
-                            // otherwise ONLY mark as delivered!
-                            if (com.chroma.studio.ChatStateManager.isChatScreenVisible(roomId)) {
-                                val latestIncoming = mergedIncoming.firstOrNull { it.senderId != currentUserId }
-                                if (latestIncoming != null) {
-                                    cancelNotificationsForRoom(roomId, latestIncoming.senderId)
-                                }
-                                val hasUnreadFromOther = mergedIncoming.any {
-                                    it.senderId != currentUserId &&
-                                        if (isGroupChat) !it.readBy.containsKey(currentUserId)
-                                        else (!it.isRead || !it.readBy.containsKey(currentUserId))
-                                }
-                                val roomUnread = (_recentChats.value.find { it.id == roomId }?.unreadCount?.get(currentUserId) ?: 0) > 0
-                                if (hasUnreadFromOther || roomUnread) {
+                    // Re-sync any View Once message whose local tombstone exists but server still missed viewedOnceBy
+                    if (!currentUserId.isNullOrBlank() && msgs.isNotEmpty()) {
+                        msgs.forEach { rawIncoming ->
+                            if (rawIncoming.viewOnce &&
+                                rawIncoming.senderId != currentUserId &&
+                                !rawIncoming.viewedOnceBy.containsKey(currentUserId) &&
+                                com.chroma.studio.chat.data.ChatLocalCacheManager.isViewOnceOpenedLocally(
+                                    context = appCtx,
+                                    messageId = rawIncoming.id,
+                                    userId = currentUserId
+                                ) &&
+                                viewOnceSyncInFlightIds.add("${currentUserId}_${rawIncoming.id}")
+                            ) {
+                                pendingViewOnceSyncScope.launch {
                                     try {
-                                        com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
-                                            context = com.chroma.studio.ChromaApp.instance,
-                                            roomId = roomId,
-                                            latestMessageTimestampMs = latestIncoming?.timestamp ?: 0L,
-                                            latestMessageId = latestIncoming?.id,
-                                            userId = currentUserId
-                                        )
-                                    } catch (_: Exception) {}
-                                    launch(Dispatchers.IO) {
-                                        repository.markAsRead(roomId)
-                                    }
-                                }
-                            } else {
-                                val hasUndeliveredFromOther = mergedIncoming.any {
-                                    it.senderId != currentUserId &&
-                                        if (isGroupChat) !it.deliveredTo.containsKey(currentUserId) else !it.isDelivered
-                                }
-                                if (hasUndeliveredFromOther) {
-                                    launch(Dispatchers.IO) {
-                                        repository.markAsDelivered(roomId)
+                                        repository.markViewOnceOpened(roomId, rawIncoming.id)
+                                    } finally {
+                                        viewOnceSyncInFlightIds.remove("${currentUserId}_${rawIncoming.id}")
                                     }
                                 }
                             }
                         }
-                        // Asynchronously save to local offline cache so next open is instant and media is cached
+                    }
+
+                    val locallyReconciled = com.chroma.studio.chat.data.ChatLocalCacheManager.applyLocalViewOnceState(
+                        context = appCtx,
+                        messages = msgs,
+                        userId = currentUserId
+                    )
+                    val participants = _recentChats.value.find { it.id == roomId }?.participants.orEmpty()
+                    val prevById = _serverMessages.value.associateBy { it.id }
+                    val mergedIncoming = locallyReconciled.map { incoming ->
+                        com.chroma.studio.chat.data.MessageStatusMachine.mergeMonotonic(
+                            previous = prevById[incoming.id],
+                            incoming = incoming,
+                            currentUid = currentUserId ?: "",
+                            groupParticipants = participants
+                        )
+                    }
+
+                    val reconciliation = com.chroma.studio.chat.data.MessageDeletionLogic.reconcileServerMessages(
+                        previousServerMessages = _serverMessages.value,
+                        incomingMessages = mergedIncoming,
+                        rawServerCount = batch.rawServerCount,
+                        minRawTimestamp = batch.minRawTimestamp,
+                        limit = messageLimit,
+                        isFromCache = batch.isFromCache,
+                        locallyDeletedIds = deletedMessageIds
+                    )
+                    _serverMessages.value = reconciliation.messages
+
+                    val incomingIds = mergedIncoming.mapTo(HashSet(mergedIncoming.size)) { it.id }
+                    // Clear local outbox pending/error badge once Firestore server confirms commit
+                    val activeOutbox = _outboxRoomStatuses.value[roomId]
+                    if (activeOutbox != null) {
+                        val confirmedMatch = mergedIncoming.firstOrNull { it.id == activeOutbox.messageId && !it.isPending }
+                        if (confirmedMatch != null) {
+                            _outboxRoomStatuses.value = _outboxRoomStatuses.value - roomId
+                        }
+                    }
+
+                    // WhatsApp-grade immediate eviction of typing indicator on message arrival
+                    if (currentUserId != null && mergedIncoming.isNotEmpty()) {
+                        val otherSenders = mergedIncoming.map { it.senderId }.filter { it != currentUserId }.toSet()
+                        otherSenders.forEach { senderId ->
+                            evictUserTypingActivity(roomId, senderId)
+                        }
+
+                        val isGroupChat = roomId.startsWith("group_") ||
+                            (_recentChats.value.find { it.id == roomId }?.isGroup == true)
+                        // ONLY mark messages as read when the chat screen is genuinely foregrounded & visible;
+                        // otherwise ONLY mark as delivered!
+                        if (com.chroma.studio.ChatStateManager.isChatScreenVisible(roomId)) {
+                            val latestIncoming = mergedIncoming.firstOrNull { it.senderId != currentUserId }
+                            if (latestIncoming != null) {
+                                cancelNotificationsForRoom(roomId, latestIncoming.senderId)
+                            }
+                            val hasUnreadFromOther = mergedIncoming.any {
+                                it.senderId != currentUserId &&
+                                    if (isGroupChat) !it.readBy.containsKey(currentUserId)
+                                    else (!it.isRead || !it.readBy.containsKey(currentUserId))
+                            }
+                            val roomUnread = (_recentChats.value.find { it.id == roomId }?.unreadCount?.get(currentUserId) ?: 0) > 0
+                            if (hasUnreadFromOther || roomUnread) {
+                                try {
+                                    com.chroma.studio.chat.data.ChatLocalCacheManager.markRoomReadLocally(
+                                        context = com.chroma.studio.ChromaApp.instance,
+                                        roomId = roomId,
+                                        latestMessageTimestampMs = latestIncoming?.timestamp ?: 0L,
+                                        latestMessageId = latestIncoming?.id,
+                                        userId = currentUserId
+                                    )
+                                } catch (_: Exception) {}
+                                launch(Dispatchers.IO) {
+                                    repository.markAsRead(roomId)
+                                }
+                            }
+                        } else {
+                            val hasUndeliveredFromOther = mergedIncoming.any {
+                                it.senderId != currentUserId &&
+                                    if (isGroupChat) !it.deliveredTo.containsKey(currentUserId) else !it.isDelivered
+                            }
+                            if (hasUndeliveredFromOther) {
+                                launch(Dispatchers.IO) {
+                                    repository.markAsDelivered(roomId)
+                                }
+                            }
+                        }
+                    }
+
+                    // Sync local offline cache and prune server-deleted messages when snapshot is authoritative
+                    if (!batch.isFromCache || mergedIncoming.isNotEmpty()) {
                         try {
-                            com.chroma.studio.chat.data.ChatLocalCacheManager.saveMessages(
-                                context = com.chroma.studio.ChromaApp.instance,
+                            com.chroma.studio.chat.data.ChatLocalCacheManager.saveObservedMessages(
+                                context = appCtx,
                                 roomId = roomId,
                                 messages = mergedIncoming,
+                                serverIds = incomingIds,
+                                isFromCache = batch.isFromCache,
+                                completeRoomSnapshot = reconciliation.completeRoomSnapshot,
+                                minTimestampIncluded = reconciliation.pruneCutoffTimestamp,
                                 userId = currentUserId
                             )
-                        } catch (e: Exception) {
+                        } catch (_: Exception) {
                             // ignore
                         }
-                    } else if (_serverMessages.value.isEmpty()) {
-                        _serverMessages.value = emptyList()
                     }
                 }
             } catch (e: Exception) {
@@ -1198,6 +1207,17 @@ class ChatViewModel : ViewModel() {
         showToastOnFailure: Boolean = true
     ) {
         inFlightSendIds.remove(msgId)
+        if (msgId in deletedMessageIds) {
+            if (_outboxRoomStatuses.value[roomId]?.messageId == msgId) {
+                _outboxRoomStatuses.value = _outboxRoomStatuses.value - roomId
+            }
+            if (result is com.chroma.studio.chat.data.SendMessageResult.Success) {
+                viewModelScope.launch {
+                    repository.deleteMessage(msgId, roomId)
+                }
+            }
+            return
+        }
         val success = result is com.chroma.studio.chat.data.SendMessageResult.Success
         val errorMsg = (result as? com.chroma.studio.chat.data.SendMessageResult.Failure)?.userMessage
 
@@ -2008,57 +2028,223 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    fun deleteMessage(messageId: String, roomIdOverride: String? = null) {
-        val roomId = roomIdOverride ?: _activeRoomId.value ?: return
-        val prevServer = _serverMessages.value
-        val prevLocal = _localMessages.value
+    private fun applyOptimisticRoomDelete(roomId: String, deletedSet: Set<String>) {
+        val uid = currentAuthUserId ?: com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        val surviving = (_serverMessages.value + _localMessages.value)
+            .filter { it.id !in deletedSet }
+            .distinctBy { it.id }
+            .sortedByDescending { it.timestamp }
+        val latestRemaining = surviving.firstOrNull()
+        val previewText = com.chroma.studio.chat.data.MessageDeletionLogic.formatLastMessagePreview(latestRemaining)
 
-        // 1. Optimistic instant local removal
-        _serverMessages.value = _serverMessages.value.filter { it.id != messageId }
-        _localMessages.value = _localMessages.value.filter { it.id != messageId }
+        val currentOutbox = _outboxRoomStatuses.value
+        if (currentOutbox[roomId]?.messageId in deletedSet) {
+            _outboxRoomStatuses.value = currentOutbox - roomId
+        }
 
-        // Remove from local disk cache immediately
-        com.chroma.studio.chat.data.ChatLocalCacheManager.removeMessage(
-            com.chroma.studio.ChromaApp.instance,
-            roomId,
-            messageId
-        )
-
-        viewModelScope.launch {
-            val success = repository.deleteMessage(messageId, roomId)
-            if (!success) {
-                // Graceful rollback on network failure
-                _serverMessages.value = prevServer
-                _localMessages.value = prevLocal
-                com.chroma.studio.ui.components.ToastManager.showToast("Could not delete message.")
+        val currentChats = _recentChats.value.toMutableList()
+        val idx = currentChats.indexOfFirst { it.id == roomId }
+        val clearPinned = idx != -1 && currentChats[idx].pinnedMessageId in deletedSet
+        if (idx != -1) {
+            val room = currentChats[idx]
+            val shouldRefreshPreview = room.lastMessageId == null || room.lastMessageId in deletedSet || clearPinned
+            if (shouldRefreshPreview) {
+                currentChats[idx] = room.copy(
+                    lastMessage = previewText,
+                    lastMessageTime = latestRemaining?.timestamp ?: 0L,
+                    lastSender = latestRemaining?.senderId,
+                    lastMessageId = latestRemaining?.id,
+                    lastMessageIsRead = latestRemaining?.isRead ?: false,
+                    lastMessageIsDelivered = latestRemaining?.isDelivered ?: false,
+                    pinnedMessageId = if (clearPinned) null else room.pinnedMessageId,
+                    pinnedMessageText = if (clearPinned) null else room.pinnedMessageText,
+                    pinnedMessageBy = if (clearPinned) null else room.pinnedMessageBy,
+                    pinnedAt = if (clearPinned) 0L else room.pinnedAt
+                )
+                _recentChats.value = currentChats.sortedByDescending { it.lastMessageTime }
             }
         }
+
+        try {
+            com.chroma.studio.chat.data.ChatLocalCacheManager.updateRoomPreviewLocally(
+                context = com.chroma.studio.ChromaApp.instance,
+                roomId = roomId,
+                latestRemaining = latestRemaining,
+                previewText = previewText,
+                clearPinned = clearPinned,
+                userId = uid
+            )
+        } catch (_: Exception) {}
+    }
+
+    fun deleteMessage(messageId: String, roomIdOverride: String? = null) {
+        deleteMessagesForEveryone(listOf(messageId), roomIdOverride)
     }
 
     fun deleteMessageForMe(messageId: String, roomIdOverride: String? = null) {
-        val roomId = roomIdOverride ?: _activeRoomId.value ?: return
+        deleteMessagesForMe(listOf(messageId), roomIdOverride)
+    }
+
+    fun deleteMessagesForEveryone(
+        messageIds: List<String>,
+        roomIdOverride: String? = null,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        val roomId = roomIdOverride ?: _activeRoomId.value ?: run {
+            onComplete?.invoke(false)
+            return
+        }
+        val cleanIds = messageIds.map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("last_") }
+            .distinct()
+        if (cleanIds.isEmpty()) {
+            onComplete?.invoke(true)
+            return
+        }
+
+        val idSet = cleanIds.toSet()
+        val prevServer = _serverMessages.value
+        val prevLocal = _localMessages.value
+        val prevChats = _recentChats.value
+
+        deletedMessageIds.addAll(idSet)
+        _serverMessages.value = prevServer.filter { it.id !in idSet }
+        _localMessages.value = prevLocal.filter { it.id !in idSet }
+        com.chroma.studio.chat.data.ChatLocalCacheManager.removeMessages(
+            com.chroma.studio.ChromaApp.instance,
+            roomId,
+            cleanIds
+        )
+        applyOptimisticRoomDelete(roomId, idSet)
+
+        viewModelScope.launch {
+            val success = repository.deleteMessages(cleanIds, roomId)
+            if (!success) {
+                deletedMessageIds.removeAll(idSet)
+                val currentServerIds = _serverMessages.value.mapTo(HashSet()) { it.id }
+                val restoredServer = prevServer.filter { it.id in idSet && it.id !in currentServerIds }
+                val currentLocalIds = _localMessages.value.mapTo(HashSet()) { it.id }
+                val restoredLocal = prevLocal.filter { it.id in idSet && it.id !in currentLocalIds }
+                _serverMessages.value = (_serverMessages.value + restoredServer).sortedByDescending { it.timestamp }
+                _localMessages.value = (_localMessages.value + restoredLocal).sortedByDescending { it.timestamp }
+                _recentChats.value = prevChats
+                com.chroma.studio.ui.components.ToastManager.showToast(
+                    if (cleanIds.size == 1) "Could not delete message." else "Could not delete some messages."
+                )
+            }
+            onComplete?.invoke(success)
+        }
+    }
+
+    fun deleteMessagesForMe(
+        messageIds: List<String>,
+        roomIdOverride: String? = null,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        val roomId = roomIdOverride ?: _activeRoomId.value ?: run {
+            onComplete?.invoke(false)
+            return
+        }
+        val cleanIds = messageIds.map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("last_") }
+            .distinct()
+        if (cleanIds.isEmpty()) {
+            onComplete?.invoke(true)
+            return
+        }
+
+        val idSet = cleanIds.toSet()
         val prevServer = _serverMessages.value
         val prevLocal = _localMessages.value
 
-        // 1. Optimistic instant local removal
-        _serverMessages.value = _serverMessages.value.filter { it.id != messageId }
-        _localMessages.value = _localMessages.value.filter { it.id != messageId }
-
-        // Remove from local disk cache immediately
-        com.chroma.studio.chat.data.ChatLocalCacheManager.removeMessage(
+        deletedMessageIds.addAll(idSet)
+        _serverMessages.value = prevServer.filter { it.id !in idSet }
+        _localMessages.value = prevLocal.filter { it.id !in idSet }
+        com.chroma.studio.chat.data.ChatLocalCacheManager.removeMessages(
             com.chroma.studio.ChromaApp.instance,
             roomId,
-            messageId
+            cleanIds
         )
 
         viewModelScope.launch {
-            val success = repository.deleteMessageForMe(messageId, roomId)
+            val success = repository.deleteMessagesForMe(cleanIds, roomId)
             if (!success) {
-                // Graceful rollback on network failure
-                _serverMessages.value = prevServer
-                _localMessages.value = prevLocal
-                com.chroma.studio.ui.components.ToastManager.showToast("Could not delete message.")
+                deletedMessageIds.removeAll(idSet)
+                val currentServerIds = _serverMessages.value.mapTo(HashSet()) { it.id }
+                val restoredServer = prevServer.filter { it.id in idSet && it.id !in currentServerIds }
+                val currentLocalIds = _localMessages.value.mapTo(HashSet()) { it.id }
+                val restoredLocal = prevLocal.filter { it.id in idSet && it.id !in currentLocalIds }
+                _serverMessages.value = (_serverMessages.value + restoredServer).sortedByDescending { it.timestamp }
+                _localMessages.value = (_localMessages.value + restoredLocal).sortedByDescending { it.timestamp }
+                com.chroma.studio.ui.components.ToastManager.showToast(
+                    if (cleanIds.size == 1) "Could not delete message." else "Could not delete some messages."
+                )
             }
+            onComplete?.invoke(success)
+        }
+    }
+
+    /**
+     * Atomically removes a mixed selection of messages: user's own messages are deleted for everyone
+     * while incoming messages from others are deleted only for the current user.
+     */
+    fun deleteMessagesMixed(
+        ownMessageIds: List<String>,
+        otherMessageIds: List<String>,
+        roomIdOverride: String? = null,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        val roomId = roomIdOverride ?: _activeRoomId.value ?: run {
+            onComplete?.invoke(false)
+            return
+        }
+        val cleanOwn = ownMessageIds.map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("last_") }.distinct()
+        val cleanOther = otherMessageIds.map { it.trim() }.filter { it.isNotBlank() && !it.startsWith("last_") && it !in cleanOwn }.distinct()
+        val allIds = (cleanOwn + cleanOther).distinct()
+        if (allIds.isEmpty()) {
+            onComplete?.invoke(true)
+            return
+        }
+
+        val allSet = allIds.toSet()
+        val prevServer = _serverMessages.value
+        val prevLocal = _localMessages.value
+        val prevChats = _recentChats.value
+
+        deletedMessageIds.addAll(allSet)
+        _serverMessages.value = prevServer.filter { it.id !in allSet }
+        _localMessages.value = prevLocal.filter { it.id !in allSet }
+        com.chroma.studio.chat.data.ChatLocalCacheManager.removeMessages(
+            com.chroma.studio.ChromaApp.instance,
+            roomId,
+            allIds
+        )
+        if (cleanOwn.isNotEmpty()) {
+            applyOptimisticRoomDelete(roomId, cleanOwn.toSet())
+        }
+
+        viewModelScope.launch {
+            val ownOk = if (cleanOwn.isNotEmpty()) repository.deleteMessages(cleanOwn, roomId) else true
+            val otherOk = if (cleanOther.isNotEmpty()) repository.deleteMessagesForMe(cleanOther, roomId) else true
+            val allOk = ownOk && otherOk
+            if (!allOk) {
+                val failedSet = buildSet {
+                    if (!ownOk) addAll(cleanOwn)
+                    if (!otherOk) addAll(cleanOther)
+                }
+                deletedMessageIds.removeAll(failedSet)
+                val currentServerIds = _serverMessages.value.mapTo(HashSet()) { it.id }
+                val restoredServer = prevServer.filter { it.id in failedSet && it.id !in currentServerIds }
+                val currentLocalIds = _localMessages.value.mapTo(HashSet()) { it.id }
+                val restoredLocal = prevLocal.filter { it.id in failedSet && it.id !in currentLocalIds }
+                _serverMessages.value = (_serverMessages.value + restoredServer).sortedByDescending { it.timestamp }
+                _localMessages.value = (_localMessages.value + restoredLocal).sortedByDescending { it.timestamp }
+                if (!ownOk) {
+                    _recentChats.value = prevChats
+                }
+                com.chroma.studio.ui.components.ToastManager.showToast("Could not delete some messages.")
+            }
+            onComplete?.invoke(allOk)
         }
     }
 

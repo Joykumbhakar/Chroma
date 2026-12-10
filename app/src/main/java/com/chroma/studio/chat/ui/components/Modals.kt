@@ -3745,7 +3745,99 @@ fun DeleteMessageModal(
 
     IosActionSheet(
         title = "Delete Message?",
-        message = "This message will be removed from your chat.",
+        message = if (isOutgoing) {
+            "Choose whether to delete this message for everyone in this chat or only for yourself."
+        } else {
+            "This message will be removed from your chat."
+        },
+        actions = actions,
+        cancelAction = IosAlertAction("Cancel", isCancel = true, onClick = onDismiss),
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun DeleteSelectedMessagesModal(
+    plan: com.chroma.studio.chat.data.MessageDeletionLogic.MultiSelectDeletionPlan,
+    onDeleteAllForEveryone: () -> Unit,
+    onDeleteMixedMineForEveryone: () -> Unit,
+    onDeleteAllForMe: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val count = plan.selectedUiCount
+    if (count <= 0) return
+
+    val title = if (plan.canDeleteAnyForEveryone) {
+        "Delete ${if (count == 1) "Message" else "$count Messages"}?"
+    } else {
+        "Delete ${if (count == 1) "Message" else "$count Messages"} for Me?"
+    }
+
+    val message = when {
+        plan.allOwnedByUser -> {
+            if (count == 1) {
+                "Choose whether to delete this message for everyone in this chat or only for yourself."
+            } else {
+                "Choose whether to delete these $count messages for everyone in this chat or only for yourself."
+            }
+        }
+        plan.canDeleteAnyForEveryone -> {
+            "${plan.ownUiCount} sent by you will be deleted for everyone. ${plan.otherUiCount} from others will be removed for you only."
+        }
+        else -> {
+            "Only messages you sent can be deleted for everyone. Selected messages from others will be removed from your device."
+        }
+    }
+
+    val actions = buildList {
+        when {
+            plan.allOwnedByUser -> {
+                add(
+                    IosAlertAction(
+                        title = "Delete for Everyone",
+                        isDestructive = true,
+                        onClick = onDeleteAllForEveryone
+                    )
+                )
+                add(
+                    IosAlertAction(
+                        title = "Delete for Me",
+                        isDestructive = true,
+                        onClick = onDeleteAllForMe
+                    )
+                )
+            }
+            plan.canDeleteAnyForEveryone -> {
+                add(
+                    IosAlertAction(
+                        title = "Delete Mine for Everyone (${plan.ownUiCount})",
+                        isDestructive = true,
+                        onClick = onDeleteMixedMineForEveryone
+                    )
+                )
+                add(
+                    IosAlertAction(
+                        title = "Delete All for Me",
+                        isDestructive = true,
+                        onClick = onDeleteAllForMe
+                    )
+                )
+            }
+            else -> {
+                add(
+                    IosAlertAction(
+                        title = "Delete for Me",
+                        isDestructive = true,
+                        onClick = onDeleteAllForMe
+                    )
+                )
+            }
+        }
+    }
+
+    IosActionSheet(
+        title = title,
+        message = message,
         actions = actions,
         cancelAction = IosAlertAction("Cancel", isCancel = true, onClick = onDismiss),
         onDismiss = onDismiss

@@ -420,7 +420,7 @@ fun ActiveChatMessageStream(
                 contentType = { _, msg -> msg.mediaType ?: "text" }
             ) { revIndex, msg ->
                 val index = uniqueMessages.lastIndex - revIndex
-                val isOutgoing = msg.senderId == currentUser.id
+                val isOutgoing = msg.senderId == currentUser.id || (currentUid.isNotBlank() && msg.senderId == currentUid)
                 val prevMsg = if (index > 0) uniqueMessages[index - 1] else null
                 val isConsecutive = prevMsg != null && prevMsg.senderId == msg.senderId && prevMsg.mediaType != "call" && (prevMsg.mediaType == msg.mediaType || (prevMsg.mediaType in listOf("text", null) && msg.mediaType in listOf("text", null)))
                 val nextMsg = if (index < uniqueMessages.size - 1) uniqueMessages[index + 1] else null

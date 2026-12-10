@@ -6,7 +6,10 @@ import com.chroma.studio.model.ChatRoom
 import com.chroma.studio.model.UserProfile
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.flow.map
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.realtime.PostgresAction
@@ -29,6 +32,14 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import io.github.jan.supabase.postgrest.query.Order
+
+data class ObservedMessagesBatch(
+    val messages: List<ChatMessage>,
+    val isFromCache: Boolean,
+    val hasPendingWrites: Boolean,
+    val rawServerCount: Int,
+    val minRawTimestamp: Long?
+)
 
 /**
  * Advanced Chat Repository using Supabase for PostgreSQL Messages & Firebase for Auth/Profiles.
@@ -1059,19 +1070,43 @@ class SupabaseChatRepository {
         awaitClose { listener.remove() }
     }.flowOn(Dispatchers.IO)
 
-    fun observeMessages(roomId: String, limit: Long = 50, targetUid: String? = null): Flow<List<ChatMessage>> = callbackFlow {
+    private fun resolveCanonicalRoomId(roomId: String, uid: String?): String {
+        val clean = roomId.trim()
+        if (clean.startsWith("direct_") && !uid.isNullOrBlank()) {
+            return com.chroma.studio.chat.data.ChatRoomSuppressionLogic.normalizeRoomId(clean, uid)
+        }
+        return clean
+    }
+
+    fun observeMessages(roomId: String, limit: Long = 50, targetUid: String? = null): Flow<List<ChatMessage>> =
+        observeMessagesWithMeta(roomId, limit, targetUid).map { it.messages }
+
+    fun observeMessagesWithMeta(
+        roomId: String,
+        limit: Long = 50,
+        targetUid: String? = null
+    ): Flow<ObservedMessagesBatch> = callbackFlow {
         val currentUid = targetUid ?: auth.currentUser?.uid
         if (currentUid.isNullOrBlank()) {
-            trySend(emptyList())
+            trySend(
+                ObservedMessagesBatch(
+                    messages = emptyList(),
+                    isFromCache = false,
+                    hasPendingWrites = false,
+                    rawServerCount = 0,
+                    minRawTimestamp = null
+                )
+            )
             close()
             return@callbackFlow
         }
 
-        val deletedAt = roomDeletedAtCache[roomId] ?: 0L
+        val canonicalRoomId = resolveCanonicalRoomId(roomId, currentUid)
+        val deletedAt = roomDeletedAtCache[canonicalRoomId] ?: roomDeletedAtCache[roomId] ?: 0L
         val snapshotSeqGen = java.util.concurrent.atomic.AtomicLong(0L)
         val latestEmittedSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
-        var query = chatsCollection.document(roomId).collection("messages")
+        var query = chatsCollection.document(canonicalRoomId).collection("messages")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
 
         if (deletedAt > 0L) {
@@ -1081,19 +1116,38 @@ class SupabaseChatRepository {
         val firestoreListener = query.limit(limit)
             .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, e ->
                 if (e != null) {
-                    Log.w("SupabaseChatRepository", "Listen failed for messages in room $roomId (offline/error): ${e.message}")
+                    Log.w("SupabaseChatRepository", "Listen failed for messages in room $canonicalRoomId (offline/error): ${e.message}")
                     val cached = com.chroma.studio.chat.data.ChatLocalCacheManager.getCachedMessages(
                         com.chroma.studio.ChromaApp.instance,
-                        roomId,
+                        canonicalRoomId,
                         currentUid
                     )
                     if (cached.isNotEmpty()) {
-                        trySend(cached)
+                        trySend(
+                            ObservedMessagesBatch(
+                                messages = cached,
+                                isFromCache = true,
+                                hasPendingWrites = false,
+                                rawServerCount = cached.size,
+                                minRawTimestamp = cached.minOfOrNull { it.timestamp }
+                            )
+                        )
                     }
                     return@addSnapshotListener
                 }
                 if (snapshot != null) {
                     val seq = snapshotSeqGen.incrementAndGet()
+                    val snapIsFromCache = snapshot.metadata.isFromCache
+                    val snapHasPendingWrites = snapshot.metadata.hasPendingWrites()
+                    val rawCount = snapshot.documents.size
+                    val rawMinTs = snapshot.documents.mapNotNull { doc ->
+                        val raw = doc.data?.get("timestamp")
+                        when (raw) {
+                            is Number -> raw.toLong()
+                            is com.google.firebase.Timestamp -> raw.toDate().time
+                            else -> null
+                        }
+                    }.minOrNull()
                     launch(Dispatchers.Default) {
                         val activeUid = targetUid ?: auth.currentUser?.uid
                         val messages = coroutineScope {
@@ -1222,7 +1276,15 @@ class SupabaseChatRepository {
                             }.awaitAll().filterNotNull()
                         }
                         if (seq >= latestEmittedSeq.getAndUpdate { prev -> maxOf(prev, seq) }) {
-                            trySend(messages)
+                            trySend(
+                                ObservedMessagesBatch(
+                                    messages = messages,
+                                    isFromCache = snapIsFromCache,
+                                    hasPendingWrites = snapHasPendingWrites,
+                                    rawServerCount = rawCount,
+                                    minRawTimestamp = rawMinTs ?: messages.minOfOrNull { it.timestamp }
+                                )
+                            )
                         }
                     }
                 }
@@ -1817,79 +1879,191 @@ suspend fun uploadAudioToSupabase(audioBytes: ByteArray, extension: String = "m4
         }
     }
 
-    suspend fun deleteMessage(messageId: String, roomId: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            // Delete from Firestore
-            chatsCollection.document(roomId).collection("messages").document(messageId).delete().await()
+    private fun decryptMessagePlaintextForPreview(msg: ChatMessage, roomId: String): String {
+        if (msg.iv.isEmpty()) {
+            return com.chroma.studio.utils.DataCompressionUtils.decompressText(msg.text)
+        }
+        val cacheKey = "${msg.id}_${msg.text.hashCode()}_${msg.iv}"
+        val cached = decryptedMessageCache[cacheKey]
+        if (cached != null) return cached
 
-            // Optimistically update room's lastMessage if the deleted message was the latest one
+        var plain = ""
+        val uid = auth.currentUser?.uid
+        try {
+            val fb = msg.encryptedAesKeys["_room_fallback"]
+            if (!fb.isNullOrEmpty() && fb.contains(":")) {
+                val parts = fb.split(":", limit = 2)
+                val rk = com.chroma.studio.utils.CryptoHelper.deriveRoomKey(roomId)
+                val aesB64 = com.chroma.studio.utils.CryptoHelper.decryptMessageWithAES(parts[0], parts[1], rk)
+                if (aesB64.isNotEmpty()) {
+                    val aesBytes = android.util.Base64.decode(aesB64, android.util.Base64.NO_WRAP)
+                    plain = com.chroma.studio.utils.CryptoHelper.decryptMessageWithAES(msg.text, msg.iv, aesBytes)
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (plain.isEmpty() && uid != null && msg.encryptedAesKeys.containsKey(uid)) {
             try {
-                val latestDocs = chatsCollection.document(roomId).collection("messages")
+                val aesBytes = com.chroma.studio.utils.CryptoHelper.decryptAESKeyWithRSA(msg.encryptedAesKeys[uid]!!)
+                if (aesBytes != null) {
+                    plain = com.chroma.studio.utils.CryptoHelper.decryptMessageWithAES(msg.text, msg.iv, aesBytes)
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (plain.isEmpty()) {
+            return ""
+        }
+        val decompressed = com.chroma.studio.utils.DataCompressionUtils.decompressText(plain)
+        decryptedMessageCache[cacheKey] = decompressed
+        return decompressed
+    }
+
+    private suspend fun refreshRoomMetadataAfterDelete(
+        canonicalRoomId: String,
+        deletedIds: Set<String>
+    ) {
+        try {
+            val roomRef = chatsCollection.document(canonicalRoomId)
+            val roomSnap = try { roomRef.get(Source.SERVER).await() } catch (_: Exception) {
+                try { roomRef.get().await() } catch (_: Exception) { null }
+            }
+            if (roomSnap == null || !roomSnap.exists()) return
+            val existingRoom = roomSnap.toChatRoomSafe()
+
+            val latestDocsSnap = try {
+                roomRef.collection("messages")
                     .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
-                    .limit(1)
+                    .limit(10)
+                    .get(Source.SERVER)
+                    .await()
+            } catch (_: Exception) {
+                roomRef.collection("messages")
+                    .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                    .limit(10)
                     .get()
                     .await()
-                val latestMsgDoc = latestDocs.documents.firstOrNull()
-                val (newLastMessage, newLastMessageTime) = if (latestMsgDoc != null) {
-                    val msg = latestMsgDoc.toChatMessageSafe()
-                    val text = when {
-                        msg == null -> ""
-                        msg.messageType == "video" -> "Sent a video"
-                        msg.messageType == "audio" || msg.messageType == "voice" -> "Voice message"
-                        msg.messageType == "sticker" -> "Sent a sticker"
-                        msg.messageType == "image" || msg.imageUrl != null -> "Sent an image"
-                        msg.messageType == "poll" || msg.text.startsWith("[POLL]:") -> "📊 Poll"
-                        msg.messageType == "file" -> "Sent a file"
-                        msg.iv.isNotEmpty() -> {
-                            val cacheKey = "${msg.id}_${msg.text.hashCode()}_${msg.iv}"
-                            val cached = decryptedMessageCache[cacheKey]
-                            if (cached != null) cached else {
-                                var plain = ""
-                                val uid = auth.currentUser?.uid
-                                if (uid != null && msg.encryptedAesKeys.containsKey(uid)) {
-                                    try {
-                                        val aesBytes = com.chroma.studio.utils.CryptoHelper.decryptAESKeyWithRSA(msg.encryptedAesKeys[uid]!!)
-                                        if (aesBytes != null) {
-                                            plain = com.chroma.studio.utils.CryptoHelper.decryptMessageWithAES(msg.text, msg.iv, aesBytes)
-                                        }
-                                    } catch (_: Exception) {}
-                                }
-                                if (plain.isEmpty()) {
-                                    try {
-                                        val fb = msg.encryptedAesKeys["_room_fallback"]
-                                        if (!fb.isNullOrEmpty() && fb.contains(":")) {
-                                            val parts = fb.split(":", limit = 2)
-                                            val rk = com.chroma.studio.utils.CryptoHelper.deriveRoomKey(roomId)
-                                            val aesB64 = com.chroma.studio.utils.CryptoHelper.decryptMessageWithAES(parts[0], parts[1], rk)
-                                            if (aesB64.isNotEmpty()) {
-                                                val aesBytes = android.util.Base64.decode(aesB64, android.util.Base64.NO_WRAP)
-                                                plain = com.chroma.studio.utils.CryptoHelper.decryptMessageWithAES(msg.text, msg.iv, aesBytes)
-                                            }
-                                        }
-                                    } catch (_: Exception) {}
-                                }
-                                plain.ifEmpty { "Message" }
-                            }
-                        }
-                        else -> msg.text
-                    }
-                    Pair(text, msg?.timestamp ?: System.currentTimeMillis())
-                } else {
-                    Pair("", 0L)
-                }
-
-                chatsCollection.document(roomId).update(
-                    mapOf(
-                        "lastMessage" to newLastMessage,
-                        "lastMessageTime" to newLastMessageTime
-                    )
-                ).await()
-            } catch (ex: Exception) {
-                Log.w("SupabaseChatRepository", "Could not refresh lastMessage after delete", ex)
             }
-            true
+
+            val latestRemaining = latestDocsSnap.documents
+                .mapNotNull { doc -> doc.toChatMessageSafe()?.let { if (it.id.isBlank() || it.id != doc.id) it.copy(id = doc.id) else it } }
+                .firstOrNull { it.id !in deletedIds }
+
+            val updates = if (latestRemaining != null) {
+                val decrypted = if (latestRemaining.iv.isNotEmpty() || latestRemaining.text.startsWith("gz:")) {
+                    decryptMessagePlaintextForPreview(latestRemaining, canonicalRoomId)
+                } else {
+                    latestRemaining.text
+                }
+                val preview = com.chroma.studio.chat.data.MessageDeletionLogic.formatLastMessagePreview(
+                    msg = latestRemaining,
+                    decryptedText = decrypted.ifEmpty { null }
+                )
+                mutableMapOf<String, Any?>(
+                    "lastMessage" to preview,
+                    "lastMessageTime" to latestRemaining.timestamp,
+                    "lastSender" to latestRemaining.senderId.ifBlank { null },
+                    "lastMessageId" to latestRemaining.id,
+                    "lastMessageIsRead" to (latestRemaining.isRead || latestRemaining.readBy.isNotEmpty()),
+                    "lastMessageIsDelivered" to (latestRemaining.isDelivered || latestRemaining.deliveredTo.isNotEmpty() || latestRemaining.isRead)
+                )
+            } else {
+                mutableMapOf<String, Any?>(
+                    "lastMessage" to "",
+                    "lastMessageTime" to 0L,
+                    "lastSender" to null,
+                    "lastMessageId" to null,
+                    "lastMessageIsRead" to false,
+                    "lastMessageIsDelivered" to false
+                )
+            }
+            if (existingRoom != null && !existingRoom.pinnedMessageId.isNullOrBlank() && existingRoom.pinnedMessageId in deletedIds) {
+                updates["pinnedMessageId"] = null
+                updates["pinnedMessageText"] = null
+                updates["pinnedMessageBy"] = null
+                updates["pinnedAt"] = 0L
+            }
+
+            roomRef.update(updates).await()
+        } catch (ex: Exception) {
+            Log.w("SupabaseChatRepository", "Could not refresh lastMessage after delete in $canonicalRoomId", ex)
+        }
+    }
+
+    suspend fun deleteMessage(messageId: String, roomId: String): Boolean =
+        deleteMessages(listOf(messageId), roomId)
+
+    /**
+     * Hard-deletes one or more authored messages from Firestore for everyone in [roomId],
+     * safely ignoring local-only or already-deleted IDs, then refreshes room metadata once.
+     */
+    suspend fun deleteMessages(messageIds: List<String>, roomId: String): Boolean = withContext(Dispatchers.IO) {
+        val currentUser = auth.currentUser ?: return@withContext false
+        val canonicalRoomId = resolveCanonicalRoomId(roomId, currentUser.uid)
+        val cleanIds = messageIds.map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("last_") }
+            .distinct()
+        if (cleanIds.isEmpty() || canonicalRoomId.isBlank()) return@withContext true
+
+        val messagesRef = chatsCollection.document(canonicalRoomId).collection("messages")
+        var allSucceeded = true
+
+        try {
+            for (chunk in cleanIds.chunked(400)) {
+                try {
+                    val batch = firestore.batch()
+                    for (id in chunk) {
+                        batch.delete(messagesRef.document(id))
+                    }
+                    batch.commit().await()
+                } catch (batchErr: Exception) {
+                    if (batchErr is kotlinx.coroutines.CancellationException) throw batchErr
+                    Log.w(
+                        "SupabaseChatRepository",
+                        "Batch delete fallback to per-message delete for ${chunk.size} items in $canonicalRoomId",
+                        batchErr
+                    )
+                    for (id in chunk) {
+                        val docRef = messagesRef.document(id)
+                        try {
+                            docRef.delete().await()
+                        } catch (docErr: FirebaseFirestoreException) {
+                            when (docErr.code) {
+                                FirebaseFirestoreException.Code.NOT_FOUND -> {
+                                    // Already deleted
+                                }
+                                FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+                                    // Firestore rules throw PERMISSION_DENIED on `resource.data.senderId` if the
+                                    // doc doesn't exist yet/anymore; verify before treating as failure.
+                                    val stillExists = try {
+                                        docRef.get(Source.SERVER).await().exists()
+                                    } catch (_: Exception) {
+                                        true
+                                    }
+                                    if (stillExists) {
+                                        Log.e("SupabaseChatRepository", "Permission denied deleting message $id in $canonicalRoomId", docErr)
+                                        allSucceeded = false
+                                    }
+                                }
+                                else -> {
+                                    Log.e("SupabaseChatRepository", "Firestore error deleting message $id", docErr)
+                                    allSucceeded = false
+                                }
+                            }
+                        } catch (docErr: Exception) {
+                            if (docErr is kotlinx.coroutines.CancellationException) throw docErr
+                            Log.e("SupabaseChatRepository", "Error deleting message $id", docErr)
+                            allSucceeded = false
+                        }
+                    }
+                }
+            }
+
+            refreshRoomMetadataAfterDelete(canonicalRoomId, cleanIds.toSet())
+            allSucceeded
         } catch (e: Exception) {
-            Log.e("SupabaseChatRepository", "Error deleting message", e)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("SupabaseChatRepository", "Error deleting messages in $canonicalRoomId", e)
             false
         }
     }
@@ -1897,8 +2071,9 @@ suspend fun uploadAudioToSupabase(audioBytes: ByteArray, extension: String = "m4
     suspend fun editMessage(messageId: String, roomId: String, newText: String): Boolean = withContext(Dispatchers.IO) {
         val currentUser = auth.currentUser ?: return@withContext false
         try {
-            val (finalText, finalIv, finalEncryptedKeys) = encryptPayload(roomId, newText, currentUser.uid)
-            chatsCollection.document(roomId).collection("messages").document(messageId)
+            val canonicalRoomId = resolveCanonicalRoomId(roomId, currentUser.uid)
+            val (finalText, finalIv, finalEncryptedKeys) = encryptPayload(canonicalRoomId, newText, currentUser.uid)
+            chatsCollection.document(canonicalRoomId).collection("messages").document(messageId)
                 .update(
                     mapOf(
                         "text" to finalText,
@@ -1915,15 +2090,68 @@ suspend fun uploadAudioToSupabase(audioBytes: ByteArray, extension: String = "m4
         }
     }
 
-    suspend fun deleteMessageForMe(messageId: String, roomId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteMessageForMe(messageId: String, roomId: String): Boolean =
+        deleteMessagesForMe(listOf(messageId), roomId)
+
+    suspend fun deleteMessagesForMe(messageIds: List<String>, roomId: String): Boolean = withContext(Dispatchers.IO) {
         val currentUser = auth.currentUser ?: return@withContext false
+        val canonicalRoomId = resolveCanonicalRoomId(roomId, currentUser.uid)
+        val cleanIds = messageIds.map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("last_") }
+            .distinct()
+        if (cleanIds.isEmpty() || canonicalRoomId.isBlank()) return@withContext true
+
+        val messagesRef = chatsCollection.document(canonicalRoomId).collection("messages")
+        var allSucceeded = true
+
         try {
-            chatsCollection.document(roomId).collection("messages").document(messageId)
-                .update("deletedFor", FieldValue.arrayUnion(currentUser.uid))
-                .await()
-            true
+            for (chunk in cleanIds.chunked(400)) {
+                try {
+                    val batch = firestore.batch()
+                    for (id in chunk) {
+                        batch.update(messagesRef.document(id), "deletedFor", FieldValue.arrayUnion(currentUser.uid))
+                    }
+                    batch.commit().await()
+                } catch (batchErr: Exception) {
+                    if (batchErr is kotlinx.coroutines.CancellationException) throw batchErr
+                    Log.w(
+                        "SupabaseChatRepository",
+                        "Batch deleteForMe fallback to per-message update in $canonicalRoomId",
+                        batchErr
+                    )
+                    for (id in chunk) {
+                        val docRef = messagesRef.document(id)
+                        try {
+                            docRef.update("deletedFor", FieldValue.arrayUnion(currentUser.uid)).await()
+                        } catch (docErr: FirebaseFirestoreException) {
+                            if (docErr.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                                // Already deleted from server
+                            } else if (docErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                                val stillExists = try {
+                                    docRef.get(Source.SERVER).await().exists()
+                                } catch (_: Exception) {
+                                    true
+                                }
+                                if (stillExists) {
+                                    Log.e("SupabaseChatRepository", "Permission denied deleting message $id for me", docErr)
+                                    allSucceeded = false
+                                }
+                            } else {
+                                Log.e("SupabaseChatRepository", "Firestore error deleting message $id for me", docErr)
+                                allSucceeded = false
+                            }
+                        } catch (docErr: Exception) {
+                            if (docErr is kotlinx.coroutines.CancellationException) throw docErr
+                            Log.e("SupabaseChatRepository", "Error deleting message $id for me", docErr)
+                            allSucceeded = false
+                        }
+                    }
+                }
+            }
+            allSucceeded
         } catch (e: Exception) {
-            Log.e("SupabaseChatRepository", "Error deleting message for me", e)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("SupabaseChatRepository", "Error deleting messages for me in $canonicalRoomId", e)
             false
         }
     }

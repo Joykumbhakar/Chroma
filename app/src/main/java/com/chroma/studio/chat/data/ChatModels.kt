@@ -162,8 +162,12 @@ data class ChatMessage(
     val viewOnce: Boolean = false,
     val viewedOnceBy: Map<String, Long> = emptyMap(),
     val fontStyle: String? = null,
-    val errorReason: String? = null
+    val errorReason: String? = null,
+    val stackedMessageIds: List<String> = emptyList()
 ) {
+    /** Returns all underlying message IDs (expands grouped `image_stack` messages). */
+    fun expandedMessageIds(): List<String> = stackedMessageIds.ifEmpty { listOf(id) }
+
     /** True when this message is an ephemeral one-time view photo or video. */
     fun isViewOnceMedia(): Boolean = viewOnce && mediaType in listOf("image", "video", "image_stack")
 

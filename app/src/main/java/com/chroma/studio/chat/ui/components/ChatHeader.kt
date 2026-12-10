@@ -70,6 +70,7 @@ fun ChatHeader(
     onWallpaperCycle: () -> Unit,
     onOpenAppearanceSettings: () -> Unit = {},
     onOpenSharedGallery: () -> Unit = {},
+    onSelectMessagesClick: () -> Unit = {},
     onCreatePollClick: () -> Unit,
     onMuteToggle: () -> Unit,
     onExportTranscript: () -> Unit,
@@ -374,6 +375,13 @@ fun ChatHeader(
                                 icon = Lucide.Image,
                                 darkOverride = !colors.isLight,
                                 onClick = { showMenu = false; onOpenSharedGallery() }
+                            )
+                            IosDropdownMenuDivider(darkOverride = !colors.isLight)
+                            IosDropdownMenuItem(
+                                text = "Select Messages",
+                                icon = Lucide.CheckCheck,
+                                darkOverride = !colors.isLight,
+                                onClick = { showMenu = false; onSelectMessagesClick() }
                             )
                             IosDropdownMenuDivider(darkOverride = !colors.isLight)
                             IosDropdownMenuItem(

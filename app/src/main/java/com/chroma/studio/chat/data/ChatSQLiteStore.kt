@@ -300,16 +300,84 @@ internal object ChatSQLiteStore {
 
     fun removeMessage(context: Context, uid: String, messageId: String): Boolean {
         if (messageId.isBlank()) return false
+        return removeMessages(context, uid, listOf(messageId))
+    }
+
+    fun removeMessages(context: Context, uid: String, messageIds: Collection<String>): Boolean {
+        val cleanIds = messageIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return true
         val db = try {
             getHelper(context)?.writableDatabase ?: return false
         } catch (_: Throwable) {
             return false
         }
         return try {
-            db.delete(TABLE_MESSAGES, "uid = ? AND id = ?", arrayOf(uid, messageId))
-            true
+            db.beginTransactionNonExclusive()
+            try {
+                for (chunk in cleanIds.chunked(200)) {
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    val args = ArrayList<String>(chunk.size + 1).apply {
+                        add(uid)
+                        addAll(chunk)
+                    }
+                    db.delete(TABLE_MESSAGES, "uid = ? AND id IN ($placeholders)", args.toTypedArray())
+                }
+                db.setTransactionSuccessful()
+                true
+            } finally {
+                db.endTransaction()
+            }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed removing message $messageId from SQLite", e)
+            Log.e(TAG, "Failed removing ${cleanIds.size} messages from SQLite", e)
+            false
+        }
+    }
+
+    fun pruneRoomMessagesOutsideSnapshot(
+        context: Context,
+        uid: String,
+        roomId: String,
+        serverIds: Set<String>,
+        minTimestampIncluded: Long?,
+        isCompleteRoom: Boolean,
+        gson: Gson
+    ): Boolean {
+        if (roomId.isBlank()) return false
+        val db = try {
+            getHelper(context)?.writableDatabase ?: return false
+        } catch (_: Throwable) {
+            return false
+        }
+        val toRemoveIds = ArrayList<String>()
+        return try {
+            db.rawQuery(
+                "SELECT id, timestamp, json FROM $TABLE_MESSAGES WHERE uid = ? AND room_id = ?",
+                arrayOf(uid, roomId)
+            ).use { cursor ->
+                val idCol = cursor.getColumnIndex("id")
+                val tsCol = cursor.getColumnIndex("timestamp")
+                val jsonCol = cursor.getColumnIndex("json")
+                while (cursor.moveToNext()) {
+                    val msgId = if (idCol >= 0) cursor.getString(idCol) else continue
+                    if (msgId in serverIds) continue
+                    val ts = if (tsCol >= 0) cursor.getLong(tsCol) else 0L
+                    val inWindow = isCompleteRoom || minTimestampIncluded == null || ts >= minTimestampIncluded
+                    if (!inWindow) continue
+                    val json = if (jsonCol >= 0) cursor.getString(jsonCol) else null
+                    val parsed = if (!json.isNullOrBlank()) {
+                        try { gson.fromJson(json, ChatMessage::class.java) } catch (_: Exception) { null }
+                    } else null
+                    if (parsed != null && (parsed.isPending || parsed.isError)) continue
+                    toRemoveIds.add(msgId)
+                }
+            }
+            if (toRemoveIds.isNotEmpty()) {
+                removeMessages(context, uid, toRemoveIds)
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed pruning SQLite room $roomId messages", e)
             false
         }
     }
