@@ -558,13 +558,14 @@ fun LazyListScope.exploreVerticalCardsRailSection(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
+            val uniqueItems = remember(items) { items.distinctBy { it.id } }
             LazyRow(
                 state = railListState,
                 flingBehavior = snapFlingBehavior,
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                itemsIndexed(items, key = { _, item -> item.id }) { index, cardItem ->
+                itemsIndexed(uniqueItems, key = { _, item -> item.id }) { index, cardItem ->
                     when (cardItem.category) {
                         ExploreFeedCategory.FLASH -> {
                             ExploreFlashVideoCard(

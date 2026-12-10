@@ -1244,7 +1244,7 @@ class FlashRepository {
 
     // ── User feed ────────────────────────────────────────────────────────────
 
-    suspend fun getFlashesByUser(userId: String): List<FlashVideo> {
+    suspend fun getFlashesByUser(userId: String, includeArchived: Boolean = false): List<FlashVideo> {
         if (userId.isBlank()) return emptyList()
         return try {
             val ownSnap = collection
@@ -1254,7 +1254,7 @@ class FlashRepository {
                 doc.toObject(FlashVideo::class.java)?.let { fv ->
                     if (fv.id.isBlank()) fv.copy(id = doc.id) else fv
                 }
-            }.filter { !it.isArchived && !it.isTakedown }
+            }.filter { (includeArchived || !it.isArchived) && !it.isTakedown }
 
             val collabList = try {
                 collection
@@ -1265,7 +1265,7 @@ class FlashRepository {
                             if (fv.id.isBlank()) fv.copy(id = doc.id) else fv
                         }
                     }
-                    .filter { !it.isArchived && !it.isTakedown }
+                    .filter { (includeArchived || !it.isArchived) && !it.isTakedown }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 Log.w("FlashRepository", "Collab flashes query warning for $userId", e)
@@ -1329,6 +1329,7 @@ class FlashRepository {
         completed: Boolean = false
     ) {
         if (videoId.isBlank()) return
+        if (!InsightSettingsStore.isTrackingEnabled(com.chroma.studio.ChromaApp.instance)) return
         val uid = auth.currentUser?.uid ?: return
         val firstSessionView = sessionViewedVideoIds.add(videoId)
         try {

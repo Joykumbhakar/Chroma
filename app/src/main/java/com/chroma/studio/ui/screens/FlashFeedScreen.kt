@@ -1170,16 +1170,67 @@ private fun FlashVideoItem(
         }
     }
 
-    // Record deduplicated Flash view count & watch time once active dwell reaches >= 2.0 seconds
+    var accumulatedDwellMs by remember(video.id) { mutableStateOf(0L) }
+    var reportedViewForItem by remember(video.id) { mutableStateOf(false) }
+    var reportedCompletionForItem by remember(video.id) { mutableStateOf(false) }
+
+    // Record Flash view count, cumulative watch time, and playback completion
     LaunchedEffect(video.id, isActive, isPlaying) {
         if (isActive && (isPlaying || isPhotoOrWorkPost)) {
-            delay(2_000L)
-            val completed = !isPhotoOrWorkPost && videoDuration > 0L && player.currentPosition >= (videoDuration - 600L)
-            com.chroma.studio.data.FlashRepository().recordFlashView(
-                videoId = video.id,
-                watchTimeMs = 2_000L,
-                completed = completed
-            )
+            var unflushedWatchMs = 0L
+            var lastTickMs = android.os.SystemClock.elapsedRealtime()
+            val repo = com.chroma.studio.data.FlashRepository()
+            try {
+                while (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true) {
+                    delay(1_000L)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val delta = (now - lastTickMs).coerceIn(0L, 5_000L)
+                    lastTickMs = now
+                    accumulatedDwellMs += delta
+                    unflushedWatchMs += delta
+
+                    val completedNow = !reportedCompletionForItem &&
+                        !isPhotoOrWorkPost &&
+                        videoDuration > 0L &&
+                        player.currentPosition >= (videoDuration - 600L)
+
+                    val shouldFlushInitial = !reportedViewForItem && accumulatedDwellMs >= 2_000L
+                    if (shouldFlushInitial || completedNow || (reportedViewForItem && unflushedWatchMs >= 5_000L)) {
+                        val flushMs = unflushedWatchMs
+                        unflushedWatchMs = 0L
+                        reportedViewForItem = true
+                        if (completedNow) reportedCompletionForItem = true
+                        repo.recordFlashView(
+                            videoId = video.id,
+                            watchTimeMs = flushMs.coerceAtLeast(500L),
+                            completed = completedNow
+                        )
+                    }
+                }
+            } finally {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val tailDelta = (now - lastTickMs).coerceIn(0L, 5_000L)
+                accumulatedDwellMs += tailDelta
+                unflushedWatchMs += tailDelta
+                val completedAtExit = !reportedCompletionForItem &&
+                    !isPhotoOrWorkPost &&
+                    videoDuration > 0L &&
+                    player.currentPosition >= (videoDuration - 600L)
+                val shouldFlushOnExit = (reportedViewForItem && (unflushedWatchMs >= 500L || completedAtExit)) ||
+                    (!reportedViewForItem && accumulatedDwellMs >= 2_000L)
+                if (shouldFlushOnExit) {
+                    reportedViewForItem = true
+                    if (completedAtExit) reportedCompletionForItem = true
+                    val flushMs = unflushedWatchMs.coerceAtLeast(500L)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        repo.recordFlashView(
+                            videoId = video.id,
+                            watchTimeMs = flushMs,
+                            completed = completedAtExit
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -2949,9 +3000,16 @@ private fun FlashMoreOptionsSheet(
                 if (isOwner) {
                     FlashHigGroupCard(cardBg = cardBg, borderColor = hig.borderSubtle) {
                         if (onViewInsightsClick != null) {
+                            val showInsightViewCounts = remember(video.id) {
+                                com.chroma.studio.data.InsightSettingsStore.load(context).showViewCountsInInsights
+                            }
                             FlashHigSheetRow(
                                 icon = Lucide.ChartColumn,
-                                title = "View Insights (${video.viewsCount} views)",
+                                title = if (showInsightViewCounts) {
+                                    "View Insights (${video.viewsCount} views)"
+                                } else {
+                                    "View Insights"
+                                },
                                 subtitle = "Watch retention, completion rate & remixes",
                                 iconTint = Color(0xFF0A84FF),
                                 iconBg = Color(0xFF0A84FF).copy(alpha = 0.14f),

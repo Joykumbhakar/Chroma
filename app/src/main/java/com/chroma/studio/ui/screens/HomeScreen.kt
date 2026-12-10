@@ -566,7 +566,7 @@ fun HomeScreen(
 
         derivedStateOf {
 
-            if (searchQuery.isBlank()) works.toList()
+            if (searchQuery.isBlank()) works.distinctBy { it.id }
 
             else works.filter {
 
@@ -574,7 +574,7 @@ fun HomeScreen(
 
                 it.description.contains(searchQuery, ignoreCase = true)
 
-            }
+            }.distinctBy { it.id }
 
         }
 

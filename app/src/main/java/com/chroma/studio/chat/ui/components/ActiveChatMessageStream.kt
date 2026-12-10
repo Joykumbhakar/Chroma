@@ -240,7 +240,8 @@ fun ActiveChatMessageStream(
     val bottomTolerancePx = remember(density) { with(density) { 20.dp.roundToPx() } }
     var quoteHighlightedMessageId by remember(activeChat.id) { mutableStateOf<String?>(null) }
     val effectiveHighlightedId = highlightedMessageId ?: quoteHighlightedMessageId
-    val reversedMessages = remember(activeChat.messages) { activeChat.messages.asReversed() }
+    val uniqueMessages = remember(activeChat.messages) { activeChat.messages.distinctBy { it.id } }
+    val reversedMessages = remember(uniqueMessages) { uniqueMessages.asReversed() }
 
     val isUserDraggingList by listState.interactionSource.collectIsDraggedAsState()
     var isPinnedToBottom by remember(activeChat.id) { mutableStateOf(true) }
@@ -335,22 +336,22 @@ fun ActiveChatMessageStream(
         }
     }
 
-    val hasBottomActivitySlot = activeChat.messages.isNotEmpty() || shouldShowActivityBubble
+    val hasBottomActivitySlot = uniqueMessages.isNotEmpty() || shouldShowActivityBubble
 
     // Floating Glass Date Indicator: inspect the visually topmost visible message in reverseLayout = true
-    val currentVisibleDateHeader by remember(listState, activeChat.messages, hasBottomActivitySlot) {
+    val currentVisibleDateHeader by remember(listState, uniqueMessages, hasBottomActivitySlot) {
         derivedStateOf {
-            if (activeChat.messages.isEmpty()) null
+            if (uniqueMessages.isEmpty()) null
             else {
                 val topVisibleMsgItem = listState.layoutInfo.visibleItemsInfo.lastOrNull { item ->
                     item.key as? String !in ChatMessageListCoordinates.NON_MESSAGE_ITEM_KEYS
                 } ?: listState.layoutInfo.visibleItemsInfo.lastOrNull()
                 val chronIdx = ChatMessageListCoordinates.lazyIndexToChronologicalIndex(
                     lazyIndex = topVisibleMsgItem?.index ?: 0,
-                    messageCount = activeChat.messages.size,
+                    messageCount = uniqueMessages.size,
                     hasBottomActivitySlot = hasBottomActivitySlot
                 )
-                activeChat.messages.getOrNull(chronIdx)?.timestamp?.let { ChatAdapters.formatMessageDateHeader(it) }
+                uniqueMessages.getOrNull(chronIdx)?.timestamp?.let { ChatAdapters.formatMessageDateHeader(it) }
             }
         }
     }
@@ -418,11 +419,11 @@ fun ActiveChatMessageStream(
                 key = { _, msg -> msg.id },
                 contentType = { _, msg -> msg.mediaType ?: "text" }
             ) { revIndex, msg ->
-                val index = activeChat.messages.lastIndex - revIndex
+                val index = uniqueMessages.lastIndex - revIndex
                 val isOutgoing = msg.senderId == currentUser.id
-                val prevMsg = if (index > 0) activeChat.messages[index - 1] else null
+                val prevMsg = if (index > 0) uniqueMessages[index - 1] else null
                 val isConsecutive = prevMsg != null && prevMsg.senderId == msg.senderId && prevMsg.mediaType != "call" && (prevMsg.mediaType == msg.mediaType || (prevMsg.mediaType in listOf("text", null) && msg.mediaType in listOf("text", null)))
-                val nextMsg = if (index < activeChat.messages.size - 1) activeChat.messages[index + 1] else null
+                val nextMsg = if (index < uniqueMessages.size - 1) uniqueMessages[index + 1] else null
                 val isNextSame = nextMsg != null && nextMsg.senderId == msg.senderId && nextMsg.mediaType != "call" && (nextMsg.mediaType == msg.mediaType || (nextMsg.mediaType in listOf("text", null) && msg.mediaType in listOf("text", null)))
 
                 val rowCallbacks = remember(msg.id, msg.userReaction, msg.pollData, msg.text, msg.mediaType, msg.senderName) {
@@ -594,11 +595,11 @@ fun ActiveChatMessageStream(
                             userScrolledAway = true
                             isPinnedToBottom = false
                             coroutineScope.launch {
-                                val targetIdx = activeChat.messages.indexOfFirst { it.id == targetMsgId }
+                                val targetIdx = uniqueMessages.indexOfFirst { it.id == targetMsgId }
                                 if (targetIdx != -1) {
                                     val lazyIdx = ChatMessageListCoordinates.chronologicalToLazyIndex(
                                         chronIndex = targetIdx,
-                                        messageCount = activeChat.messages.size,
+                                        messageCount = uniqueMessages.size,
                                         hasBottomActivitySlot = hasBottomActivitySlot
                                     )
                                     listState.animateScrollToItem(lazyIdx)
@@ -610,11 +611,11 @@ fun ActiveChatMessageStream(
                                     if (fullIdx != -1) {
                                         onExpandVisibleCount((allMessages.size - fullIdx + 10).coerceAtLeast(visibleMessageCount))
                                         delay(80L)
-                                        val newIdx = activeChat.messages.indexOfFirst { it.id == targetMsgId }
+                                        val newIdx = uniqueMessages.indexOfFirst { it.id == targetMsgId }
                                         if (newIdx != -1) {
                                             val lazyIdx = ChatMessageListCoordinates.chronologicalToLazyIndex(
                                                 chronIndex = newIdx,
-                                                messageCount = activeChat.messages.size,
+                                                messageCount = uniqueMessages.size,
                                                 hasBottomActivitySlot = hasBottomActivitySlot
                                             )
                                             listState.animateScrollToItem(lazyIdx)
@@ -641,7 +642,7 @@ fun ActiveChatMessageStream(
                 }
 
                 val unreadThresholdIndex = if (unreadMessageThreshold > 0) {
-                    (activeChat.messages.size - unreadMessageThreshold).coerceAtLeast(0)
+                    (uniqueMessages.size - unreadMessageThreshold).coerceAtLeast(0)
                 } else -1
                 val showDateHeader = index == 0 || (prevMsg != null && ChatAdapters.isDifferentDay(prevMsg.timestamp, msg.timestamp))
 

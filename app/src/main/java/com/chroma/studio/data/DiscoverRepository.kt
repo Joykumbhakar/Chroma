@@ -1124,7 +1124,7 @@ class DiscoverRepository {
         }
     }
 
-    suspend fun getWorksByUser(creatorId: String): List<DiscoverPost> {
+    suspend fun getWorksByUser(creatorId: String, includeArchived: Boolean = false): List<DiscoverPost> {
         return try {
             val ownSnap = collection
                 .whereEqualTo("creatorId", creatorId)
@@ -1135,7 +1135,7 @@ class DiscoverRepository {
                 doc.toObject(DiscoverPost::class.java)?.copy(
                     id = if (doc.id.isNotBlank()) doc.id else (doc.toObject(DiscoverPost::class.java)?.id ?: "")
                 )
-            }.filter { !it.isArchived && !it.isTakedown }
+            }.filter { (includeArchived || !it.isArchived) && !it.isTakedown }
 
             val collabPosts = try {
                 collection
@@ -1146,7 +1146,7 @@ class DiscoverRepository {
                         doc.toObject(DiscoverPost::class.java)?.copy(
                             id = if (doc.id.isNotBlank()) doc.id else (doc.toObject(DiscoverPost::class.java)?.id ?: "")
                         )
-                    }.filter { !it.isArchived && !it.isTakedown }
+                    }.filter { (includeArchived || !it.isArchived) && !it.isTakedown }
             } catch (_: Exception) {
                 emptyList()
             }
@@ -1158,7 +1158,7 @@ class DiscoverRepository {
                     .await()
                     .documents.mapNotNull { doc ->
                         val fv = doc.toObject(com.chroma.studio.model.FlashVideo::class.java)
-                        if (fv != null && !fv.isArchived && !fv.isTakedown) mapFlashToDiscoverPost(fv, doc.id) else null
+                        if (fv != null && (includeArchived || !fv.isArchived) && !fv.isTakedown) mapFlashToDiscoverPost(fv, doc.id) else null
                     }
             } catch (_: Exception) {
                 emptyList()
@@ -1171,7 +1171,7 @@ class DiscoverRepository {
                     .await()
                     .documents.mapNotNull { doc ->
                         val fv = doc.toObject(com.chroma.studio.model.FlashVideo::class.java)
-                        if (fv != null && !fv.isArchived && !fv.isTakedown) mapFlashToDiscoverPost(fv, doc.id) else null
+                        if (fv != null && (includeArchived || !fv.isArchived) && !fv.isTakedown) mapFlashToDiscoverPost(fv, doc.id) else null
                     }
             } catch (_: Exception) {
                 emptyList()
@@ -3299,6 +3299,7 @@ class DiscoverRepository {
 
     suspend fun recordWorkView(workId: String) {
         if (workId.isBlank()) return
+        if (!InsightSettingsStore.isTrackingEnabled(com.chroma.studio.ChromaApp.instance)) return
         val uid = auth.currentUser?.uid ?: return
         if (!sessionViewedWorkIds.add(workId)) return
         try {

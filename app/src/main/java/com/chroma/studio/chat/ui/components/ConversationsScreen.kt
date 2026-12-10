@@ -947,7 +947,7 @@ fun ConversationsScreen(
                     )
                 }
 
-                items(chats.filter { it.type == "direct" }, key = { "call_${it.id}" }) { chat ->
+                items(chats.filter { it.type == "direct" }.distinctBy { it.id }, key = { "call_${it.id}" }) { chat ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1134,7 +1134,7 @@ fun ConversationsScreen(
                         HorizontalDivider(color = colors.separator, thickness = 0.5.dp, modifier = Modifier.padding(start = 76.dp))
                     }
                     if (isArchivedExpanded) {
-                        items(archivedChats, key = { "arch_${it.id}" }) { archChat ->
+                        items(archivedChats.distinctBy { it.id }, key = { "arch_${it.id}" }) { archChat ->
                             IosConversationListRow(
                                 chat = archChat,
                                 currentUserId = currentUser.id,
@@ -1170,7 +1170,7 @@ fun ConversationsScreen(
                         )
                     }
                 } else {
-                    items(filteredChats, key = { it.id }) { chat ->
+                    items(filteredChats.distinctBy { it.id }, key = { it.id }) { chat ->
                         IosConversationListRow(
                             chat = chat,
                             currentUserId = currentUser.id,

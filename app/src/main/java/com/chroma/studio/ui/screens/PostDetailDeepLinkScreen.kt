@@ -66,6 +66,9 @@ fun PostDetailDeepLinkScreen(
         val fetched = discoverViewModel.repository.fetchPostById(postId)
         post = fetched
         isLoading = false
+        if (fetched != null) {
+            discoverViewModel.repository.recordWorkView(fetched.id)
+        }
     }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()

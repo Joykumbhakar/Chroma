@@ -802,15 +802,15 @@ private fun ChatScreenContent(
 
         } else if (localChatMessages.isNotEmpty()) {
 
-            localChatMessages.filter { !it.id.startsWith("last_") }
+            localChatMessages.filter { !it.id.startsWith("last_") }.distinctBy { it.id }
 
         } else {
 
-            activeChatBase.messages.filter { !it.id.startsWith("last_") }
+            activeChatBase.messages.filter { !it.id.startsWith("last_") }.distinctBy { it.id }
 
         }
 
-        groupContinuousMediaMessages(rawList)
+        groupContinuousMediaMessages(rawList).distinctBy { it.id }
 
     }
 

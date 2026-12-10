@@ -2915,9 +2915,10 @@ fun NotificationsFeedScreen(
 
                     else -> {
 
-                        val followRequests = filteredNotifications.filter { it.type == NotificationActionType.FOLLOW_REQUEST }
+                        val uniqueNotifications = filteredNotifications.distinctBy { it.id }
+                        val followRequests = uniqueNotifications.filter { it.type == NotificationActionType.FOLLOW_REQUEST }
 
-                        val standardNotifications = filteredNotifications.filter { it.type != NotificationActionType.FOLLOW_REQUEST }
+                        val standardNotifications = uniqueNotifications.filter { it.type != NotificationActionType.FOLLOW_REQUEST }
 
 
 
@@ -2955,7 +2956,7 @@ fun NotificationsFeedScreen(
 
 
 
-                                items(followRequests, key = { it.id }) { item ->
+                                items(followRequests, key = { "fr_${it.id}" }) { item ->
 
                                     val isFollowing = followingUserIds.contains(item.actorUid)
 
@@ -2999,7 +3000,7 @@ fun NotificationsFeedScreen(
 
                             instagramTimeSections.forEach { sectionTitle ->
 
-                                val sectionItems = groupedByTime[sectionTitle] ?: emptyList()
+                                val sectionItems = (groupedByTime[sectionTitle] ?: emptyList()).distinctBy { it.id }
 
                                 if (sectionItems.isNotEmpty()) {
 
@@ -3021,7 +3022,7 @@ fun NotificationsFeedScreen(
 
 
 
-                                    items(sectionItems, key = { it.id }) { item ->
+                                    items(sectionItems, key = { "${sectionTitle}_${it.id}" }) { item ->
 
                                         val isFollowing = followingUserIds.contains(item.actorUid)
 

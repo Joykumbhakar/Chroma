@@ -1002,7 +1002,7 @@ fun DiscoverScreen(
 
             CommunitySortOrder.MOST_REMIXED -> searchFiltered.sortedByDescending { it.remixCount }
 
-        }
+        }.distinctBy { it.id }
 
     }
 
@@ -3262,6 +3262,7 @@ fun CommunityTrendingSpotlightReel(
 
 
 
+        val uniqueTrending = remember(trendingWorks) { trendingWorks.distinctBy { it.id } }
         LazyRow(
 
             contentPadding = PaddingValues(horizontal = 14.dp),
@@ -3270,7 +3271,7 @@ fun CommunityTrendingSpotlightReel(
 
         ) {
 
-            itemsIndexed(trendingWorks, key = { _, work -> "trend_${work.id}" }) { index, work ->
+            itemsIndexed(uniqueTrending, key = { _, work -> "trend_${work.id}" }) { index, work ->
 
                 TrendingCard(
 
