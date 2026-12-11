@@ -498,7 +498,7 @@ class SupabaseChatRepository {
 
             // Resolve participants from cache first (0 extra Firestore reads!)
             val cachedParticipants = roomParticipantsCache[roomId]
-            val participants: List<String> = cachedParticipants ?: run {
+            var participants: List<String> = cachedParticipants ?: run {
                 val roomSnap = try { roomRef.get().await() } catch (_: Exception) { null }
                 val room = roomSnap?.toChatRoomSafe()
                 if (room != null) {
@@ -507,6 +507,33 @@ class SupabaseChatRepository {
                     if (!room.name.isNullOrBlank()) roomGroupNameCache[roomId] = room.name
                     room.participants
                 } else emptyList()
+            }
+
+            // Ensure parent DM room document exists in Firestore before writing message subcollection
+            // so Firestore rules checking get(/chats/{chatId}).data never fail with PERMISSION_DENIED.
+            if (participants.isEmpty() && !roomId.startsWith("group_")) {
+                val inferred = roomId.removePrefix("direct_").split("_")
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                if (inferred.size >= 2 && currentUser.uid in inferred) {
+                    try {
+                        val fallbackRoom = ChatRoom(
+                            id = roomId,
+                            participants = inferred,
+                            createdBy = currentUser.uid,
+                            lastMessage = "",
+                            lastMessageTime = message.timestamp,
+                            unreadCount = inferred.associateWith { 0 }
+                        )
+                        roomRef.set(fallbackRoom).await()
+                        roomParticipantsCache[roomId] = inferred
+                        roomIsGroupCache[roomId] = false
+                        participants = inferred
+                    } catch (_: Exception) {
+                        // Room may already exist via race; proceed with batch/fallback
+                        participants = inferred
+                    }
+                }
             }
 
             val displayMessage = if (messageType == "call") {
@@ -2359,8 +2386,10 @@ suspend fun uploadAudioToSupabase(audioBytes: ByteArray, extension: String = "m4
         roomId: String,
         messageId: String
     ): Boolean = withContext(Dispatchers.IO) {
+        val currentUid = auth.currentUser?.uid
+        val canonicalRoomId = resolveCanonicalRoomId(roomId, currentUid)
         try {
-            val msgRef = chatsCollection.document(roomId).collection("messages").document(messageId)
+            val msgRef = chatsCollection.document(canonicalRoomId).collection("messages").document(messageId)
             msgRef.update("isPollClosed", true).await()
             true
         } catch (e: Exception) {

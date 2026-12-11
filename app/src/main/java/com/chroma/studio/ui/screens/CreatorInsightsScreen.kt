@@ -1,41 +1,70 @@
 package com.chroma.studio.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.chroma.studio.chat.sound.SoundManager
 import com.chroma.studio.data.CreatorInsightsCalculator
+import com.chroma.studio.data.CreatorInsightsChartCalculator
 import com.chroma.studio.data.CreatorInsightsSummary
 import com.chroma.studio.data.DiscoverRepository
 import com.chroma.studio.data.FlashRepository
@@ -43,36 +72,19 @@ import com.chroma.studio.data.InsightPreferences
 import com.chroma.studio.data.InsightSettingsStore
 import com.chroma.studio.data.InsightSortMode
 import com.chroma.studio.data.InsightTimeRange
+import com.chroma.studio.data.InsightsTopTab
+import com.chroma.studio.data.VeracityDimension
 import com.chroma.studio.model.DiscoverPost
 import com.chroma.studio.model.FlashVideo
+import com.chroma.studio.ui.components.AppleGlassButton
+import com.chroma.studio.ui.components.ApplePrimaryButton
 import com.chroma.studio.ui.components.AppleSwitch
 import com.chroma.studio.ui.components.OneUiCollapsingHeaderLayout
 import com.chroma.studio.ui.theme.LocalOscellionColors
-import com.composables.icons.lucide.*
 import com.google.firebase.auth.FirebaseAuth
+import java.util.Locale
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import java.text.NumberFormat
-import java.util.Locale
-import kotlin.math.roundToInt
-
-fun formatCompactMetric(value: Long): String {
-    return when {
-        value >= 1_000_000L -> String.format(Locale.US, "%.1fM", value / 1_000_000.0)
-        value >= 1_000L -> String.format(Locale.US, "%.1fK", value / 1_000.0)
-        else -> value.toString()
-    }
-}
-
-private fun formatInsightHeroCount(value: Long): String {
-    return if (value >= 1_000_000L) {
-        formatCompactMetric(value)
-    } else {
-        NumberFormat.getIntegerInstance(Locale.US).format(value.coerceAtLeast(0L))
-    }
-}
-
-private val StageshowEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @Composable
 fun CreatorInsightsScreen(
@@ -82,446 +94,459 @@ fun CreatorInsightsScreen(
 ) {
     val context = LocalContext.current
     val colors = LocalOscellionColors.current
-    val isDark = colors.isDark
-    val uid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+    val currentUid = remember { FirebaseAuth.getInstance().currentUser?.uid.orEmpty() }
 
-    var prefs by remember { mutableStateOf(InsightSettingsStore.load(context)) }
-    var timeRange by remember { mutableStateOf(InsightTimeRange.ALL) }
+    var activeTab by remember { mutableStateOf(InsightsTopTab.INSIGHTS) }
+    var selectedRange by remember { mutableStateOf(InsightTimeRange.DAYS_30) }
     var sortMode by remember { mutableStateOf(InsightSortMode.VIEWS) }
+    var selectedDimension by remember { mutableStateOf(VeracityDimension.COUNTRY) }
+    var prefs by remember { mutableStateOf(InsightSettingsStore.load(context)) }
+
     var flashes by remember { mutableStateOf<List<FlashVideo>>(emptyList()) }
     var works by remember { mutableStateOf<List<DiscoverPost>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var refreshNonce by remember { mutableStateOf(0) }
+    var refreshTrigger by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(uid, prefs.includeArchivedInInsights, refreshNonce) {
-        if (uid.isBlank()) {
-            flashes = emptyList()
-            works = emptyList()
-            errorMessage = "Sign in to view your Creator Insights."
+    LaunchedEffect(currentUid, refreshTrigger) {
+        if (currentUid.isBlank()) {
             isLoading = false
+            errorMessage = "Sign in to load your creator insights."
             return@LaunchedEffect
         }
         isLoading = true
         errorMessage = null
         try {
-            val (fetchedFlashes, fetchedWorks) = coroutineScope {
-                val flashesDeferred = async {
-                    FlashRepository().getFlashesByUser(
-                        userId = uid,
-                        includeArchived = prefs.includeArchivedInInsights
-                    )
-                }
-                val worksDeferred = async {
-                    DiscoverRepository.getInstance().getWorksByUser(
-                        creatorId = uid,
-                        includeArchived = prefs.includeArchivedInInsights
-                    )
-                }
-                flashesDeferred.await() to worksDeferred.await()
+            val flashRepo = FlashRepository()
+            val discoverRepo = DiscoverRepository.getInstance()
+            coroutineScope {
+                val flashesDeferred = async { flashRepo.getFlashesByUser(currentUid, includeArchived = true) }
+                val worksDeferred = async { discoverRepo.getWorksByUser(currentUid, includeArchived = true) }
+                flashes = flashesDeferred.await()
+                works = worksDeferred.await()
             }
-            flashes = fetchedFlashes
-            works = fetchedWorks
         } catch (t: Throwable) {
-            errorMessage = t.message?.takeIf { it.isNotBlank() } ?: "Couldn't load insights right now."
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            errorMessage = t.message?.takeIf { it.isNotBlank() }
+                ?: "Unable to load insights right now."
         } finally {
             isLoading = false
         }
     }
 
-    val summary = remember(flashes, works, timeRange, sortMode, prefs.includeArchivedInInsights) {
+    val summary = remember(flashes, works, selectedRange, sortMode, prefs.includeArchivedInInsights) {
         CreatorInsightsCalculator.summarize(
             flashes = flashes,
             works = works,
-            timeRange = timeRange,
+            timeRange = selectedRange,
             sortMode = sortMode,
             includeArchived = prefs.includeArchivedInInsights
         )
     }
 
-    OneUiCollapsingHeaderLayout(
-        title = "Creator Insights",
-        subtitle = "Views, watch retention, and insight preferences",
-        onBack = onBack,
-        headerActions = { _ ->
+    val veracityData = remember(summary, selectedDimension, prefs.showViewCountsInInsights) {
+        CreatorInsightsChartCalculator.buildVeracityDataset(
+            summary = summary,
+            dimension = selectedDimension,
+            showViewCounts = prefs.showViewCountsInInsights
+        )
+    }
+
+    val updatePrefs: (InsightPreferences) -> Unit = { updated ->
+        prefs = updated
+        InsightSettingsStore.save(context, updated)
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "refreshSpin")
+    val spinAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "spin"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+    ) {
+        OneUiCollapsingHeaderLayout(
+            title = "Insights",
+            subtitle = "Reach, views & audience intelligence",
+            onBack = onBack,
+            headerActions = {
+                Surface(
+                    shape = CircleShape,
+                    color = if (colors.isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    IconButton(
+                        onClick = { if (!isLoading) refreshTrigger++ },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.appleBlue
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh insights",
+                                tint = colors.textMain,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(if (isLoading) spinAngle else 0f)
+                            )
+                        }
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                InsightSlidingSegmentedBar(
+                    selectedRange = selectedRange,
+                    onSelectRange = { selectedRange = it },
+                    accentBlue = colors.appleBlue,
+                    isDark = colors.isDark
+                )
+
+                if (errorMessage != null) {
+                    InsightErrorBanner(
+                        message = errorMessage ?: "Unable to load insights.",
+                        onRetry = { refreshTrigger++ }
+                    )
+                }
+
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+                    },
+                    label = "insightsTabSwitch"
+                ) { tab ->
+                    when (tab) {
+                        InsightsTopTab.INSIGHTS -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                InsightHeroSummaryCard(
+                                    summary = summary,
+                                    prefs = prefs,
+                                    accentBlue = colors.appleBlue,
+                                    isDark = colors.isDark
+                                )
+
+                                TrafficVeracityCard(
+                                    data = veracityData,
+                                    showViewCounts = prefs.showViewCountsInInsights
+                                )
+
+                                DimensionSelectorCard(
+                                    selectedDimension = selectedDimension,
+                                    onSelectDimension = { selectedDimension = it }
+                                )
+
+                                InsightSettingsGroupCard(
+                                    prefs = prefs,
+                                    archivedCount = summary.archivedCount,
+                                    accentBlue = colors.appleBlue,
+                                    onUpdatePrefs = updatePrefs
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    ApplePrimaryButton(
+                                        text = "Performance Charts",
+                                        onClick = { activeTab = InsightsTopTab.PERFORMANCE },
+                                        modifier = Modifier.weight(1f),
+                                        height = 44.dp,
+                                        cornerRadius = 14.dp
+                                    )
+                                    AppleGlassButton(
+                                        text = "Top Dashboard",
+                                        onClick = { activeTab = InsightsTopTab.DASHBOARD },
+                                        modifier = Modifier.weight(1f),
+                                        height = 44.dp,
+                                        cornerRadius = 14.dp
+                                    )
+                                }
+                            }
+                        }
+
+                        InsightsTopTab.PERFORMANCE -> {
+                            InsightsPerformanceTabContent(
+                                summary = summary,
+                                timeRange = selectedRange,
+                                showViewCounts = prefs.showViewCountsInInsights,
+                                trackRetention = prefs.trackViewsAndRetention,
+                                onSelectTimeRange = { selectedRange = it }
+                            )
+                        }
+
+                        InsightsTopTab.DASHBOARD -> {
+                            InsightsDashboardTabContent(
+                                summary = summary,
+                                sortMode = sortMode,
+                                showViewCounts = prefs.showViewCountsInInsights,
+                                onSelectSortMode = { sortMode = it },
+                                onOpenFlash = onOpenFlash,
+                                onOpenPost = onOpenPost
+                            )
+                        }
+                    }
+                }
+
+                // Bottom breathing room above floating pill bar
+                Spacer(modifier = Modifier.height(88.dp))
+            }
+        }
+
+        InsightsFloatingBottomBar(
+            selectedTab = activeTab,
+            onSelectTab = { activeTab = it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp)
+        )
+    }
+}
+
+@Composable
+private fun InsightSlidingSegmentedBar(
+    selectedRange: InsightTimeRange,
+    onSelectRange: (InsightTimeRange) -> Unit,
+    accentBlue: Color,
+    isDark: Boolean
+) {
+    val entries = InsightTimeRange.entries
+    val selectedIndex = entries.indexOf(selectedRange).coerceAtLeast(0)
+    val trackColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
+    val borderColor = if (isDark) Color(0xFF2C2C2E) else Color(0xFFE5E7EB)
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = trackColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(3.dp)
+        ) {
+            val segWidth = maxWidth / entries.size
+            val offsetX by animateDpAsState(
+                targetValue = segWidth * selectedIndex,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                label = "segSlider"
+            )
+
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF262933) else Color(0xFFE5E5EA))
-                    .clickable(enabled = !isLoading) {
-                        SoundManager.playReaction()
-                        refreshNonce++
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (isLoading && (flashes.isNotEmpty() || works.isNotEmpty())) {
-                    CircularProgressIndicator(
-                        color = colors.primary,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = Lucide.RefreshCw,
-                        contentDescription = "Refresh insights",
-                        tint = colors.textMain,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-        }
-    ) { _ ->
-        if (isLoading && flashes.isEmpty() && works.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = colors.primary)
-            }
-            return@OneUiCollapsingHeaderLayout
-        }
+                    .offset(x = offsetX)
+                    .width(segWidth)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accentBlue)
+            )
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (errorMessage != null) {
-                item(key = "error_banner") {
-                    InsightErrorBanner(
-                        message = errorMessage ?: "Unable to refresh metrics",
-                        onRetry = { refreshNonce++ }
+            Row(modifier = Modifier.fillMaxSize()) {
+                entries.forEach { range ->
+                    val isSelected = range == selectedRange
+                    val textColor by animateColorAsState(
+                        targetValue = if (isSelected) Color.White else if (isDark) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+                        animationSpec = tween(180),
+                        label = "segText"
                     )
-                }
-            }
-
-            item(key = "timeframe_segmented") {
-                InsightSlidingSegmentedBar(
-                    options = InsightTimeRange.entries,
-                    selected = timeRange,
-                    labelFor = { it.label },
-                    onSelect = { selectedRange ->
-                        SoundManager.playReaction()
-                        timeRange = selectedRange
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(11.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onSelectRange(range) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = range.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1
+                        )
                     }
-                )
-            }
-
-            item(key = "hero_total_views") {
-                InsightHeroSummaryCard(
-                    summary = summary,
-                    prefs = prefs,
-                    isDark = isDark
-                )
-            }
-
-            item(key = "insight_settings_group") {
-                InsightSettingsGroupCard(
-                    prefs = prefs,
-                    archivedCount = summary.archivedCount,
-                    isDark = isDark,
-                    onUpdatePrefs = { updated ->
-                        prefs = updated
-                        InsightSettingsStore.save(context, updated)
-                    }
-                )
-            }
-
-            item(key = "engagement_summary") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    InsightKpiTile(
-                        label = "Total Likes",
-                        value = formatCompactMetric(summary.totalLikes),
-                        modifier = Modifier.weight(1f)
-                    )
-                    InsightKpiTile(
-                        label = "Remixes & Shares",
-                        value = "${formatCompactMetric(summary.totalRemixes)} / ${formatCompactMetric(summary.totalShares)}",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            item(key = "sort_bar") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Top Content",
-                        color = colors.textMain,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    InsightCompactSortPills(
-                        selected = sortMode,
-                        isDark = isDark,
-                        onSelect = { mode ->
-                            SoundManager.playReaction()
-                            sortMode = mode
-                        }
-                    )
-                }
-            }
-
-            item(key = "section_top_flashes") {
-                Text(
-                    text = "Flash Videos (${summary.topFlashes.size})",
-                    color = colors.textMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-            }
-
-            if (summary.topFlashes.isEmpty()) {
-                item(key = "empty_top_flashes") {
-                    InsightEmptyStateCard(
-                        text = if (timeRange == InsightTimeRange.ALL) {
-                            "No Flash videos found yet. Share a Flash to unlock retention metrics."
-                        } else {
-                            "No Flash videos in the last ${timeRange.label.lowercase(Locale.US)}."
-                        }
-                    )
-                }
-            } else {
-                items(
-                    items = summary.topFlashes,
-                    key = { fv -> "fv_${fv.id}" }
-                ) { fv ->
-                    val viewsText = if (prefs.showViewCountsInInsights) {
-                        "${formatCompactMetric(fv.viewsCount)} views"
-                    } else {
-                        "Views hidden"
-                    }
-                    val archivedTag = if (fv.isArchived) " · Archived" else ""
-                    InsightContentCard(
-                        thumbnailUrl = fv.thumbnailUrl,
-                        title = fv.caption.ifBlank { "Untitled Flash" },
-                        subtitle = "$viewsText · ${formatCompactMetric(fv.likesCount.toLong())} likes · ${fv.remixCount} remixes$archivedTag",
-                        trailingBadge = if (fv.duration > 0L) "${(fv.duration / 1000L).coerceAtLeast(1L)}s" else null,
-                        onClick = { onOpenFlash(fv.id) }
-                    )
-                }
-            }
-
-            item(key = "section_top_works") {
-                Text(
-                    text = "Community Posts (${summary.topWorks.size})",
-                    color = colors.textMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-                )
-            }
-
-            if (summary.topWorks.isEmpty()) {
-                item(key = "empty_top_works") {
-                    InsightEmptyStateCard(
-                        text = if (timeRange == InsightTimeRange.ALL) {
-                            "No community posts found yet. Publish a post or design to track engagement."
-                        } else {
-                            "No community posts in the last ${timeRange.label.lowercase(Locale.US)}."
-                        }
-                    )
-                }
-            } else {
-                items(
-                    items = summary.topWorks,
-                    key = { work -> "wk_${work.id}" }
-                ) { work ->
-                    val viewsText = if (prefs.showViewCountsInInsights) {
-                        "${formatCompactMetric(work.viewsCount)} views"
-                    } else {
-                        "Views hidden"
-                    }
-                    val archivedTag = if (work.isArchived) " · Archived" else ""
-                    InsightContentCard(
-                        thumbnailUrl = work.thumbnailUrl ?: work.imageUrl.orEmpty(),
-                        title = work.title.ifBlank { "Untitled Post" },
-                        subtitle = "$viewsText · ${formatCompactMetric(work.likesCount.toLong())} likes · ${work.remixCount} remixes$archivedTag",
-                        trailingBadge = work.postType.replaceFirstChar { it.uppercase(Locale.US) },
-                        onClick = { onOpenPost(work.id) }
-                    )
                 }
             }
         }
     }
 }
-
-private enum class HeroBadgeTone { LIVE, ARCHIVED, HIDDEN, PAUSED }
 
 @Composable
 private fun InsightHeroSummaryCard(
     summary: CreatorInsightsSummary,
     prefs: InsightPreferences,
+    accentBlue: Color,
     isDark: Boolean
 ) {
-    val colors = LocalOscellionColors.current
-    val heroGradient = Brush.linearGradient(
-        if (isDark) {
-            listOf(Color(0xFF16233A), Color(0xFF171C26))
-        } else {
-            listOf(Color(0xFFEAF3FF), Color(0xFFF7FAFF))
-        }
-    )
-    val heroBorder = if (isDark) Color(0xFF253654) else Color(0xFFCFE0FC)
+    val cardBg = if (isDark) Color(0xFF141822) else Color.White
+    val borderColor = if (isDark) Color(0xFF283044) else Color(0xFFE5EAF2)
+    val mutedColor = if (isDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
+    val mainTextColor = if (isDark) Color.White else Color(0xFF111827)
+    val dividerColor = if (isDark) Color(0xFF2A3142) else Color(0xFFE5E7EB)
+    val badgeBg = if (isDark) Color(0xFF162742) else Color(0xFFEBF4FF)
 
-    val badgeMode = when {
-        !prefs.trackViewsAndRetention -> HeroBadgeTone.PAUSED
-        !prefs.showViewCountsInInsights -> HeroBadgeTone.HIDDEN
-        prefs.includeArchivedInInsights -> HeroBadgeTone.ARCHIVED
-        else -> HeroBadgeTone.LIVE
-    }
-    val archivedBadgeLabel = if (summary.archivedCount > 0) {
-        "+${summary.archivedCount} archived"
-    } else {
-        "Archived included"
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(heroGradient)
-            .border(1.dp, heroBorder, RoundedCornerShape(20.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (isDark) 0.dp else 2.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Total Content Views",
-                color = colors.textMuted,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            AnimatedContent(
-                targetState = badgeMode to archivedBadgeLabel,
-                transitionSpec = {
-                    (fadeIn(tween(220)) togetherWith fadeOut(tween(180)))
-                },
-                label = "hero_status_pill"
-            ) { (mode, archLabel) ->
-                val (bg, fg, dotText) = when (mode) {
-                    HeroBadgeTone.PAUSED -> Triple(
-                        if (isDark) Color(0xFF302210) else Color(0xFFFFF3E0),
-                        if (isDark) Color(0xFFFF9F0A) else Color(0xFFC26700),
-                        "Tracking paused"
-                    )
-                    HeroBadgeTone.HIDDEN -> Triple(
-                        if (isDark) Color(0xFF302210) else Color(0xFFFFF3E0),
-                        if (isDark) Color(0xFFFF9F0A) else Color(0xFFC26700),
-                        "Counts hidden"
-                    )
-                    HeroBadgeTone.ARCHIVED -> Triple(
-                        if (isDark) Color(0xFF132C1D) else Color(0xFFE6F8EC),
-                        if (isDark) Color(0xFF30D158) else Color(0xFF15803D),
-                        archLabel
-                    )
-                    HeroBadgeTone.LIVE -> Triple(
-                        if (isDark) Color(0xFF172842) else Color(0xFFE7F0FF),
-                        if (isDark) Color(0xFF3B96FF) else Color(0xFF0064FA),
-                        "Live tracking"
-                    )
-                }
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(bg)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
-                            .background(fg)
-                    )
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(accentBlue.copy(alpha = 0.2f), accentBlue.copy(alpha = 0.08f))
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        InsightChartLineVectorIcon(
+                            color = accentBlue,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                     Text(
-                        text = dotText,
-                        color = fg,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = "Total Content Views",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = mainTextColor
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = badgeBg
+                ) {
+                    Text(
+                        text = "${summary.filteredFlashes.size} Flashes • ${summary.filteredWorks.size} Posts",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentBlue,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
             }
-        }
 
-        val heroValueKey = if (prefs.showViewCountsInInsights) {
-            formatInsightHeroCount(summary.totalViews)
-        } else {
-            "Hidden"
-        }
-        AnimatedContent(
-            targetState = heroValueKey,
-            transitionSpec = {
-                (slideInVertically(tween(340, easing = StageshowEase)) { it / 3 } + fadeIn(tween(260))) togetherWith
-                    (slideOutVertically(tween(220)) { -it / 3 } + fadeOut(tween(180)))
-            },
-            label = "hero_count_roll"
-        ) { displayValue ->
-            Text(
-                text = displayValue,
-                style = TextStyle(
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    fontFeatureSettings = "tnum",
-                    color = if (displayValue == "Hidden") colors.textMuted else colors.textMain
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Prototype two-column split hero layout with vertical hairline divider
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1.1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (prefs.showViewCountsInInsights) {
+                            CreatorInsightsChartCalculator.formatCommaCount(summary.totalViews)
+                        } else {
+                            "Hidden"
+                        },
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = mainTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    val watchText = if (!prefs.trackViewsAndRetention) {
+                        "Watch tracking paused"
+                    } else {
+                        "Avg watch ${summary.avgWatchSec}s • ${
+                            String.format(Locale.US, "%.0f%%", summary.completionRatePct)
+                        } done"
+                    }
+                    Text(
+                        text = watchText,
+                        fontSize = 12.sp,
+                        color = mutedColor
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp)
+                        .width(1.dp)
+                        .height(54.dp)
+                        .background(dividerColor)
                 )
-            )
-        }
 
-        Row(
-            modifier = Modifier.padding(top = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            InsightHeroSubStat(label = "Avg Watch", value = "${summary.avgWatchSec}s")
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(13.dp)
-                    .background(if (isDark) Color(0xFF2C2F3A) else Color(0xFFD8DCE3))
-            )
-            InsightHeroSubStat(
-                label = "Completion",
-                value = "${summary.completionRatePct.roundToInt()}%"
-            )
+                Column(
+                    modifier = Modifier.weight(0.9f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "Total Likes",
+                            fontSize = 11.5.sp,
+                            color = mutedColor
+                        )
+                        Text(
+                            text = CreatorInsightsChartCalculator.formatCommaCount(summary.totalLikes),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentBlue
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "Remixes & Shares",
+                            fontSize = 11.5.sp,
+                            color = mutedColor
+                        )
+                        Text(
+                            text = CreatorInsightsChartCalculator.formatCommaCount(
+                                summary.totalRemixes + summary.totalShares
+                            ),
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = mainTextColor
+                        )
+                    }
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun InsightHeroSubStat(label: String, value: String) {
-    val colors = LocalOscellionColors.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = label,
-            color = colors.textMuted,
-            fontSize = 13.5.sp
-        )
-        Text(
-            text = value,
-            style = TextStyle(
-                color = colors.textMain,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFeatureSettings = "tnum"
-            )
-        )
     }
 }
 
@@ -529,87 +554,90 @@ private fun InsightHeroSubStat(label: String, value: String) {
 private fun InsightSettingsGroupCard(
     prefs: InsightPreferences,
     archivedCount: Int,
-    isDark: Boolean,
+    accentBlue: Color,
     onUpdatePrefs: (InsightPreferences) -> Unit
 ) {
     val colors = LocalOscellionColors.current
-    val cardBg = if (isDark) Color(0xFF1C1E26) else Color.White
-    val borderColor = if (isDark) Color(0xFF282B36) else Color(0xFFE6EAF2)
-    val dividerColor = if (isDark) Color(0xFF2C2F3A) else Color(0xFFEAECEF)
-    val accentBlue = if (isDark) Color(0xFF0A84FF) else Color(0xFF0064FA)
+    val cardBg = colors.cardSurfaceElevated
+    val borderColor = if (colors.isDark) Color(0xFF2D2E36) else Color(0xFFE6E9F0)
+    val dividerColor = if (colors.isDark) Color(0xFF262A35) else Color(0xFFEFF2F7)
 
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(
-            text = "Insight Settings",
-            color = colors.textMuted,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 12.dp)
-        )
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cardBg,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (colors.isDark) 0.dp else 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Insights Settings",
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = colors.textMain,
+                modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 6.dp)
+            )
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(cardBg)
-                .border(1.dp, borderColor, RoundedCornerShape(18.dp))
-        ) {
-            InsightSettingsToggleRow(
-                icon = Lucide.Activity,
-                tileBg = if (isDark) Color(0xFF172842) else Color(0xFFE7F0FF),
-                tileFg = if (isDark) Color(0xFF3B96FF) else Color(0xFF0064FA),
-                title = "Track Views & Watch Time",
-                subtitle = if (prefs.trackViewsAndRetention) {
-                    "Record dwell & completions"
-                } else {
-                    "View & retention recording paused"
-                },
+            InsightSwitchRow(
+                title = "Track Views & Retention",
+                subtitle = "Record watch duration and completion metrics",
                 checked = prefs.trackViewsAndRetention,
-                activeTrackColor = accentBlue,
-                onCheckedChange = { enabled ->
-                    onUpdatePrefs(prefs.copy(trackViewsAndRetention = enabled))
+                accentBlue = accentBlue,
+                onCheckedChange = { checked ->
+                    onUpdatePrefs(prefs.copy(trackViewsAndRetention = checked))
+                },
+                iconContent = {
+                    InsightChartLineVectorIcon(
+                        color = accentBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             )
+
             HorizontalDivider(
-                color = dividerColor,
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(start = 58.dp)
+                modifier = Modifier.padding(horizontal = 18.dp),
+                color = dividerColor
             )
-            InsightSettingsToggleRow(
-                icon = Lucide.Eye,
-                tileBg = if (isDark) Color(0xFF132C1D) else Color(0xFFE6F8EC),
-                tileFg = if (isDark) Color(0xFF30D158) else Color(0xFF15803D),
-                title = "Show View Counts",
-                subtitle = if (prefs.showViewCountsInInsights) {
-                    "Visible in Insights & Flash menus"
-                } else {
-                    "Hidden across Insights & menus"
-                },
+
+            InsightSwitchRow(
+                title = "Show View Counts in Insights",
+                subtitle = "Display numerical reach across charts & cards",
                 checked = prefs.showViewCountsInInsights,
-                activeTrackColor = accentBlue,
-                onCheckedChange = { visible ->
-                    onUpdatePrefs(prefs.copy(showViewCountsInInsights = visible))
+                accentBlue = accentBlue,
+                onCheckedChange = { checked ->
+                    onUpdatePrefs(prefs.copy(showViewCountsInInsights = checked))
+                },
+                iconContent = {
+                    InsightEyeVectorIcon(
+                        color = accentBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             )
+
             HorizontalDivider(
-                color = dividerColor,
-                thickness = 0.5.dp,
-                modifier = Modifier.padding(start = 58.dp)
+                modifier = Modifier.padding(horizontal = 18.dp),
+                color = dividerColor
             )
-            InsightSettingsToggleRow(
-                icon = Lucide.ArchiveRestore,
-                tileBg = if (isDark) Color(0xFF302210) else Color(0xFFFFF3E0),
-                tileFg = if (isDark) Color(0xFFFF9F0A) else Color(0xFFC26700),
-                title = "Include Archived Content",
-                subtitle = when {
-                    !prefs.includeArchivedInInsights -> "Exclude archived Flashes & posts"
-                    archivedCount > 0 -> "+$archivedCount archived items included"
-                    else -> "Archived Flashes & posts included"
-                },
+
+            val archivedSub = if (archivedCount > 0) {
+                "Include $archivedCount archived item${if (archivedCount == 1) "" else "s"} in totals"
+            } else {
+                "Include archived Flashes and Community Posts"
+            }
+            InsightSwitchRow(
+                title = "Include Archived Items",
+                subtitle = archivedSub,
                 checked = prefs.includeArchivedInInsights,
-                activeTrackColor = accentBlue,
-                onCheckedChange = { includeArchived ->
-                    onUpdatePrefs(prefs.copy(includeArchivedInInsights = includeArchived))
+                accentBlue = accentBlue,
+                onCheckedChange = { checked ->
+                    onUpdatePrefs(prefs.copy(includeArchivedInInsights = checked))
+                },
+                iconContent = {
+                    InsightArchiveVectorIcon(
+                        color = accentBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             )
         }
@@ -617,41 +645,33 @@ private fun InsightSettingsGroupCard(
 }
 
 @Composable
-private fun InsightSettingsToggleRow(
-    icon: ImageVector,
-    tileBg: Color,
-    tileFg: Color,
+private fun InsightSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    activeTrackColor: Color,
-    onCheckedChange: (Boolean) -> Unit
+    accentBlue: Color,
+    onCheckedChange: (Boolean) -> Unit,
+    iconContent: @Composable () -> Unit
 ) {
     val colors = LocalOscellionColors.current
+    val badgeBg = if (colors.isDark) Color(0xFF15253E) else Color(0xFFEAF3FF)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
-                SoundManager.playReaction()
-                onCheckedChange(!checked)
-            }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(tileBg),
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(badgeBg),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = tileFg,
-                modifier = Modifier.size(16.dp)
-            )
+            iconContent()
         }
 
         Column(
@@ -660,292 +680,67 @@ private fun InsightSettingsToggleRow(
         ) {
             Text(
                 text = title,
-                color = colors.textMain,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = colors.textMain
             )
-            AnimatedContent(
-                targetState = subtitle,
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
-                label = "setting_row_subtitle"
-            ) { currentSub ->
-                Text(
-                    text = currentSub,
-                    color = colors.textMuted,
-                    fontSize = 12.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = colors.textMuted
+            )
         }
 
         AppleSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            activeTrackColor = activeTrackColor
+            activeTrackColor = accentBlue
         )
     }
 }
 
 @Composable
-private fun <T> InsightSlidingSegmentedBar(
-    options: List<T>,
-    selected: T,
-    labelFor: (T) -> String,
-    onSelect: (T) -> Unit
+private fun InsightErrorBanner(
+    message: String,
+    onRetry: () -> Unit
 ) {
     val colors = LocalOscellionColors.current
-    val isDark = colors.isDark
-    val trackBg = if (isDark) Color(0xFF1C1E26) else Color(0xFFE5E7EB)
-    val thumbBg = if (isDark) Color(0xFF2B2F3C) else Color.White
-    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(trackBg)
-            .padding(2.dp)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.error.copy(alpha = if (colors.isDark) 0.16f else 0.10f),
+        border = BorderStroke(1.dp, colors.error.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        val segmentWidth = maxWidth / options.size.coerceAtLeast(1)
-        val thumbOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex,
-            animationSpec = tween(durationMillis = 300, easing = StageshowEase),
-            label = "segmented_thumb_offset"
-        )
-
-        Box(
+        Row(
             modifier = Modifier
-                .offset(x = thumbOffset)
-                .width(segmentWidth)
-                .height(32.dp)
-                .then(
-                    if (!isDark) {
-                        Modifier.shadow(2.dp, RoundedCornerShape(8.dp), clip = false)
-                    } else {
-                        Modifier
-                    }
-                )
-                .clip(RoundedCornerShape(8.dp))
-                .background(thumbBg)
-        )
-
-        Row(modifier = Modifier.fillMaxWidth()) {
-            options.forEach { option ->
-                val isSelected = option == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onSelect(option) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = labelFor(option),
-                        color = if (isSelected) colors.textMain else colors.textMuted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InsightCompactSortPills(
-    selected: InsightSortMode,
-    isDark: Boolean,
-    onSelect: (InsightSortMode) -> Unit
-) {
-    val colors = LocalOscellionColors.current
-    val trackBg = if (isDark) Color(0xFF1C1E26) else Color(0xFFE5E7EB)
-    val thumbBg = if (isDark) Color(0xFF2B2F3C) else Color.White
-
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(trackBg)
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        InsightSortMode.entries.forEach { mode ->
-            val isSelected = mode == selected
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            InsightAlertVectorIcon(
+                color = colors.error,
+                modifier = Modifier.size(20.dp)
+            )
             Text(
-                text = mode.label,
-                color = if (isSelected) colors.textMain else colors.textMuted,
-                fontSize = 12.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (isSelected) thumbBg else Color.Transparent)
-                    .clickable { onSelect(mode) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                text = message,
+                fontSize = 12.5.sp,
+                color = colors.textMain,
+                modifier = Modifier.weight(1f)
             )
-        }
-    }
-}
-
-@Composable
-private fun InsightErrorBanner(message: String, onRetry: () -> Unit) {
-    val colors = LocalOscellionColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFFFF3B30).copy(alpha = 0.12f))
-            .border(1.dp, Color(0xFFFF3B30).copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = message,
-            color = colors.textMain,
-            fontSize = 13.sp,
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp)
-        )
-        Text(
-            text = "Retry",
-            color = Color(0xFF0A84FF),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onRetry)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-        )
-    }
-}
-
-@Composable
-private fun InsightContentCard(
-    thumbnailUrl: String,
-    title: String,
-    subtitle: String,
-    trailingBadge: String?,
-    onClick: () -> Unit
-) {
-    val colors = LocalOscellionColors.current
-    val cardBg = if (colors.isDark) Color(0xFF1C1E26) else Color.White
-    val borderColor = if (colors.isDark) Color(0xFF282B36) else Color(0xFFE6EAF2)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(cardBg)
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (thumbnailUrl.isNotBlank()) {
-            AsyncImage(
-                model = thumbnailUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.glassBg)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.primary.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = colors.error,
+                modifier = Modifier.clickable(onClick = onRetry)
             ) {
-                Icon(
-                    imageVector = Lucide.ChartColumn,
-                    contentDescription = null,
-                    tint = colors.primary,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = "Retry",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-                text = title,
-                color = colors.textMain,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                color = colors.textMuted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (!trailingBadge.isNullOrBlank()) {
-            Text(
-                text = trailingBadge,
-                color = colors.textMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (colors.isDark) Color(0xFF262933) else Color(0xFFF2F4F8))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun InsightEmptyStateCard(text: String) {
-    val colors = LocalOscellionColors.current
-    val cardBg = if (colors.isDark) Color(0xFF1C1E26) else Color.White
-    val borderColor = if (colors.isDark) Color(0xFF282B36) else Color(0xFFE6EAF2)
-    Text(
-        text = text,
-        color = colors.textMuted,
-        fontSize = 13.sp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(cardBg)
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-            .padding(16.dp)
-    )
-}
-
-@Composable
-private fun InsightKpiTile(label: String, value: String, modifier: Modifier = Modifier) {
-    val colors = LocalOscellionColors.current
-    val cardBg = if (colors.isDark) Color(0xFF1C1E26) else Color.White
-    val borderColor = if (colors.isDark) Color(0xFF282B36) else Color(0xFFE6EAF2)
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(cardBg)
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(text = label, color = colors.textMuted, fontSize = 12.sp)
-        Text(
-            text = value,
-            style = TextStyle(
-                color = colors.textMain,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum"
-            )
-        )
     }
 }
