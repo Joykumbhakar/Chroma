@@ -182,25 +182,14 @@ fun RemixQuoteRepostSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val userAvatar = myProfile?.avatarUrl?.ifBlank { null } ?: currentUser?.photoUrl?.toString()
-                if (!userAvatar.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context).data(userAvatar).crossfade(true).build(),
-                        contentDescription = "My Avatar",
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .border(0.5.dp, colors.glassBorder, CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Icon(
-                        imageVector = Lucide.User,
-                        contentDescription = null,
-                        tint = Color(0xFF0A84FF),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                val userAvatar = myProfile?.avatarUrl?.ifBlank { null } ?: currentUser?.photoUrl?.toString().orEmpty()
+                val userDisplayName = myProfile?.let { it.displayName.ifBlank { it.username } } ?: currentUser?.displayName ?: "You"
+                IosAvatarView(
+                    name = userDisplayName,
+                    avatarUrl = userAvatar,
+                    size = 36.dp,
+                    modifier = Modifier.border(0.5.dp, colors.glassBorder, CircleShape)
+                )
 
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
@@ -302,31 +291,11 @@ fun RemixQuoteRepostSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (!post.authorAvatarUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context).data(post.authorAvatarUrl).crossfade(true).build(),
-                                contentDescription = post.authorUsername,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Gray.copy(alpha = 0.3f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = post.authorUsername.take(1).uppercase(),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textMain
-                                )
-                            }
-                        }
+                        IosAvatarView(
+                            name = post.authorDisplayName.ifBlank { post.authorUsername },
+                            avatarUrl = post.authorAvatarUrl.orEmpty(),
+                            size = 24.dp
+                        )
 
                         Text(
                             text = post.authorDisplayName.ifBlank { post.authorUsername },

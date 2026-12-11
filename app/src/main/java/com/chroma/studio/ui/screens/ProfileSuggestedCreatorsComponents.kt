@@ -394,35 +394,15 @@ private fun SuggestedCreatorAvatar(
     size: Dp
 ) {
     val colors = LocalOscellionColors.current
-    if (avatarUrl.isNotBlank()) {
-        AsyncImage(
-            model = avatarUrl,
-            contentDescription = fallbackName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(colors.glassBg)
-                .border(0.75.dp, colors.cardBorderSubtle, CircleShape)
-        )
-    } else {
-        val initial = fallbackName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "O"
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .background(colors.primary.copy(alpha = 0.14f))
-                .border(0.75.dp, colors.cardBorderSubtle, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = initial,
-                color = colors.primary,
-                fontSize = (size.value * 0.36f).sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
+    com.chroma.studio.ui.components.IosAvatarView(
+        name = fallbackName,
+        avatarUrl = avatarUrl,
+        size = size,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(colors.glassBg)
+            .border(0.75.dp, colors.cardBorderSubtle, CircleShape)
+    )
 }
 
 @Composable

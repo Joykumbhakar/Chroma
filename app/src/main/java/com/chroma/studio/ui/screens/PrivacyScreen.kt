@@ -403,32 +403,14 @@ fun PrivacyScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                if (blocked.avatarUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = blocked.avatarUrl,
-                                        contentDescription = blocked.displayName,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.glassBg)
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF0A84FF).copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = blocked.displayName.take(1).uppercase(),
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0A84FF)
-                                        )
-                                    }
-                                }
+                                com.chroma.studio.ui.components.IosAvatarView(
+                                    name = blocked.displayName.ifBlank { blocked.username },
+                                    avatarUrl = blocked.avatarUrl,
+                                    size = 38.dp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.glassBg)
+                                )
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(

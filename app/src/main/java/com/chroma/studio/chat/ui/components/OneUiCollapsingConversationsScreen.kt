@@ -760,21 +760,12 @@ fun OneUiCollapsingConversationsScreen(
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (currentUser.avatar.isNotBlank()) {
-                                AsyncImage(
-                                    model = currentUser.avatar,
-                                    contentDescription = currentUser.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Text(
-                                    text = currentUser.name.take(2).uppercase(),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.iosBlue
-                                )
-                            }
+                            com.chroma.studio.ui.components.IosAvatarView(
+                                name = currentUser.name,
+                                avatarUrl = currentUser.avatar,
+                                size = 34.dp,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
                 }

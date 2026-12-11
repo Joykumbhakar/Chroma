@@ -1831,22 +1831,14 @@ fun IosConversationContextMenuModal(
 
                     Box(modifier = Modifier.size(48.dp)) {
 
-                        AsyncImage(
-
-                            model = chat.avatar,
-
-                            contentDescription = chat.name,
-
+                        com.chroma.studio.ui.components.IosAvatarView(
+                            name = chat.name,
+                            avatarUrl = chat.avatar,
+                            size = 48.dp,
+                            isGroup = chat.type == "group",
                             modifier = Modifier
-
                                 .fillMaxSize()
-
-                                .clip(CircleShape)
-
-                                .border(0.5.dp, colors.borderSubtle, CircleShape),
-
-                            contentScale = ContentScale.Crop
-
+                                .border(0.5.dp, colors.borderSubtle, CircleShape)
                         )
 
                         if (chat.type != "group" && chat.online) {
@@ -2168,22 +2160,12 @@ fun IosStoryContextMenuModal(
 
                 ) {
 
-                    AsyncImage(
-
-                        model = story.avatar,
-
-                        contentDescription = story.authorName,
-
+                    com.chroma.studio.ui.components.IosAvatarView(
+                        name = story.authorName,
+                        avatarUrl = story.avatar,
+                        size = 44.dp,
                         modifier = Modifier
-
-                            .size(44.dp)
-
-                            .clip(CircleShape)
-
-                            .border(1.dp, colors.iosBlue, CircleShape),
-
-                        contentScale = ContentScale.Crop
-
+                            .border(1.dp, colors.iosBlue, CircleShape)
                     )
 
                     Column(modifier = Modifier.weight(1f)) {
@@ -2687,14 +2669,13 @@ fun IosForwardMessageModal(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        AsyncImage(
-                            model = chat.avatar,
-                            contentDescription = chat.name,
+                        com.chroma.studio.ui.components.IosAvatarView(
+                            name = chat.name,
+                            avatarUrl = chat.avatar,
+                            size = 40.dp,
+                            isGroup = chat.type == "group",
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .border(0.5.dp, colors.borderSubtle, CircleShape),
-                            contentScale = ContentScale.Crop
+                                .border(0.5.dp, colors.borderSubtle, CircleShape)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -2939,22 +2920,12 @@ fun IosAddGroupMemberModal(
 
                             ) {
 
-                                AsyncImage(
-
-                                    model = contact.avatar,
-
-                                    contentDescription = contact.name,
-
+                                com.chroma.studio.ui.components.IosAvatarView(
+                                    name = contact.name,
+                                    avatarUrl = contact.avatar,
+                                    size = 40.dp,
                                     modifier = Modifier
-
-                                        .size(40.dp)
-
-                                        .clip(CircleShape)
-
-                                        .border(0.5.dp, colors.borderSubtle, CircleShape),
-
-                                    contentScale = ContentScale.Crop
-
+                                        .border(0.5.dp, colors.borderSubtle, CircleShape)
                                 )
 
                                 Column(modifier = Modifier.weight(1f)) {
@@ -3386,14 +3357,12 @@ fun IosMemberActionSheetModal(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                AsyncImage(
-                    model = member.avatar,
-                    contentDescription = member.name,
+                com.chroma.studio.ui.components.IosAvatarView(
+                    name = member.name,
+                    avatarUrl = member.avatar,
+                    size = 44.dp,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .border(0.5.dp, colors.borderSubtle, CircleShape),
-                    contentScale = ContentScale.Crop
+                        .border(0.5.dp, colors.borderSubtle, CircleShape)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -3844,14 +3813,12 @@ fun IosPollDetailsModal(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        AsyncImage(
-                                            model = voter.avatar,
-                                            contentDescription = voter.name,
+                                        com.chroma.studio.ui.components.IosAvatarView(
+                                            name = voter.name,
+                                            avatarUrl = voter.avatar,
+                                            size = 34.dp,
                                             modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .border(0.5.dp, colors.borderSubtle, CircleShape),
-                                            contentScale = ContentScale.Crop
+                                                .border(0.5.dp, colors.borderSubtle, CircleShape)
                                         )
 
                                         Column(modifier = Modifier.weight(1f)) {

@@ -265,15 +265,15 @@ fun ProfileSettingsScreen(
                                 .offset(y = (-22).dp)
                                 .size(64.dp)
                         ) {
-                            AsyncImage(
-                                model = currentUser.avatar,
-                                contentDescription = currentUser.name,
+                            com.chroma.studio.ui.components.IosAvatarView(
+                                name = currentUser.name,
+                                avatarUrl = currentUser.avatar,
+                                size = 64.dp,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .clip(CircleShape)
                                     .background(colors.cardBg)
-                                    .border(2.5.dp, colors.cardBg, CircleShape),
-                                contentScale = ContentScale.Crop
+                                    .border(2.5.dp, colors.cardBg, CircleShape)
                             )
                             OnlineStatusDot(
                                 isOnline = com.chroma.studio.data.OnlineStatusManager.isSelfStatusVisible(),
@@ -990,15 +990,15 @@ fun EditProfileModal(
                             .align(Alignment.BottomStart)
                             .offset(x = 12.dp, y = (-6).dp)
                     ) {
-                        AsyncImage(
-                            model = selectedAvatar,
-                            contentDescription = name,
+                        com.chroma.studio.ui.components.IosAvatarView(
+                            name = name,
+                            avatarUrl = selectedAvatar,
+                            size = 52.dp,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(CircleShape)
                                 .background(colors.cardBg)
-                                .border(2.dp, colors.cardBg, CircleShape),
-                            contentScale = ContentScale.Crop
+                                .border(2.dp, colors.cardBg, CircleShape)
                         )
                     }
                 }
@@ -1313,11 +1313,10 @@ fun BlockedContactsModal(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                AsyncImage(
-                                    model = chat.avatar,
-                                    contentDescription = chat.name,
-                                    modifier = Modifier.size(36.dp).clip(CircleShape),
-                                    contentScale = ContentScale.Crop
+                                ChatAvatar(
+                                    avatarUrl = chat.avatar,
+                                    name = chat.name,
+                                    size = 36.dp
                                 )
                                 Text(
                                     text = chat.name,

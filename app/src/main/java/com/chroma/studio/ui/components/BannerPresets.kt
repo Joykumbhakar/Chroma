@@ -45,6 +45,7 @@ val AllBannerPresets: List<BannerPreset> = listOf(
  * Resolves a banner preset string (e.g. "preset:wave_1") to a drawable resource ID.
  */
 fun getBannerPresetDrawableRes(bannerUrl: String?): Int? {
-    if (bannerUrl == null || !bannerUrl.startsWith("preset:")) return null
-    return AllBannerPresets.find { it.id == bannerUrl }?.drawableRes
+    val clean = bannerUrl?.trim() ?: return null
+    if (!clean.startsWith("preset:", ignoreCase = true)) return null
+    return AllBannerPresets.find { it.id.equals(clean, ignoreCase = true) }?.drawableRes
 }

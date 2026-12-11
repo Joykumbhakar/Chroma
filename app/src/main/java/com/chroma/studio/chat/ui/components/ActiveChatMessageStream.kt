@@ -978,34 +978,25 @@ private fun TypingActivityBubble(
                         val uid = topAvatars[idx]
                         val userProf = chatViewModel?.getUserProfile(uid)
                         val av = userProf?.avatarUrl?.ifBlank { fallbackAvatar } ?: fallbackAvatar
-                        AsyncImage(
-                            model = av,
-                            contentDescription = "Avatar",
+                        val avName = userProf?.displayName?.ifBlank { userProf.username } ?: "User"
+                        com.chroma.studio.ui.components.IosAvatarView(
+                            name = avName,
+                            avatarUrl = av,
+                            size = 24.dp,
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .border(1.5.dp, colors.chatBg, CircleShape),
-                            contentScale = ContentScale.Crop
+                                .border(1.5.dp, colors.chatBg, CircleShape)
                         )
                     }
                 }
             } else {
-                val singleAvatar = run {
-                    val singleUid = otherActiveUids.firstOrNull()
-                    if (singleUid != null) {
-                        val userProf = chatViewModel?.getUserProfile(singleUid)
-                        userProf?.avatarUrl?.ifBlank { fallbackAvatar } ?: fallbackAvatar
-                    } else {
-                        fallbackAvatar
-                    }
-                }
-                AsyncImage(
-                    model = singleAvatar,
-                    contentDescription = "Avatar",
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop
+                val singleUid = otherActiveUids.firstOrNull()
+                val singleProf = if (singleUid != null) chatViewModel?.getUserProfile(singleUid) else null
+                val singleAvatar = singleProf?.avatarUrl?.ifBlank { fallbackAvatar } ?: fallbackAvatar
+                val singleName = singleProf?.displayName?.ifBlank { singleProf.username } ?: "User"
+                com.chroma.studio.ui.components.IosAvatarView(
+                    name = singleName,
+                    avatarUrl = singleAvatar,
+                    size = 28.dp
                 )
             }
 

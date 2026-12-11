@@ -32,6 +32,7 @@ class ChromaApp : Application(), ImageLoaderFactory {
         val isLowEnd = DevicePerformanceManager.isLowEndDevice(this)
         return ImageLoader.Builder(this)
             .components {
+                add(com.chroma.studio.ui.components.PresetMediaCoilMapper(packageName))
                 add(VideoFrameDecoder.Factory())
             }
             .memoryCache {

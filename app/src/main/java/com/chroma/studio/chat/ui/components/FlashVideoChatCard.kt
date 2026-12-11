@@ -168,31 +168,11 @@ fun FlashVideoChatCard(
                         .background(Color.Black.copy(alpha = 0.45f))
                         .padding(horizontal = 6.dp, vertical = 2.5.dp)
                 ) {
-                    if (authorAvatar.isNotBlank()) {
-                        AsyncImage(
-                            model = authorAvatar,
-                            contentDescription = authorUsername,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF3B82F6)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = authorUsername.take(1).uppercase(),
-                                color = Color.White,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    com.chroma.studio.ui.components.IosAvatarView(
+                        name = authorUsername,
+                        avatarUrl = authorAvatar,
+                        size = 18.dp
+                    )
 
                     Text(
                         text = "@$authorUsername",

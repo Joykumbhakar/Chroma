@@ -55,29 +55,46 @@ val AllAvatarPresets: List<AvatarPreset> = listOf(
     AvatarPreset("preset:slate_blue", "Slate", "Modern", R.drawable.ic_avatar_slate_blue),
     AvatarPreset("preset:space_gray", "Space Gray", "Modern", R.drawable.ic_avatar_space_gray),
     AvatarPreset("preset:steel_grey", "Steel", "Modern", R.drawable.ic_avatar_steel_grey),
-    AvatarPreset("preset:teal_pro", "Teal", "Modern", R.drawable.ic_avatar_teal_pro)
+    AvatarPreset("preset:teal_pro", "Teal", "Modern", R.drawable.ic_avatar_teal_pro),
+    AvatarPreset("preset:bronze_exec", "Bronze Exec", "Modern", R.drawable.ic_avatar_bronze_exec),
+    AvatarPreset("preset:crimson_velvet", "Crimson Velvet", "Modern", R.drawable.ic_avatar_crimson_velvet),
+    AvatarPreset("preset:amethyst_dark", "Amethyst Dark", "Modern", R.drawable.ic_avatar_amethyst_dark),
+    AvatarPreset("preset:dark_mocha", "Dark Mocha", "Modern", R.drawable.ic_avatar_dark_mocha)
 )
 
 /**
- * Look up preset by id or raw name.
+ * Look up preset by `preset:*`, `avatar://mac:*`, or raw preset key.
  */
 fun getAvatarPresetById(id: String?): AvatarPreset? {
     if (id.isNullOrBlank()) return null
-    val cleanId = if (!id.startsWith("preset:")) "preset:$id" else id
-    return AllAvatarPresets.firstOrNull { it.id.equals(cleanId, ignoreCase = true) || it.id.removePrefix("preset:").equals(id.removePrefix("preset:"), ignoreCase = true) }
+    val normalized = PresetAvatarKeyNormalizer.extractPresetLookupKey(id) ?: return null
+    if (normalized.startsWith("wave_")) return null
+    val match = AllAvatarPresets.firstOrNull {
+        it.id.removePrefix("preset:").equals(normalized, ignoreCase = true)
+    }
+    if (match != null) return match
+    val clean = id.trim()
+    return if (PresetAvatarKeyNormalizer.isMacAvatarUri(clean) || clean.startsWith("preset:", ignoreCase = true)) {
+        AllAvatarPresets.firstOrNull { it.id == "preset:classic_mac" }
+    } else {
+        null
+    }
 }
 
 /**
- * Returns whether a given string is a preset avatar identifier.
+ * Returns whether a given string is a preset or Web Mac avatar identifier.
  */
 fun isPresetAvatar(urlOrId: String?): Boolean {
     if (urlOrId.isNullOrBlank()) return false
-    if (urlOrId.startsWith("preset:")) return true
-    return AllAvatarPresets.any { it.id.removePrefix("preset:").equals(urlOrId, ignoreCase = true) }
+    val clean = urlOrId.trim()
+    if (PresetAvatarKeyNormalizer.isMacAvatarUri(clean)) return true
+    if (clean.startsWith("preset:", ignoreCase = true) && !clean.startsWith("preset:wave_", ignoreCase = true)) return true
+    val normalized = PresetAvatarKeyNormalizer.extractPresetLookupKey(clean) ?: return false
+    return AllAvatarPresets.any { it.id.removePrefix("preset:").equals(normalized, ignoreCase = true) }
 }
 
 /**
- * Resolves any avatar URL or preset ID into a local vector drawable resource if applicable.
+ * Resolves any avatar URL, `avatar://mac:*`, or `preset:*` ID into a local vector drawable resource if applicable.
  */
 @DrawableRes
 fun getAvatarPresetDrawableRes(urlOrId: String?): Int? {

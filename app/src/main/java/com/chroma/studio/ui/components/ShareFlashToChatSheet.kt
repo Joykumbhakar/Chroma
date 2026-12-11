@@ -466,40 +466,12 @@ private fun ShareRoomItem(
         ) {
             // Avatar with verified badge
             Box(modifier = Modifier.size(40.dp)) {
-                if (!avatarUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = avatarUrl,
-                        contentDescription = displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .background(if (room.isGroup) Color(0xFF007AFF) else Color(0xFF0A84FF)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (room.isGroup) {
-                            Icon(
-                                imageVector = Lucide.Users,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Text(
-                                text = displayName.take(1).uppercase(),
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
+                IosAvatarView(
+                    name = displayName,
+                    avatarUrl = avatarUrl.orEmpty(),
+                    size = 40.dp,
+                    isGroup = room.isGroup
+                )
             }
 
             Column(

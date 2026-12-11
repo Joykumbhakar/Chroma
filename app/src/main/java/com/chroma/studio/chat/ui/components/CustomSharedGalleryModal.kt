@@ -1377,13 +1377,11 @@ fun CustomSharedGalleryModal(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                AsyncImage(
-                                    model = targetChat.avatar,
-                                    contentDescription = targetChat.name,
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop
+                                com.chroma.studio.ui.components.IosAvatarView(
+                                    name = targetChat.name,
+                                    avatarUrl = targetChat.avatar,
+                                    size = 40.dp,
+                                    isGroup = targetChat.type == "group"
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(

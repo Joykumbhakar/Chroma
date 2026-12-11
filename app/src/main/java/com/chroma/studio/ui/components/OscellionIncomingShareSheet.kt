@@ -1016,31 +1016,13 @@ private fun RecipientChipItem(
                     .background(colors.inputBg),
                 contentAlignment = Alignment.Center
             ) {
-                if (recipient.avatarUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(recipient.avatarUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = recipient.displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (recipient.room.isGroup) {
-                    Icon(
-                        imageVector = Lucide.Users,
-                        contentDescription = null,
-                        tint = colors.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                } else {
-                    Text(
-                        text = recipient.displayName.take(1).uppercase(),
-                        color = colors.textMain,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                IosAvatarView(
+                    name = recipient.displayName,
+                    avatarUrl = recipient.avatarUrl,
+                    size = 44.dp,
+                    isGroup = recipient.room.isGroup,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             if (isSelected) {

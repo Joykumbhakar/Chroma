@@ -79,28 +79,11 @@ fun AccountSwitcherSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (acct.avatarUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = acct.avatarUrl,
-                                    contentDescription = acct.displayName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(42.dp).clip(CircleShape)
-                                )
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF0A84FF).copy(alpha = 0.18f)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = acct.displayName.take(1).uppercase(),
-                                        color = Color(0xFF0A84FF),
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                            IosAvatarView(
+                                name = acct.displayName.ifBlank { acct.username },
+                                avatarUrl = acct.avatarUrl,
+                                size = 42.dp
+                            )
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     text = acct.displayName.ifBlank { "Creator" },

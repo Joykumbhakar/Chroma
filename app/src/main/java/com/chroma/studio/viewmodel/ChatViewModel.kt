@@ -129,16 +129,26 @@ class ChatViewModel : ViewModel() {
 
     fun getUserProfile(userId: String): UserProfile? = _userProfiles.value[userId]
 
+    private val sessionRefreshedProfileUids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     fun fetchProfilesForUsers(userIds: List<String>) {
         if (userIds.isEmpty()) return
         viewModelScope.launch {
             val currentMap = _userProfiles.value.toMutableMap()
-            val missing = userIds.filter { !currentMap.containsKey(it) || currentMap[it]?.displayName.isNullOrBlank() || currentMap[it]?.avatarUrl.isNullOrBlank() }
-            if (missing.isEmpty()) return@launch
-            for (uid in missing) {
+            val needsFetch = userIds.filter {
+                it.isNotBlank() && (
+                    !currentMap.containsKey(it) ||
+                        currentMap[it]?.displayName.isNullOrBlank() ||
+                        currentMap[it]?.avatarUrl.isNullOrBlank() ||
+                        it !in sessionRefreshedProfileUids
+                    )
+            }.distinct()
+            if (needsFetch.isEmpty()) return@launch
+            for (uid in needsFetch) {
                 try {
-                    val profile = discoverRepository.getUserProfile(uid)
+                    val profile = discoverRepository.getUserProfileFresh(uid)
                     if (profile != null) {
+                        sessionRefreshedProfileUids.add(uid)
                         currentMap[uid] = profile
                         com.chroma.studio.ui.components.VerifiedBadgeRegistry.register(profile)
                         com.chroma.studio.data.OnlineStatusManager.seedProfilePresence(profile)
@@ -147,7 +157,7 @@ class ChatViewModel : ViewModel() {
                         }
                     }
                 } catch (e: Exception) {
-                    // ignore
+                    if (e is kotlinx.coroutines.CancellationException) throw e
                 }
             }
             _userProfiles.value = currentMap
@@ -433,8 +443,8 @@ class ChatViewModel : ViewModel() {
                         } catch (_: Exception) {}
                     }
 
-                    // Asynchronously fetch profiles for all chat participants
-                    val allUids = chats.flatMap { it.participants }.distinct()
+                    // Asynchronously fetch profiles for current user and all chat participants
+                    val allUids = (chats.flatMap { it.participants } + listOf(currentUid)).distinct()
                     fetchProfilesForUsers(allUids)
 
                     // Observe real-time online presence for all contacts
@@ -574,6 +584,7 @@ class ChatViewModel : ViewModel() {
         _localMessages.value = emptyList()
         _outboxRoomStatuses.value = emptyMap()
         inFlightSendIds.clear()
+        sessionRefreshedProfileUids.clear()
         deletedMessageIds.clear()
         _activeRoomId.value = null
         _isLoadingChats.value = false

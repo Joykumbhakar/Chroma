@@ -121,22 +121,14 @@ fun AccountConfirmationScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(contentAlignment = Alignment.BottomEnd) {
-                            if (profile.avatarUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = profile.avatarUrl,
-                                    contentDescription = fullName,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(84.dp)
-                                        .clip(CircleShape)
-                                        .border(0.75.dp, colors.borderSubtle, CircleShape)
-                                )
-                            } else {
-                                MacOSGeometricAvatar(
-                                    palette = palette,
-                                    size = 84.dp
-                                )
-                            }
+                            com.chroma.studio.ui.components.IosAvatarView(
+                                name = fullName,
+                                avatarUrl = profile.avatarUrl,
+                                size = 84.dp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .border(0.75.dp, colors.borderSubtle, CircleShape)
+                            )
 
                             Box(
                                 modifier = Modifier
