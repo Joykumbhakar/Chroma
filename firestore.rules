@@ -995,90 +995,59 @@ service cloud.firestore {
 
     function isValidChatRoom(data) {
       return data.keys().size() <= 50 &&
-             isValidOptionalString(data, 'id', 256) &&
-             isValidOptionalString(data, 'name', 120) &&
-             isValidOptionalString(data, 'groupDescription', 1000) &&
-             isValidOptionalString(data, 'avatarUrl', 2048) &&
-             isValidOptionalString(data, 'createdBy', 128) &&
-             isValidOptionalString(data, 'lastMessage', 32768) &&
-             isValidOptionalString(data, 'lastSender', 128) &&
-             isValidOptionalString(data, 'lastMessageId', 128) &&
-             isValidOptionalString(data, 'pinnedMessageId', 128) &&
-             isValidOptionalString(data, 'pinnedMessageText', 500) &&
-             isValidOptionalString(data, 'pinnedMessageBy', 128) &&
-             isValidOptionalString(data, 'inviteCode', 64) &&
-             isValidOptionalList(data, 'participants', 500) &&
-             isValidOptionalList(data, 'participantIds', 500) &&
-             isValidOptionalList(data, 'admins', 100) &&
-             isValidOptionalList(data, 'favoritedBy', 500) &&
-             isValidOptionalList(data, 'archivedBy', 500) &&
-             isValidOptionalList(data, 'deletedBy', 500) &&
-             isValidOptionalList(data, 'mutedBy', 500) &&
+             (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 2048)) &&
+             (!('lastMessage' in data) || data.lastMessage == null || (data.lastMessage is string && data.lastMessage.size() <= 32768)) &&
+             (!('participants' in data) || data.participants == null || (data.participants is list && data.participants.size() <= 500)) &&
+             (!('participantIds' in data) || data.participantIds == null || (data.participantIds is list && data.participantIds.size() <= 500)) &&
+             (!('admins' in data) || data.admins == null || (data.admins is list && data.admins.size() <= 100)) &&
+             (!('favoritedBy' in data) || data.favoritedBy == null || (data.favoritedBy is list && data.favoritedBy.size() <= 500)) &&
+             (!('archivedBy' in data) || data.archivedBy == null || (data.archivedBy is list && data.archivedBy.size() <= 500)) &&
+             (!('deletedBy' in data) || data.deletedBy == null || (data.deletedBy is list && data.deletedBy.size() <= 500)) &&
+             (!('mutedBy' in data) || data.mutedBy == null || (data.mutedBy is list && data.mutedBy.size() <= 500)) &&
              (!('pinnedBy' in data) || data.pinnedBy == null ||
               (data.pinnedBy is list && data.pinnedBy.size() <= 500) ||
               (data.pinnedBy is string && data.pinnedBy.size() <= 128)) &&
-             isValidOptionalMap(data, 'unreadCount', 500) &&
-             isValidOptionalMap(data, 'deletedAt', 500) &&
-             isValidOptionalBool(data, 'isGroup') &&
-             isValidOptionalBool(data, 'lastMessageIsRead') &&
-             isValidOptionalBool(data, 'lastMessageIsDelivered') &&
-             isValidOptionalBool(data, 'onlyAdminsCanPost') &&
-             isValidOptionalBool(data, 'isPublicGroup') &&
-             isValidOptionalBool(data, 'editInfoAdminsOnly') &&
-             isValidOptionalNumberRange(data, 'disappearingHours', 0, 8760) &&
-             isValidOptionalTimestampOrNumber(data, 'lastMessageTime') &&
-             isValidOptionalTimestampOrNumber(data, 'pinnedAt');
+             (!('unreadCount' in data) || data.unreadCount == null || (data.unreadCount is map && data.unreadCount.size() <= 500)) &&
+             (!('deletedAt' in data) || data.deletedAt == null || (data.deletedAt is map && data.deletedAt.size() <= 500)) &&
+             (!('isGroup' in data) || data.isGroup == null || data.isGroup is bool) &&
+             (!('onlyAdminsCanPost' in data) || data.onlyAdminsCanPost == null || data.onlyAdminsCanPost is bool) &&
+             (!('isPublicGroup' in data) || data.isPublicGroup == null || data.isPublicGroup is bool) &&
+             (!('editInfoAdminsOnly' in data) || data.editInfoAdminsOnly == null || data.editInfoAdminsOnly is bool) &&
+             (!('disappearingHours' in data) || data.disappearingHours == null || (data.disappearingHours is number && data.disappearingHours >= 0 && data.disappearingHours <= 8760)) &&
+             (!('lastMessageTime' in data) || data.lastMessageTime == null || (data.lastMessageTime is number && data.lastMessageTime >= 0) || data.lastMessageTime is timestamp) &&
+             (!('pinnedAt' in data) || data.pinnedAt == null || (data.pinnedAt is number && data.pinnedAt >= 0) || data.pinnedAt is timestamp);
     }
 
     function isValidChatMessage(data) {
       return data.keys().size() <= 85 &&
              'senderId' in data && data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
-             isValidOptionalString(data, 'id', 128) &&
              (!('text' in data) || data.text == null || (data.text is string && data.text.size() <= 32768)) &&
              (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 2048)) &&
              (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 2048)) &&
-             isValidOptionalString(data, 'mediaType', 64) &&
-             isValidOptionalString(data, 'messageType', 32) &&
-             isValidOptionalString(data, 'replyToMessageId', 128) &&
-             isValidOptionalString(data, 'flashVideoId', 128) &&
              (!('flashVideoUrl' in data) || data.flashVideoUrl == null || (data.flashVideoUrl is string && data.flashVideoUrl.size() <= 2048)) &&
-             isValidOptionalString(data, 'flashVideoThumbnailUrl', 2048) &&
-             (!('flashVideoCaption' in data) || data.flashVideoCaption == null || (data.flashVideoCaption is string && data.flashVideoCaption.size() <= 2000)) &&
-             isValidOptionalString(data, 'flashVideoAuthorUsername', 64) &&
-             isValidOptionalString(data, 'flashVideoAuthorAvatarUrl', 2048) &&
-             isValidOptionalNonNegativeNumber(data, 'flashVideoDurationMs') &&
-             isValidOptionalString(data, 'storyId', 128) &&
-             isValidOptionalString(data, 'storyThumbnailUrl', 2048) &&
-             isValidOptionalString(data, 'workId', 128) &&
-             isValidOptionalString(data, 'fontStyle', 64) &&
+             (!('musicCoverUrl' in data) || data.musicCoverUrl == null || (data.musicCoverUrl is string && data.musicCoverUrl.size() <= 2048)) &&
+             (!('musicAudioUrl' in data) || data.musicAudioUrl == null || (data.musicAudioUrl is string && data.musicAudioUrl.size() <= 2048)) &&
              (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 255)) &&
-             isValidOptionalString(data, 'fileExtension', 32) &&
-             isValidOptionalString(data, 'fileSize', 64) &&
              (!('fileSizeBytes' in data) || data.fileSizeBytes == null || (data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 2147483648)) &&
-             isValidOptionalString(data, 'callDuration', 64) &&
-             isValidOptionalString(data, 'callType', 32) &&
-             isValidOptionalNumberRange(data, 'durationSeconds', 0, 86400) &&
-             isValidOptionalBool(data, 'isEdited') &&
-             isValidOptionalBool(data, 'isForwarded') &&
-             isValidOptionalBool(data, 'isRead') &&
-             isValidOptionalBool(data, 'isDelivered') &&
-             isValidOptionalBool(data, 'isPollClosed') &&
-             isValidMusicAttachment(data) &&
-             (!('viewOnce' in data) || data.viewOnce == null || data.viewOnce is bool) &&
-             (!('viewedOnceBy' in data) || data.viewedOnceBy == null || (data.viewedOnceBy is map && data.viewedOnceBy.size() <= 500)) &&
-             (!('deletedFor' in data) || data.deletedFor == null || (data.deletedFor is list && data.deletedFor.size() <= 200)) &&
-             isValidOptionalString(data, 'iv', 512) &&
+             (!('iv' in data) || data.iv == null || (data.iv is string && data.iv.size() <= 512)) &&
              (!('encryptedAesKeys' in data) || data.encryptedAesKeys == null || (data.encryptedAesKeys is map && data.encryptedAesKeys.size() <= 505)) &&
              (!('reactions' in data) || data.reactions == null || (data.reactions is map && data.reactions.size() <= 500)) &&
              (!('pollVotes' in data) || data.pollVotes == null || (data.pollVotes is map && data.pollVotes.size() <= 500)) &&
-             (!('pollData' in data) || data.pollData == null || (data.pollData is map && data.pollData.size() <= 30)) &&
              (!('deliveredTo' in data) || data.deliveredTo == null || (data.deliveredTo is map && data.deliveredTo.size() <= 500)) &&
              (!('readBy' in data) || data.readBy == null || (data.readBy is map && data.readBy.size() <= 500)) &&
+             (!('viewedOnceBy' in data) || data.viewedOnceBy == null || (data.viewedOnceBy is map && data.viewedOnceBy.size() <= 500)) &&
+             (!('pollData' in data) || data.pollData == null || (data.pollData is map && data.pollData.size() <= 30)) &&
+             (!('deletedFor' in data) || data.deletedFor == null || (data.deletedFor is list && data.deletedFor.size() <= 200)) &&
              (!('e2eeVersion' in data) || data.e2eeVersion == null || (data.e2eeVersion is int && data.e2eeVersion >= 1 && data.e2eeVersion <= 10)) &&
+             (!('viewOnce' in data) || data.viewOnce == null || data.viewOnce is bool) &&
+             (!('isEdited' in data) || data.isEdited == null || data.isEdited is bool) &&
+             (!('isForwarded' in data) || data.isForwarded == null || data.isForwarded is bool) &&
+             (!('isRead' in data) || data.isRead == null || data.isRead is bool) &&
+             (!('isDelivered' in data) || data.isDelivered == null || data.isDelivered is bool) &&
+             (!('isPollClosed' in data) || data.isPollClosed == null || data.isPollClosed is bool) &&
              (!('locationLat' in data) || data.locationLat == null || data.locationLat is number) &&
              (!('locationLng' in data) || data.locationLng == null || data.locationLng is number) &&
-             isValidOptionalString(data, 'locationLabel', 200) &&
-             isValidOptionalTimestampOrNumber(data, 'expiresAt') &&
+             (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is number && data.expiresAt >= 0) || data.expiresAt is timestamp) &&
              (!('timestamp' in data) || data.timestamp == null || (data.timestamp is number && data.timestamp >= 0) || data.timestamp is timestamp);
     }
 

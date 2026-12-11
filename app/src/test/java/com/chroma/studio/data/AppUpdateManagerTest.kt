@@ -144,6 +144,7 @@ class AppUpdateManagerTest {
               "summary": "Instant update notifications",
               "highlights": ["In-app update sheet", "Community discovery ranking"],
               "directDownloadUrl": "https://oscellion.vercel.app/api/download/apk",
+              "fallbackDownloadUrls": ["https://github.com/Joykumbhakar/Chroma/releases/download/v1.9.11/app.apk", " ", "https://oscellion.vercel.app/api/download/apk"],
               "sizeLabel": "108.5 MB",
               "sha256": "DEADBEEF"
             }
@@ -158,6 +159,13 @@ class AppUpdateManagerTest {
         assertEquals(listOf("In-app update sheet", "Community discovery ranking"), parsed.highlights)
         assertEquals("108.5 MB", parsed.sizeLabel)
         assertEquals("DEADBEEF", parsed.sha256)
+        assertEquals(
+            listOf(
+                "https://oscellion.vercel.app/api/download/apk",
+                "https://github.com/Joykumbhakar/Chroma/releases/download/v1.9.11/app.apk"
+            ),
+            AppUpdateCheckerLogic.resolveDownloadCandidates(parsed)
+        )
         assertNull(AppUpdateCheckerLogic.parseReleaseFromJson("not-json"))
     }
 

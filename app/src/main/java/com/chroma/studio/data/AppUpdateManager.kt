@@ -66,6 +66,7 @@ data class AppUpdateRelease(
     val highlights: List<String> = emptyList(),
     val downloadUrl: String = "",
     val directDownloadUrl: String = "",
+    val fallbackDownloadUrls: List<String> = emptyList(),
     val pageUrl: String = "https://oscellion.vercel.app/download",
     val fileName: String = "",
     val sizeBytes: Long = 0L,
@@ -98,9 +99,17 @@ object AppUpdateCheckerLogic {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    fun resolveDownloadCandidates(release: AppUpdateRelease?): List<String> {
+        if (release == null) return emptyList()
+        return buildList {
+            add(release.directDownloadUrl.trim())
+            add(release.downloadUrl.trim())
+            release.fallbackDownloadUrls.forEach { add(it.trim()) }
+        }.filter { it.isNotBlank() }.distinct()
+    }
+
     fun resolveDirectDownloadUrl(release: AppUpdateRelease?): String {
-        if (release == null) return ""
-        return release.directDownloadUrl.trim().ifBlank { release.downloadUrl.trim() }
+        return resolveDownloadCandidates(release).firstOrNull().orEmpty()
     }
 
     fun isUpdateAvailable(release: AppUpdateRelease?, currentVersionCode: Int): Boolean {
@@ -240,6 +249,11 @@ object AppUpdateCheckerLogic {
 
             val downloadUrl = root.str("downloadUrl")
             val directDownloadUrl = root.str("directDownloadUrl").ifBlank { downloadUrl }
+            val fallbackDownloadUrls = ((root["fallbackDownloadUrls"] as? JsonArray)
+                ?: (root["mirrorUrls"] as? JsonArray))
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
 
             AppUpdateRelease(
                 latestVersion = latestVersion,
@@ -252,6 +266,7 @@ object AppUpdateCheckerLogic {
                 highlights = highlights,
                 downloadUrl = downloadUrl.ifBlank { directDownloadUrl },
                 directDownloadUrl = directDownloadUrl,
+                fallbackDownloadUrls = fallbackDownloadUrls,
                 pageUrl = root.str("pageUrl").ifBlank { "https://oscellion.vercel.app/download" },
                 fileName = root.str("fileName").ifBlank { "Oscellion-v$latestVersion-release.apk" },
                 sizeBytes = root.long("sizeBytes") ?: 0L,
@@ -281,6 +296,11 @@ object AppUpdateCheckerLogic {
         val downloadUrl = (data["downloadUrl"] as? String)?.trim().orEmpty()
         val directDownloadUrl = (data["directDownloadUrl"] as? String)?.trim().orEmpty()
             .ifBlank { downloadUrl }
+        val fallbackDownloadUrls = ((data["fallbackDownloadUrls"] as? List<*>)
+            ?: (data["mirrorUrls"] as? List<*>))
+            ?.mapNotNull { it?.toString()?.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
 
         return AppUpdateRelease(
             latestVersion = latestVersion,
@@ -297,6 +317,7 @@ object AppUpdateCheckerLogic {
             highlights = highlights,
             downloadUrl = downloadUrl.ifBlank { directDownloadUrl },
             directDownloadUrl = directDownloadUrl,
+            fallbackDownloadUrls = fallbackDownloadUrls,
             pageUrl = (data["pageUrl"] as? String)?.trim().orEmpty()
                 .ifBlank { "https://oscellion.vercel.app/download" },
             fileName = (data["fileName"] as? String)?.trim().orEmpty()
@@ -362,8 +383,9 @@ object AppUpdateManager {
 
     private val apiHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -371,8 +393,10 @@ object AppUpdateManager {
 
     private val downloadHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -810,8 +834,8 @@ object AppUpdateManager {
             return
         }
 
-        val url = AppUpdateCheckerLogic.resolveDirectDownloadUrl(release)
-        if (url.isBlank()) {
+        val candidates = AppUpdateCheckerLogic.resolveDownloadCandidates(release)
+        if (candidates.isEmpty()) {
             _installStage.value = AppUpdateInstallStage.Error("Update download link is unavailable.")
             return
         }
@@ -831,93 +855,121 @@ object AppUpdateManager {
         )
 
         activeDownloadJob = scope.launch {
+            var lastError: Exception? = null
             try {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", "Oscellion-Android/${BuildConfig.VERSION_NAME}")
-                    .build()
-
-                downloadHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("Download failed (HTTP ${response.code})")
-                    }
-                    val body = response.body
-                        ?: throw IllegalStateException("Empty update response")
-
-                    val contentType = response.header("Content-Type").orEmpty().lowercase()
-                    if (contentType.contains("text/html")) {
-                        throw IllegalStateException("Download link returned HTML instead of an APK package.")
-                    }
-
-                    val expectedTotal = body.contentLength().takeIf { it > 0L } ?: release.sizeBytes
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val buffer = ByteArray(32 * 1024)
-                    var totalRead = 0L
-                    var lastEmitMs = 0L
-
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                digest.update(buffer, 0, read)
-                                totalRead += read
-
-                                val now = System.currentTimeMillis()
-                                if (now - lastEmitMs >= 120L) {
-                                    lastEmitMs = now
-                                    val ratio = if (expectedTotal > 0L) {
-                                        (totalRead.toFloat() / expectedTotal.toFloat()).coerceIn(0f, 0.99f)
-                                    } else {
-                                        0f
-                                    }
-                                    _installStage.value = AppUpdateInstallStage.Downloading(
-                                        progress = ratio,
-                                        bytesDownloaded = totalRead,
-                                        totalBytes = expectedTotal
-                                    )
-                                }
-                            }
-                            output.flush()
-                        }
-                    }
-
-                    if (!isValidApkFile(partFile)) {
-                        partFile.delete()
-                        throw IllegalStateException("Downloaded file is not a valid Android APK.")
-                    }
-
-                    val computedSha = digest.digest().joinToString("") { "%02X".format(it) }
-                    if (!AppUpdateCheckerLogic.matchesExpectedSha256(release.sha256, computedSha)) {
-                        partFile.delete()
-                        throw IllegalStateException("APK integrity verification (SHA-256) failed.")
-                    }
-
-                    if (!partFile.renameTo(targetFile)) {
-                        partFile.copyTo(targetFile, overwrite = true)
-                        partFile.delete()
-                    }
-
-                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putString(KEY_PENDING_APK_PATH, targetFile.absolutePath)
-                        .putInt(KEY_PENDING_APK_CODE, release.latestVersionCode)
-                        .apply()
-
-                    withContext(Dispatchers.Main) {
-                        advanceAfterDownloadVerified(appContext, release, targetFile)
+                for (candidateUrl in candidates) {
+                    if (partFile.exists()) partFile.delete()
+                    try {
+                        downloadApkFromUrl(appContext, release, candidateUrl, partFile, targetFile)
+                        return@launch
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                        Log.w(TAG, "Mirror failed ($candidateUrl): ${e.message}")
                     }
                 }
+                throw (lastError ?: IllegalStateException("Download failed. Check your connection and retry."))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 if (partFile.exists()) partFile.delete()
                 _installStage.value = AppUpdateInstallStage.Available
             } catch (e: Exception) {
                 Log.w(TAG, "In-app APK download failed: ${e.message}")
                 if (partFile.exists()) partFile.delete()
+                val friendlyMsg = when {
+                    e is java.net.SocketTimeoutException || e is java.net.ConnectException ->
+                        "Download connection timed out on mobile/Wi-Fi DNS. Tap Retry or download from oscellion.vercel.app/download."
+                    else -> e.message ?: "Download failed. Check your connection and retry."
+                }
                 _installStage.value = AppUpdateInstallStage.Error(
-                    message = e.message ?: "Download failed. Check your connection and retry."
+                    message = friendlyMsg
                 )
+            }
+        }
+    }
+
+    private suspend fun downloadApkFromUrl(
+        appContext: Context,
+        release: AppUpdateRelease,
+        url: String,
+        partFile: File,
+        targetFile: File
+    ) {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Oscellion-Android/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        downloadHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Download failed (HTTP ${response.code})")
+            }
+            val body = response.body
+                ?: throw IllegalStateException("Empty update response")
+
+            val contentType = response.header("Content-Type").orEmpty().lowercase()
+            if (contentType.contains("text/html")) {
+                throw IllegalStateException("Download link returned HTML instead of an APK package.")
+            }
+
+            val expectedTotal = body.contentLength().takeIf { it > 0L } ?: release.sizeBytes
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(32 * 1024)
+            var totalRead = 0L
+            var lastEmitMs = 0L
+
+            body.byteStream().use { input ->
+                FileOutputStream(partFile).use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        totalRead += read
+
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMs >= 120L) {
+                            lastEmitMs = now
+                            val ratio = if (expectedTotal > 0L) {
+                                (totalRead.toFloat() / expectedTotal.toFloat()).coerceIn(0f, 0.99f)
+                            } else {
+                                0f
+                            }
+                            _installStage.value = AppUpdateInstallStage.Downloading(
+                                progress = ratio,
+                                bytesDownloaded = totalRead,
+                                totalBytes = expectedTotal
+                            )
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (!isValidApkFile(partFile)) {
+                partFile.delete()
+                throw IllegalStateException("Downloaded file is not a valid Android APK.")
+            }
+
+            val computedSha = digest.digest().joinToString("") { "%02X".format(it) }
+            if (!AppUpdateCheckerLogic.matchesExpectedSha256(release.sha256, computedSha)) {
+                partFile.delete()
+                throw IllegalStateException("APK integrity verification (SHA-256) failed.")
+            }
+
+            if (!partFile.renameTo(targetFile)) {
+                partFile.copyTo(targetFile, overwrite = true)
+                partFile.delete()
+            }
+
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_PENDING_APK_PATH, targetFile.absolutePath)
+                .putInt(KEY_PENDING_APK_CODE, release.latestVersionCode)
+                .apply()
+
+            withContext(Dispatchers.Main) {
+                advanceAfterDownloadVerified(appContext, release, targetFile)
             }
         }
     }

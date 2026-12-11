@@ -2959,7 +2959,38 @@ class ChatViewModel : ViewModel() {
             currentChats[index] = currentChats[index].copy(avatarUrl = imageUrl)
             _recentChats.value = currentChats
         }
-        viewModelScope.launch { repository.updateGroupImage(roomId, imageUrl) }
+        viewModelScope.launch {
+            val trimmed = imageUrl.trim()
+            if (trimmed.startsWith("file://", ignoreCase = true) || trimmed.startsWith("content://", ignoreCase = true)) {
+                val uploadedUrl = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        val appContext = com.chroma.studio.ChromaApp.instance
+                        val parsedUri = android.net.Uri.parse(trimmed)
+                        val bytes = appContext.contentResolver.openInputStream(parsedUri)?.use { it.readBytes() }
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            val ext = appContext.contentResolver.getType(parsedUri)?.substringAfter("/")
+                                ?: if (trimmed.endsWith(".png", ignoreCase = true)) "png" else "jpg"
+                            uploadGroupImageBytes(bytes, ext)
+                        } else {
+                            null
+                        }
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (!uploadedUrl.isNullOrBlank()) {
+                    val latestChats = _recentChats.value.toMutableList()
+                    val latestIdx = latestChats.indexOfFirst { it.id == roomId }
+                    if (latestIdx != -1) {
+                        latestChats[latestIdx] = latestChats[latestIdx].copy(avatarUrl = uploadedUrl)
+                        _recentChats.value = latestChats
+                    }
+                    repository.updateGroupImage(roomId, uploadedUrl)
+                }
+            } else {
+                repository.updateGroupImage(roomId, trimmed)
+            }
+        }
     }
 
     fun updateGroupDescription(roomId: String, description: String) {

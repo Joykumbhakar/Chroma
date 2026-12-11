@@ -203,6 +203,25 @@ fun getAvatarGradient(key: String): List<Color> {
     return IosAvatarGradients[idx]
 }
 
+private fun isUnreachableLocalAvatarPath(rawUrl: String): Boolean {
+    if (rawUrl.isBlank()) return false
+    val lower = rawUrl.lowercase()
+    val isLocalPath = lower.startsWith("file://") ||
+        lower.startsWith("/data/") ||
+        lower.startsWith("/storage/")
+    if (!isLocalPath) return false
+    return try {
+        val parsedPath = if (lower.startsWith("file://")) {
+            android.net.Uri.parse(rawUrl).path
+        } else {
+            rawUrl
+        }
+        parsedPath.isNullOrBlank() || !java.io.File(parsedPath).exists()
+    } catch (_: Exception) {
+        true
+    }
+}
+
 @Composable
 fun IosAvatarView(
     name: String,
@@ -217,10 +236,13 @@ fun IosAvatarView(
     val cleanUrl = remember(avatarUrl) { avatarUrl.trim() }
     val gradient = remember(name, cleanUrl) { getAvatarGradient(name.ifBlank { cleanUrl }) }
     val presetAvatarRes = remember(cleanUrl) { getAvatarPresetDrawableRes(cleanUrl) }
+    val isUnreachableLocal = remember(cleanUrl) { isUnreachableLocalAvatarPath(cleanUrl) }
     val isPlaceholder = cleanUrl.isBlank() ||
         cleanUrl.equals("default", ignoreCase = true) ||
         cleanUrl.equals("null", ignoreCase = true) ||
-        cleanUrl.contains("default_avatar")
+        cleanUrl.contains("default_avatar") ||
+        isUnreachableLocal
+    var remoteLoadFailed by remember(cleanUrl) { mutableStateOf(false) }
 
     Box(
         modifier = modifier.size(size),
@@ -240,7 +262,7 @@ fun IosAvatarView(
                     contentScale = ContentScale.Crop
                 )
             }
-        } else if (!isPlaceholder) {
+        } else if (!isPlaceholder && !remoteLoadFailed) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -262,7 +284,9 @@ fun IosAvatarView(
                         .build(),
                     contentDescription = name,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { remoteLoadFailed = false },
+                    onError = { remoteLoadFailed = true }
                 )
             }
         } else if (isGroup) {
